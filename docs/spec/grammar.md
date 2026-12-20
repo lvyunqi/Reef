@@ -1,0 +1,139 @@
+# Grammar
+
+Normative requirements in this document use identifiers `REQ-010` to
+`REQ-019`. Terminals are written in quotes or in `UPPER_CASE`; `{ x }` means
+zero or more, `[ x ]` means optional, `( x )` groups, and `|` separates
+alternatives. Whitespace and comments are ignored between tokens except where
+stated.
+
+## Program structure
+
+```ebnf
+program    = { function } ;
+function   = "fn" IDENT "(" [ param { "," param } ] ")" [ "->" type ] block ;
+param      = IDENT ":" type ;
+type       = "Int" | "Bool" ;
+block      = "{" { statement } [ tail ] "}" ;
+```
+
+**REQ-010.** A program is one or more function definitions. Functions are
+declared at top level only; nested functions are not part of M1 and are
+rejected with `E0201` (a function definition was not expected here).
+
+**REQ-011.** The names `Reef`, `REEF`, `reef` are not special. The entry point
+is the function named `main`. Every program MUST define exactly one `main`
+function; see [semantics.md](semantics.md) `REQ-040`.
+
+## Statements
+
+```ebnf
+statement  = let_stmt | assign_stmt | if_stmt | while_stmt | loop_stmt
+           | return_stmt | break_stmt | continue_stmt | expr_stmt | block ;
+let_stmt   = "let" [ "mut" ] IDENT [ ":" type ] "=" expr ";" ;
+assign_stmt = IDENT "=" expr ";" ;
+if_stmt    = "if" expr block { "else" "if" expr block } [ "else" block ] ;
+while_stmt = "while" expr block ;
+loop_stmt  = "loop" block ;
+return_stmt = "return" [ expr ] ";" ;
+break_stmt = "break" ";" ;
+continue_stmt = "continue" ";" ;
+expr_stmt  = expr ";" ;
+tail       = expr ;
+```
+
+**REQ-012.** `let`, `return`, `break`, and `continue` statements end with a
+semicolon. A semicolon directly before the closing `}` of a block MAY be
+omitted for `return`, `break`, and `continue`; it MUST NOT be omitted for
+`let`. For example `if n < 2 { return n }` is well formed, and so is
+`if n < 2 { return n; }`.
+
+**REQ-013.** Assignment is recognised by an identifier followed by `=`. It is
+a statement, not an expression; where the grammar expects an expression, an
+`=` that follows one is a syntax error `E0201` at the `=`. Assignment to a
+parameter or an immutable binding is not a syntax error; it is reported by the
+type checker (`E1106`). An `=` that is not preceded by a plain identifier and
+not part of `==`, `!=`, `<=`, or `>=` is likewise `E0201` at the `=`.
+
+**REQ-014.** An expression statement consists of an expression that is a call
+to a user function or to `print`, followed by a semicolon. Any other
+expression statement is a syntax error `E0202`. In particular `1 + 2;` is not
+a statement in M1. `print(...)` MAY also appear as the tail expression of a
+block; its value is unit. A call to a user function MAY be the tail expression
+of a block; its value must then match the block's expected type
+([semantics.md](semantics.md)).
+
+Examples:
+
+```reef
+fn main() {
+    let mut i = 0;
+    while i < 3 {
+        print(i);
+        i = i + 1;
+    }
+    let n = double(21);
+    print("n = ", n);
+}
+```
+
+## Expressions
+
+```ebnf
+expr       = logic_or ;
+logic_or   = logic_and { "||" logic_and } ;
+logic_and  = comparison { "&&" comparison } ;
+comparison = additive { ( "==" | "!=" | "<" | "<=" | ">" | ">=" ) additive } ;
+additive   = multiplicative { ( "+" | "-" ) multiplicative } ;
+multiplicative = unary { ( "*" | "/" | "%" ) unary } ;
+unary      = ( "-" | "!" ) unary | primary ;
+primary    = INT | "true" | "false" | STRING
+           | IDENT [ "(" [ expr { "," expr } ] ")" ]
+           | "(" expr ")" ;
+```
+
+**REQ-015.** Operator precedence from highest to lowest is: unary `-` and `!`;
+`*`, `/`, `%`; `+`, `-`; `==`, `!=`, `<`, `<=`, `>`, `>=`; `&&`; `||`.
+Binary operators of the same precedence are left-associative. Parentheses
+group. Precedence is summarised in the table below.
+
+| Level | Operators | Associativity |
+| --- | --- | --- |
+| 1 (highest) | unary `-` `!` | prefix |
+| 2 | `*` `/` `%` | left |
+| 3 | `+` `-` | left |
+| 4 | `==` `!=` `<` `<=` `>` `>=` | left |
+| 5 | `&&` | left |
+| 6 (lowest) | `\|\|` | left |
+
+**REQ-016.** `&&` and `||` evaluate their left operand first. The right
+operand is evaluated only when the left operand does not already determine the
+result: `false && e` and `true || e` do not evaluate `e`. All other binary
+operators evaluate the left operand, then the right operand. Function
+arguments and `print` arguments are evaluated left to right. When operands
+nest, the evaluation order is left to right, depth first.
+
+**REQ-017.** A call is an identifier followed by a parenthesised, possibly
+empty, argument list. Calls to functions declared later in the file are
+allowed. There are no lambdas, no method calls, and no first-class functions.
+Names that are not followed by `(` denote values.
+
+**REQ-018.** `true` and `false` are booleans. A string literal is only valid as
+an argument of `print`; anywhere else it is an error `E1109`. There are no
+other literal forms in M1.
+
+**REQ-019.** If a block contains a tail expression, that expression is the
+block's value. It is written without a trailing semicolon and must be the last
+item before `}`. `if`, `while`, `loop`, and `print` used as a statement have
+unit value; they are not expressions and cannot be used as a tail. An empty
+block has unit value.
+
+## Ambiguities resolved
+
+- `if` and `while` conditions are unparenthesised expressions; a parenthesised
+  expression is accepted because parentheses can always group an expression.
+- A block used as a statement is just a nested scope; braces after a condition
+  belong to the `if`, `while`, or `loop` that introduced them.
+- `else if` is sugar for an `else` block containing a single `if` statement;
+  it may be chained arbitrarily.
+- `let x = if ...` is not valid: `if` is a statement and there are no
+  if-expressions in M1.

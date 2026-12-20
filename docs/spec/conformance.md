@@ -1,0 +1,153 @@
+# Conformance and traceability
+
+This document maps every `REQ-NNN` in the M1 specification to the check that
+verifies it, and lists what is deliberately not covered. Test names refer to
+`compiler/src/<module>.rs` unit tests, to `compiler/tests/<file>.rs`
+integration tests, or to files under `compiler/tests/fixtures/`. All checks
+run in CI in the `compiler` job; a traceability entry is accurate only while
+that job is green.
+
+## Traceability
+
+### Lexical structure
+
+| Requirement | Verified by |
+| --- | --- |
+| `REQ-001` | `lexer::tests::source_utf8_crlf` |
+| `REQ-002` | `lexer::tests::positions_are_one_based`; `tests/diagnostics.rs::locations_use_columns_in_scalar_values` |
+| `REQ-003` | `lexer::tests::whitespace_separates_tokens` |
+| `REQ-004` | `lexer::tests::line_comments` |
+| `REQ-005` | `lexer::tests::identifiers_and_keywords` |
+| `REQ-006` | `lexer::tests::operators_longest_match` |
+| `REQ-007` | `lexer::tests::integer_literal_range`; `tests/diagnostics.rs::integer_literal_out_of_range` |
+| `REQ-008` | `lexer::tests::string_literals_and_escapes`; `tests/e2e.rs::req_062_print_bytes` |
+
+### Grammar and evaluation order
+
+| Requirement | Verified by |
+| --- | --- |
+| `REQ-010` | `parser::tests::nested_function_is_rejected` |
+| `REQ-011` | `sema::tests::main_rules`; `tests/e2e.rs::req_011_entry_point_is_main` |
+| `REQ-012` | `parser::tests::semicolon_rules` |
+| `REQ-013` | `parser::tests::assignment_is_a_statement` |
+| `REQ-014` | `parser::tests::expression_statements` |
+| `REQ-015` | `parser::tests::precedence_and_associativity`; `tests/e2e.rs::req_015_precedence` |
+| `REQ-016` | `tests/e2e.rs::req_016_short_circuit`; `tests/e2e.rs::req_057_evaluation_order` |
+| `REQ-017` | `parser::tests::call_syntax` |
+| `REQ-018` | `parser::tests::literals`; `tests/diagnostics.rs::string_outside_print` |
+| `REQ-019` | `parser::tests::tail_expressions`; `tests/e2e.rs::req_019_tail_expressions` |
+
+### Semantics
+
+| Requirement | Verified by |
+| --- | --- |
+| `REQ-020` | `sema::tests::three_types`; `tests/diagnostics.rs::type_mismatch_golden` |
+| `REQ-021` | `sema::tests::operator_operand_types`; `tests/diagnostics.rs::bad_operator_types` |
+| `REQ-022` | `sema::tests::literal_types`; `tests/e2e.rs::req_050_int_representation` |
+| `REQ-023` | `sema::tests::let_rules`; `tests/diagnostics.rs::let_errors` |
+| `REQ-024` | `sema::tests::scopes_and_shadowing`; `tests/e2e.rs::req_024_scopes` |
+| `REQ-025` | `sema::tests::name_resolution_errors`; `tests/diagnostics.rs::name_errors` |
+| `REQ-026` | `sema::tests::assignment_rules`; `tests/diagnostics.rs::assignment_errors`; `tests/e2e.rs::req_026_mutation` |
+| `REQ-027` | `sema::tests::block_values_and_scopes`; `tests/e2e.rs::req_027_block_statements` |
+| `REQ-028` | `sema::tests::if_rules`; `tests/diagnostics.rs::non_bool_condition_golden`; `tests/e2e.rs::req_028_if_chains` |
+| `REQ-029` | `sema::tests::while_rules`; `tests/diagnostics.rs::while_condition_is_checked`; `tests/e2e.rs::req_029_while` |
+| `REQ-030` | `sema::tests::loop_rules`; `tests/e2e.rs::req_030_loop` |
+| `REQ-031` | `sema::tests::return_rules`; `tests/diagnostics.rs::return_errors`; `tests/e2e.rs::req_031_returns` |
+| `REQ-032` | `sema::tests::function_declaration_rules`; `tests/diagnostics.rs::declaration_errors`; `tests/e2e.rs::req_032_functions` |
+| `REQ-033` | `sema::tests::call_rules`; `tests/diagnostics.rs::wrong_arg_count_golden`; `tests/diagnostics.rs::call_errors`; `tests/e2e.rs::req_033_calls` |
+| `REQ-034` | `sema::tests::main_rules`; `tests/diagnostics.rs::main_errors`; `tests/e2e.rs::req_034_main_exit_zero` |
+| `REQ-035` | `sema::tests::break_and_continue`; `tests/diagnostics.rs::loop_control_errors`; `tests/e2e.rs::req_035_break_continue` |
+| `REQ-036` | `sema::tests::flow_analysis`; `tests/e2e.rs::req_036_unreachable_code` |
+| `REQ-037` | `sema::tests::declaration_order_and_recursion`; `tests/e2e.rs::req_037_mutual_recursion` |
+| `REQ-038` | `sema::tests::local_inference` |
+| `REQ-039` | `sema::tests::predefined_names`; `tests/diagnostics.rs::declaration_errors` |
+
+### Arithmetic and traps
+
+| Requirement | Verified by |
+| --- | --- |
+| `REQ-050` | `tests/e2e.rs::req_050_int_representation` (`int_bounds.rf`) |
+| `REQ-051` | `tests/e2e.rs::req_051_checked_arithmetic` (trap fixtures) |
+| `REQ-052` | `tests/e2e.rs::req_052_unary_negation_traps_at_min` (`overflow_neg.rf`) |
+| `REQ-053` | `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`); trap fixtures |
+| `REQ-054` | `tests/e2e.rs::req_054_division_truncates_towards_zero` (`arith.rf`, `overflow_div.rf`, `div_zero.rf`) |
+| `REQ-055` | `tests/e2e.rs::req_055_remainder_sign` (`arith.rf`, `overflow_rem.rf`, `rem_zero.rf`) |
+| `REQ-056` | `tests/e2e.rs::req_056_trap_diagnostic` (all trap fixtures) |
+| `REQ-057` | `tests/e2e.rs::req_057_evaluation_order` (`order.rf`) |
+| `REQ-058` | `tests/e2e.rs::req_058_traps_are_unrecoverable`; `tests/cli.rs::req_085_usage_errors` |
+| `REQ-059` | `tests/e2e.rs::req_059_comparisons_never_trap` (`bools.rf`, `int_bounds.rf`) |
+
+### Input and output
+
+| Requirement | Verified by |
+| --- | --- |
+| `REQ-060` | `sema::tests::print_arguments`; `tests/diagnostics.rs::print_errors`; `tests/e2e.rs::req_060_print_arguments` |
+| `REQ-061` | `tests/e2e.rs::req_061_print_formatting` (`print_cases.rf`) |
+| `REQ-062` | `tests/e2e.rs::req_062_print_bytes` (`print_bytes.rf`) |
+| `REQ-063` | `tests/e2e.rs::req_063_program_output_streams`; `tests/cli.rs::req_076_success_is_silent` |
+| `REQ-064` | `tests/e2e.rs::req_064_output_before_trap` (`div_zero.rf`) |
+| `REQ-065` | `tests/e2e.rs::req_034_main_exit_zero`; `tests/e2e.rs::req_056_trap_diagnostic` |
+| `REQ-066` | `tests/diagnostics.rs::string_outside_print`; `sema::tests::print_arguments` |
+
+### Diagnostics
+
+| Requirement | Verified by |
+| --- | --- |
+| `REQ-070` | `tests/diagnostics.rs::single_error_stops_build`; `tests/cli.rs::failed_build_leaves_output_untouched` |
+| `REQ-071` | `tests/diagnostics.rs` (all cases); golden files |
+| `REQ-072` | `tests/diagnostics.rs::every_registered_code_is_exercised`; `tests/diagnostics.rs::every_diagnostic_has_three_parts` |
+| `REQ-073` | `tests/diagnostics.rs::type_mismatch_golden` and the other three golden cases |
+| `REQ-074` | `tests/diagnostics.rs::type_mismatch_json_golden` and the other three JSON goldens |
+| `REQ-075` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases` |
+| `REQ-076` | `tests/cli.rs::req_080_help_and_version`; `tests/cli.rs::req_076_success_is_silent` |
+| `REQ-077` | `tests/cli.rs::req_077_driver_errors` |
+| `REQ-078` | `tests/cli.rs::req_077_driver_errors`; `tests/diagnostics.rs::every_diagnostic_has_three_parts` |
+| `REQ-079` | `tests/diagnostics.rs::every_registered_code_is_exercised` |
+
+### Command line and pipeline
+
+| Requirement | Verified by |
+| --- | --- |
+| `REQ-080` | `tests/cli.rs::req_080_help_and_version` |
+| `REQ-081` | `tests/cli.rs::req_081_output_path`; `tests/cli.rs::failed_build_leaves_output_untouched` |
+| `REQ-082` | `tests/cli.rs::req_082_error_format_option` |
+| `REQ-083` | Design and review only; see gaps |
+| `REQ-084` | `tests/cli.rs::req_084_build_does_not_execute_program`; `tests/e2e.rs` (compiled output shown to be independent of `reef`) |
+| `REQ-085` | `tests/cli.rs::req_085_usage_errors` |
+| `REQ-086` | `tests/cli.rs::req_086_exit_statuses`; `tests/e2e.rs::req_056_trap_diagnostic` |
+| `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions` |
+| `REQ-088` | Design and review only; see gaps |
+| `REQ-089` | `tests/cli.rs::req_089_no_extra_options` |
+
+## Gaps
+
+### Not verified automatically
+
+| Item | Why | How it is handled |
+| --- | --- | --- |
+| `REQ-083` other hosts | CI runs Linux x86-64 only, which is the only supported host | The driver rejects non-Linux and non-x86-64 hosts at compile time; verified by reading `compiler/src/driver.rs` in review. No test runs on another host. |
+| `REQ-088` byte-level determinism | The system linker decides the final ELF bytes | Code generation takes no input other than the typed program and has no clock, environment, or randomness; verified by review. Tests do not compare ELF bytes. |
+| Partial `write` retry (`REQ-064`) | Linux regular files and pipes accept the small writes used by `print` in tests | The runtime loop retries short writes; the retry branch is not forced by a test. |
+| Linker failure path (`REQ-077`) | Hard to provoke reliably on the CI image | Exercised by pointing `-o` at an unwritable path, which fails the link step; other linker failures take the same code path. |
+
+### Out of scope for M1 (non-goals)
+
+These are deliberate exclusions from the slice, not requirements:
+
+- Structs, arrays, and other aggregate types; generics; traits.
+- Modules, imports, packages, and separate compilation. A program is one file.
+- Error values, exceptions, and user-visible trap recovery; the only defined
+  failure is a runtime trap that ends the process.
+- Heap allocation, references, ownership, and borrow checking. Values are
+  `Int`, `Bool`, or unit, held in machine registers and stack slots; string
+  literals are static data.
+- A `reef run` JIT or interpreter, and any optimisation pass or optimisation
+  flag. Cranelift runs at its default optimisation level.
+- Windows, macOS, and 32-bit or non-x86 targets.
+- Self-hosting, incremental compilation, a package registry, and a language
+  server.
+- Warnings, multiple diagnostics per build, and machine-applicable fixes.
+- String values, string concatenation, and formatted printing other than the
+  argument forms in [io.md](io.md).
+- Floating-point numbers, characters, and unsigned integers.
+- Macros, attributes, and user-defined operators.

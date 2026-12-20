@@ -1,0 +1,151 @@
+# Diagnostics
+
+Normative requirements in this document use identifiers `REQ-070` to
+`REQ-079`.
+
+## What is reported
+
+**REQ-070.** Compilation stops at the first error. A failed build MUST report
+exactly one diagnostic on standard error and exit with status 1. A failed
+build MUST NOT create or modify the output file.
+
+**REQ-071.** A diagnostic is located at a source position. In text form the
+location is `<file>:<line>:<column>`; `<file>` is exactly the path string given
+to `reef build`, and `<line>` and `<column>` are one-based as defined in
+[lexical.md](lexical.md) `REQ-002`. The position is the start of the token or
+construct identified in the registry below.
+
+**REQ-072.** Every diagnostic carries a stable code (`E` followed by four
+digits), a short message saying what is wrong, a one-sentence reason saying
+why, and one sentence suggesting a fix. The registry below fixes the codes,
+their meanings, and where they are reported. Wording of messages and sentences
+may change without notice; the code and the location are the stable interface
+that tests and tools may rely on.
+
+**REQ-073.** In text format, which is the default, a diagnostic MUST be
+written to standard error as exactly these three lines, each ending with a
+line feed:
+
+```text
+<file>:<line>:<column>: error[<code>]: <message>
+  = reason: <reason>
+  = help: <help>
+```
+
+`<message>` has no trailing period. `<reason>` and `<help>` are complete
+sentences ending with a period. Nothing else is written to standard error.
+
+**REQ-074.** With `--error-format=json`, a diagnostic MUST be written to
+standard error as one compact JSON object followed by one line feed:
+
+```json
+{"diagnostics":[{"severity":"error","code":"E1101","file":"hello.rf","line":3,"column":13,"message":"type mismatch: expected `Int`, found `Bool`","reason":"...","help":"..."}]}
+```
+
+The keys appear in exactly this order: `severity`, `code`, `file`, `line`,
+`column`, `message`, `reason`, `help`. `severity` is the string `"error"`.
+`line` and `column` are JSON numbers. Strings follow JSON string escaping
+with non-ASCII characters written as UTF-8 bytes, not `\u` escapes, and `/`
+not escaped. There is no whitespace between tokens. The `diagnostics` array
+contains one object in M1.
+
+**REQ-075.** For the same failed input, text and JSON formats MUST carry the
+same code, file, line, column, message, reason, and help text.
+
+**REQ-076.** A successful build writes nothing to standard output or standard
+error. `reef --help`, `reef --version`, and `reef build --help` write to
+standard output and exit 0.
+
+## Driver errors
+
+**REQ-077.** Errors that are not about the content of a Reef source file are
+not diagnostics: a missing or unreadable input file, an output path that cannot
+be written, a link failure, an unsupported host, or an internal error. They
+are written to standard error as a single line `error: <message>` followed by
+a line feed, regardless of `--error-format`, and the build exits with status
+1. Usage errors (unknown option, missing input file, unknown value for
+`--error-format`) are also written as `error: <message>` followed by a usage
+line, and the process exits with status 2 ([cli.md](cli.md) `REQ-085`).
+
+**REQ-078.** A diagnostic MUST NOT contain internal compiler details,
+backtraces, or panic output. An unexpected internal failure is reported as a
+driver error mentioning that an internal error occurred.
+
+**REQ-079.** The codes in the registry are reserved for the meanings given.
+Unused codes are not reassigned. New codes are added when new errors are
+introduced.
+
+## Registry
+
+Codes in use in M1:
+
+| Code | Meaning | Reported at |
+| --- | --- | --- |
+| `E0101` | Unexpected character outside a string or comment | The character |
+| `E0102` | Unterminated string literal | The opening `"` |
+| `E0103` | Invalid escape sequence in a string literal | The backslash |
+| `E0104` | Integer literal above `9223372036854775807` | First digit |
+| `E0105` | Invalid integer literal (letter or identifier character directly after digits) | First digit |
+| `E0201` | Unexpected token or end of file, where a specific token or construct was expected | The unexpected token, or the end of the file |
+| `E0202` | An expression that is not a call is used as a statement | First token of the expression |
+| `E0203` | A `fn` definition appears inside a block | The `fn` keyword |
+| `E1001` | Use of a variable name with no visible binding | The name |
+| `E1002` | Call of a name that is neither a declared function nor a visible variable | The callee name |
+| `E1003` | Duplicate function name | The second function name |
+| `E1004` | Duplicate parameter name in one function | The second parameter name |
+| `E1005` | The program has no `main` function | Line 1, column 1 |
+| `E1006` | `main` declares parameters or a return type | The `main` name |
+| `E1007` | A variable is called as if it were a function | The callee name |
+| `E1008` | A function name is used as a value or assignment target | The name |
+| `E1101` | Type mismatch where a value of a specific type is expected | The offending expression |
+| `E1102` | `if` or `while` condition is not `Bool` | First token of the condition expression |
+| `E1103` | Call passes a different number of arguments than the declaration has parameters | The callee name |
+| `E1104` | Operator is applied to operands of the wrong type | The operator token |
+| `E1105` | An expression that produces no value (unit) is used where a value is required | The expression |
+| `E1106` | Assignment to an immutable binding or to a parameter | The assignment target name |
+| `E1107` | A value is missing: bare `return;` in a non-unit function, or a non-unit body with no tail that can complete normally | The `return` keyword, or the function name |
+| `E1108` | An argument of `print` is neither a string literal, an `Int`, nor a `Bool` | The argument expression |
+| `E1109` | A string literal appears anywhere other than directly as a `print` argument | The string literal |
+| `E1110` | `break` or `continue` outside any loop | The keyword |
+| `E1111` | `print` is used where a value is required | The `print` keyword |
+
+Codes `E0106` to `E0199`, `E0205` to `E0999`, `E1112` to `E9999` are
+unassigned in M1 and reserved for future errors.
+
+## How the compiler chooses a diagnostic
+
+The phases run in this order: reading, lexing, parsing, declaration checks,
+type checking. The first error found ends the build, so later errors are never
+reported. Within declaration checks the order is: duplicate function names in
+source order; then `main` existence; then the `main` signature; then parameter
+duplicates and function bodies in source order.
+
+For an expression, the type checker first checks the expression's own
+operands and subexpressions left to right, then checks the result against the
+expected type. A type mismatch is reported at the start of the whole
+expression, not at an operand. An invalid operator reports at the operator
+token, after both operands have been checked. A condition reports at the first
+token of the condition expression.
+
+## Examples
+
+A type mismatch in text form:
+
+```text
+hello.rf:3:13: error[E1101]: type mismatch: expected `Int`, found `Bool`
+  = reason: a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.
+  = help: change the expression to produce `Int`, or change the expected type to `Bool`.
+```
+
+The same diagnostic in JSON form:
+
+```text
+{"diagnostics":[{"severity":"error","code":"E1101","file":"hello.rf","line":3,"column":13,"message":"type mismatch: expected `Int`, found `Bool`","reason":"a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.","help":"change the expression to produce `Int`, or change the expected type to `Bool`."}]}
+```
+
+A runtime trap is not a compile diagnostic and is always written in text form
+([arithmetic.md](arithmetic.md) `REQ-056`):
+
+```text
+error: runtime trap: division by zero at div_zero.rf:4:14
+```

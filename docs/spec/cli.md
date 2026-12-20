@@ -1,0 +1,91 @@
+# Command line and build pipeline
+
+Normative requirements in this document use identifiers `REQ-080` to
+`REQ-089`.
+
+## Invocation
+
+**REQ-080.** The compiler is a single executable named `reef`. M1 defines two
+subcommands:
+
+```text
+reef build <file.rf> [-o <output>] [--error-format=text|json]
+reef --version
+reef --help
+```
+
+`reef build --help` prints the build usage. `reef --version` prints a single
+line `reef <version>` where `<version>` is the package version. `reef --help`
+prints a short usage summary. Both exit with status 0. With no arguments,
+`reef` is a usage error (REQ-085).
+
+**REQ-081.** `reef build` takes exactly one input path. The path is used
+verbatim in diagnostics and trap messages. If `-o` is omitted the output path
+is `a.out` in the current directory. If `-o <output>` is given, the program is
+written to `<output>`; an existing file at that path is replaced only after a
+successful link and failed builds leave it untouched. Both `-o <path>` and
+`-o<path>` are accepted, and the option may appear before or after the input
+path. Options and the input path may be interleaved.
+
+**REQ-082.** `--error-format=text` is the default. `--error-format=json`
+selects the JSON diagnostic form ([diagnostics.md](diagnostics.md) `REQ-074`).
+Any other value is a usage error. The option may appear before or after the
+input path, and applies to every diagnostic of the build.
+
+**REQ-083.** The only supported host and target is Linux x86-64 with a
+System V ABI and a system C compiler available as `cc` (the GNU toolchain on
+GitHub Actions `ubuntu-latest`). On any other host the compiler reports a
+driver error and exits with status 1. The produced program is a native
+executable and does not need the `reef` binary or the source file at run time.
+
+## Pipeline
+
+**REQ-084.** `reef build` runs these stages in order: read the source file;
+lex it into tokens; parse the tokens into an abstract syntax tree; check
+declarations and types while lowering to a typed intermediate form; generate
+machine code and an object file with Cranelift; and link the object file into
+an executable with the system linker driver `cc`. Any failure in a stage ends
+the build with the diagnostic defined for that stage. The compiler MUST NOT
+execute the compiled program during a build.
+
+**REQ-085.** Usage errors are reported before any stage runs. A usage error
+writes `error: <message>` and a usage line to standard error and exits with
+status 2. Usage errors are: no subcommand or arguments; an unknown subcommand;
+an unknown option; a missing value for `-o`; an unknown value for
+`--error-format`; zero or more than one input path; a second `-o` or
+`--error-format`; and `--` followed by anything other than one path. A path
+beginning with `-` is not accepted in M1.
+
+**REQ-086.** Exit statuses: 0 for a successful build (or `--help` /
+`--version`); 1 for a failed build, including a diagnostic, an unreadable
+input file, or a link failure; 2 for a usage error; 70 for a compiled program
+that traps at run time. Any other status is outside this specification.
+
+**REQ-087.** A successful `reef build` writes no standard output and no
+standard error, and writes the executable at the output path with its
+executable permission bit set. The object file is an intermediate and MUST be
+removed before the build exits. On a failed link the partially written output
+is removed if the compiler created it. The compiler leaves no other files in
+the working directory.
+
+**REQ-088.** The build is deterministic for a given source, compiler version,
+and toolchain: the generated machine code depends only on the source and the
+compiler, not on the clock or the environment above the executable path. The
+specification makes no requirement on the exact bytes of the ELF file, which
+the system linker may vary.
+
+**REQ-089.** M1 has no incremental mode, no `reef run`, no JIT, no
+optimisation flags, no cross-compilation flags, and no environment variables
+that change compilation. Unrecognised options are usage errors rather than
+being ignored.
+
+## Reproducing in CI
+
+The only supported way to build and test Reef is the `compiler` job of the
+GitHub Actions workflow in `.github/workflows/ci.yml`. It builds the workspace
+and runs the test suite on `ubuntu-latest`. A contributor reproduces any
+result by pushing a branch and reading the job log of the pull request; local
+builds are not part of the project's evidence. The reproduction sentence
+required for M1 is: "CI builds `reef` on Linux x86-64 and runs the end-to-end
+suite, which compiles, links, and executes `hello.rf` and `fib.rf` and checks
+that they print `hello` and `fib(30) = 832040`."
