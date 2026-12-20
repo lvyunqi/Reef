@@ -1,0 +1,30 @@
+# Design documents
+
+Design documents record proposals and reasoning that are broader than a single
+RFC. They are written before a decision is requested and are not normative on
+their own. A design document becomes a project commitment only when an RFC
+adopts it (see [GOVERNANCE.md](../../GOVERNANCE.md) section 3).
+
+| Number | Title | Status |
+| --- | --- | --- |
+| [0001](0001-initial-proposal.md) | Reef: initial design proposal | Draft for review |
+
+Review records are kept with the documents they concern. The independent
+review that shaped document 0001 is in
+[reviews/2026-12-20-design-review.md](reviews/2026-12-20-design-review.md).
+
+## Status values
+
+- **Draft for review.** Circulated for comment. Content may change.
+- **Adopted.** An accepted RFC makes this document or a named part of it
+  normative. The adopting RFC is linked in the document header.
+- **Withdrawn.** No longer under consideration. Kept as a record.
+- **Superseded.** Replaced by a later document, which is linked here.
+
+## Conventions
+
+Documents follow [docs/STANDARDS.md](../STANDARDS.md). Requirements that are
+intended to become normative use identifiers `REQ-NNN` and the keywords of
+RFC 2119 and RFC 8174. A requirement marked *provisional* is part of the
+current proposal but expected to change before adoption. Effort estimates are
+calendar ranges for a small full-time team and are not commitments.

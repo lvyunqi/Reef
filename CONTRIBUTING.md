@@ -146,6 +146,10 @@ assistance in the pull request description.
   leave trailing whitespace. See `.editorconfig` and `.gitattributes`.
 - RFCs never change after acceptance except for typographical fixes. To change
   a decision, write a new RFC that supersedes the old one.
+- Do not name models, model versions, or AI tools in artifacts, review
+  records, commit messages, or pull request text. Record what was reviewed
+  and what was found, not which tool produced it. Naming third-party projects
+  that the work actually depends on or cites, such as Rattle, is allowed.
 
 ## Repository checks
 

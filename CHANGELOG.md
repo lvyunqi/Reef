@@ -10,6 +10,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- Design document `docs/design/0001-initial-proposal.md`: goals, principles,
+  open design questions with recommendations, development roadmap M0-M4,
+  verification strategy, and review record for the initial design.
 - Repository governance, contribution rules, and standards adopted on
   2026-12-20: `GOVERNANCE.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`,
   `SECURITY.md`, and `docs/STANDARDS.md`.

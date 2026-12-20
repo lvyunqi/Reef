@@ -77,14 +77,14 @@ disagreement.
 
 A pull request MUST pass all required status checks configured for `main`
 before it is merged. As of this version the required check is `repo-checks`,
-the repository validation job in `.github/workflows/ci.yml`.
+the repository validation job in `.github/workflows/ci.yml`. Required checks
+are enforced by branch protection, including for the owner.
 
 A pull request MUST have at least one approval from a maintainer other than
-its author. While the project has a single maintainer, the owner MAY merge
-their own pull request after the required checks pass and the changes have
-been available for review for at least one hour, except for trivial
-documentation fixes. This exception ends as soon as a second maintainer is
-appointed.
+its author. While the project has a single maintainer, the owner is the only
+reviewer and may merge their own pull request after the required checks pass.
+When a second maintainer is appointed, the owner enables required approving
+reviews in branch protection and this self-merge exception ends.
 
 Builds and tests MUST run in CI. Contributors MUST NOT make a pull request's
 merge depend on local build or test output; CI results on the pull request
