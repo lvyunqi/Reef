@@ -116,7 +116,7 @@ that job is green.
 | `REQ-085` | `tests/cli.rs::req_085_usage_errors` |
 | `REQ-086` | `tests/cli.rs::req_086_exit_statuses`; `tests/e2e.rs::req_056_trap_diagnostic` |
 | `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions` |
-| `REQ-088` | Design and review only; see gaps |
+| `REQ-088` | `codegen::tests::the_object_is_identical_for_identical_source`; see gaps for the linker's share |
 | `REQ-089` | `tests/cli.rs::req_089_no_extra_options` |
 
 ## Gaps
@@ -126,7 +126,7 @@ that job is green.
 | Item | Why | How it is handled |
 | --- | --- | --- |
 | `REQ-083` other hosts | CI runs Linux x86-64 only, which is the only supported host | The driver rejects non-Linux and non-x86-64 hosts at compile time; verified by reading `compiler/src/driver.rs` in review. No test runs on another host. |
-| `REQ-088` byte-level determinism | The system linker decides the final ELF bytes | Code generation takes no input other than the typed program and has no clock, environment, or randomness; verified by review. Tests do not compare ELF bytes. |
+| `REQ-088` link-time determinism | The system linker decides the final ELF bytes | `codegen::tests::the_object_is_identical_for_identical_source` compiles one source twice and requires byte-identical objects, so every emitted order comes from the program rather than from a hash map. Two `reef build` runs are not compared, because the linker may embed timestamps. |
 | Partial `write` retry (`REQ-064`) | Linux regular files and pipes accept the small writes used by `print` in tests | The runtime loop retries short writes; the retry branch is not forced by a test. |
 | Linker failure path (`REQ-077`) | Hard to provoke reliably on the CI image | Exercised by pointing `-o` at an unwritable path, which fails the link step; other linker failures take the same code path. |
 | `E1108` unreachable in M1 | Every expression has type `Int`, `Bool`, or unit, and a unit `print` argument is reported as `E1105` before `E1108` can fire | The code stays in the registry for future types; `tests/diagnostics.rs::every_registered_code_is_exercised` asserts the covered set is the registry minus `E1108` |

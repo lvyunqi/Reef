@@ -114,11 +114,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - The print buffer and the argument staging slot are sized from the `print`
   sites that lowering actually emits, so a tail after an explicit `return`
   cannot inflate a recursive function's frame.
+- Add a test that compiles one source twice and requires byte-identical object
+  files, so no emitted order can start depending on a hash map's iteration
+  order (REQ-088).
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
 
 - `docs/spec/conformance.md`: record the `E1108` unreachability gap and name
   the `REQ-084` end-to-end test.
+- `docs/spec/conformance.md`: name the new `REQ-088` determinism test and
+  narrow that gap to the linker's share of the final bytes.
 
 [Unreleased]: https://github.com/lvyunqi/Reef/compare/main...HEAD

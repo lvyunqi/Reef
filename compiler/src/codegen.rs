@@ -2177,6 +2177,45 @@ mod tests {
         );
     }
 
+    // REQ-088: the generated machine code depends only on the source and the
+    // compiler. Two independent compilations of the same source must produce
+    // byte-identical objects; a difference means some emitted order came from a
+    // hash map's iteration order rather than from the program.
+    #[test]
+    fn the_object_is_identical_for_identical_source() {
+        let source = concat!(
+            "fn pick(n: Int) -> Int {\n",
+            "    if n < 0 {\n",
+            "        return 0 - n;\n",
+            "    }\n",
+            "    n\n",
+            "}\n",
+            "\n",
+            "fn trace(name: Int) -> Int {\n",
+            "    print(\"trace \", name);\n",
+            "    name\n",
+            "}\n",
+            "\n",
+            "fn main() {\n",
+            "    let a = pick(3);\n",
+            "    let b = pick(0 - 4);\n",
+            "    print(\"a=\", a, \" b=\", b, \" sum=\", a + b);\n",
+            "    print(trace(a), trace(b), a * b);\n",
+            "    if a > b { print(\"a wins\"); }\n",
+            "    print(b / a);\n",
+            "}\n",
+        );
+        let first = checked(source);
+        let second = checked(source);
+        let first_bytes = generate(&first, "same.rf").expect("code generation succeeds");
+        let second_bytes = generate(&second, "same.rf").expect("code generation succeeds");
+        assert_eq!(
+            first_bytes, second_bytes,
+            "two compilations of the same source produced different objects"
+        );
+        assert!(!first_bytes.is_empty());
+    }
+
     #[test]
     fn single_assignment_slots_generate_valid_ssa() {
         // Parameters, immutable `let` bindings in branches and loops, and
