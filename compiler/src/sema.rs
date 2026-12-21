@@ -431,11 +431,14 @@ impl Checker<'_> {
                 callee_loc,
                 args,
             } => {
-                if self.lookup(name).is_some() {
-                    return Err(variable_called_as_function(callee_loc, name));
-                }
+                // REQ-024: a name followed by `(` denotes a function, so a
+                // declared function wins over a visible variable of that name.
                 let Some(&index) = self.names.get(name) else {
-                    return Err(unknown_callee(callee_loc, name));
+                    return Err(if self.lookup(name).is_some() {
+                        variable_called_as_function(callee_loc, name)
+                    } else {
+                        unknown_callee(callee_loc, name)
+                    });
                 };
                 let declared = &self.program.functions[index];
                 let params: Vec<HType> = declared.params.iter().map(|p| ast_type(p.ty)).collect();
@@ -1051,6 +1054,10 @@ mod tests {
         assert_eq!(d.code, codes::E1008);
         let d = err("fn main() { let f = 1; f(); }");
         assert_eq!(d.code, codes::E1007);
+        // REQ-024: a name followed by `(` denotes a function, so a declared
+        // function wins over a variable of the same name.
+        assert!(checked("fn f() -> Int { 7 }\nfn main() { let f = 1; print(f, f()); }").is_ok());
+        assert!(checked("fn f() -> Int { 7 }\nfn g(f: Int) -> Int { f() }\nfn main() { }").is_ok());
         let d = err("fn main() { nope(); }");
         assert_eq!(d.code, codes::E1002);
         // REQ-025: reported at the callee name.

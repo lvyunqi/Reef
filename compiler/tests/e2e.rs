@@ -1180,3 +1180,24 @@ fn req_016_nested_short_circuit() {
     let run = run_source("req016-nested", source);
     assert_ran(&run, 0, "false\ntrue\ntrue\ntrue\n");
 }
+
+// REQ-024: a name followed by a call denotes the declared function, even when
+// a variable of that name is in scope.
+
+#[test]
+fn req_024_function_call_wins_over_variable() {
+    require_linux!();
+    let source = concat!(
+        "fn twice(n: Int) -> Int {\n",
+        "    n * 2\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    let twice: Int = 5;\n",
+        "    print(twice);\n",
+        "    print(twice(21));\n",
+        "}\n",
+    );
+    let run = run_source("req024-call-namespace", source);
+    assert_ran(&run, 0, "5\n42\n");
+}

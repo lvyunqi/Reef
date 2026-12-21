@@ -74,6 +74,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - String literal lookup is a binary search over the sorted literal table.
 - The source-overwrite check compares device and inode numbers, and an output
   path that is not a regular file is refused instead of replaced.
+- A call resolves in the function namespace first, so a declared function is
+  called even when a variable of the same name is in scope (REQ-024).
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
