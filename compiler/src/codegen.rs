@@ -57,6 +57,31 @@ fn note_room_check() {
     ROOM_CHECKS.with(|count| count.set(count.get() + 1));
 }
 
+// Records the size in bytes of every argument-staging slot the current thread
+// creates while lowering, so a test can assert the slot really is shared.
+#[cfg(test)]
+std::thread_local! {
+    static STAGING_SLOTS: std::cell::RefCell<Vec<u32>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Clears the created staging slots for the current thread.
+#[cfg(test)]
+fn reset_staging_slots() {
+    STAGING_SLOTS.with(|slots| slots.borrow_mut().clear());
+}
+
+/// Returns the sizes in bytes of the staging slots created on this thread.
+#[cfg(test)]
+fn staging_slots() -> Vec<u32> {
+    STAGING_SLOTS.with(|slots| slots.borrow().clone())
+}
+
+/// Records the size of one created staging slot.
+#[cfg(test)]
+fn note_staging_slot(bytes: u32) {
+    STAGING_SLOTS.with(|slots| slots.borrow_mut().push(bytes));
+}
+
 /// Compiles a checked program to a native relocatable object file.
 ///
 /// `file` is the source path shown verbatim in runtime trap messages. The
@@ -584,16 +609,28 @@ fn widest_print_line(function: &hir::Function) -> usize {
 /// formatted, so the code generator emits a straight-line sequence for it.
 fn widest_line_uncapped(function: &hir::Function) -> usize {
     let mut widest = 0;
-    widest_print_block(&function.body, &mut widest);
+    // A tail that lowering skips cannot execute, so it must not size the
+    // buffer either; the same rule applies to the staging slot.
+    let with_tail = !statements_leave_terminated(&function.body);
+    widest_print_block_ending(&function.body, with_tail, &mut widest);
     widest
 }
 
+/// Counts the `print` lines of a nested block, whose tail is always emitted.
 fn widest_print_block(block: &hir::Block, widest: &mut usize) {
+    widest_print_block_ending(block, true, widest);
+}
+
+/// Counts the `print` lines of `block`, including its tail only when
+/// `with_tail` is set.
+fn widest_print_block_ending(block: &hir::Block, with_tail: bool, widest: &mut usize) {
     for statement in &block.statements {
         widest_print_statement(statement, widest);
     }
-    if let Some(tail) = &block.tail {
-        widest_print_expr(tail, widest);
+    if with_tail {
+        if let Some(tail) = &block.tail {
+            widest_print_expr(tail, widest);
+        }
     }
 }
 
@@ -679,16 +716,46 @@ fn print_line_width(args: &[hir::PrintArg]) -> usize {
 /// `print` site's argument count.
 fn widest_print_staging(function: &hir::Function) -> usize {
     let mut widest = 0;
-    widest_staging_block(&function.body, &mut widest);
+    // `compile_body` skips the body's tail once the last statement has already
+    // terminated the function, so a tail `print` that is never lowered must not
+    // size the slot either.
+    let with_tail = !statements_leave_terminated(&function.body);
+    widest_staging_block_ending(&function.body, with_tail, &mut widest);
     widest
 }
 
+/// Returns whether emitting `block`'s statements leaves the emitter
+/// terminated, mirroring its own `terminated` tracking.
+///
+/// Every statement starts with `ensure_open`, so only the last statement can
+/// leave the current path terminated: a `return`, a `break` or `continue`
+/// jump, or a nested block that itself leaves it terminated. `if`, `while`,
+/// and `loop` always continue in a join block, and a nested block's tail is
+/// emitted in a fresh block, so neither of those terminates the path.
+fn statements_leave_terminated(block: &hir::Block) -> bool {
+    match block.statements.last() {
+        Some(hir::Stmt::Return { .. } | hir::Stmt::Break | hir::Stmt::Continue) => true,
+        Some(hir::Stmt::Block(inner)) => inner.tail.is_none() && statements_leave_terminated(inner),
+        _ => false,
+    }
+}
+
+/// Counts the print sites of a nested `block` used as a statement, or of a
+/// loop body or branch body: their tail is always emitted.
 fn widest_staging_block(block: &hir::Block, widest: &mut usize) {
+    widest_staging_block_ending(block, true, widest);
+}
+
+/// Counts the print sites of `block`, including its tail only when `with_tail`
+/// is set.
+fn widest_staging_block_ending(block: &hir::Block, with_tail: bool, widest: &mut usize) {
     for statement in &block.statements {
         widest_staging_statement(statement, widest);
     }
-    if let Some(tail) = &block.tail {
-        widest_staging_expr(tail, widest);
+    if with_tail {
+        if let Some(tail) = &block.tail {
+            widest_staging_expr(tail, widest);
+        }
     }
 }
 
@@ -1496,11 +1563,14 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         match self.print_staging {
             Some(slot) => slot,
             None => {
+                let bytes = (std::mem::size_of::<i64>() * self.print_staging_size.max(1)) as u32;
                 let slot = self.b.create_sized_stack_slot(StackSlotData::new(
                     StackSlotKind::ExplicitSlot,
-                    (std::mem::size_of::<i64>() * self.print_staging_size.max(1)) as u32,
+                    bytes,
                     3,
                 ));
+                #[cfg(test)]
+                note_staging_slot(bytes);
                 self.print_staging = Some(slot);
                 slot
             }
@@ -1973,6 +2043,7 @@ mod tests {
     // The staging slot is shared by every print site and sized to the widest
     // site's expression argument count, so a function with several print sites
     // does not reserve staging storage per site, and string literals take none.
+    // The assertions below observe the slots that lowering actually creates.
     #[test]
     fn the_staging_slot_is_shared_and_counts_only_expressions() {
         // Three expression arguments at the widest site; the literals add none.
@@ -1983,11 +2054,24 @@ mod tests {
             "    print(\"only text\");\n",
             "}\n",
         ));
-        let function = &program.functions[0];
-        assert_eq!(widest_print_staging(function), 3);
+        assert_eq!(widest_print_staging(&program.functions[0]), 3);
+        reset_staging_slots();
+        let bytes = generate(&program, "staging.rf").expect("code generation succeeds");
+        assert!(!bytes.is_empty());
+        // One slot of three i64 values, however many print sites there are.
+        assert_eq!(staging_slots(), vec![24]);
+
         // A function that prints only literals needs no staging slot at all.
         let literals = checked("fn main() { print(\"only text\", \"more\"); }");
         assert_eq!(widest_print_staging(&literals.functions[0]), 0);
+        reset_staging_slots();
+        let bytes = generate(&literals, "literals.rf").expect("code generation succeeds");
+        assert!(!bytes.is_empty());
+        assert!(
+            staging_slots().is_empty(),
+            "literal-only print needs no slot"
+        );
+
         // Many print sites must not multiply the staging size.
         let mut body = String::new();
         for index in 0..50 {
@@ -1995,6 +2079,52 @@ mod tests {
         }
         let many = checked(&format!("fn main() {{\n{body}}}\n"));
         assert_eq!(widest_print_staging(&many.functions[0]), 1);
+        reset_staging_slots();
+        let bytes = generate(&many, "many.rf").expect("code generation succeeds");
+        assert!(!bytes.is_empty());
+        assert_eq!(
+            staging_slots(),
+            vec![8],
+            "50 print sites must share one slot"
+        );
+    }
+
+    // The print buffer is sized to the widest *lowered* line, so a tail that
+    // lowering skips cannot inflate the buffer.
+    #[test]
+    fn an_unreachable_tail_does_not_size_the_print_buffer() {
+        let literal = "x".repeat(4000);
+        let program = checked(&format!(
+            "fn f(n: Int) -> Int {{\n    print(\"reachable\", n);\n    return n;\n    print(\"{literal}\")\n}}\n\nfn main() {{ print(f(1)); }}\n"
+        ));
+        // The reachable line is \"reachable\" plus an Int plus the line feed.
+        assert_eq!(
+            widest_print_line(&program.functions[0]),
+            10 + PRINT_INT_WIDTH
+        );
+        let bytes = generate(&program, "tail.rf").expect("code generation succeeds");
+        assert!(!bytes.is_empty());
+    }
+
+    // A print site that lowering skips must not size the staging slot: a tail
+    // after an explicit return is never emitted.
+    #[test]
+    fn an_unreachable_tail_does_not_size_the_staging_slot() {
+        let args = (0..64)
+            .map(|i| i.to_string())
+            .collect::<Vec<_>>()
+            .join(", ");
+        let program = checked(&format!(
+            "fn f(n: Int) -> Int {{\n    print(\"reachable\", n);\n    return n;\n    print({args})\n}}\n\nfn main() {{ print(f(1)); }}\n"
+        ));
+        // The reachable site has one expression argument (the literal takes no
+        // slot); the unreachable tail has 64 and must not count.
+        assert_eq!(widest_print_staging(&program.functions[0]), 1);
+        reset_staging_slots();
+        let bytes = generate(&program, "tail.rf").expect("code generation succeeds");
+        assert!(!bytes.is_empty());
+        // One slot per function that stages an argument: `f` and `main`.
+        assert_eq!(staging_slots(), vec![8, 8]);
     }
 
     #[test]

@@ -111,6 +111,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   across the formatting code, and neither many print sites nor many string
   literals grow the frame. A line that fits the buffer is formatted without a
   flush branch, so compile time stays near linear in the number of arguments.
+- The print buffer and the argument staging slot are sized from the `print`
+  sites that lowering actually emits, so a tail after an explicit `return`
+  cannot inflate a recursive function's frame.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
