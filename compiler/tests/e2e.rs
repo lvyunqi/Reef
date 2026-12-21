@@ -1074,6 +1074,22 @@ fn req_084_built_program_runs_without_reef() {
     assert!(output.stderr.is_empty());
 }
 
+// REQ-061: print evaluates its arguments left to right before any output of
+// the line is written, even when the line is streamed in chunks.
+
+#[test]
+fn req_061_print_argument_order_with_long_line() {
+    require_linux!();
+    let text = "x".repeat(1100);
+    let source = format!(
+        "fn probe() -> Int {{\n    print(\"inner\");\n    7\n}}\n\nfn main() {{\n    print(\"{text}\", probe());\n}}\n"
+    );
+    let run = run_source("req061-order", &source);
+    assert_eq!(run.status, 0, "stderr:\n{}", run.err());
+    assert_eq!(run.out(), format!("inner\n{text}7\n"));
+    assert_eq!(run.err(), "");
+}
+
 // REQ-062: a large print literal is streamed through a fixed-size buffer.
 // REQ-036 not involved: this is about stack depth, not control flow.
 

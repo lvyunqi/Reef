@@ -41,6 +41,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `E1111` in a unit-returning function, as in every other return position.
 - `print` formats into a fixed-size stack buffer and streams longer lines in
   chunks, so the stack frame no longer grows with the source text.
+- `print` evaluates all of its arguments in order before writing any of the
+  line, including when the line is streamed in chunks.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

@@ -622,6 +622,16 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     /// writes. A line longer than the buffer is written in several chunks, so
     /// the stack frame does not grow with the source text.
     fn print(&mut self, args: &[hir::PrintArg]) -> Value {
+        // Evaluate every non-literal argument first, left to right: a
+        // printing call inside an argument must run before any of this
+        // line's output is flushed to standard output.
+        let mut values: Vec<Option<Value>> = Vec::with_capacity(args.len());
+        for arg in args {
+            match arg {
+                hir::PrintArg::Str(_) => values.push(None),
+                hir::PrintArg::Expr(expr) => values.push(Some(self.expr(expr))),
+            }
+        }
         let slot = self.b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
             PRINT_BUFFER_SIZE as u32,
@@ -630,11 +640,11 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         let base = self.b.ins().stack_addr(types::I64, slot, 0i32);
         let zero = self.iconst(0);
         self.b.def_var(self.temps.print_pos, zero);
-        for arg in args {
+        for (index, arg) in args.iter().enumerate() {
             match arg {
                 hir::PrintArg::Str(bytes) => self.print_bytes(base, bytes),
                 hir::PrintArg::Expr(expr) => {
-                    let value = self.expr(expr);
+                    let value = values[index].expect("argument was evaluated above");
                     match expr.ty {
                         HType::Bool => {
                             self.ensure_print_room(base, 5);
