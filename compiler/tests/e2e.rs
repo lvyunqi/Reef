@@ -1125,6 +1125,26 @@ fn req_062_shared_print_buffer_recursion() {
     assert_eq!(run.err(), "");
 }
 
+// REQ-061: every print_int site in a function shares one 24-byte digit
+// scratch slot, so many integer print sites in a recursive function do not
+// multiply the stack frame.
+
+#[test]
+fn req_061_shared_int_scratch_recursion() {
+    require_linux!();
+    let mut sites = String::new();
+    for _ in 0..40 {
+        sites.push_str("    if n == 999 { print(n); }\n");
+    }
+    let source = format!(
+        "fn down(n: Int) -> Int {{\n    if n == 0 {{\n        print(\"done\");\n        return 0;\n    }}\n{sites}    return down(n - 1);\n}}\n\nfn main() {{\n    print(down(500));\n}}\n"
+    );
+    let run = run_source("req061-int-scratch", &source);
+    assert_eq!(run.status, 0, "stderr:\n{}", run.err());
+    assert_eq!(run.out(), "done\n0\n");
+    assert_eq!(run.err(), "");
+}
+
 // REQ-056: trap sites share the print buffer too, so many trap sites in a
 // recursive function do not add a message buffer to each frame.
 

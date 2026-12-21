@@ -261,6 +261,7 @@ fn emit_function(
             terminated: false,
             returns_value: function.return_type != HType::Unit,
             print_buffer: None,
+            int_scratch: None,
         };
         generator.compile_body(function);
         generator.b.seal_all_blocks();
@@ -305,6 +306,9 @@ struct FunctionGen<'a, 'f> {
     /// The fixed-size `print` buffer, shared by every `print` site in the
     /// function and created on first use.
     print_buffer: Option<StackSlot>,
+    /// The 24-byte digit scratch slot, shared by every `print` site in the
+    /// function and created on first use.
+    int_scratch: Option<StackSlot>,
 }
 
 impl<'a, 'f> FunctionGen<'a, 'f> {
@@ -714,6 +718,23 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
     }
 
+    /// Returns the function's 24-byte integer digit scratch slot, creating
+    /// it on first use; every `print_int` site shares it.
+    fn int_scratch_slot(&mut self) -> StackSlot {
+        match self.int_scratch {
+            Some(slot) => slot,
+            None => {
+                let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    24,
+                    0,
+                ));
+                self.int_scratch = Some(slot);
+                slot
+            }
+        }
+    }
+
     /// Emits a `print` call: formats all arguments into the function's
     /// fixed-size stack buffer and writes the buffer plus a trailing newline,
     /// retrying partial writes. A line longer than the buffer is written in
@@ -894,9 +915,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         self.b.def_var(self.temps.print_mag, magnitude);
         let twenty_four = self.iconst(24);
         self.b.def_var(self.temps.print_idx, twenty_four);
-        let scratch =
-            self.b
-                .create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 24, 0));
+        let scratch = self.int_scratch_slot();
         let scratch_base = self.b.ins().stack_addr(types::I64, scratch, 0i32);
         let digits_block = self.b.create_block();
         let copy_block = self.b.create_block();
