@@ -80,6 +80,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   emits one instruction sequence per message byte.
 - A `print` expression's arguments are checked before its result type is
   rejected, matching the documented diagnostic ordering.
+- `write` retries EINTR and waits for writability with `poll` on EAGAIN, so a
+  transient failure no longer drops the rest of the line.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

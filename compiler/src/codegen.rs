@@ -63,6 +63,21 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
         .declare_function("exit", Linkage::Import, &exit_sig)
         .map_err(|e| e.to_string())?;
 
+    let mut errno_sig = Signature::new(CallConv::SystemV);
+    errno_sig.returns.push(AbiParam::new(types::I64));
+    let errno_id = module
+        .declare_function("__errno_location", Linkage::Import, &errno_sig)
+        .map_err(|e| e.to_string())?;
+
+    let mut poll_sig = Signature::new(CallConv::SystemV);
+    poll_sig.params.push(AbiParam::new(types::I64));
+    poll_sig.params.push(AbiParam::new(types::I64));
+    poll_sig.params.push(AbiParam::new(types::I32));
+    poll_sig.returns.push(AbiParam::new(types::I32));
+    let poll_id = module
+        .declare_function("poll", Linkage::Import, &poll_sig)
+        .map_err(|e| e.to_string())?;
+
     let mut wrapper_sig = Signature::new(CallConv::SystemV);
     wrapper_sig.returns.push(AbiParam::new(types::I32));
     let wrapper_id = module
@@ -116,6 +131,8 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
             &func_ids,
             write_id,
             exit_id,
+            errno_id,
+            poll_id,
             file,
             &literal_ids,
             &literals,
@@ -470,6 +487,8 @@ fn emit_function(
     func_ids: &[FuncId],
     write_id: FuncId,
     exit_id: FuncId,
+    errno_id: FuncId,
+    poll_id: FuncId,
     file: &str,
     literal_ids: &[DataId],
     literals: &[Vec<u8>],
@@ -492,6 +511,8 @@ fn emit_function(
     }
     let write_ref = module.declare_func_in_func(write_id, &mut ctx.func);
     let exit_ref = module.declare_func_in_func(exit_id, &mut ctx.func);
+    let errno_ref = module.declare_func_in_func(errno_id, &mut ctx.func);
+    let poll_ref = module.declare_func_in_func(poll_id, &mut ctx.func);
     let memcpy_ref = module.declare_func_in_func(memcpy_id, &mut ctx.func);
     let mut literal_refs: HashMap<usize, GlobalValue> = HashMap::new();
     for literal in function_literals(function, literals) {
@@ -540,6 +561,8 @@ fn emit_function(
             func_refs,
             write_ref,
             exit_ref,
+            errno_ref,
+            poll_ref,
             slot_vars,
             temps,
             loops: Vec::new(),
@@ -547,6 +570,7 @@ fn emit_function(
             returns_value: function.return_type != HType::Unit,
             print_buffer: None,
             int_scratch: None,
+            pollfd_slot: None,
             literal_refs,
             memcpy_ref,
             literals,
@@ -588,6 +612,8 @@ struct FunctionGen<'a, 'f> {
     func_refs: HashMap<usize, FuncRef>,
     write_ref: FuncRef,
     exit_ref: FuncRef,
+    errno_ref: FuncRef,
+    poll_ref: FuncRef,
     slot_vars: Vec<Variable>,
     temps: Temps,
     loops: Vec<LoopTargets>,
@@ -599,6 +625,9 @@ struct FunctionGen<'a, 'f> {
     /// The 24-byte digit scratch slot, shared by every `print` site in the
     /// function and created on first use.
     int_scratch: Option<StackSlot>,
+    /// The `struct pollfd` slot used by `write_all` on EAGAIN, created on
+    /// first use.
+    pollfd_slot: Option<StackSlot>,
     /// The data symbol of each string literal used in this function.
     literal_refs: HashMap<usize, GlobalValue>,
     /// The imported `memcpy` function used to copy literal bytes.
@@ -1014,6 +1043,22 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
     }
 
+    /// Returns the 8-byte `struct pollfd` slot, creating it on first use.
+    fn pollfd_slot(&mut self) -> StackSlot {
+        match self.pollfd_slot {
+            Some(slot) => slot,
+            None => {
+                let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    8,
+                    0,
+                ));
+                self.pollfd_slot = Some(slot);
+                slot
+            }
+        }
+    }
+
     /// Returns the function's 24-byte integer digit scratch slot, creating
     /// it on first use; every `print_int` site shares it.
     fn int_scratch_slot(&mut self) -> StackSlot {
@@ -1145,7 +1190,11 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         self.b.def_var(self.temps.write_ptr, buffer);
         self.b.def_var(self.temps.write_left, length);
         let loop_block = self.b.create_block();
-        let next_block = self.b.create_block();
+        let advance_block = self.b.create_block();
+        let error_block = self.b.create_block();
+        let errno_block = self.b.create_block();
+        let eagain_block = self.b.create_block();
+        let poll_block = self.b.create_block();
         let done_block = self.b.create_block();
         self.jump(loop_block);
         self.enter(loop_block);
@@ -1156,8 +1205,45 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         let written = self.b.inst_results(call)[0];
         let zero = self.iconst(0);
         let progressed = self.b.ins().icmp(IntCC::SignedGreaterThan, written, zero);
-        self.brif(progressed, next_block, done_block);
-        self.enter(next_block);
+        self.brif(progressed, advance_block, error_block);
+        self.enter(error_block);
+        let minus_one = self.iconst(-1);
+        let failed = self.b.ins().icmp(IntCC::Equal, written, minus_one);
+        self.brif(failed, errno_block, done_block);
+        self.enter(errno_block);
+        let errno_call = self.b.ins().call(self.errno_ref, &[]);
+        let errno_ptr = self.b.inst_results(errno_call)[0];
+        let errno = self
+            .b
+            .ins()
+            .load(types::I32, MemFlagsData::trusted(), errno_ptr, 0i32);
+        let eintr = self.b.ins().iconst(types::I32, 4i64);
+        let is_eintr = self.b.ins().icmp(IntCC::Equal, errno, eintr);
+        self.brif(is_eintr, loop_block, eagain_block);
+        self.enter(eagain_block);
+        let eagain = self.b.ins().iconst(types::I32, 11i64);
+        let is_eagain = self.b.ins().icmp(IntCC::Equal, errno, eagain);
+        self.brif(is_eagain, poll_block, done_block);
+        self.enter(poll_block);
+        let slot = self.pollfd_slot();
+        let pollfd = self.b.ins().stack_addr(types::I64, slot, 0i32);
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), fd, pollfd, 0i32);
+        let pollout = self.b.ins().iconst(types::I16, 4i64);
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), pollout, pollfd, 4i32);
+        let zero_events = self.b.ins().iconst(types::I16, 0i64);
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), zero_events, pollfd, 6i32);
+        let one = self.iconst(1);
+        let no_timeout = self.b.ins().iconst(types::I32, -1i64);
+        let poll_call = self.b.ins().call(self.poll_ref, &[pollfd, one, no_timeout]);
+        let _ = self.b.inst_results(poll_call);
+        self.jump(loop_block);
+        self.enter(advance_block);
         let ptr = self.b.ins().iadd(ptr, written);
         let left = self.b.ins().isub(left, written);
         self.b.def_var(self.temps.write_ptr, ptr);
