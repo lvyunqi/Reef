@@ -6,7 +6,7 @@
 //! `Int` is a signed 64-bit integer, `Bool` is 0 or 1, and unit has no
 //! representation. Arithmetic checks and runtime traps are emitted inline.
 
-use cranelift::codegen::ir::{FuncRef, Function, UserFuncName};
+use cranelift::codegen::ir::{FuncRef, Function, StackSlot, UserFuncName};
 use cranelift::codegen::isa::CallConv;
 use cranelift::module::{self, FuncId, Linkage, Module};
 use cranelift::native;
@@ -186,6 +186,7 @@ fn emit_function(
             loops: Vec::new(),
             terminated: false,
             returns_value: function.return_type != HType::Unit,
+            print_buffer: None,
         };
         generator.compile_body(function);
         generator.b.seal_all_blocks();
@@ -227,6 +228,9 @@ struct FunctionGen<'a, 'f> {
     loops: Vec<LoopTargets>,
     terminated: bool,
     returns_value: bool,
+    /// The fixed-size `print` buffer, shared by every `print` site in the
+    /// function and created on first use.
+    print_buffer: Option<StackSlot>,
 }
 
 impl<'a, 'f> FunctionGen<'a, 'f> {
@@ -617,10 +621,29 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
     }
 
-    /// Emits a `print` call: formats all arguments into one fixed-size stack
-    /// buffer and writes the buffer plus a trailing newline, retrying partial
-    /// writes. A line longer than the buffer is written in several chunks, so
-    /// the stack frame does not grow with the source text.
+    /// Returns the function's print buffer, creating it on first use.
+    ///
+    /// Every `print` site in the function shares this one fixed-size stack
+    /// slot, so many print statements do not add a buffer each to the frame.
+    fn print_buffer_slot(&mut self) -> StackSlot {
+        match self.print_buffer {
+            Some(slot) => slot,
+            None => {
+                let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    PRINT_BUFFER_SIZE as u32,
+                    3,
+                ));
+                self.print_buffer = Some(slot);
+                slot
+            }
+        }
+    }
+
+    /// Emits a `print` call: formats all arguments into the function's
+    /// fixed-size stack buffer and writes the buffer plus a trailing newline,
+    /// retrying partial writes. A line longer than the buffer is written in
+    /// several chunks, so the stack frame does not grow with the source text.
     fn print(&mut self, args: &[hir::PrintArg]) -> Value {
         // Evaluate every non-literal argument first, left to right: a
         // printing call inside an argument must run before any of this
@@ -632,11 +655,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 hir::PrintArg::Expr(expr) => values.push(Some(self.expr(expr))),
             }
         }
-        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
-            StackSlotKind::ExplicitSlot,
-            PRINT_BUFFER_SIZE as u32,
-            3,
-        ));
+        let slot = self.print_buffer_slot();
         let base = self.b.ins().stack_addr(types::I64, slot, 0i32);
         let zero = self.iconst(0);
         self.b.def_var(self.temps.print_pos, zero);
