@@ -1115,6 +1115,25 @@ fn req_061_print_argument_order_with_long_line() {
     assert_eq!(run.err(), "");
 }
 
+// REQ-062 and REQ-064: the fixed-size buffer boundary is exact. A line whose
+// bytes fit the buffer is written in one piece, and a line one byte longer is
+// streamed without losing or reordering anything.
+
+#[test]
+fn req_062_buffer_boundary_is_exact() {
+    require_linux!();
+    // The buffer is 1 KiB. A literal of 1,022 bytes plus the line feed is
+    // exactly 1,024 bytes and fits; 1,023 plus the line feed is one over.
+    for length in [1_022usize, 1_023, 2_046, 2_047] {
+        let text = "x".repeat(length);
+        let source = format!("fn main() {{\n    print(\"{text}\");\n}}\n");
+        let run = run_source("req062-boundary", &source);
+        assert_eq!(run.status, 0, "length {length}: {}", run.err());
+        assert_eq!(run.out(), format!("{text}\n"), "length {length}");
+        assert_eq!(run.err(), "", "length {length}");
+    }
+}
+
 // REQ-062: a large print literal is streamed through a fixed-size buffer.
 // REQ-036 not involved: this is about stack depth, not control flow.
 

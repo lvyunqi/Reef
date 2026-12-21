@@ -83,9 +83,9 @@ that job is green.
 | --- | --- |
 | `REQ-060` | `sema::tests::print_arguments`; `tests/diagnostics.rs::print_errors`; `tests/e2e.rs::req_060_print_arguments` |
 | `REQ-061` | `tests/e2e.rs::req_061_print_formatting` (`print_cases.rf`) |
-| `REQ-062` | `tests/e2e.rs::req_062_print_bytes` (`print_bytes.rf`) |
+| `REQ-062` | `tests/e2e.rs::req_062_print_bytes` (`print_bytes.rf`); `tests/e2e.rs::req_062_buffer_boundary_is_exact` |
 | `REQ-063` | `tests/e2e.rs::req_063_program_output_streams`; `tests/cli.rs::req_076_success_is_silent` |
-| `REQ-064` | `tests/e2e.rs::req_064_output_before_trap` (`div_zero.rf`) |
+| `REQ-064` | `tests/e2e.rs::req_064_output_before_trap` (`div_zero.rf`); `tests/e2e.rs::req_062_buffer_boundary_is_exact` |
 | `REQ-065` | `tests/e2e.rs::req_034_main_exit_zero`; `tests/e2e.rs::req_056_trap_diagnostic` |
 | `REQ-066` | `tests/diagnostics.rs::string_outside_print`; `sema::tests::print_arguments` |
 

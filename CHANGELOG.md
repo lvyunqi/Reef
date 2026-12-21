@@ -119,6 +119,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   order (REQ-088).
 - Add an end-to-end test that deletes the source file and runs the produced
   program from another directory with an empty environment (REQ-083).
+- Add an end-to-end test at the print buffer boundary: lines of exactly the
+  buffer size and one byte over must both print completely (REQ-062, REQ-064).
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
