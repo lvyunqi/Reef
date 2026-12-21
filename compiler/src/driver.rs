@@ -47,12 +47,15 @@ pub fn run(args: &[String]) -> i32 {
         return usage_error("missing subcommand", TOP_USAGE);
     };
     match first.as_str() {
-        "--help" => {
-            println!("{TOP_USAGE}");
-            0
-        }
-        "--version" => {
-            println!("reef {}", env!("CARGO_PKG_VERSION"));
+        "--help" | "--version" => {
+            if args.len() > 1 {
+                return usage_error(&format!("unexpected argument `{}`", args[1]), TOP_USAGE);
+            }
+            if first == "--help" {
+                println!("{TOP_USAGE}");
+            } else {
+                println!("reef {}", env!("CARGO_PKG_VERSION"));
+            }
             0
         }
         "build" => build(&args[1..]),
@@ -76,6 +79,12 @@ pub fn build(args: &[String]) -> i32 {
     while index < args.len() {
         let argument = args[index].as_str();
         if argument == "--help" {
+            if args.len() > index + 1 {
+                return usage_error(
+                    &format!("unexpected argument `{}`", args[index + 1]),
+                    BUILD_USAGE,
+                );
+            }
             println!("{BUILD_USAGE}");
             return 0;
         }

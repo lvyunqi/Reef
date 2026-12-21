@@ -155,6 +155,26 @@ fn req_080_help_and_version() {
     assert_eq!(build_help.err(), "");
     assert_eq!(build_help.out(), format!("{BUILD_USAGE}\n"));
 
+    // REQ-089: an argument after --help or --version is not ignored.
+    assert_usage_error(
+        &dir,
+        &["--version", "--bogus"],
+        "unexpected argument `--bogus`",
+        TOP_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["--help", "extra"],
+        "unexpected argument `extra`",
+        TOP_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", "--help", "--bogus"],
+        "unexpected argument `--bogus`",
+        BUILD_USAGE,
+    );
+
     // With no arguments, `reef` is a usage error (REQ-085).
     assert_usage_error(&dir, &[], "missing subcommand", TOP_USAGE);
 
