@@ -1046,3 +1046,25 @@ fn output_path_must_not_be_the_input() {
     assert_eq!(fs::read(dir.join(&input)).expect("read source"), before);
     assert_eq!(dir.entries(), vec!["hello.rf"]);
 }
+
+// REQ-081: an existing output that is not a regular file is never replaced.
+
+#[cfg(unix)]
+#[test]
+fn special_output_file_is_refused() {
+    require_linux!();
+    let dir = TempDir::new("cli-special-output");
+    let input = copy_fixture(&dir, "hello.rf");
+    let fifo = dir.join("pipe");
+    let status = Command::new("mkfifo")
+        .arg(&fifo)
+        .status()
+        .expect("run mkfifo");
+    assert!(status.success());
+    let run = reef(&dir, &["build", &input, "-o", "pipe"]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert!(run.err().starts_with("error: cannot write output file"));
+    // The FIFO is still a FIFO.
+    let metadata = fs::symlink_metadata(&fifo).expect("fifo metadata");
+    assert!(!metadata.file_type().is_file());
+}

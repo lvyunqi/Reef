@@ -177,8 +177,26 @@ fn driver_error(message: &str) -> i32 {
 /// Returns whether `output` names the same file as `input`.
 ///
 /// Both sides are resolved through the filesystem so that relative paths,
-/// `./` prefixes and equivalent spellings compare equal. A missing output
-/// file is resolved through its parent directory.
+/// `./` prefixes and equivalent spellings compare equal. On Unix the
+/// comparison uses the device and inode numbers, so a bind mount of the same
+/// directory cannot bypass it. A missing output file is resolved through its
+/// parent directory.
+#[cfg(unix)]
+fn same_file(input: &str, output: &str) -> bool {
+    use std::os::unix::fs::MetadataExt;
+
+    let input_metadata = match fs::metadata(input) {
+        Ok(metadata) => metadata,
+        Err(_) => return false,
+    };
+    let output_metadata = match fs::metadata(output) {
+        Ok(metadata) => metadata,
+        Err(_) => return false,
+    };
+    (input_metadata.dev(), input_metadata.ino()) == (output_metadata.dev(), output_metadata.ino())
+}
+
+#[cfg(not(unix))]
 fn same_file(input: &str, output: &str) -> bool {
     let input_path = match fs::canonicalize(input) {
         Ok(path) => path,

@@ -72,6 +72,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - String literals live in the object's read-only data section and are copied
   with `memcpy`, instead of emitting one store instruction per byte.
 - String literal lookup is a binary search over the sorted literal table.
+- The source-overwrite check compares device and inode numbers, and an output
+  path that is not a regular file is refused instead of replaced.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

@@ -113,10 +113,29 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
         }
     }
 
+    if let Err(message) = check_replaceable(output_path) {
+        return Err(format!("cannot write output file `{output}`: {message}"));
+    }
     if let Err(error) = fs::rename(&partial_path, output_path) {
         return Err(format!("cannot write output file `{output}`: {error}"));
     }
     Ok(())
+}
+
+/// Refuses to replace an existing file that is not a regular file or a
+/// symbolic link to one.
+///
+/// `rename` would silently replace a FIFO, a Unix socket or a device node
+/// with the executable, destroying it.
+fn check_replaceable(output: &Path) -> Result<(), String> {
+    match fs::symlink_metadata(output) {
+        Ok(metadata) if !metadata.file_type().is_file() && !metadata.file_type().is_symlink() => {
+            Err("the output path exists and is not a regular file".to_string())
+        }
+        Ok(_) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 /// Collapses a multi-line tool message into one driver-error line.
