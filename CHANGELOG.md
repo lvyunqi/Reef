@@ -39,6 +39,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   directory instead of a predictable path.
 - A `print` expression as the operand of `return expr;` is now reported as
   `E1111` in a unit-returning function, as in every other return position.
+- `print` formats into a fixed-size stack buffer and streams longer lines in
+  chunks, so the stack frame no longer grows with the source text.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

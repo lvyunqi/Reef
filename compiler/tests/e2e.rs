@@ -1074,6 +1074,22 @@ fn req_084_built_program_runs_without_reef() {
     assert!(output.stderr.is_empty());
 }
 
+// REQ-062: a large print literal is streamed through a fixed-size buffer.
+// REQ-036 not involved: this is about stack depth, not control flow.
+
+#[test]
+fn req_062_large_print_literal() {
+    require_linux!();
+    let text = "x".repeat(16_000);
+    let source = format!(
+        "fn down(n: Int) -> Int {{\n    if n == 0 {{\n        print(\"{text}\");\n        return 0;\n    }}\n    return down(n - 1);\n}}\n\nfn main() {{\n    down(600);\n}}\n"
+    );
+    let run = run_source("req062-large", &source);
+    assert_eq!(run.status, 0, "stderr:\n{}", run.err());
+    assert_eq!(run.out(), format!("{text}\n"));
+    assert_eq!(run.err(), "");
+}
+
 // REQ-016: nested short-circuit expressions must keep their own results.
 
 #[test]

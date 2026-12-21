@@ -17,6 +17,9 @@ use crate::ast::{BinOp, UnOp};
 use crate::diag::Location;
 use crate::hir::{self, HType};
 
+/// Size in bytes of the fixed stack buffer used to format one `print` chunk.
+const PRINT_BUFFER_SIZE: usize = 1024;
+
 /// Compiles a checked program to a native relocatable object file.
 ///
 /// `file` is the source path shown verbatim in runtime trap messages. The
@@ -614,25 +617,14 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
     }
 
-    /// Emits a `print` call: formats all arguments into one buffer and writes
-    /// the buffer plus a trailing newline, retrying partial writes.
+    /// Emits a `print` call: formats all arguments into one fixed-size stack
+    /// buffer and writes the buffer plus a trailing newline, retrying partial
+    /// writes. A line longer than the buffer is written in several chunks, so
+    /// the stack frame does not grow with the source text.
     fn print(&mut self, args: &[hir::PrintArg]) -> Value {
-        let mut size: usize = 1;
-        for arg in args {
-            match arg {
-                hir::PrintArg::Str(bytes) => size += bytes.len(),
-                hir::PrintArg::Expr(expr) => {
-                    size += match expr.ty {
-                        HType::Int => 21,
-                        HType::Bool => 5,
-                        HType::Unit => 0,
-                    };
-                }
-            }
-        }
         let slot = self.b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
-            size as u32,
+            PRINT_BUFFER_SIZE as u32,
             3,
         ));
         let base = self.b.ins().stack_addr(types::I64, slot, 0i32);
@@ -640,34 +632,24 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         self.b.def_var(self.temps.print_pos, zero);
         for arg in args {
             match arg {
-                hir::PrintArg::Str(bytes) => {
-                    if bytes.is_empty() {
-                        continue;
-                    }
-                    let start = self.b.use_var(self.temps.print_pos);
-                    let mut cursor = self.b.ins().iadd(base, start);
-                    for byte in bytes {
-                        let value = self.b.ins().iconst(types::I8, *byte as i64);
-                        self.b
-                            .ins()
-                            .store(MemFlagsData::trusted(), value, cursor, 0i32);
-                        let one = self.iconst(1);
-                        cursor = self.b.ins().iadd(cursor, one);
-                    }
-                    let length = self.iconst(bytes.len() as i64);
-                    let next = self.b.ins().iadd(start, length);
-                    self.b.def_var(self.temps.print_pos, next);
-                }
+                hir::PrintArg::Str(bytes) => self.print_bytes(base, bytes),
                 hir::PrintArg::Expr(expr) => {
                     let value = self.expr(expr);
                     match expr.ty {
-                        HType::Bool => self.print_bool(base, value),
-                        HType::Int => self.print_int(base, value),
+                        HType::Bool => {
+                            self.ensure_print_room(base, 5);
+                            self.print_bool(base, value);
+                        }
+                        HType::Int => {
+                            self.ensure_print_room(base, 21);
+                            self.print_int(base, value);
+                        }
                         HType::Unit => {}
                     }
                 }
             }
         }
+        self.ensure_print_room(base, 1);
         let pos = self.b.use_var(self.temps.print_pos);
         let newline_at = self.b.ins().iadd(base, pos);
         let newline = self.b.ins().iconst(types::I8, 10i64);
@@ -679,6 +661,50 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         let fd = self.b.ins().iconst(types::I32, 1i64);
         self.write_all(fd, base, length);
         self.iconst(0)
+    }
+
+    /// Appends a string literal to the print buffer in bounded chunks.
+    fn print_bytes(&mut self, base: Value, bytes: &[u8]) {
+        for chunk in bytes.chunks(PRINT_BUFFER_SIZE) {
+            self.ensure_print_room(base, chunk.len());
+            let start = self.b.use_var(self.temps.print_pos);
+            let mut cursor = self.b.ins().iadd(base, start);
+            for byte in chunk {
+                let value = self.b.ins().iconst(types::I8, *byte as i64);
+                self.b
+                    .ins()
+                    .store(MemFlagsData::trusted(), value, cursor, 0i32);
+                let one = self.iconst(1);
+                cursor = self.b.ins().iadd(cursor, one);
+            }
+            let length = self.iconst(chunk.len() as i64);
+            let next = self.b.ins().iadd(start, length);
+            self.b.def_var(self.temps.print_pos, next);
+        }
+    }
+
+    /// Flushes the print buffer to standard output and resets its cursor.
+    fn flush_print(&mut self, base: Value) {
+        let pos = self.b.use_var(self.temps.print_pos);
+        let fd = self.b.ins().iconst(types::I32, 1i64);
+        self.write_all(fd, base, pos);
+        let zero = self.iconst(0);
+        self.b.def_var(self.temps.print_pos, zero);
+    }
+
+    /// Makes room for `need` more bytes in the print buffer, flushing it
+    /// first when it is nearly full.
+    fn ensure_print_room(&mut self, base: Value, need: usize) {
+        let pos = self.b.use_var(self.temps.print_pos);
+        let limit = self.iconst((PRINT_BUFFER_SIZE - need) as i64);
+        let full = self.b.ins().icmp(IntCC::SignedGreaterThan, pos, limit);
+        let flush_block = self.b.create_block();
+        let ok_block = self.b.create_block();
+        self.brif(full, flush_block, ok_block);
+        self.enter(flush_block);
+        self.flush_print(base);
+        self.jump(ok_block);
+        self.enter(ok_block);
     }
 
     /// Writes every byte of a buffer to a file descriptor.
