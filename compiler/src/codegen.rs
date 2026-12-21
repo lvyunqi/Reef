@@ -683,16 +683,28 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
 
     /// Appends `true` or `false` for a boolean value to the print buffer.
     fn print_bool(&mut self, base: Value, value: Value) {
+        let true_block = self.b.create_block();
+        let false_block = self.b.create_block();
+        let done_block = self.b.create_block();
+        self.brif(value, true_block, false_block);
+        self.enter(true_block);
+        self.print_str(base, b"true");
+        self.jump(done_block);
+        self.enter(false_block);
+        self.print_str(base, b"false");
+        self.jump(done_block);
+        self.enter(done_block);
+    }
+
+    /// Appends a literal byte string to the print buffer.
+    fn print_str(&mut self, base: Value, bytes: &[u8]) {
         let mut pos = self.b.use_var(self.temps.print_pos);
-        for index in 0..5 {
-            let true_byte = self.b.ins().iconst(types::I64, b"true"[index] as i64);
-            let false_byte = self.b.ins().iconst(types::I64, b"false"[index] as i64);
-            let chosen = self.b.ins().select(value, true_byte, false_byte);
-            let byte = self.b.ins().ireduce(types::I8, chosen);
+        for byte in bytes {
+            let value = self.b.ins().iconst(types::I8, *byte as i64);
             let address = self.b.ins().iadd(base, pos);
             self.b
                 .ins()
-                .store(MemFlagsData::trusted(), byte, address, 0i32);
+                .store(MemFlagsData::trusted(), value, address, 0i32);
             let one = self.iconst(1);
             pos = self.b.ins().iadd(pos, one);
         }
@@ -739,6 +751,8 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         let digit = self.b.ins().urem(magnitude, ten);
         let quotient = self.b.ins().udiv(magnitude, ten);
         self.b.def_var(self.temps.print_mag, quotient);
+        let forty_eight = self.iconst(48);
+        let digit = self.b.ins().iadd(digit, forty_eight);
         let digit_at = self.b.ins().iadd(scratch_base, idx);
         let digit_byte = self.b.ins().ireduce(types::I8, digit);
         self.b
