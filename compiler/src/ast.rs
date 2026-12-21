@@ -1,0 +1,270 @@
+//! Abstract syntax tree produced by the parser.
+//!
+//! Every node records the one-based source location used by the type checker
+//! for diagnostics. An expression's location is the location of its first
+//! token; operators, names, and keywords keep their own locations where the
+//! specification reports errors at them.
+
+use crate::diag::Location;
+
+/// A type that can be written in an annotation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Type {
+    /// The 64-bit signed integer type.
+    Int,
+    /// The boolean type.
+    Bool,
+}
+
+impl Type {
+    /// Returns the source spelling of the type, as used in diagnostics.
+    pub fn name(self) -> &'static str {
+        match self {
+            Type::Int => "Int",
+            Type::Bool => "Bool",
+        }
+    }
+}
+
+/// A complete source file: a list of top-level functions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Program {
+    /// Functions in source order.
+    pub functions: Vec<Function>,
+}
+
+/// A top-level function definition.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Function {
+    /// The declared name.
+    pub name: String,
+    /// Location of the name token.
+    pub name_loc: Location,
+    /// Parameters in declaration order.
+    pub params: Vec<Param>,
+    /// The declared return type, or `None` for unit.
+    pub return_type: Option<Type>,
+    /// The function body.
+    pub body: Block,
+}
+
+/// A function parameter.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Param {
+    /// The parameter name.
+    pub name: String,
+    /// Location of the parameter name.
+    pub name_loc: Location,
+    /// The declared type.
+    pub ty: Type,
+}
+
+/// A braced block of statements with an optional tail expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    /// Location of the opening brace.
+    pub location: Location,
+    /// Statements in source order.
+    pub statements: Vec<Stmt>,
+    /// The final expression without a semicolon, if present.
+    pub tail: Option<Expr>,
+}
+
+/// A statement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stmt {
+    /// `let [mut] name [: ty] = init;`
+    Let {
+        /// Location of the `let` keyword.
+        location: Location,
+        /// The bound name.
+        name: String,
+        /// Location of the bound name.
+        name_loc: Location,
+        /// Whether the binding may be reassigned.
+        mutable: bool,
+        /// The optional type annotation.
+        ty: Option<Type>,
+        /// The initializer expression.
+        init: Expr,
+    },
+    /// `name = value;`
+    Assign {
+        /// The assignment target name.
+        name: String,
+        /// Location of the target name.
+        name_loc: Location,
+        /// The assigned expression.
+        value: Expr,
+    },
+    /// `if cond { ... } [else if cond { ... }]* [else { ... }]`
+    If {
+        /// Conditions paired with their blocks, in order.
+        branches: Vec<(Expr, Block)>,
+        /// The final `else` block, if present.
+        else_block: Option<Block>,
+    },
+    /// `while cond { ... }`
+    While {
+        /// The loop condition.
+        cond: Expr,
+        /// The loop body.
+        body: Block,
+    },
+    /// `loop { ... }`
+    Loop {
+        /// The loop body.
+        body: Block,
+    },
+    /// `return;` or `return value;`
+    Return {
+        /// Location of the `return` keyword.
+        kw_loc: Location,
+        /// The returned expression, if present.
+        value: Option<Expr>,
+    },
+    /// `break;`
+    Break {
+        /// Location of the `break` keyword.
+        kw_loc: Location,
+    },
+    /// `continue;`
+    Continue {
+        /// Location of the `continue` keyword.
+        kw_loc: Location,
+    },
+    /// An expression statement: `print(...);` or a call `f(...);`.
+    Expr {
+        /// The expression.
+        expr: Expr,
+    },
+    /// A nested block used as a statement.
+    Block(Block),
+}
+
+/// Unary operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UnOp {
+    /// Arithmetic negation `-`.
+    Neg,
+    /// Logical negation `!`.
+    Not,
+}
+
+/// Binary operators.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BinOp {
+    /// `+`
+    Add,
+    /// `-`
+    Sub,
+    /// `*`
+    Mul,
+    /// `/`
+    Div,
+    /// `%`
+    Rem,
+    /// `==`
+    Eq,
+    /// `!=`
+    Ne,
+    /// `<`
+    Lt,
+    /// `<=`
+    Le,
+    /// `>`
+    Gt,
+    /// `>=`
+    Ge,
+    /// `&&`
+    And,
+    /// `||`
+    Or,
+}
+
+impl BinOp {
+    /// Returns the source spelling of the operator.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            BinOp::Add => "+",
+            BinOp::Sub => "-",
+            BinOp::Mul => "*",
+            BinOp::Div => "/",
+            BinOp::Rem => "%",
+            BinOp::Eq => "==",
+            BinOp::Ne => "!=",
+            BinOp::Lt => "<",
+            BinOp::Le => "<=",
+            BinOp::Gt => ">",
+            BinOp::Ge => ">=",
+            BinOp::And => "&&",
+            BinOp::Or => "||",
+        }
+    }
+}
+
+/// An expression with its start location.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expr {
+    /// The expression form.
+    pub kind: ExprKind,
+    /// Location of the expression's first token.
+    pub location: Location,
+}
+
+/// The different expression forms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExprKind {
+    /// An integer literal.
+    Int(i64),
+    /// `true` or `false`.
+    Bool(bool),
+    /// A string literal with its decoded bytes.
+    Str(Vec<u8>),
+    /// A variable reference.
+    Var {
+        /// The referenced name.
+        name: String,
+        /// Location of the name.
+        name_loc: Location,
+    },
+    /// A call `name(args...)`.
+    Call {
+        /// The callee name.
+        name: String,
+        /// Location of the callee name.
+        callee_loc: Location,
+        /// Argument expressions in source order.
+        args: Vec<Expr>,
+    },
+    /// A prefix unary operation.
+    Unary {
+        /// The operator.
+        op: UnOp,
+        /// Location of the operator token.
+        op_loc: Location,
+        /// The operand.
+        operand: Box<Expr>,
+    },
+    /// A binary operation.
+    Binary {
+        /// The operator.
+        op: BinOp,
+        /// Location of the operator token.
+        op_loc: Location,
+        /// Left operand.
+        lhs: Box<Expr>,
+        /// Right operand.
+        rhs: Box<Expr>,
+    },
+    /// A builtin `print(args...)` call.
+    Print {
+        /// Location of the `print` keyword.
+        kw_loc: Location,
+        /// Argument expressions in source order.
+        args: Vec<Expr>,
+    },
+    /// A parenthesised expression. Kept in the tree so that rules about
+    /// "directly an argument" remain syntactic.
+    Paren(Box<Expr>),
+}

@@ -1,0 +1,771 @@
+//! Machine-code generation for a checked Reef program.
+//!
+//! A checked [`hir::Program`] is lowered to Cranelift IR at the default
+//! optimisation level and emitted as a relocatable object file for the
+//! native Linux x86-64 target. All Reef values are machine `i64` values:
+//! `Int` is a signed 64-bit integer, `Bool` is 0 or 1, and unit has no
+//! representation. Arithmetic checks and runtime traps are emitted inline.
+
+use cranelift::codegen::ir::{FuncRef, Function, UserFuncName};
+use cranelift::codegen::isa::CallConv;
+use cranelift::module::{self, FuncId, Linkage, Module};
+use cranelift::native;
+use cranelift::object::{ObjectBuilder, ObjectModule};
+use cranelift::prelude::*;
+
+use crate::ast::{BinOp, UnOp};
+use crate::diag::Location;
+use crate::hir::{self, HType};
+
+/// Compiles a checked program to a native relocatable object file.
+///
+/// `file` is the source path shown verbatim in runtime trap messages. The
+/// returned bytes are a complete object file, ready to be linked.
+pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
+    let mut flag_builder = settings::builder();
+    flag_builder
+        .enable("is_pic")
+        .map_err(|_| "failed to enable position independent code".to_string())?;
+    let flags = settings::Flags::new(flag_builder);
+    let isa_builder = native::builder().map_err(|e| e.to_string())?;
+    let isa = isa_builder.finish(flags).map_err(|e| e.to_string())?;
+    let object_builder = ObjectBuilder::new(isa, "reef", module::default_libcall_names())
+        .map_err(|e| e.to_string())?;
+    let mut module = ObjectModule::new(object_builder);
+
+    let mut func_ids = Vec::with_capacity(program.functions.len());
+    for function in &program.functions {
+        let signature = function_signature(function);
+        let name = format!("reef.fn.{}", function.name);
+        let id = module
+            .declare_function(&name, Linkage::Local, &signature)
+            .map_err(|e| e.to_string())?;
+        func_ids.push(id);
+    }
+
+    let mut write_sig = Signature::new(CallConv::SystemV);
+    write_sig.params.push(AbiParam::new(types::I32));
+    write_sig.params.push(AbiParam::new(types::I64));
+    write_sig.params.push(AbiParam::new(types::I64));
+    write_sig.returns.push(AbiParam::new(types::I64));
+    let write_id = module
+        .declare_function("write", Linkage::Import, &write_sig)
+        .map_err(|e| e.to_string())?;
+
+    let mut exit_sig = Signature::new(CallConv::SystemV);
+    exit_sig.params.push(AbiParam::new(types::I32));
+    let exit_id = module
+        .declare_function("exit", Linkage::Import, &exit_sig)
+        .map_err(|e| e.to_string())?;
+
+    let mut wrapper_sig = Signature::new(CallConv::SystemV);
+    wrapper_sig.returns.push(AbiParam::new(types::I32));
+    let wrapper_id = module
+        .declare_function("main", Linkage::Export, &wrapper_sig)
+        .map_err(|e| e.to_string())?;
+
+    for (index, function) in program.functions.iter().enumerate() {
+        emit_function(
+            &mut module,
+            index,
+            function,
+            &func_ids,
+            write_id,
+            exit_id,
+            file,
+        )?;
+    }
+
+    let main_index = program
+        .functions
+        .iter()
+        .position(|function| function.name == "main")
+        .ok_or_else(|| "internal error: checked program has no main function".to_string())?;
+    let user_main = func_ids[main_index];
+
+    let mut ctx = module.make_context();
+    ctx.func =
+        Function::with_name_signature(UserFuncName::user(0, wrapper_id.as_u32()), wrapper_sig);
+    let main_ref = module.declare_func_in_func(user_main, &mut ctx.func);
+    let mut fbctx = FunctionBuilderContext::new();
+    {
+        let mut builder = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+        let entry = builder.create_block();
+        builder.append_block_params_for_function_params(entry);
+        builder.switch_to_block(entry);
+        builder.seal_block(entry);
+        builder.ins().call(main_ref, &[]);
+        let zero = builder.ins().iconst(types::I32, 0i64);
+        builder.ins().return_(&[zero]);
+        builder.seal_all_blocks();
+        let config = module.target_config();
+        builder.finalize(config);
+    }
+    module
+        .define_function(wrapper_id, &mut ctx)
+        .map_err(|e| e.to_string())?;
+
+    let bytes = module.finish().emit().map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+/// Builds the machine signature of a Reef function.
+///
+/// Every Reef value travels as `i64`; a unit return has no return value.
+fn function_signature(function: &hir::Function) -> Signature {
+    let mut signature = Signature::new(CallConv::SystemV);
+    for _ in &function.param_types {
+        signature.params.push(AbiParam::new(types::I64));
+    }
+    if function.return_type != HType::Unit {
+        signature.returns.push(AbiParam::new(types::I64));
+    }
+    signature
+}
+
+/// Emits one Reef function into the object module.
+fn emit_function(
+    module: &mut ObjectModule,
+    index: usize,
+    function: &hir::Function,
+    func_ids: &[FuncId],
+    write_id: FuncId,
+    exit_id: FuncId,
+    file: &str,
+) -> Result<(), String> {
+    let id = func_ids[index];
+    let mut ctx = module.make_context();
+    ctx.func = Function::with_name_signature(
+        UserFuncName::user(0, id.as_u32()),
+        function_signature(function),
+    );
+    let mut func_refs = Vec::with_capacity(func_ids.len());
+    for &func_id in func_ids {
+        func_refs.push(module.declare_func_in_func(func_id, &mut ctx.func));
+    }
+    let write_ref = module.declare_func_in_func(write_id, &mut ctx.func);
+    let exit_ref = module.declare_func_in_func(exit_id, &mut ctx.func);
+    let config = module.target_config();
+    let mut fbctx = FunctionBuilderContext::new();
+    {
+        let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
+        let entry = b.create_block();
+        b.append_block_params_for_function_params(entry);
+        b.switch_to_block(entry);
+        b.seal_block(entry);
+        let mut slot_vars = Vec::with_capacity(function.slot_count as usize);
+        for _ in 0..function.slot_count {
+            slot_vars.push(b.declare_var(types::I64));
+        }
+        let param_values: Vec<Value> = b.block_params(entry).to_vec();
+        for (position, value) in param_values.iter().enumerate() {
+            if let Some(var) = slot_vars.get(position).copied() {
+                b.def_var(var, *value);
+            }
+        }
+        let temps = Temps {
+            and_tmp: b.declare_var(types::I64),
+            or_tmp: b.declare_var(types::I64),
+            print_pos: b.declare_var(types::I64),
+            print_idx: b.declare_var(types::I64),
+            print_mag: b.declare_var(types::I64),
+        };
+        let mut generator = FunctionGen {
+            b,
+            file,
+            func_refs,
+            write_ref,
+            exit_ref,
+            slot_vars,
+            temps,
+            loops: Vec::new(),
+            terminated: false,
+            returns_value: function.return_type != HType::Unit,
+        };
+        generator.compile_body(function);
+        generator.b.seal_all_blocks();
+        generator.b.finalize(config);
+    }
+    module
+        .define_function(id, &mut ctx)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Loop targets for `break` and `continue`.
+#[derive(Clone, Copy)]
+struct LoopTargets {
+    break_block: Block,
+    continue_block: Block,
+}
+
+/// Per-function temporaries used by short-circuit operators and `print`.
+struct Temps {
+    and_tmp: Variable,
+    or_tmp: Variable,
+    print_pos: Variable,
+    print_idx: Variable,
+    print_mag: Variable,
+}
+
+/// State for emitting one Reef function.
+struct FunctionGen<'a, 'f> {
+    b: FunctionBuilder<'a>,
+    file: &'f str,
+    func_refs: Vec<FuncRef>,
+    write_ref: FuncRef,
+    exit_ref: FuncRef,
+    slot_vars: Vec<Variable>,
+    temps: Temps,
+    loops: Vec<LoopTargets>,
+    terminated: bool,
+    returns_value: bool,
+}
+
+impl<'a, 'f> FunctionGen<'a, 'f> {
+    /// Switches to a block that the current terminator jumps to.
+    fn enter(&mut self, block: Block) {
+        self.b.switch_to_block(block);
+        self.terminated = false;
+    }
+
+    /// Starts a fresh block if the current one has already been terminated.
+    fn ensure_open(&mut self) {
+        if self.terminated {
+            let block = self.b.create_block();
+            self.b.switch_to_block(block);
+            self.terminated = false;
+        }
+    }
+
+    fn jump(&mut self, block: Block) {
+        self.b.ins().jump(block, &[]);
+        self.terminated = true;
+    }
+
+    fn brif(&mut self, cond: Value, then_block: Block, else_block: Block) {
+        self.b.ins().brif(cond, then_block, &[], else_block, &[]);
+        self.terminated = true;
+    }
+
+    fn iconst(&mut self, value: i64) -> Value {
+        self.b.ins().iconst(types::I64, value)
+    }
+
+    /// Emits a conditional trap: `cond != 0` ends the process with `cause`.
+    ///
+    /// After this returns, execution continues in a fresh block and the
+    /// function is no longer considered terminated.
+    fn trap_if(&mut self, cond: Value, cause: &str, location: &Location) {
+        let trap_block = self.b.create_block();
+        let ok_block = self.b.create_block();
+        self.brif(cond, trap_block, ok_block);
+        self.enter(trap_block);
+        self.emit_trap(cause, location);
+        self.enter(ok_block);
+    }
+
+    /// Emits an unconditional runtime trap and its reporting code.
+    ///
+    /// The process writes exactly one line to standard error through a single
+    /// `write` call, exits with status 70, and never returns to the caller.
+    fn emit_trap(&mut self, cause: &str, location: &Location) {
+        let message = format!(
+            "error: runtime trap: {cause} at {}:{}:{}\n",
+            self.file, location.line, location.column
+        );
+        let bytes = message.as_bytes();
+        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            bytes.len() as u32,
+            3,
+        ));
+        let base = self.b.ins().stack_addr(types::I64, slot, 0i32);
+        for (index, byte) in bytes.iter().enumerate() {
+            let offset = self.iconst(index as i64);
+            let address = self.b.ins().iadd(base, offset);
+            let value = self.b.ins().iconst(types::I8, *byte as i64);
+            self.b
+                .ins()
+                .store(MemFlagsData::trusted(), value, address, 0i32);
+        }
+        let fd = self.b.ins().iconst(types::I32, 2i64);
+        let length = self.iconst(bytes.len() as i64);
+        let write_ref = self.write_ref;
+        let call = self.b.ins().call(write_ref, &[fd, base, length]);
+        let _ = self.b.inst_results(call);
+        let status = self.b.ins().iconst(types::I32, 70i64);
+        let exit_ref = self.exit_ref;
+        let call = self.b.ins().call(exit_ref, &[status]);
+        let _ = self.b.inst_results(call);
+        self.b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+        self.terminated = true;
+    }
+
+    /// Emits the body of a function, ending every open path.
+    fn compile_body(&mut self, function: &hir::Function) {
+        for statement in &function.body.statements {
+            self.statement(statement);
+        }
+        if self.returns_value {
+            if !self.terminated {
+                let value = match &function.body.tail {
+                    Some(tail) => self.expr(tail),
+                    None => self.iconst(0),
+                };
+                self.b.ins().return_(&[value]);
+                self.terminated = true;
+            }
+        } else if !self.terminated {
+            if let Some(tail) = &function.body.tail {
+                let _ = self.expr(tail);
+            }
+            self.b.ins().return_(&[]);
+            self.terminated = true;
+        }
+    }
+
+    /// Emits all statements of a block, discarding any tail value.
+    fn statements(&mut self, block: &hir::Block) {
+        for statement in &block.statements {
+            self.statement(statement);
+        }
+        if let Some(tail) = &block.tail {
+            self.ensure_open();
+            let _ = self.expr(tail);
+        }
+    }
+
+    /// Emits one statement in the current open block.
+    fn statement(&mut self, statement: &hir::Stmt) {
+        self.ensure_open();
+        match statement {
+            hir::Stmt::Let { slot, init } => {
+                let value = self.expr(init);
+                let var = self.slot_vars[*slot as usize];
+                self.b.def_var(var, value);
+            }
+            hir::Stmt::Assign { slot, value } => {
+                let value = self.expr(value);
+                let var = self.slot_vars[*slot as usize];
+                self.b.def_var(var, value);
+            }
+            hir::Stmt::If {
+                branches,
+                else_block,
+            } => self.if_statement(branches, else_block.as_ref()),
+            hir::Stmt::While { cond, body } => self.while_statement(cond, body),
+            hir::Stmt::Loop { body } => self.loop_statement(body),
+            hir::Stmt::Return { value } => {
+                if self.returns_value {
+                    let value = match value {
+                        Some(value) => self.expr(value),
+                        None => self.iconst(0),
+                    };
+                    self.b.ins().return_(&[value]);
+                } else {
+                    if let Some(value) = value {
+                        let _ = self.expr(value);
+                    }
+                    self.b.ins().return_(&[]);
+                }
+                self.terminated = true;
+            }
+            hir::Stmt::Break => {
+                if let Some(target) = self.loops.last().copied() {
+                    self.jump(target.break_block);
+                }
+            }
+            hir::Stmt::Continue => {
+                if let Some(target) = self.loops.last().copied() {
+                    self.jump(target.continue_block);
+                }
+            }
+            hir::Stmt::Expr(expr) => {
+                let _ = self.expr(expr);
+            }
+            hir::Stmt::Block(block) => self.statements(block),
+        }
+    }
+
+    /// Emits an `if` chain with an optional `else` block.
+    fn if_statement(
+        &mut self,
+        branches: &[(hir::Expr, hir::Block)],
+        else_block: Option<&hir::Block>,
+    ) {
+        let end_block = self.b.create_block();
+        for (cond, block) in branches {
+            let cond_value = self.expr(cond);
+            let body_block = self.b.create_block();
+            let next_block = self.b.create_block();
+            self.brif(cond_value, body_block, next_block);
+            self.enter(body_block);
+            self.statements(block);
+            if !self.terminated {
+                self.jump(end_block);
+            }
+            self.enter(next_block);
+        }
+        if let Some(block) = else_block {
+            self.statements(block);
+        }
+        if !self.terminated {
+            self.jump(end_block);
+        }
+        self.enter(end_block);
+    }
+
+    /// Emits a `while` loop.
+    fn while_statement(&mut self, cond: &hir::Expr, body: &hir::Block) {
+        let cond_block = self.b.create_block();
+        let body_block = self.b.create_block();
+        let exit_block = self.b.create_block();
+        self.jump(cond_block);
+        self.enter(cond_block);
+        let cond_value = self.expr(cond);
+        self.brif(cond_value, body_block, exit_block);
+        self.enter(body_block);
+        self.loops.push(LoopTargets {
+            break_block: exit_block,
+            continue_block: cond_block,
+        });
+        self.statements(body);
+        self.loops.pop();
+        if !self.terminated {
+            self.jump(cond_block);
+        }
+        self.enter(exit_block);
+    }
+
+    /// Emits an unconditional `loop`.
+    fn loop_statement(&mut self, body: &hir::Block) {
+        let body_block = self.b.create_block();
+        let exit_block = self.b.create_block();
+        self.jump(body_block);
+        self.enter(body_block);
+        self.loops.push(LoopTargets {
+            break_block: exit_block,
+            continue_block: body_block,
+        });
+        self.statements(body);
+        self.loops.pop();
+        if !self.terminated {
+            self.jump(body_block);
+        }
+        self.enter(exit_block);
+    }
+
+    /// Emits an expression and returns the machine value that holds it.
+    ///
+    /// Unit-typed expressions produce a dummy zero value that callers
+    /// discard.
+    fn expr(&mut self, expr: &hir::Expr) -> Value {
+        match &expr.kind {
+            hir::ExprKind::Int(value) => self.b.ins().iconst(types::I64, *value),
+            hir::ExprKind::Bool(value) => {
+                let value = if *value { 1 } else { 0 };
+                self.b.ins().iconst(types::I64, value)
+            }
+            hir::ExprKind::Var(slot) => self.b.use_var(self.slot_vars[*slot as usize]),
+            hir::ExprKind::Call { function, args } => {
+                let mut values = Vec::with_capacity(args.len());
+                for arg in args {
+                    values.push(self.expr(arg));
+                }
+                let reference = self.func_refs[*function];
+                let call = self.b.ins().call(reference, &values);
+                let result = {
+                    let results = self.b.inst_results(call);
+                    if results.is_empty() {
+                        None
+                    } else {
+                        Some(results[0])
+                    }
+                };
+                match result {
+                    Some(value) => value,
+                    None => self.iconst(0),
+                }
+            }
+            hir::ExprKind::Binary {
+                op,
+                op_location,
+                lhs,
+                rhs,
+            } => self.binary(op, op_location, lhs, rhs),
+            hir::ExprKind::Unary {
+                op,
+                op_location,
+                operand,
+            } => self.unary(op, op_location, operand),
+            hir::ExprKind::Print { args } => self.print(args),
+        }
+    }
+
+    /// Emits a checked binary operation, including short-circuit evaluation.
+    fn binary(
+        &mut self,
+        op: &BinOp,
+        op_location: &Location,
+        lhs: &hir::Expr,
+        rhs: &hir::Expr,
+    ) -> Value {
+        match op {
+            BinOp::And => {
+                let zero = self.iconst(0);
+                self.b.def_var(self.temps.and_tmp, zero);
+                let left = self.expr(lhs);
+                let rhs_block = self.b.create_block();
+                let done_block = self.b.create_block();
+                self.brif(left, rhs_block, done_block);
+                self.enter(rhs_block);
+                let right = self.expr(rhs);
+                let tmp = self.temps.and_tmp;
+                self.b.def_var(tmp, right);
+                self.jump(done_block);
+                self.enter(done_block);
+                let tmp = self.temps.and_tmp;
+                self.b.use_var(tmp)
+            }
+            BinOp::Or => {
+                let one = self.iconst(1);
+                self.b.def_var(self.temps.or_tmp, one);
+                let left = self.expr(lhs);
+                let rhs_block = self.b.create_block();
+                let done_block = self.b.create_block();
+                self.brif(left, done_block, rhs_block);
+                self.enter(rhs_block);
+                let right = self.expr(rhs);
+                let tmp = self.temps.or_tmp;
+                self.b.def_var(tmp, right);
+                self.jump(done_block);
+                self.enter(done_block);
+                let tmp = self.temps.or_tmp;
+                self.b.use_var(tmp)
+            }
+            BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                let left = self.expr(lhs);
+                let right = self.expr(rhs);
+                let (result, overflow) = match op {
+                    BinOp::Add => self.b.ins().sadd_overflow(left, right),
+                    BinOp::Sub => self.b.ins().ssub_overflow(left, right),
+                    _ => self.b.ins().smul_overflow(left, right),
+                };
+                let overflow = self.b.ins().uextend(types::I64, overflow);
+                self.trap_if(overflow, "integer overflow", op_location);
+                result
+            }
+            BinOp::Div | BinOp::Rem => {
+                let left = self.expr(lhs);
+                let right = self.expr(rhs);
+                let zero = self.iconst(0);
+                let is_zero = self.b.ins().icmp(IntCC::Equal, right, zero);
+                let is_zero = self.b.ins().uextend(types::I64, is_zero);
+                self.trap_if(is_zero, "division by zero", op_location);
+                let min = self.iconst(i64::MIN);
+                let neg_one = self.iconst(-1);
+                let left_is_min = self.b.ins().icmp(IntCC::Equal, left, min);
+                let right_is_neg_one = self.b.ins().icmp(IntCC::Equal, right, neg_one);
+                let left_is_min = self.b.ins().uextend(types::I64, left_is_min);
+                let right_is_neg_one = self.b.ins().uextend(types::I64, right_is_neg_one);
+                let overflow = self.b.ins().band(left_is_min, right_is_neg_one);
+                self.trap_if(overflow, "integer overflow", op_location);
+                match op {
+                    BinOp::Div => self.b.ins().sdiv(left, right),
+                    _ => self.b.ins().srem(left, right),
+                }
+            }
+            BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                let left = self.expr(lhs);
+                let right = self.expr(rhs);
+                let condition = match op {
+                    BinOp::Eq => IntCC::Equal,
+                    BinOp::Ne => IntCC::NotEqual,
+                    BinOp::Lt => IntCC::SignedLessThan,
+                    BinOp::Le => IntCC::SignedLessThanOrEqual,
+                    BinOp::Gt => IntCC::SignedGreaterThan,
+                    _ => IntCC::SignedGreaterThanOrEqual,
+                };
+                let compared = self.b.ins().icmp(condition, left, right);
+                self.b.ins().uextend(types::I64, compared)
+            }
+        }
+    }
+
+    /// Emits a checked unary operation.
+    fn unary(&mut self, op: &UnOp, op_location: &Location, operand: &hir::Expr) -> Value {
+        let value = self.expr(operand);
+        match op {
+            UnOp::Neg => {
+                let min = self.iconst(i64::MIN);
+                let is_min = self.b.ins().icmp(IntCC::Equal, value, min);
+                let is_min = self.b.ins().uextend(types::I64, is_min);
+                self.trap_if(is_min, "integer overflow", op_location);
+                self.b.ins().ineg(value)
+            }
+            UnOp::Not => {
+                let zero = self.iconst(0);
+                let is_zero = self.b.ins().icmp(IntCC::Equal, value, zero);
+                self.b.ins().uextend(types::I64, is_zero)
+            }
+        }
+    }
+
+    /// Emits a `print` call: formats all arguments into one buffer and writes
+    /// the buffer plus a trailing newline with a single `write` call.
+    fn print(&mut self, args: &[hir::PrintArg]) -> Value {
+        let mut size: usize = 1;
+        for arg in args {
+            match arg {
+                hir::PrintArg::Str(bytes) => size += bytes.len(),
+                hir::PrintArg::Expr(expr) => {
+                    size += match expr.ty {
+                        HType::Int => 21,
+                        HType::Bool => 5,
+                        HType::Unit => 0,
+                    };
+                }
+            }
+        }
+        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            size as u32,
+            3,
+        ));
+        let base = self.b.ins().stack_addr(types::I64, slot, 0i32);
+        let zero = self.iconst(0);
+        self.b.def_var(self.temps.print_pos, zero);
+        for arg in args {
+            match arg {
+                hir::PrintArg::Str(bytes) => {
+                    if bytes.is_empty() {
+                        continue;
+                    }
+                    let start = self.b.use_var(self.temps.print_pos);
+                    let mut cursor = self.b.ins().iadd(base, start);
+                    for byte in bytes {
+                        let value = self.b.ins().iconst(types::I8, *byte as i64);
+                        self.b
+                            .ins()
+                            .store(MemFlagsData::trusted(), value, cursor, 0i32);
+                        cursor = self.b.ins().iadd(cursor, self.iconst(1));
+                    }
+                    let length = self.iconst(bytes.len() as i64);
+                    let next = self.b.ins().iadd(start, length);
+                    self.b.def_var(self.temps.print_pos, next);
+                }
+                hir::PrintArg::Expr(expr) => {
+                    let value = self.expr(expr);
+                    match expr.ty {
+                        HType::Bool => self.print_bool(base, value),
+                        HType::Int => self.print_int(base, value),
+                        HType::Unit => {}
+                    }
+                }
+            }
+        }
+        let pos = self.b.use_var(self.temps.print_pos);
+        let newline_at = self.b.ins().iadd(base, pos);
+        let newline = self.b.ins().iconst(types::I8, 10i64);
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), newline, newline_at, 0i32);
+        let one = self.iconst(1);
+        let length = self.b.ins().iadd(pos, one);
+        let fd = self.b.ins().iconst(types::I32, 1i64);
+        let write_ref = self.write_ref;
+        let call = self.b.ins().call(write_ref, &[fd, base, length]);
+        let _ = self.b.inst_results(call);
+        self.iconst(0)
+    }
+
+    /// Appends `true` or `false` for a boolean value to the print buffer.
+    fn print_bool(&mut self, base: Value, value: Value) {
+        let mut pos = self.b.use_var(self.temps.print_pos);
+        for index in 0..5 {
+            let true_byte = self.b.ins().iconst(types::I64, b"true"[index] as i64);
+            let false_byte = self.b.ins().iconst(types::I64, b"false"[index] as i64);
+            let chosen = self.b.ins().select(value, true_byte, false_byte);
+            let byte = self.b.ins().ireduce(types::I8, chosen);
+            let address = self.b.ins().iadd(base, pos);
+            self.b
+                .ins()
+                .store(MemFlagsData::trusted(), byte, address, 0i32);
+            let one = self.iconst(1);
+            pos = self.b.ins().iadd(pos, one);
+        }
+        self.b.def_var(self.temps.print_pos, pos);
+    }
+
+    /// Appends the decimal form of an integer value to the print buffer.
+    fn print_int(&mut self, base: Value, value: Value) {
+        let zero = self.iconst(0);
+        let is_negative = self.b.ins().icmp(IntCC::SignedLessThan, value, zero);
+        let is_negative = self.b.ins().uextend(types::I64, is_negative);
+        let minus = self.b.ins().iconst(types::I8, 45i64);
+        let blank = self.b.ins().iconst(types::I8, 0i64);
+        let sign = self.b.ins().select(is_negative, minus, blank);
+        let pos = self.b.use_var(self.temps.print_pos);
+        let sign_at = self.b.ins().iadd(base, pos);
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), sign, sign_at, 0i32);
+        let one = self.iconst(1);
+        let advance = self.b.ins().select(is_negative, one, zero);
+        let pos = self.b.ins().iadd(pos, advance);
+        self.b.def_var(self.temps.print_pos, pos);
+        let negated = self.b.ins().ineg(value);
+        let magnitude = self.b.ins().select(is_negative, negated, value);
+        self.b.def_var(self.temps.print_mag, magnitude);
+        let twenty_four = self.iconst(24);
+        self.b.def_var(self.temps.print_idx, twenty_four);
+        let scratch =
+            self.b
+                .create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 24, 0));
+        let scratch_base = self.b.ins().stack_addr(types::I64, scratch, 0i32);
+        let digits_block = self.b.create_block();
+        let copy_block = self.b.create_block();
+        let done_block = self.b.create_block();
+        self.jump(digits_block);
+        self.enter(digits_block);
+        let idx = self.b.use_var(self.temps.print_idx);
+        let minus_one = self.iconst(-1);
+        let idx = self.b.ins().iadd(idx, minus_one);
+        self.b.def_var(self.temps.print_idx, idx);
+        let magnitude = self.b.use_var(self.temps.print_mag);
+        let ten = self.iconst(10);
+        let digit = self.b.ins().urem(magnitude, ten);
+        let quotient = self.b.ins().udiv(magnitude, ten);
+        self.b.def_var(self.temps.print_mag, quotient);
+        let digit_at = self.b.ins().iadd(scratch_base, idx);
+        let digit_byte = self.b.ins().ireduce(types::I8, digit);
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), digit_byte, digit_at, 0i32);
+        let zero = self.iconst(0);
+        let more = self.b.ins().icmp(IntCC::NotEqual, quotient, zero);
+        self.brif(more, digits_block, copy_block);
+        self.enter(copy_block);
+        let idx = self.b.use_var(self.temps.print_idx);
+        let digit_at = self.b.ins().iadd(scratch_base, idx);
+        let digit_byte = self
+            .b
+            .ins()
+            .load(types::I8, MemFlagsData::trusted(), digit_at, 0i32);
+        let pos = self.b.use_var(self.temps.print_pos);
+        let out_at = self.b.ins().iadd(base, pos);
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), digit_byte, out_at, 0i32);
+        let one = self.iconst(1);
+        let pos = self.b.ins().iadd(pos, one);
+        self.b.def_var(self.temps.print_pos, pos);
+        let idx = self.b.ins().iadd(idx, one);
+        self.b.def_var(self.temps.print_idx, idx);
+        let twenty_four = self.iconst(24);
+        let below = self.b.ins().icmp(IntCC::SignedLessThan, idx, twenty_four);
+        self.brif(below, copy_block, done_block);
+        self.enter(done_block);
+    }
+}

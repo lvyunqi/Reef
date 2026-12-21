@@ -20,5 +20,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Issue and pull request templates.
 - `repo-checks` CI workflow validating repository files and pull request
   titles.
+- The M1 vertical slice: specification under `docs/spec/`, and the `reef`
+  compiler with lexer, parser, type checker, Cranelift-based code generator,
+  system linker driver, and command line interface under `compiler/`.
+- `compiler` CI job building the workspace and running the test suite on
+  `ubuntu-latest`.
 
 [Unreleased]: https://github.com/lvyunqi/Reef/compare/main...HEAD

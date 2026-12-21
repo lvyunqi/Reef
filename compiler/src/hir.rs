@@ -1,0 +1,181 @@
+//! Typed intermediate representation produced by the type checker.
+//!
+//! Every expression in this tree has a type and every variable reference
+//! names a slot allocated for the function it belongs to. Slots are numbered
+//! per function: parameters take the first slots, in declaration order, and
+//! each `let` allocates the next free slot. Shadowing therefore needs no
+//! special handling: the newest binding simply has a new slot.
+
+use crate::ast::{BinOp, UnOp};
+use crate::diag::Location;
+
+/// A type in the intermediate representation. `Unit` is the type of a block
+/// or statement that produces no value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HType {
+    /// The 64-bit signed integer type.
+    Int,
+    /// The boolean type.
+    Bool,
+    /// The type of expressions that produce no value.
+    Unit,
+}
+
+impl HType {
+    /// Returns the source spelling used in diagnostics.
+    pub fn name(self) -> &'static str {
+        match self {
+            HType::Int => "Int",
+            HType::Bool => "Bool",
+            HType::Unit => "()",
+        }
+    }
+}
+
+/// A checked program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Program {
+    /// Functions in source order.
+    pub functions: Vec<Function>,
+}
+
+/// A checked function.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Function {
+    /// The declared name.
+    pub name: String,
+    /// Parameter types in declaration order.
+    pub param_types: Vec<HType>,
+    /// The return type; `Unit` when no return type is declared.
+    pub return_type: HType,
+    /// The body.
+    pub body: Block,
+    /// Number of variable slots the function needs.
+    pub slot_count: u32,
+    /// Whether the body can complete normally, used by code generation to
+    /// decide whether the final path needs a value.
+    pub completes_normally: bool,
+}
+
+/// A checked block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Block {
+    /// Statements in source order.
+    pub statements: Vec<Stmt>,
+    /// The tail expression, if the block has one.
+    pub tail: Option<Expr>,
+}
+
+/// A checked statement.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Stmt {
+    /// Bind a value to a fresh slot.
+    Let {
+        /// The slot allocated for the new binding.
+        slot: u32,
+        /// The initializer.
+        init: Expr,
+    },
+    /// Store a value into an existing mutable slot.
+    Assign {
+        /// The slot to store into.
+        slot: u32,
+        /// The value.
+        value: Expr,
+    },
+    /// An `if` chain.
+    If {
+        /// Conditions paired with their blocks.
+        branches: Vec<(Expr, Block)>,
+        /// The final `else` block, if present.
+        else_block: Option<Block>,
+    },
+    /// A `while` loop.
+    While {
+        /// The loop condition.
+        cond: Expr,
+        /// The loop body.
+        body: Block,
+    },
+    /// A `loop` loop.
+    Loop {
+        /// The loop body.
+        body: Block,
+    },
+    /// Return from the enclosing function.
+    Return {
+        /// The returned value; `None` returns unit.
+        value: Option<Expr>,
+    },
+    /// Exit the innermost loop.
+    Break,
+    /// Continue the innermost loop.
+    Continue,
+    /// An expression statement whose value is discarded.
+    Expr(Expr),
+    /// A nested block used as a statement.
+    Block(Block),
+}
+
+/// A checked expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Expr {
+    /// The expression form.
+    pub kind: ExprKind,
+    /// The static type of the expression.
+    pub ty: HType,
+    /// Location of the expression's first token.
+    pub location: Location,
+}
+
+/// The checked expression forms.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ExprKind {
+    /// An integer literal.
+    Int(i64),
+    /// A boolean literal.
+    Bool(bool),
+    /// A reference to the value in a slot.
+    Var(u32),
+    /// A call to the function at this index.
+    Call {
+        /// Index into [`Program::functions`].
+        function: usize,
+        /// Arguments in evaluation order.
+        args: Vec<Expr>,
+    },
+    /// A checked arithmetic or comparison operation.
+    Binary {
+        /// The operator.
+        op: BinOp,
+        /// Location of the operator token, used for trap messages.
+        op_location: Location,
+        /// Left operand.
+        lhs: Box<Expr>,
+        /// Right operand.
+        rhs: Box<Expr>,
+    },
+    /// A checked unary operation.
+    Unary {
+        /// The operator.
+        op: UnOp,
+        /// Location of the operator token, used for trap messages.
+        op_location: Location,
+        /// The operand.
+        operand: Box<Expr>,
+    },
+    /// A builtin `print` call.
+    Print {
+        /// Arguments in evaluation order.
+        args: Vec<PrintArg>,
+    },
+}
+
+/// One argument of `print`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PrintArg {
+    /// A string literal, contributing its bytes.
+    Str(Vec<u8>),
+    /// An `Int` or `Bool` expression, formatted at run time.
+    Expr(Expr),
+}

@@ -1,0 +1,206 @@
+//! Command line driver and build pipeline of the `reef` compiler.
+//!
+//! [`run`] parses the command line and dispatches to the subcommand. [`build`]
+//! runs the pipeline for one source file: read, lex, parse, check, generate
+//! an object file with Cranelift, and link it with the system linker driver
+//! `cc`. Usage errors exit with status 2; failed builds exit with status 1.
+
+use std::fs;
+use std::io::Write;
+use std::panic::AssertUnwindSafe;
+
+use crate::diag::Diagnostic;
+use crate::{codegen, lexer, link, parser, sema};
+
+/// Short usage summary printed by `reef --help`.
+const TOP_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-format=text|json]\n       reef --version\n       reef --help";
+
+/// Usage summary for `reef build`.
+const BUILD_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-format=text|json]";
+
+/// Parses the command line and runs the requested action.
+///
+/// `args` are the arguments after the program name. The return value is the
+/// process exit status: 0 for success or help, 2 for a usage error, and 1 for
+/// a failed build.
+pub fn run(args: &[String]) -> i32 {
+    let _ = std::panic::take_hook();
+    std::panic::set_hook(Box::new(|_| {}));
+    let Some(first) = args.first() else {
+        return usage_error("missing subcommand", TOP_USAGE);
+    };
+    match first.as_str() {
+        "--help" => {
+            println!("{TOP_USAGE}");
+            0
+        }
+        "--version" => {
+            println!("reef {}", env!("CARGO_PKG_VERSION"));
+            0
+        }
+        "build" => build(&args[1..]),
+        other if other.starts_with('-') => {
+            usage_error(&format!("unknown option `{other}`"), TOP_USAGE)
+        }
+        other => usage_error(&format!("unknown subcommand `{other}`"), TOP_USAGE),
+    }
+}
+
+/// Runs `reef build` with the arguments that follow the subcommand name.
+///
+/// A usage error is reported before any stage runs and exits with status 2.
+/// Otherwise the pipeline reads `input`, compiles it, and links the result
+/// at `output` (default `a.out`).
+pub fn build(args: &[String]) -> i32 {
+    let mut input: Option<&str> = None;
+    let mut output: Option<&str> = None;
+    let mut error_format: Option<&str> = None;
+    let mut index = 0;
+    while index < args.len() {
+        let argument = args[index].as_str();
+        if argument == "--help" {
+            println!("{BUILD_USAGE}");
+            return 0;
+        }
+        if argument == "--" {
+            let rest = &args[index + 1..];
+            if rest.len() == 1 && !rest[0].starts_with('-') && input.is_none() {
+                input = Some(rest[0].as_str());
+                index = args.len();
+                continue;
+            }
+            return usage_error(
+                "`--` must be followed by exactly one input path",
+                BUILD_USAGE,
+            );
+        }
+        if argument == "-o" {
+            if output.is_some() {
+                return usage_error("option `-o` given more than once", BUILD_USAGE);
+            }
+            let Some(value) = args.get(index + 1) else {
+                return usage_error("missing value for `-o`", BUILD_USAGE);
+            };
+            if value.starts_with('-') {
+                return usage_error("missing value for `-o`", BUILD_USAGE);
+            }
+            output = Some(value.as_str());
+            index += 2;
+            continue;
+        }
+        if let Some(value) = argument.strip_prefix("-o") {
+            if output.is_some() {
+                return usage_error("option `-o` given more than once", BUILD_USAGE);
+            }
+            if value.is_empty() || value.starts_with('-') {
+                return usage_error("missing value for `-o`", BUILD_USAGE);
+            }
+            output = Some(value);
+            index += 1;
+            continue;
+        }
+        if let Some(value) = argument.strip_prefix("--error-format=") {
+            if error_format.is_some() {
+                return usage_error("option `--error-format` given more than once", BUILD_USAGE);
+            }
+            if value != "text" && value != "json" {
+                return usage_error(
+                    &format!("unknown error format `{value}` (expected `text` or `json`)"),
+                    BUILD_USAGE,
+                );
+            }
+            error_format = Some(value);
+            index += 1;
+            continue;
+        }
+        if argument == "--error-format" {
+            return usage_error(
+                "missing value for `--error-format` (use `--error-format=text|json`)",
+                BUILD_USAGE,
+            );
+        }
+        if argument.starts_with('-') {
+            return usage_error(&format!("unknown option `{argument}`"), BUILD_USAGE);
+        }
+        if input.is_some() {
+            return usage_error("more than one input path", BUILD_USAGE);
+        }
+        input = Some(argument);
+        index += 1;
+    }
+    let Some(input) = input else {
+        return usage_error("missing input path", BUILD_USAGE);
+    };
+    let output = output.unwrap_or("a.out");
+    let json = error_format == Some("json");
+    compile(input, output, json)
+}
+
+/// Reports a usage error and returns the usage exit status.
+fn usage_error(message: &str, usage: &str) -> i32 {
+    eprintln!("error: {message}");
+    eprintln!("{usage}");
+    2
+}
+
+/// Reports a driver error and returns the failed-build exit status.
+fn driver_error(message: &str) -> i32 {
+    eprintln!("error: {message}");
+    1
+}
+
+/// Runs the build pipeline for one source file.
+fn compile(input: &str, output: &str, json: bool) -> i32 {
+    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let source = match fs::read_to_string(input) {
+            Ok(source) => source,
+            Err(error) => return driver_error(&format!("cannot read `{input}`: {error}")),
+        };
+        let tokens = match lexer::lex(&source) {
+            Ok(tokens) => tokens,
+            Err(diagnostic) => return report(&diagnostic, input, json),
+        };
+        let program = match parser::parse(&tokens) {
+            Ok(program) => program,
+            Err(diagnostic) => return report(&diagnostic, input, json),
+        };
+        let checked = match sema::check(&program) {
+            Ok(checked) => checked,
+            Err(diagnostic) => return report(&diagnostic, input, json),
+        };
+        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+        {
+            let _ = &checked;
+            return driver_error("unsupported host: Reef targets Linux x86-64 only");
+        }
+        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+        {
+            let object = match codegen::generate(&checked, input) {
+                Ok(object) => object,
+                Err(message) => return driver_error(&format!("code generation failed: {message}")),
+            };
+            if let Err(message) = link::link(&object, output) {
+                return driver_error(&message);
+            }
+        }
+        0
+    }));
+    match outcome {
+        Ok(status) => status,
+        Err(_) => {
+            let _ = std::io::stderr().flush();
+            driver_error("internal error: the compiler failed unexpectedly")
+        }
+    }
+}
+
+/// Writes one diagnostic to standard error and returns the failed-build status.
+fn report(diagnostic: &Diagnostic, file: &str, json: bool) -> i32 {
+    let rendered = if json {
+        diagnostic.render_json(file)
+    } else {
+        diagnostic.render_text(file)
+    };
+    eprint!("{rendered}");
+    1
+}

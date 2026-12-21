@@ -1,0 +1,614 @@
+//! Lexical analysis: source text to tokens.
+//!
+//! The rules are specified in `docs/spec/lexical.md`. The lexer reports the
+//! first lexical error as a [`Diagnostic`] and otherwise returns a token list
+//! ending with [`TokenKind::Eof`].
+
+use crate::diag::{Diagnostic, Location, codes};
+
+/// The lexical category of a token. Literal tokens carry their decoded value.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TokenKind {
+    /// Keyword `fn`.
+    Fn,
+    /// Keyword `let`.
+    Let,
+    /// Keyword `mut`.
+    Mut,
+    /// Keyword `if`.
+    If,
+    /// Keyword `else`.
+    Else,
+    /// Keyword `while`.
+    While,
+    /// Keyword `loop`.
+    Loop,
+    /// Keyword `return`.
+    Return,
+    /// Keyword `break`.
+    Break,
+    /// Keyword `continue`.
+    Continue,
+    /// Keyword `print`.
+    Print,
+    /// Keyword `true`.
+    True,
+    /// Keyword `false`.
+    False,
+    /// Keyword `Int`.
+    IntType,
+    /// Keyword `Bool`.
+    BoolType,
+    /// An identifier, including `_`.
+    Ident(String),
+    /// An integer literal within the `Int` range.
+    IntLit(i64),
+    /// A string literal, decoded to its bytes.
+    StrLit(Vec<u8>),
+    /// `->`.
+    Arrow,
+    /// `==`.
+    EqEq,
+    /// `!=`.
+    NotEq,
+    /// `<=`.
+    Le,
+    /// `>=`.
+    Ge,
+    /// `&&`.
+    AndAnd,
+    /// `||`.
+    OrOr,
+    /// `+`.
+    Plus,
+    /// `-`.
+    Minus,
+    /// `*`.
+    Star,
+    /// `/`.
+    Slash,
+    /// `%`.
+    Percent,
+    /// `<`.
+    Lt,
+    /// `>`.
+    Gt,
+    /// `!`.
+    Bang,
+    /// `=`.
+    Eq,
+    /// `(`.
+    LParen,
+    /// `)`.
+    RParen,
+    /// `{`.
+    LBrace,
+    /// `}`.
+    RBrace,
+    /// `,`.
+    Comma,
+    /// `;`.
+    Semicolon,
+    /// `:`.
+    Colon,
+    /// End of input.
+    Eof,
+}
+
+/// A token with the one-based location of its first character.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Token {
+    /// What kind of token this is.
+    pub kind: TokenKind,
+    /// Location of the first character of the token.
+    pub location: Location,
+}
+
+/// Returns a short source-like spelling of a token for use in parser
+/// messages, for example `` `}` `` or ``identifier `x` ``.
+pub fn describe(kind: &TokenKind) -> String {
+    let fixed = match kind {
+        TokenKind::Fn => "`fn`",
+        TokenKind::Let => "`let`",
+        TokenKind::Mut => "`mut`",
+        TokenKind::If => "`if`",
+        TokenKind::Else => "`else`",
+        TokenKind::While => "`while`",
+        TokenKind::Loop => "`loop`",
+        TokenKind::Return => "`return`",
+        TokenKind::Break => "`break`",
+        TokenKind::Continue => "`continue`",
+        TokenKind::Print => "`print`",
+        TokenKind::True => "`true`",
+        TokenKind::False => "`false`",
+        TokenKind::IntType => "`Int`",
+        TokenKind::BoolType => "`Bool`",
+        TokenKind::Ident(name) => return format!("identifier `{name}`"),
+        TokenKind::IntLit(value) => return format!("integer `{value}`"),
+        TokenKind::StrLit(_) => "a string literal",
+        TokenKind::Arrow => "`->`",
+        TokenKind::EqEq => "`==`",
+        TokenKind::NotEq => "`!=`",
+        TokenKind::Le => "`<=`",
+        TokenKind::Ge => "`>=`",
+        TokenKind::AndAnd => "`&&`",
+        TokenKind::OrOr => "`||`",
+        TokenKind::Plus => "`+`",
+        TokenKind::Minus => "`-`",
+        TokenKind::Star => "`*`",
+        TokenKind::Slash => "`/`",
+        TokenKind::Percent => "`%`",
+        TokenKind::Lt => "`<`",
+        TokenKind::Gt => "`>`",
+        TokenKind::Bang => "`!`",
+        TokenKind::Eq => "`=`",
+        TokenKind::LParen => "`(`",
+        TokenKind::RParen => "`)`",
+        TokenKind::LBrace => "`{`",
+        TokenKind::RBrace => "`}`",
+        TokenKind::Comma => "`,`",
+        TokenKind::Semicolon => "`;`",
+        TokenKind::Colon => "`:`",
+        TokenKind::Eof => "end of file",
+    };
+    fixed.to_string()
+}
+
+/// Lexes `source` into tokens, ending with [`TokenKind::Eof`].
+///
+/// Returns the first lexical error. Line and column numbers count Unicode
+/// scalar values; line feeds increment the line and reset the column.
+pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
+    let mut lexer = Lexer {
+        chars: source.chars().collect(),
+        index: 0,
+        line: 1,
+        column: 1,
+    };
+    let mut tokens = Vec::new();
+    loop {
+        lexer.skip_trivia();
+        let location = lexer.location();
+        let Some(ch) = lexer.peek(0) else {
+            tokens.push(Token {
+                kind: TokenKind::Eof,
+                location,
+            });
+            return Ok(tokens);
+        };
+        let kind = lexer.token(ch, location)?;
+        tokens.push(Token { kind, location });
+    }
+}
+
+struct Lexer {
+    chars: Vec<char>,
+    index: usize,
+    line: u32,
+    column: u32,
+}
+
+impl Lexer {
+    fn location(&self) -> Location {
+        Location::new(self.line, self.column)
+    }
+
+    fn peek(&self, offset: usize) -> Option<char> {
+        self.chars.get(self.index + offset).copied()
+    }
+
+    /// Advances one character and updates the position. A line feed starts a
+    /// new line; every other character advances the column.
+    fn bump(&mut self) -> Option<char> {
+        let ch = self.peek(0)?;
+        self.index += 1;
+        if ch == '\n' {
+            self.line += 1;
+            self.column = 1;
+        } else {
+            self.column += 1;
+        }
+        Some(ch)
+    }
+
+    fn skip_trivia(&mut self) {
+        loop {
+            match self.peek(0) {
+                Some(' ' | '\t' | '\r' | '\n') => {
+                    self.bump();
+                }
+                Some('/') if self.peek(1) == Some('/') => {
+                    while let Some(ch) = self.peek(0) {
+                        if ch == '\n' {
+                            break;
+                        }
+                        self.bump();
+                    }
+                }
+                _ => return,
+            }
+        }
+    }
+
+    fn token(&mut self, ch: char, start: Location) -> Result<TokenKind, Diagnostic> {
+        if ch == '"' {
+            return self.string(start);
+        }
+        if ch.is_ascii_digit() {
+            return self.integer(start);
+        }
+        if is_ident_start(ch) {
+            let mut name = String::new();
+            while let Some(c) = self.peek(0) {
+                if !is_ident_continue(c) {
+                    break;
+                }
+                name.push(c);
+                self.bump();
+            }
+            return Ok(keyword_or_ident(name));
+        }
+        // Two-character operators, longest match first.
+        let next = self.peek(1);
+        let two = match (ch, next) {
+            ('-', Some('>')) => Some((TokenKind::Arrow, 2)),
+            ('=', Some('=')) => Some((TokenKind::EqEq, 2)),
+            ('!', Some('=')) => Some((TokenKind::NotEq, 2)),
+            ('<', Some('=')) => Some((TokenKind::Le, 2)),
+            ('>', Some('=')) => Some((TokenKind::Ge, 2)),
+            ('&', Some('&')) => Some((TokenKind::AndAnd, 2)),
+            ('|', Some('|')) => Some((TokenKind::OrOr, 2)),
+            _ => None,
+        };
+        if let Some((kind, count)) = two {
+            for _ in 0..count {
+                self.bump();
+            }
+            return Ok(kind);
+        }
+        let one = match ch {
+            '+' => Some(TokenKind::Plus),
+            '-' => Some(TokenKind::Minus),
+            '*' => Some(TokenKind::Star),
+            '/' => Some(TokenKind::Slash),
+            '%' => Some(TokenKind::Percent),
+            '<' => Some(TokenKind::Lt),
+            '>' => Some(TokenKind::Gt),
+            '!' => Some(TokenKind::Bang),
+            '=' => Some(TokenKind::Eq),
+            '(' => Some(TokenKind::LParen),
+            ')' => Some(TokenKind::RParen),
+            '{' => Some(TokenKind::LBrace),
+            '}' => Some(TokenKind::RBrace),
+            ',' => Some(TokenKind::Comma),
+            ';' => Some(TokenKind::Semicolon),
+            ':' => Some(TokenKind::Colon),
+            _ => None,
+        };
+        if let Some(kind) = one {
+            self.bump();
+            return Ok(kind);
+        }
+        Err(Diagnostic::new(
+            codes::E0101,
+            start,
+            format!("unexpected character `{}`", ch.escape_debug()),
+            "this character is not part of a Reef token, a string literal, or a comment.",
+            "remove the character, or put the text in a string literal or a `//` comment.",
+        ))
+    }
+
+    fn integer(&mut self, start: Location) -> Result<TokenKind, Diagnostic> {
+        let mut digits = String::new();
+        while let Some(ch) = self.peek(0) {
+            if ch.is_ascii_digit() {
+                digits.push(ch);
+                self.bump();
+            } else {
+                break;
+            }
+        }
+        if let Some(ch) = self.peek(0) {
+            if is_ident_continue(ch) {
+                // Consume the remaining word so the message can show it.
+                let mut word = digits.clone();
+                while let Some(c) = self.peek(0) {
+                    if !is_ident_continue(c) {
+                        break;
+                    }
+                    word.push(c);
+                    self.bump();
+                }
+                return Err(Diagnostic::new(
+                    codes::E0105,
+                    start,
+                    format!("invalid integer literal `{word}`"),
+                    "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
+                    "write the number on its own, or separate it from the following name with a space or an operator.",
+                ));
+            }
+        }
+        match digits.parse::<i64>() {
+            Ok(value) => Ok(TokenKind::IntLit(value)),
+            Err(_) => Err(Diagnostic::new(
+                codes::E0104,
+                start,
+                format!("integer literal `{digits}` is out of range for `Int`"),
+                "the largest value an `Int` can hold is 9223372036854775807, and this literal is larger.",
+                "use a value between 0 and 9223372036854775807, or build the negative value with arithmetic.",
+            )),
+        }
+    }
+
+    fn string(&mut self, start: Location) -> Result<TokenKind, Diagnostic> {
+        self.bump(); // opening quote
+        let mut bytes: Vec<u8> = Vec::new();
+        loop {
+            let Some(ch) = self.peek(0) else {
+                return Err(unterminated_string(start));
+            };
+            if ch == '\n' || (ch == '\r' && self.peek(1) == Some('\n')) {
+                return Err(unterminated_string(start));
+            }
+            if ch == '"' {
+                self.bump();
+                return Ok(TokenKind::StrLit(bytes));
+            }
+            if ch == '\\' {
+                let escape_start = self.location();
+                self.bump();
+                let Some(escaped) = self.peek(0) else {
+                    return Err(unterminated_string(start));
+                };
+                let decoded = match escaped {
+                    '\\' => Some(b'\\'),
+                    '"' => Some(b'"'),
+                    'n' => Some(b'\n'),
+                    't' => Some(b'\t'),
+                    'r' => Some(b'\r'),
+                    '0' => Some(0),
+                    _ => None,
+                };
+                match decoded {
+                    Some(byte) => {
+                        self.bump();
+                        bytes.push(byte);
+                    }
+                    None => {
+                        return Err(Diagnostic::new(
+                            codes::E0103,
+                            escape_start,
+                            format!("invalid escape sequence `\\{}`", escaped.escape_debug()),
+                            "the only escapes in a Reef string literal are `\\\\`, `\\\"`, `\\n`, `\\t`, `\\r`, and `\\0`.",
+                            "remove the backslash if you meant the character itself, or use one of the supported escapes.",
+                        ));
+                    }
+                }
+                continue;
+            }
+            // Copy the character's UTF-8 encoding.
+            let mut buf = [0u8; 4];
+            bytes.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+            self.bump();
+        }
+    }
+}
+
+fn unterminated_string(start: Location) -> Diagnostic {
+    Diagnostic::new(
+        codes::E0102,
+        start,
+        "unterminated string literal",
+        "a string literal must end with a closing double quote on the same line it starts on.",
+        "add the closing `\"` before the end of the line.",
+    )
+}
+
+fn is_ident_start(ch: char) -> bool {
+    ch == '_' || ch.is_alphabetic()
+}
+
+fn is_ident_continue(ch: char) -> bool {
+    ch == '_' || ch.is_alphanumeric()
+}
+
+fn keyword_or_ident(name: String) -> TokenKind {
+    match name.as_str() {
+        "fn" => TokenKind::Fn,
+        "let" => TokenKind::Let,
+        "mut" => TokenKind::Mut,
+        "if" => TokenKind::If,
+        "else" => TokenKind::Else,
+        "while" => TokenKind::While,
+        "loop" => TokenKind::Loop,
+        "return" => TokenKind::Return,
+        "break" => TokenKind::Break,
+        "continue" => TokenKind::Continue,
+        "print" => TokenKind::Print,
+        "true" => TokenKind::True,
+        "false" => TokenKind::False,
+        "Int" => TokenKind::IntType,
+        "Bool" => TokenKind::BoolType,
+        _ => TokenKind::Ident(name),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kinds(source: &str) -> Vec<TokenKind> {
+        lex(source)
+            .expect("lexing should succeed")
+            .into_iter()
+            .map(|t| t.kind)
+            .collect()
+    }
+
+    fn error(source: &str) -> Diagnostic {
+        lex(source).expect_err("lexing should fail")
+    }
+
+    #[test]
+    fn source_utf8_crlf() {
+        // CRLF is one line break; the next line still starts at column 1.
+        let tokens = lex("let x = 1;\r\nlet y = 2;\r\n").expect("CRLF source lexes");
+        let let_tokens: Vec<_> = tokens
+            .iter()
+            .filter(|t| t.kind == TokenKind::Let)
+            .map(|t| t.location)
+            .collect();
+        assert_eq!(let_tokens, vec![Location::new(1, 1), Location::new(2, 1)]);
+        // A multibyte identifier advances the column once per scalar value.
+        let tokens = lex("let 温度 = 1;").expect("UTF-8 source lexes");
+        assert_eq!(tokens[1].kind, TokenKind::Ident("温度".to_string()));
+        assert_eq!(tokens[1].location, Location::new(1, 5));
+        assert_eq!(tokens[2].location, Location::new(1, 8));
+    }
+
+    #[test]
+    fn positions_are_one_based() {
+        let tokens = lex("fn main() {\n    let x = 1\n}").expect("lexes");
+        let let_token = tokens.iter().find(|t| t.kind == TokenKind::Let).unwrap();
+        assert_eq!(let_token.location, Location::new(2, 5));
+    }
+
+    #[test]
+    fn whitespace_separates_tokens() {
+        assert_eq!(
+            kinds("1 2\t3\n4\r\n5"),
+            vec![
+                TokenKind::IntLit(1),
+                TokenKind::IntLit(2),
+                TokenKind::IntLit(3),
+                TokenKind::IntLit(4),
+                TokenKind::IntLit(5),
+                TokenKind::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn line_comments() {
+        let tokens = kinds("// a comment\nlet x = 1; // trailing\n// end");
+        assert_eq!(tokens.first(), Some(&TokenKind::Let));
+        assert!(tokens.contains(&TokenKind::Semicolon));
+        // `//` inside a string is text.
+        assert_eq!(
+            kinds("\"a // b\""),
+            vec![TokenKind::StrLit(b"a // b".to_vec()), TokenKind::Eof]
+        );
+    }
+
+    #[test]
+    fn identifiers_and_keywords() {
+        let tokens = kinds("fn foo_bar _x x1 温度 Int Bool");
+        assert_eq!(
+            tokens,
+            vec![
+                TokenKind::Fn,
+                TokenKind::Ident("foo_bar".into()),
+                TokenKind::Ident("_x".into()),
+                TokenKind::Ident("x1".into()),
+                TokenKind::Ident("温度".into()),
+                TokenKind::IntType,
+                TokenKind::BoolType,
+                TokenKind::Eof,
+            ]
+        );
+    }
+
+    #[test]
+    fn operators_longest_match() {
+        let tokens = kinds("-> == != <= >= && || + - * / % < > ! = ( ) { } , ; :");
+        assert_eq!(
+            tokens,
+            vec![
+                TokenKind::Arrow,
+                TokenKind::EqEq,
+                TokenKind::NotEq,
+                TokenKind::Le,
+                TokenKind::Ge,
+                TokenKind::AndAnd,
+                TokenKind::OrOr,
+                TokenKind::Plus,
+                TokenKind::Minus,
+                TokenKind::Star,
+                TokenKind::Slash,
+                TokenKind::Percent,
+                TokenKind::Lt,
+                TokenKind::Gt,
+                TokenKind::Bang,
+                TokenKind::Eq,
+                TokenKind::LParen,
+                TokenKind::RParen,
+                TokenKind::LBrace,
+                TokenKind::RBrace,
+                TokenKind::Comma,
+                TokenKind::Semicolon,
+                TokenKind::Colon,
+                TokenKind::Eof,
+            ]
+        );
+        // `a<=b` is three tokens, not `a < = b` with a stray `=`.
+        assert_eq!(
+            kinds("a<=b"),
+            vec![
+                TokenKind::Ident("a".into()),
+                TokenKind::Le,
+                TokenKind::Ident("b".into()),
+                TokenKind::Eof
+            ]
+        );
+    }
+
+    #[test]
+    fn integer_literal_range() {
+        assert_eq!(
+            kinds("0 007 9223372036854775807"),
+            vec![
+                TokenKind::IntLit(0),
+                TokenKind::IntLit(7),
+                TokenKind::IntLit(i64::MAX),
+                TokenKind::Eof
+            ]
+        );
+        let d = error("9223372036854775808");
+        assert_eq!(d.code, codes::E0104);
+        assert_eq!(d.location, Location::new(1, 1));
+        let d = error("x = 12abc");
+        assert_eq!(d.code, codes::E0105);
+        assert_eq!(d.location, Location::new(1, 5));
+        let d = error("0x10");
+        assert_eq!(d.code, codes::E0105);
+    }
+
+    #[test]
+    fn string_literals_and_escapes() {
+        assert_eq!(
+            kinds("\"a\\n\\t\\r\\\\\\\"\\0b\""),
+            vec![
+                TokenKind::StrLit(b"a\n\t\r\\\"\0b".to_vec()),
+                TokenKind::Eof
+            ]
+        );
+        let d = error("\"line\n\"");
+        assert_eq!(d.code, codes::E0102);
+        assert_eq!(d.location, Location::new(1, 1));
+        let d = error("\"a\\qb\"");
+        assert_eq!(d.code, codes::E0103);
+        assert_eq!(d.location, Location::new(1, 3));
+        let d = error("let x = \"never closed");
+        assert_eq!(d.code, codes::E0102);
+        assert_eq!(d.location, Location::new(1, 9));
+    }
+
+    #[test]
+    fn unexpected_characters_are_rejected() {
+        let d = error("let x = 1 @ 2;");
+        assert_eq!(d.code, codes::E0101);
+        assert_eq!(d.location, Location::new(1, 11));
+        assert_eq!(error("let x = 1 & 2;").code, codes::E0101);
+        assert_eq!(error("let x = 1 | 2;").code, codes::E0101);
+    }
+}

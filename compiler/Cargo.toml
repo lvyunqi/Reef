@@ -1,0 +1,20 @@
+[package]
+name = "reef"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.97"
+description = "The Reef compiler (M1 vertical slice)"
+license = "Apache-2.0"
+repository = "https://github.com/lvyunqi/Reef"
+publish = false
+
+[lib]
+name = "reef"
+path = "src/lib.rs"
+
+[[bin]]
+name = "reef"
+path = "src/main.rs"
+
+[dependencies]
+cranelift = { version = "0.138", features = ["module", "native", "object"] }

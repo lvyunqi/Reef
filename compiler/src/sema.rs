@@ -1,0 +1,1271 @@
+//! Declaration checks, name resolution, type checking, and lowering to the
+//! typed intermediate form.
+//!
+//! The rules are specified in `docs/spec/semantics.md`. The checker stops at
+//! the first error and reports it as a [`Diagnostic`]; the phase order and the
+//! choice of diagnostic follow `docs/spec/diagnostics.md`.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::ast::{self, BinOp, ExprKind, Stmt, Type, UnOp};
+use crate::diag::{Diagnostic, Location, codes};
+use crate::hir::{self, HType};
+
+/// Checks a parsed program and lowers it to the typed intermediate form.
+pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
+    let mut names: HashMap<String, usize> = HashMap::new();
+    for (index, function) in program.functions.iter().enumerate() {
+        if function.name == "print" || names.contains_key(&function.name) {
+            return Err(duplicate_function(&function.name_loc, &function.name));
+        }
+        names.insert(function.name.clone(), index);
+    }
+
+    let Some(&main_index) = names.get("main") else {
+        return Err(missing_main());
+    };
+    let main_function = &program.functions[main_index];
+    if !main_function.params.is_empty() || main_function.return_type.is_some() {
+        return Err(bad_main_signature(&main_function.name_loc));
+    }
+
+    let mut functions = Vec::with_capacity(program.functions.len());
+    for function in program.functions.iter() {
+        functions.push(check_function(program, &names, function)?);
+    }
+    Ok(hir::Program { functions })
+}
+
+/// A variable binding currently in scope.
+#[derive(Debug, Clone, Copy)]
+struct Binding {
+    ty: HType,
+    slot: u32,
+    mutable: bool,
+}
+
+/// A checker for one function body.
+struct Checker<'a> {
+    program: &'a ast::Program,
+    names: &'a HashMap<String, usize>,
+    scopes: Vec<HashMap<String, Binding>>,
+    next_slot: u32,
+    loop_depth: u32,
+    return_type: HType,
+    function_name_loc: Location,
+}
+
+fn check_function(
+    program: &ast::Program,
+    names: &HashMap<String, usize>,
+    function: &ast::Function,
+) -> Result<hir::Function, Diagnostic> {
+    let mut seen = HashSet::new();
+    for param in &function.params {
+        if !seen.insert(param.name.clone()) {
+            return Err(duplicate_param(&param.name_loc, &param.name));
+        }
+    }
+
+    let return_type = match function.return_type {
+        Some(Type::Int) => HType::Int,
+        Some(Type::Bool) => HType::Bool,
+        None => HType::Unit,
+    };
+
+    let mut params = HashMap::new();
+    for (slot, param) in function.params.iter().enumerate() {
+        params.insert(
+            param.name.clone(),
+            Binding {
+                ty: ast_type(param.ty),
+                slot: slot as u32,
+                mutable: false,
+            },
+        );
+    }
+
+    let mut checker = Checker {
+        program,
+        names,
+        scopes: vec![params],
+        next_slot: function.params.len() as u32,
+        loop_depth: 0,
+        return_type,
+        function_name_loc: function.name_loc,
+    };
+
+    // The function body's own block scope.
+    checker.scopes.push(HashMap::new());
+    let mut statements = Vec::with_capacity(function.body.statements.len());
+    for statement in &function.body.statements {
+        statements.push(checker.statement(statement)?);
+    }
+    let completes_normally = block_completes(&function.body);
+    let tail = match &function.body.tail {
+        Some(tail) => Some(checker.expected(tail, return_type)?),
+        None => {
+            if return_type != HType::Unit && completes_normally {
+                return Err(missing_value_at_name(
+                    &function.name_loc,
+                    &function.name,
+                    return_type,
+                ));
+            }
+            None
+        }
+    };
+    checker.scopes.pop();
+
+    Ok(hir::Function {
+        name: function.name.clone(),
+        param_types: function.params.iter().map(|p| ast_type(p.ty)).collect(),
+        return_type,
+        body: hir::Block { statements, tail },
+        slot_count: checker.next_slot,
+        completes_normally,
+    })
+}
+
+fn ast_type(ty: Type) -> HType {
+    match ty {
+        Type::Int => HType::Int,
+        Type::Bool => HType::Bool,
+    }
+}
+
+impl Checker<'_> {
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn allocate_slot(&mut self) -> u32 {
+        let slot = self.next_slot;
+        self.next_slot += 1;
+        slot
+    }
+
+    fn lookup(&self, name: &str) -> Option<Binding> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(binding) = scope.get(name) {
+                return Some(*binding);
+            }
+        }
+        None
+    }
+
+    fn bind(&mut self, name: String, binding: Binding) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name, binding);
+        }
+    }
+
+    fn statement(&mut self, statement: &Stmt) -> Result<hir::Stmt, Diagnostic> {
+        match statement {
+            Stmt::Let {
+                name,
+                mutable,
+                ty,
+                init,
+                ..
+            } => {
+                let (init, binding_type) = match ty {
+                    Some(annotation) => {
+                        let annotation = ast_type(*annotation);
+                        let init = self.expected(init, annotation)?;
+                        (init, annotation)
+                    }
+                    None => {
+                        let init = self.value(init)?;
+                        if init.ty == HType::Unit {
+                            return Err(unit_where_value(init.location));
+                        }
+                        let ty = init.ty;
+                        (init, ty)
+                    }
+                };
+                let slot = self.allocate_slot();
+                self.bind(
+                    name.clone(),
+                    Binding {
+                        ty: binding_type,
+                        slot,
+                        mutable: *mutable,
+                    },
+                );
+                Ok(hir::Stmt::Let { slot, init })
+            }
+            Stmt::Assign {
+                name,
+                name_loc,
+                value,
+            } => {
+                let Some(binding) = self.lookup(name) else {
+                    return Err(if self.names.contains_key(name) {
+                        function_used_as_value(name_loc, name)
+                    } else {
+                        undefined_variable(name_loc, name)
+                    });
+                };
+                if !binding.mutable {
+                    return Err(assign_to_immutable(name_loc, name));
+                }
+                let value = self.expected(value, binding.ty)?;
+                Ok(hir::Stmt::Assign {
+                    slot: binding.slot,
+                    value,
+                })
+            }
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                let mut checked = Vec::with_capacity(branches.len());
+                for (cond, body) in branches {
+                    let cond = self.condition(cond, "if")?;
+                    let body = self.discard_block(body)?;
+                    checked.push((cond, body));
+                }
+                let else_block = match else_block {
+                    Some(block) => Some(self.discard_block(block)?),
+                    None => None,
+                };
+                Ok(hir::Stmt::If {
+                    branches: checked,
+                    else_block,
+                })
+            }
+            Stmt::While { cond, body } => {
+                let cond = self.condition(cond, "while")?;
+                self.loop_depth += 1;
+                let body = self.discard_block(body)?;
+                self.loop_depth -= 1;
+                Ok(hir::Stmt::While { cond, body })
+            }
+            Stmt::Loop { body } => {
+                self.loop_depth += 1;
+                let body = self.discard_block(body)?;
+                self.loop_depth -= 1;
+                Ok(hir::Stmt::Loop { body })
+            }
+            Stmt::Return { kw_loc, value } => match value {
+                Some(value) => {
+                    let value = self.expected(value, self.return_type)?;
+                    Ok(hir::Stmt::Return { value: Some(value) })
+                }
+                None => {
+                    if self.return_type != HType::Unit {
+                        return Err(bare_return_in_value_function(kw_loc, self.return_type));
+                    }
+                    Ok(hir::Stmt::Return { value: None })
+                }
+            },
+            Stmt::Break { kw_loc } => {
+                if self.loop_depth == 0 {
+                    return Err(loop_control_outside_loop(kw_loc, "break"));
+                }
+                Ok(hir::Stmt::Break)
+            }
+            Stmt::Continue { kw_loc } => {
+                if self.loop_depth == 0 {
+                    return Err(loop_control_outside_loop(kw_loc, "continue"));
+                }
+                Ok(hir::Stmt::Continue)
+            }
+            Stmt::Expr { expr } => Ok(hir::Stmt::Expr(self.value(expr)?)),
+            Stmt::Block(block) => Ok(hir::Stmt::Block(self.discard_block(block)?)),
+        }
+    }
+
+    /// Checks a block whose value is discarded.
+    fn discard_block(&mut self, block: &ast::Block) -> Result<hir::Block, Diagnostic> {
+        self.push_scope();
+        let mut statements = Vec::with_capacity(block.statements.len());
+        for statement in &block.statements {
+            statements.push(self.statement(statement)?);
+        }
+        let tail = match &block.tail {
+            Some(tail) => Some(self.value(tail)?),
+            None => None,
+        };
+        self.pop_scope();
+        Ok(hir::Block { statements, tail })
+    }
+
+    /// Checks a condition, which must have type `Bool`.
+    fn condition(&mut self, expr: &ast::Expr, keyword: &str) -> Result<hir::Expr, Diagnostic> {
+        if let ExprKind::Print { kw_loc, .. } = &expr.kind {
+            return Err(print_where_value(*kw_loc));
+        }
+        let checked = self.value(expr)?;
+        if checked.ty != HType::Bool {
+            return Err(non_bool_condition(checked.location, keyword, checked.ty));
+        }
+        Ok(checked)
+    }
+
+    /// Checks an expression in a position where a value is required, with no
+    /// expectation about which type it has.
+    fn value(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
+        match &expr.kind {
+            ExprKind::Print { kw_loc, .. } => Err(print_where_value(*kw_loc)),
+            _ => self.infer(expr),
+        }
+    }
+
+    /// Checks an expression against an expected type. The expression's own
+    /// subexpressions are checked first, then its result against `expected`.
+    fn expected(&mut self, expr: &ast::Expr, expected: HType) -> Result<hir::Expr, Diagnostic> {
+        if let ExprKind::Print { kw_loc, args } = &expr.kind {
+            if expected != HType::Unit {
+                return Err(print_where_value(*kw_loc));
+            }
+            let args = self.print_arguments(args)?;
+            return Ok(hir::Expr {
+                kind: hir::ExprKind::Print { args },
+                ty: HType::Unit,
+                location: *kw_loc,
+            });
+        }
+        let checked = self.infer(expr)?;
+        let found = checked.ty;
+        if found == expected {
+            return Ok(checked);
+        }
+        if found == HType::Unit {
+            return Err(unit_where_value(checked.location));
+        }
+        Err(type_mismatch(checked.location, expected, found))
+    }
+
+    fn print_arguments(&mut self, args: &[ast::Expr]) -> Result<Vec<hir::PrintArg>, Diagnostic> {
+        let mut checked = Vec::with_capacity(args.len());
+        for arg in args {
+            if let ExprKind::Print { kw_loc, .. } = &arg.kind {
+                return Err(print_where_value(*kw_loc));
+            }
+            if let ExprKind::Str(bytes) = &arg.kind {
+                checked.push(hir::PrintArg::Str(bytes.clone()));
+                continue;
+            }
+            let value = self.value(arg)?;
+            match value.ty {
+                HType::Int | HType::Bool => checked.push(hir::PrintArg::Expr(value)),
+                HType::Unit => return Err(unit_where_value(value.location)),
+            }
+        }
+        Ok(checked)
+    }
+
+    fn infer(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
+        let location = expr.location;
+        match &expr.kind {
+            ExprKind::Int(value) => Ok(hir::Expr {
+                kind: hir::ExprKind::Int(*value),
+                ty: HType::Int,
+                location,
+            }),
+            ExprKind::Bool(value) => Ok(hir::Expr {
+                kind: hir::ExprKind::Bool(*value),
+                ty: HType::Bool,
+                location,
+            }),
+            ExprKind::Str(_) => Err(string_outside_print(location)),
+            ExprKind::Var { name, name_loc } => {
+                if let Some(binding) = self.lookup(name) {
+                    return Ok(hir::Expr {
+                        kind: hir::ExprKind::Var(binding.slot),
+                        ty: binding.ty,
+                        location,
+                    });
+                }
+                if self.names.contains_key(name) {
+                    return Err(function_used_as_value(name_loc, name));
+                }
+                Err(undefined_variable(name_loc, name))
+            }
+            ExprKind::Call {
+                name,
+                callee_loc,
+                args,
+            } => {
+                if self.lookup(name).is_some() {
+                    return Err(variable_called_as_function(callee_loc, name));
+                }
+                let Some(&index) = self.names.get(name) else {
+                    return Err(unknown_callee(callee_loc, name));
+                };
+                let declared = &self.program.functions[index];
+                let params: Vec<HType> = declared.params.iter().map(|p| ast_type(p.ty)).collect();
+                if params.len() != args.len() {
+                    return Err(wrong_argument_count(
+                        callee_loc,
+                        name,
+                        params.len(),
+                        args.len(),
+                    ));
+                }
+                let mut checked = Vec::with_capacity(args.len());
+                for (arg, param_type) in args.iter().zip(params.iter()) {
+                    checked.push(self.expected(arg, *param_type)?);
+                }
+                Ok(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        function: index,
+                        args: checked,
+                    },
+                    ty: match declared.return_type {
+                        Some(Type::Int) => HType::Int,
+                        Some(Type::Bool) => HType::Bool,
+                        None => HType::Unit,
+                    },
+                    location,
+                })
+            }
+            ExprKind::Print { kw_loc, .. } => Err(print_where_value(*kw_loc)),
+            ExprKind::Unary {
+                op,
+                op_loc,
+                operand,
+            } => {
+                let operand = self.value(operand)?;
+                let (wanted, result) = match op {
+                    UnOp::Neg => (HType::Int, HType::Int),
+                    UnOp::Not => (HType::Bool, HType::Bool),
+                };
+                if operand.ty != wanted {
+                    return Err(bad_unary_operand(*op_loc, *op, operand.ty));
+                }
+                Ok(hir::Expr {
+                    kind: hir::ExprKind::Unary {
+                        op: *op,
+                        op_location: *op_loc,
+                        operand: Box::new(operand),
+                    },
+                    ty: result,
+                    location,
+                })
+            }
+            ExprKind::Binary {
+                op,
+                op_loc,
+                lhs,
+                rhs,
+            } => {
+                let lhs = self.value(lhs)?;
+                let rhs = self.value(rhs)?;
+                let result = check_binary_operand_types(*op_loc, *op, lhs.ty, rhs.ty)?;
+                Ok(hir::Expr {
+                    kind: hir::ExprKind::Binary {
+                        op: *op,
+                        op_location: *op_loc,
+                        lhs: Box::new(lhs),
+                        rhs: Box::new(rhs),
+                    },
+                    ty: result,
+                    location,
+                })
+            }
+            ExprKind::Paren(inner) => {
+                let mut checked = self.infer(inner)?;
+                checked.location = location;
+                Ok(checked)
+            }
+        }
+    }
+}
+
+/// Checks the operand types of a binary operator and returns the result type.
+fn check_binary_operand_types(
+    op_location: Location,
+    op: BinOp,
+    lhs: HType,
+    rhs: HType,
+) -> Result<HType, Diagnostic> {
+    use BinOp::*;
+    let operands_match = match op {
+        Add | Sub | Mul | Div | Rem | Lt | Le | Gt | Ge => lhs == rhs && lhs == HType::Int,
+        Eq | Ne => lhs == rhs && (lhs == HType::Int || lhs == HType::Bool),
+        And | Or => lhs == rhs && lhs == HType::Bool,
+    };
+    if !operands_match {
+        return Err(bad_binary_operands(op_location, op, lhs, rhs));
+    }
+    Ok(match op {
+        Eq | Ne | Lt | Le | Gt | Ge | And | Or => HType::Bool,
+        Add | Sub | Mul | Div | Rem => HType::Int,
+    })
+}
+
+// Flow analysis. All of it is purely syntactic: there is no constant folding.
+
+/// Returns `true` if the block can reach its closing brace.
+fn block_completes(block: &ast::Block) -> bool {
+    block.statements.iter().all(completes)
+}
+
+/// Returns `true` if the statement can complete normally.
+fn completes(statement: &Stmt) -> bool {
+    match statement {
+        Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Expr { .. } | Stmt::While { .. } => true,
+        Stmt::Return { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => false,
+        Stmt::Block(block) => block_completes(block),
+        Stmt::If {
+            branches,
+            else_block,
+        } => match else_block {
+            None => true,
+            Some(else_block) => {
+                !(branches.iter().all(|(_, block)| !block_completes(block))
+                    && !block_completes(else_block))
+            }
+        },
+        Stmt::Loop { body } => block_has_break(body),
+    }
+}
+
+/// Returns `true` if the block contains a reachable `break` that targets the
+/// loop whose body this block is.
+fn block_has_break(block: &ast::Block) -> bool {
+    for statement in &block.statements {
+        if statement_has_break(statement) {
+            return true;
+        }
+        if !completes(statement) {
+            return false;
+        }
+    }
+    false
+}
+
+fn statement_has_break(statement: &Stmt) -> bool {
+    match statement {
+        Stmt::Break { .. } => true,
+        Stmt::Block(block) => block_has_break(block),
+        Stmt::If {
+            branches,
+            else_block,
+        } => {
+            branches.iter().any(|(_, block)| block_has_break(block))
+                || else_block.as_ref().is_some_and(block_has_break)
+        }
+        _ => false,
+    }
+}
+
+// Diagnostic constructors. Wording rules: `message` has no trailing period;
+// `reason` and `help` are complete sentences ending with a period.
+
+fn duplicate_function(location: &Location, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1003,
+        *location,
+        format!("function `{name}` is declared more than once"),
+        "every function name must be unique, because a call names its target by that name alone.",
+        "rename one of the two functions, or remove the duplicate declaration.",
+    )
+}
+
+fn missing_main() -> Diagnostic {
+    Diagnostic::new(
+        codes::E1005,
+        Location::start(),
+        "the program has no `main` function",
+        "a Reef program starts executing at the function named `main`, and this file does not define one.",
+        "add `fn main() { }` at the top level of the program.",
+    )
+}
+
+fn bad_main_signature(location: &Location) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1006,
+        *location,
+        "`main` must take no parameters and declare no return type",
+        "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        "declare `main` as `fn main() { ... }`.",
+    )
+}
+
+fn duplicate_param(location: &Location, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1004,
+        *location,
+        format!("parameter `{name}` is declared more than once"),
+        "two parameters of one function cannot share a name, because a use of that name would be ambiguous.",
+        "rename one of the parameters.",
+    )
+}
+
+fn undefined_variable(location: &Location, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1001,
+        *location,
+        format!("undefined variable `{name}`"),
+        "no visible `let` binding or parameter has this name at this point in the program.",
+        format!(
+            "declare the variable with `let {name} = ...;` before this use, or fix the spelling."
+        ),
+    )
+}
+
+fn function_used_as_value(location: &Location, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1008,
+        *location,
+        format!("function `{name}` cannot be used as a value"),
+        "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
+        "call the function as `name(...)`, or use a variable of type `Int` or `Bool` here.",
+    )
+}
+
+fn variable_called_as_function(location: &Location, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1007,
+        *location,
+        format!("variable `{name}` cannot be called"),
+        "a variable holds a value of type `Int` or `Bool`, and only declared functions can be called.",
+        format!(
+            "remove the argument list after `{name}`, or rename the call to the function you meant."
+        ),
+    )
+}
+
+fn unknown_callee(location: &Location, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1002,
+        *location,
+        format!("unknown function `{name}`"),
+        "a call must name a declared function, and no function of this name is declared in the program.",
+        "declare the function at the top level, or fix the spelling of the name.",
+    )
+}
+
+fn wrong_argument_count(
+    location: &Location,
+    name: &str,
+    expected: usize,
+    found: usize,
+) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1103,
+        *location,
+        format!(
+            "function `{name}` takes {} argument{}, found {found}",
+            expected,
+            if expected == 1 { "" } else { "s" }
+        ),
+        "the number of arguments in a call must equal the number of parameters in the declaration.",
+        format!(
+            "pass exactly {expected} argument{} to `{name}`.",
+            if expected == 1 { "" } else { "s" }
+        ),
+    )
+}
+
+fn bad_unary_operand(location: Location, op: UnOp, operand: HType) -> Diagnostic {
+    let (symbol, wanted) = match op {
+        UnOp::Neg => ("-", "Int"),
+        UnOp::Not => ("!", "Bool"),
+    };
+    Diagnostic::new(
+        codes::E1104,
+        location,
+        format!(
+            "operator `{symbol}` cannot be applied to `{}`",
+            operand.name()
+        ),
+        format!("the `{symbol}` operator requires an operand of type `{wanted}`."),
+        format!(
+            "change the operand to `{wanted}`, or use an operator that accepts `{}`.",
+            operand.name()
+        ),
+    )
+}
+
+fn bad_binary_operands(location: Location, op: BinOp, lhs: HType, rhs: HType) -> Diagnostic {
+    let symbol = op.symbol();
+    let (reason, help) = match op {
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => (
+            format!("the `{symbol}` operator requires two operands of type `Int`."),
+            "change both operands to `Int`, or use a different operator.".to_string(),
+        ),
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => (
+            format!("the `{symbol}` operator compares two operands of type `Int`."),
+            "change both operands to `Int`, or compare `Bool` values with `==` and `!=`."
+                .to_string(),
+        ),
+        BinOp::And | BinOp::Or => (
+            format!("the `{symbol}` operator requires two operands of type `Bool`."),
+            "change both operands to `Bool`, or use a comparison to produce a `Bool`.".to_string(),
+        ),
+        BinOp::Eq | BinOp::Ne => (
+            format!(
+                "the `{symbol}` operator requires both operands to have the same type, either `Int` or `Bool`."
+            ),
+            "change both operands to the same type, either `Int` or `Bool`.".to_string(),
+        ),
+    };
+    Diagnostic::new(
+        codes::E1104,
+        location,
+        format!(
+            "operator `{symbol}` cannot be applied to `{}` and `{}`",
+            lhs.name(),
+            rhs.name()
+        ),
+        reason,
+        help,
+    )
+}
+
+fn type_mismatch(location: Location, expected: HType, found: HType) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1101,
+        location,
+        format!(
+            "type mismatch: expected `{}`, found `{}`",
+            expected.name(),
+            found.name()
+        ),
+        format!(
+            "a value of type `{}` cannot be used where `{}` is required; Reef has no implicit conversions.",
+            found.name(),
+            expected.name()
+        ),
+        format!(
+            "change the expression to produce `{}`, or change the expected type to `{}`.",
+            expected.name(),
+            found.name()
+        ),
+    )
+}
+
+fn unit_where_value(location: Location) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1105,
+        location,
+        "expression produces no value",
+        "the expression has type `()`, so it cannot be used where a value is required.",
+        "call a function that returns a value here, or use this expression as a statement instead.",
+    )
+}
+
+fn print_where_value(location: Location) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1111,
+        location,
+        "`print` cannot be used where a value is required",
+        "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
+        "move the `print` to statement position, or remove it from this expression.",
+    )
+}
+
+fn string_outside_print(location: Location) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1109,
+        location,
+        "string literal used outside a `print` argument",
+        "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
+        "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+    )
+}
+
+fn non_bool_condition(location: Location, keyword: &str, found: HType) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1102,
+        location,
+        format!(
+            "`{keyword}` condition must have type `Bool`, found `{}`",
+            found.name()
+        ),
+        "a condition decides whether a block runs, so it must be a `Bool`.",
+        "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+    )
+}
+
+fn assign_to_immutable(location: &Location, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1106,
+        *location,
+        format!("cannot assign to immutable variable `{name}`"),
+        "the binding was declared without `mut`, and parameters are always immutable.",
+        format!("declare the binding as `let mut {name} = ...;` if it must change."),
+    )
+}
+
+fn bare_return_in_value_function(location: &Location, return_type: HType) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1107,
+        *location,
+        format!(
+            "`return` without a value in a function returning `{}`",
+            return_type.name()
+        ),
+        "a function that declares a return type must return a value of that type.",
+        format!("return a value, as in `return value;`, or change the return type."),
+    )
+}
+
+fn missing_value_at_name(location: &Location, name: &str, return_type: HType) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1107,
+        *location,
+        format!("function `{name}` may complete without a value"),
+        format!(
+            "the body declares the return type `{}` but can reach its closing brace, where it produces no value.",
+            return_type.name()
+        ),
+        format!(
+            "add a tail expression of type `{}`, or make every path return a value.",
+            return_type.name()
+        ),
+    )
+}
+
+fn loop_control_outside_loop(location: &Location, keyword: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1110,
+        *location,
+        format!("`{keyword}` outside a loop"),
+        format!(
+            "`{keyword}` applies to the innermost enclosing `while` or `loop`, and this statement has no enclosing loop."
+        ),
+        format!("remove the `{keyword}` statement, or move it inside a loop."),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::lex;
+    use crate::parser::parse;
+
+    fn checked(source: &str) -> Result<hir::Program, Diagnostic> {
+        let tokens = lex(source).expect("source should lex");
+        let program = parse(&tokens).expect("source should parse");
+        check(&program)
+    }
+
+    fn ok(source: &str) -> hir::Program {
+        checked(source).unwrap_or_else(|d| {
+            panic!(
+                "expected the program to check, got {}: {}",
+                d.code, d.message
+            )
+        })
+    }
+
+    fn err(source: &str) -> Diagnostic {
+        checked(source).expect_err("expected the program to be rejected")
+    }
+
+    #[test]
+    fn three_types() {
+        let program = ok("fn main() { let a: Int = 1; let b: Bool = true; }");
+        let main = &program.functions[0];
+        assert_eq!(main.return_type, HType::Unit);
+        assert_eq!(main.slot_count, 2);
+        // The unit type is written `()` in diagnostics.
+        assert_eq!(HType::Unit.name(), "()");
+        // No implicit conversions: `let a: Int = true` is a mismatch.
+        let d = err("fn main() { let a: Int = true; }");
+        assert_eq!(d.code, codes::E1101);
+        // Strings are not values.
+        let d = err("fn main() { let a = \"x\"; }");
+        assert_eq!(d.code, codes::E1109);
+    }
+
+    #[test]
+    fn operator_operand_types() {
+        assert!(checked("fn main() { let x = 1 + 2 * 3 - 4 / 2 % 3; }").is_ok());
+        assert!(checked("fn main() { let x = 1 < 2; let y = x && !x || true; }").is_ok());
+        assert!(
+            checked("fn main() { let x = -1; let y = 1 == 2; let z = true == false; }").is_ok()
+        );
+        let d = err("fn main() { let x = 1 + true; }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(d.message.contains("`Bool`") && d.message.contains("`Int`"));
+        let d = err("fn main() { let x = !1; }");
+        assert_eq!(d.code, codes::E1104);
+        let d = err("fn main() { let x = -true; }");
+        assert_eq!(d.code, codes::E1104);
+        let d = err("fn main() { let x = 1 < true; }");
+        assert_eq!(d.code, codes::E1104);
+        let d = err("fn main() { let x = true && 1; }");
+        assert_eq!(d.code, codes::E1104);
+        let d = err("fn main() { let x = 1 == true; }");
+        assert_eq!(d.code, codes::E1104);
+        // A tainted operand is checked before the operator: `print` in
+        // operand position wins over the operator error.
+        let d = err("fn main() { let x = print(1) + true; }");
+        assert_eq!(d.code, codes::E1111);
+        // A unit operand is a wrong operand type.
+        let d = err("fn f() { }\nfn main() { let x = f() + 1; }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(d.message.contains("`()`"));
+    }
+
+    #[test]
+    fn literal_types() {
+        assert!(checked("fn main() { let a = 1; let b = true; let c = false; }").is_ok());
+        assert!(checked("fn main() { let a = 9223372036854775807; }").is_ok());
+        // Out-of-range literals are lexical errors.
+        let d = err("fn main() { let a = 9223372036854775808; }");
+        assert_eq!(d.code, codes::E0104);
+    }
+
+    #[test]
+    fn let_rules() {
+        assert!(checked("fn main() { let a = 1; let b: Int = a; }").is_ok());
+        let d = err("fn main() { let a: Bool = 1; }");
+        assert_eq!(d.code, codes::E1101);
+        assert_eq!(d.location, Location::new(1, 21));
+        let d = err("fn main() { let a = 1; let b: Int = a; let a: Bool = 1; }");
+        assert_eq!(d.code, codes::E1101);
+        let d = err("fn main() { let a = f(); }\nfn f() { }");
+        assert_eq!(d.code, codes::E1105);
+        let d = err("fn main() { let a = print(1); }");
+        assert_eq!(d.code, codes::E1111);
+        // A `let` without a semicolon is a parse error.
+        let d = err("fn main() { let a = 1 }");
+        assert_eq!(d.code, codes::E0201);
+        // The initializer is evaluated once; here it is just checked.
+        assert!(checked("fn main() { let mut a = 1; a = 2; }").is_ok());
+    }
+
+    #[test]
+    fn scopes_and_shadowing() {
+        // Shadowing in the same block, and in a nested block.
+        let program = ok("fn main() { let a = 1; let a = true; let b = a; }");
+        let main = &program.functions[0];
+        // The newest binding wins and gets its own slot.
+        let hir::Stmt::Let { slot: a_slot, .. } = &main.body.statements[0] else {
+            panic!("expected let");
+        };
+        let hir::Stmt::Let {
+            slot: shadow_slot, ..
+        } = &main.body.statements[1]
+        else {
+            panic!("expected let");
+        };
+        assert_ne!(a_slot, shadow_slot);
+        let hir::Stmt::Let { init, .. } = &main.body.statements[2] else {
+            panic!("expected let");
+        };
+        assert_eq!(init.ty, HType::Bool);
+        // A nested block's binding does not escape it.
+        let d = err("fn main() { { let a = 1; } let b = a; }");
+        assert_eq!(d.code, codes::E1001);
+        // A parameter may be shadowed by a `let`.
+        assert!(checked("fn f(a: Int) -> Int { let a = 2; a }\nfn main() { }").is_ok());
+        // A parameter is immutable, so assignment is rejected.
+        let d = err("fn f(a: Int) { a = 2; }\nfn main() { }");
+        assert_eq!(d.code, codes::E1106);
+        // The tail expression sees the bindings of its block.
+        assert!(checked("fn f() -> Int { let a = 1; a }\nfn main() { }").is_ok());
+    }
+
+    #[test]
+    fn name_resolution_errors() {
+        let d = err("fn main() { let b = a; }");
+        assert_eq!(d.code, codes::E1001);
+        assert_eq!(d.location, Location::new(1, 19));
+        let d = err("fn main() { let b = main; }");
+        assert_eq!(d.code, codes::E1008);
+        let d = err("fn main() { let f = 1; f(); }");
+        assert_eq!(d.code, codes::E1007);
+        let d = err("fn main() { nope(); }");
+        assert_eq!(d.code, codes::E1002);
+        assert_eq!(d.location, Location::new(1, 14));
+        // Functions may be called before their declaration.
+        assert!(checked("fn main() { f(); }\nfn f() { }").is_ok());
+        // Variables and functions are separate namespaces.
+        let d = err("fn main() { { let f = 1; } f(); }");
+        assert_eq!(d.code, codes::E1002);
+        // A function name is not a variable even inside its own body.
+        let d = err("fn f() { let x = f; }\nfn main() { }");
+        assert_eq!(d.code, codes::E1008);
+    }
+
+    #[test]
+    fn assignment_rules() {
+        assert!(checked("fn main() { let mut a = 1; a = 2; }").is_ok());
+        let d = err("fn main() { let a = 1; a = 2; }");
+        assert_eq!(d.code, codes::E1106);
+        assert_eq!(d.location, Location::new(1, 25));
+        let d = err("fn main() { a = 2; }");
+        assert_eq!(d.code, codes::E1001);
+        let d = err("fn main() { main = 2; }");
+        assert_eq!(d.code, codes::E1008);
+        let d = err("fn main() { let mut a = 1; a = true; }");
+        assert_eq!(d.code, codes::E1101);
+        let d = err("fn main() { let mut a = 1; a = print(1); }");
+        assert_eq!(d.code, codes::E1111);
+        // Shadowing redirects assignment to the newest binding.
+        assert!(checked("fn main() { let mut a = 1; let mut a = true; a = false; }").is_ok());
+        let d = err("fn main() { let mut a = 1; let a = true; a = false; }");
+        assert_eq!(d.code, codes::E1106);
+    }
+
+    #[test]
+    fn block_values_and_scopes() {
+        assert!(checked("fn f() -> Int { 1 }\nfn main() { }").is_ok());
+        assert!(checked("fn f() { }\nfn main() { }").is_ok());
+        // A bare block statement may have a tail; its value is discarded.
+        assert!(checked("fn main() { { 1 } }").is_ok());
+        assert!(checked("fn main() { { print(1) } }").is_ok());
+        // Unit expressions are values in some positions only.
+        let d = err("fn main() { let a = { }; }");
+        assert_eq!(d.code, codes::E1105);
+        // A value tail in a unit function is a mismatch against `()`.
+        let d = err("fn f() { 1 }\nfn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        assert!(d.message.contains("expected `()`"));
+    }
+
+    #[test]
+    fn if_rules() {
+        assert!(checked("fn main() { if true { } }").is_ok());
+        assert!(checked("fn main() { if 1 < 2 { } else if false { } else { } }").is_ok());
+        let d = err("fn main() { if 1 { } }");
+        assert_eq!(d.code, codes::E1102);
+        assert_eq!(d.location, Location::new(1, 18));
+        let d = err("fn main() { if print(1) { } }");
+        assert_eq!(d.code, codes::E1111);
+        let d = err("fn main() { if true { } else if 1 { } }");
+        assert_eq!(d.code, codes::E1102);
+        // An `if` is a statement, not an expression.
+        let d = err("fn main() { let a = if true { 1 } else { 2 }; }");
+        assert_eq!(d.code, codes::E0201);
+        // Branches are separate scopes.
+        let d = err("fn main() { if true { let a = 1; } let b = a; }");
+        assert_eq!(d.code, codes::E1001);
+    }
+
+    #[test]
+    fn while_rules() {
+        assert!(checked("fn main() { let mut i = 0; while i < 3 { i = i + 1; } }").is_ok());
+        let d = err("fn main() { while 0 { } }");
+        assert_eq!(d.code, codes::E1102);
+        let d = err("fn main() { while print(1) { } }");
+        assert_eq!(d.code, codes::E1111);
+    }
+
+    #[test]
+    fn loop_rules() {
+        assert!(checked("fn main() { loop { break; } }").is_ok());
+        assert!(checked("fn main() { loop { continue; } }").is_ok());
+        // `loop` requires no condition, so `loop true { }` does not parse.
+        let d = err("fn main() { loop true { } }");
+        assert_eq!(d.code, codes::E0201);
+        // A `loop` with a reachable `break` completes normally, so a non-unit
+        // function that ends in one still needs a value.
+        let d = err("fn f() -> Int { loop { break; } }\nfn main() { }");
+        assert_eq!(d.code, codes::E1107);
+        // A `loop` with no reachable break never completes, so any return type
+        // is satisfied.
+        assert!(checked("fn f() -> Int { loop { } }\nfn main() { }").is_ok());
+        assert!(checked("fn f() -> Int { loop { continue; } }\nfn main() { }").is_ok());
+    }
+
+    #[test]
+    fn return_rules() {
+        assert!(checked("fn f() -> Int { return 1; }\nfn main() { }").is_ok());
+        assert!(checked("fn f() { return; }\nfn main() { }").is_ok());
+        assert!(checked("fn f() { return }\nfn main() { }").is_ok());
+        let d = err("fn f() -> Int { return; }\nfn main() { }");
+        assert_eq!(d.code, codes::E1107);
+        assert_eq!(d.location, Location::new(1, 20));
+        let d = err("fn f() -> Int { return true; }\nfn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        let d = err("fn f() { return 1; }\nfn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        assert!(d.message.contains("expected `()`"));
+        let d = err("fn f() -> Int { return print(1); }\nfn main() { }");
+        assert_eq!(d.code, codes::E1111);
+        let d = err("fn f() -> Int { return g(); }\nfn g() { }\nfn main() { }");
+        assert_eq!(d.code, codes::E1105);
+        // A body that cannot complete normally satisfies any return type.
+        assert!(
+            checked("fn f() -> Int { if true { return 1; } else { return 2; } }\nfn main() { }")
+                .is_ok()
+        );
+        assert!(checked("fn f() -> Int { return 1; 2 }\nfn main() { }").is_ok());
+    }
+
+    #[test]
+    fn function_declaration_rules() {
+        assert!(checked("fn f(a: Int, b: Bool) -> Int { a }\nfn main() { }").is_ok());
+        let d = err("fn f() { }\nfn f() { }\nfn main() { }");
+        assert_eq!(d.code, codes::E1003);
+        assert_eq!(d.location, Location::new(2, 4));
+        let d = err("fn print() { }\nfn main() { }");
+        assert_eq!(d.code, codes::E1003);
+        let d = err("fn f(a: Int, a: Bool) { }\nfn main() { }");
+        assert_eq!(d.code, codes::E1004);
+        // A function declared inside a block is rejected by the parser.
+        let d = err("fn main() { fn inner() { } }");
+        assert_eq!(d.code, codes::E0203);
+        // A missing return value is reported at the function name.
+        let d = err("fn f() -> Bool { }\nfn main() { }");
+        assert_eq!(d.code, codes::E1107);
+        assert_eq!(d.location, Location::new(1, 4));
+        // A `print` tail in a non-unit function is E1111.
+        let d = err("fn f() -> Int { print(1) }\nfn main() { }");
+        assert_eq!(d.code, codes::E1111);
+        // A unit tail in a non-unit function is E1105.
+        let d = err("fn f() -> Int { g() }\nfn g() { }\nfn main() { }");
+        assert_eq!(d.code, codes::E1105);
+        // A wrong tail type is E1101 at the tail.
+        let d = err("fn f() -> Int { true }\nfn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        assert_eq!(d.location, Location::new(1, 18));
+    }
+
+    #[test]
+    fn call_rules() {
+        assert!(checked("fn f(a: Int, b: Bool) { }\nfn main() { f(1, true); }").is_ok());
+        let d = err("fn f(a: Int) { }\nfn main() { f(1, 2); }");
+        assert_eq!(d.code, codes::E1103);
+        assert_eq!(d.location, Location::new(2, 14));
+        let d = err("fn f(a: Int) { }\nfn main() { f(true); }");
+        assert_eq!(d.code, codes::E1101);
+        let d = err("fn f(a: Int) { }\nfn main() { f(print(1)); }");
+        assert_eq!(d.code, codes::E1111);
+        let d = err("fn f(a: Int) { }\nfn g() { }\nfn main() { f(g()); }");
+        assert_eq!(d.code, codes::E1105);
+        // A call to a unit function used where a value is required.
+        let d = err("fn g() { }\nfn main() { let a = g(); }");
+        assert_eq!(d.code, codes::E1105);
+        // A call to a value function used as a statement is fine.
+        assert!(checked("fn g() -> Int { 1 }\nfn main() { g(); }").is_ok());
+        // Arguments are checked left to right: the first error wins.
+        let d = err("fn f(a: Int, b: Bool) { }\nfn main() { f(true, 1); }");
+        assert_eq!(d.code, codes::E1101);
+        assert_eq!(d.location, Location::new(2, 14));
+    }
+
+    #[test]
+    fn main_rules() {
+        let d = err("fn f() { }");
+        assert_eq!(d.code, codes::E1005);
+        assert_eq!(d.location, Location::start());
+        let d = err("fn main(a: Int) { }");
+        assert_eq!(d.code, codes::E1006);
+        let d = err("fn main() -> Int { 1 }");
+        assert_eq!(d.code, codes::E1006);
+        assert_eq!(d.location, Location::new(1, 4));
+        // Declaration checks run before body checks, in the documented order.
+        let d = err("fn f(a: Int, a: Int) { }\nfn g() -> Int { true }\nfn main() -> Int { 1 }");
+        assert_eq!(d.code, codes::E1006);
+        let d = err("fn f(a: Int, a: Int) { }\nfn main() { }");
+        assert_eq!(d.code, codes::E1004);
+        let d = err("fn main() { let x = 1 + true; }\nfn f(a: Int, a: Int) { }");
+        assert_eq!(d.code, codes::E1104);
+    }
+
+    #[test]
+    fn break_and_continue() {
+        assert!(
+            checked("fn main() { let mut i = 0; while i < 3 { i = i + 1; continue; } }").is_ok()
+        );
+        let d = err("fn main() { break; }");
+        assert_eq!(d.code, codes::E1110);
+        let d = err("fn main() { continue; }");
+        assert_eq!(d.code, codes::E1110);
+        // A break inside a nested loop targets the inner loop only.
+        assert!(checked("fn main() { loop { loop { break; } break; } }").is_ok());
+        // Break outside a loop but inside an `if`.
+        let d = err("fn f() -> Int { if true { return 1; } break; }\nfn main() { }");
+        assert_eq!(d.code, codes::E1110);
+    }
+
+    #[test]
+    fn flow_analysis() {
+        // Purely syntactic: `if true { return 1 } else { return 2 }` as a
+        // statement still completes normally.
+        let program =
+            ok("fn f() -> Int { if true { return 1; } else { return 2; } }\nfn main() { }");
+        assert!(!program.functions[0].completes_normally);
+        let program = ok("fn main() { }");
+        assert!(program.functions[0].completes_normally);
+        let program = ok("fn main() { return; }");
+        assert!(!program.functions[0].completes_normally);
+        // An `if` without `else` always completes.
+        assert!(completes_if_without_else(
+            "fn main() { if true { return; } }"
+        ));
+        // A `loop` with an unreachable break never completes.
+        assert!(!completes(
+            "fn f() -> Int { loop { return 1; break; } }\nfn main() { }"
+        ));
+    }
+
+    fn completes_if_without_else(source: &str) -> bool {
+        ok(source).functions[0].completes_normally
+    }
+
+    fn completes(source: &str) -> bool {
+        ok(source).functions[0].completes_normally
+    }
+
+    #[test]
+    fn declaration_order_and_recursion() {
+        assert!(checked("fn main() { print(fib(10)); }\nfn fib(n: Int) -> Int { if n < 2 { return n; } fib(n - 1) + fib(n - 2) }").is_ok());
+        assert!(checked("fn a() { b(); }\nfn b() { a(); }\nfn main() { }").is_ok());
+    }
+
+    #[test]
+    fn local_inference() {
+        let program = ok("fn main() { let a = 1; let b = a < 2; let c = b && true; }");
+        let statements = &program.functions[0].body.statements;
+        let types: Vec<HType> = statements
+            .iter()
+            .map(|s| match s {
+                hir::Stmt::Let { init, .. } => init.ty,
+                _ => panic!("expected let"),
+            })
+            .collect();
+        assert_eq!(types, vec![HType::Int, HType::Bool, HType::Bool]);
+        // No inference flows back from later uses: `a` stays `Int`.
+        let d = err("fn main() { let a = 1; let b: Bool = a; }");
+        assert_eq!(d.code, codes::E1101);
+    }
+
+    #[test]
+    fn print_arguments() {
+        assert!(
+            checked("fn main() { print(); print(1); print(true); print(\"x\", 1, false); }")
+                .is_ok()
+        );
+        assert!(checked("fn main() { let a = 1; let b = a < 2; print(a, b); }").is_ok());
+        assert!(checked("fn main() { print(\"a\", \"b\"); }").is_ok());
+        let d = err("fn main() { print(f()); }\nfn f() { }");
+        assert_eq!(d.code, codes::E1105);
+        let d = err("fn main() { print(print(1)); }");
+        assert_eq!(d.code, codes::E1111);
+        let d = err("fn main() { print((\"x\")); }");
+        assert_eq!(d.code, codes::E1109);
+        // `print` may be the tail of a unit block.
+        assert!(checked("fn f() { print(1) }\nfn main() { }").is_ok());
+        assert!(checked("fn main() { { print(1) } }").is_ok());
+    }
+
+    #[test]
+    fn predefined_names() {
+        // `print` is a builtin and not a user function.
+        assert!(checked("fn main() { print(1); }").is_ok());
+        let d = err("fn main() { print = 1; }");
+        assert_eq!(d.code, codes::E1008);
+        // A parameter may not be named `print`, because it is a keyword.
+        let d = err("fn f(print: Int) { }\nfn main() { }");
+        assert_eq!(d.code, codes::E0201);
+        // Keywords are not identifiers.
+        let d = err("fn main() { let fn = 1; }");
+        assert_eq!(d.code, codes::E0201);
+    }
+}

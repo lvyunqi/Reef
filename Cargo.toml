@@ -1,0 +1,5 @@
+# The Reef compiler workspace.
+
+[workspace]
+members = ["compiler"]
+resolver = "3"
