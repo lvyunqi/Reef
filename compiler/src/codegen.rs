@@ -126,6 +126,80 @@ fn function_signature(function: &hir::Function) -> Signature {
     signature
 }
 
+/// Collects the indices of the functions called anywhere in `function`.
+fn called_functions(function: &hir::Function) -> Vec<usize> {
+    let mut called = Vec::new();
+    collect_block(&function.body, &mut called);
+    called.sort_unstable();
+    called.dedup();
+    called
+}
+
+fn collect_block(block: &hir::Block, called: &mut Vec<usize>) {
+    for statement in &block.statements {
+        collect_statement(statement, called);
+    }
+    if let Some(tail) = &block.tail {
+        collect_expr(tail, called);
+    }
+}
+
+fn collect_statement(statement: &hir::Stmt, called: &mut Vec<usize>) {
+    match statement {
+        hir::Stmt::Let { init, .. } => collect_expr(init, called),
+        hir::Stmt::Assign { value, .. } => collect_expr(value, called),
+        hir::Stmt::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                collect_expr(cond, called);
+                collect_block(block, called);
+            }
+            if let Some(block) = else_block {
+                collect_block(block, called);
+            }
+        }
+        hir::Stmt::While { cond, body } => {
+            collect_expr(cond, called);
+            collect_block(body, called);
+        }
+        hir::Stmt::Loop { body } => collect_block(body, called),
+        hir::Stmt::Return { value } => {
+            if let Some(value) = value {
+                collect_expr(value, called);
+            }
+        }
+        hir::Stmt::Expr(expr) => collect_expr(expr, called),
+        hir::Stmt::Block(block) => collect_block(block, called),
+        hir::Stmt::Break | hir::Stmt::Continue => {}
+    }
+}
+
+fn collect_expr(expr: &hir::Expr, called: &mut Vec<usize>) {
+    match &expr.kind {
+        hir::ExprKind::Int(_) | hir::ExprKind::Bool(_) | hir::ExprKind::Var(_) => {}
+        hir::ExprKind::Call { function, args } => {
+            called.push(*function);
+            for arg in args {
+                collect_expr(arg, called);
+            }
+        }
+        hir::ExprKind::Binary { lhs, rhs, .. } => {
+            collect_expr(lhs, called);
+            collect_expr(rhs, called);
+        }
+        hir::ExprKind::Unary { operand, .. } => collect_expr(operand, called),
+        hir::ExprKind::Print { args } => {
+            for arg in args {
+                if let hir::PrintArg::Expr(expr) = arg {
+                    collect_expr(expr, called);
+                }
+            }
+        }
+    }
+}
+
 /// Emits one Reef function into the object module.
 fn emit_function(
     module: &mut ObjectModule,
@@ -142,9 +216,9 @@ fn emit_function(
         UserFuncName::user(0, id.as_u32()),
         function_signature(function),
     );
-    let mut func_refs = Vec::with_capacity(func_ids.len());
-    for &func_id in func_ids {
-        func_refs.push(module.declare_func_in_func(func_id, &mut ctx.func));
+    let mut func_refs: Vec<Option<FuncRef>> = vec![None; func_ids.len()];
+    for caller in called_functions(function) {
+        func_refs[caller] = Some(module.declare_func_in_func(func_ids[caller], &mut ctx.func));
     }
     let write_ref = module.declare_func_in_func(write_id, &mut ctx.func);
     let exit_ref = module.declare_func_in_func(exit_id, &mut ctx.func);
@@ -220,7 +294,7 @@ struct Temps {
 struct FunctionGen<'a, 'f> {
     b: FunctionBuilder<'a>,
     file: &'f str,
-    func_refs: Vec<FuncRef>,
+    func_refs: Vec<Option<FuncRef>>,
     write_ref: FuncRef,
     exit_ref: FuncRef,
     slot_vars: Vec<Variable>,
@@ -482,7 +556,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 for arg in args {
                     values.push(self.expr(arg));
                 }
-                let reference = self.func_refs[*function];
+                let reference = self.func_refs[*function].expect("callee reference is declared");
                 let call = self.b.ins().call(reference, &values);
                 let result = {
                     let results = self.b.inst_results(call);
