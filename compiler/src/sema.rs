@@ -475,7 +475,12 @@ impl Checker<'_> {
                     location,
                 })
             }
-            ExprKind::Print { kw_loc, .. } => Err(print_where_value(*kw_loc)),
+            ExprKind::Print { kw_loc, args } => {
+                // A parenthesised `print` reaches the checker here; keep the
+                // same argument-first ordering as the direct position.
+                self.print_arguments(args)?;
+                Err(print_where_value(*kw_loc))
+            }
             ExprKind::Unary {
                 op,
                 op_loc,

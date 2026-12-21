@@ -82,6 +82,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   rejected, matching the documented diagnostic ordering.
 - `write` retries EINTR and waits for writability with `poll` on EAGAIN, so a
   transient failure no longer drops the rest of the line.
+- A parenthesised `print` expression is checked argument-first like a direct
+  one, so grouping does not change diagnostic ordering.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
