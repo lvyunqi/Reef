@@ -55,6 +55,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   reported as an unterminated string (E0102), not an invalid escape (E0103).
 - Arguments after `--help` or `--version` are a usage error instead of being
   silently ignored.
+- Trap messages are written through the same shared print buffer in bounded
+  chunks, so trap sites no longer reserve a stack slot each.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

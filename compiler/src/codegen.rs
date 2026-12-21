@@ -278,7 +278,9 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
 
     /// Emits an unconditional runtime trap and its reporting code.
     ///
-    /// The process writes exactly one line to standard error, retrying partial
+    /// The message is written in bounded chunks through the function's shared
+    /// print buffer, so trap sites do not each reserve a stack slot. The
+    /// process writes exactly one line to standard error, retrying partial
     /// writes, exits with status 70, and never returns to the caller.
     fn emit_trap(&mut self, cause: &str, location: &Location) {
         let message = format!(
@@ -286,23 +288,21 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
             self.file, location.line, location.column
         );
         let bytes = message.as_bytes();
-        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
-            StackSlotKind::ExplicitSlot,
-            bytes.len() as u32,
-            3,
-        ));
+        let slot = self.print_buffer_slot();
         let base = self.b.ins().stack_addr(types::I64, slot, 0i32);
-        for (index, byte) in bytes.iter().enumerate() {
-            let offset = self.iconst(index as i64);
-            let address = self.b.ins().iadd(base, offset);
-            let value = self.b.ins().iconst(types::I8, *byte as i64);
-            self.b
-                .ins()
-                .store(MemFlagsData::trusted(), value, address, 0i32);
-        }
         let fd = self.b.ins().iconst(types::I32, 2i64);
-        let length = self.iconst(bytes.len() as i64);
-        self.write_all(fd, base, length);
+        for chunk in bytes.chunks(PRINT_BUFFER_SIZE) {
+            for (index, byte) in chunk.iter().enumerate() {
+                let offset = self.iconst(index as i64);
+                let address = self.b.ins().iadd(base, offset);
+                let value = self.b.ins().iconst(types::I8, *byte as i64);
+                self.b
+                    .ins()
+                    .store(MemFlagsData::trusted(), value, address, 0i32);
+            }
+            let length = self.iconst(chunk.len() as i64);
+            self.write_all(fd, base, length);
+        }
         let status = self.b.ins().iconst(types::I32, 70i64);
         let exit_ref = self.exit_ref;
         let call = self.b.ins().call(exit_ref, &[status]);

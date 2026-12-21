@@ -1125,6 +1125,25 @@ fn req_062_shared_print_buffer_recursion() {
     assert_eq!(run.err(), "");
 }
 
+// REQ-056: trap sites share the print buffer too, so many trap sites in a
+// recursive function do not add a message buffer to each frame.
+
+#[test]
+fn req_056_shared_trap_message_buffer_recursion() {
+    require_linux!();
+    let mut sites = String::new();
+    for _ in 0..40 {
+        sites.push_str("    if n == 999 { print(1 / 0); }\n");
+    }
+    let source = format!(
+        "fn down(n: Int) -> Int {{\n    if n == 0 {{\n        print(\"done\");\n        return 0;\n    }}\n{sites}    return down(n - 1);\n}}\n\nfn main() {{\n    print(down(500));\n}}\n"
+    );
+    let run = run_source("req056-shared", &source);
+    assert_eq!(run.status, 0, "stderr:\n{}", run.err());
+    assert_eq!(run.out(), "done\n0\n");
+    assert_eq!(run.err(), "");
+}
+
 // REQ-016: nested short-circuit expressions must keep their own results.
 
 #[test]
