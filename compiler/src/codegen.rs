@@ -169,6 +169,8 @@ fn emit_function(
             print_pos: b.declare_var(types::I64),
             print_idx: b.declare_var(types::I64),
             print_mag: b.declare_var(types::I64),
+            write_ptr: b.declare_var(types::I64),
+            write_left: b.declare_var(types::I64),
         };
         let mut generator = FunctionGen {
             b,
@@ -206,6 +208,8 @@ struct Temps {
     print_pos: Variable,
     print_idx: Variable,
     print_mag: Variable,
+    write_ptr: Variable,
+    write_left: Variable,
 }
 
 /// State for emitting one Reef function.
@@ -267,8 +271,8 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
 
     /// Emits an unconditional runtime trap and its reporting code.
     ///
-    /// The process writes exactly one line to standard error through a single
-    /// `write` call, exits with status 70, and never returns to the caller.
+    /// The process writes exactly one line to standard error, retrying partial
+    /// writes, exits with status 70, and never returns to the caller.
     fn emit_trap(&mut self, cause: &str, location: &Location) {
         let message = format!(
             "error: runtime trap: {cause} at {}:{}:{}\n",
@@ -291,9 +295,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
         let fd = self.b.ins().iconst(types::I32, 2i64);
         let length = self.iconst(bytes.len() as i64);
-        let write_ref = self.write_ref;
-        let call = self.b.ins().call(write_ref, &[fd, base, length]);
-        let _ = self.b.inst_results(call);
+        self.write_all(fd, base, length);
         let status = self.b.ins().iconst(types::I32, 70i64);
         let exit_ref = self.exit_ref;
         let call = self.b.ins().call(exit_ref, &[status]);
@@ -613,7 +615,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     }
 
     /// Emits a `print` call: formats all arguments into one buffer and writes
-    /// the buffer plus a trailing newline with a single `write` call.
+    /// the buffer plus a trailing newline, retrying partial writes.
     fn print(&mut self, args: &[hir::PrintArg]) -> Value {
         let mut size: usize = 1;
         for arg in args {
@@ -675,10 +677,40 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         let one = self.iconst(1);
         let length = self.b.ins().iadd(pos, one);
         let fd = self.b.ins().iconst(types::I32, 1i64);
-        let write_ref = self.write_ref;
-        let call = self.b.ins().call(write_ref, &[fd, base, length]);
-        let _ = self.b.inst_results(call);
+        self.write_all(fd, base, length);
         self.iconst(0)
+    }
+
+    /// Writes every byte of a buffer to a file descriptor.
+    ///
+    /// A `write` may accept only part of a buffer (REQ-064); the remaining
+    /// bytes are retried until the whole buffer is written or a call makes no
+    /// progress. A failed write is not recoverable and ends the attempt.
+    fn write_all(&mut self, fd: Value, buffer: Value, length: Value) {
+        self.b.def_var(self.temps.write_ptr, buffer);
+        self.b.def_var(self.temps.write_left, length);
+        let loop_block = self.b.create_block();
+        let next_block = self.b.create_block();
+        let done_block = self.b.create_block();
+        self.jump(loop_block);
+        self.enter(loop_block);
+        let ptr = self.b.use_var(self.temps.write_ptr);
+        let left = self.b.use_var(self.temps.write_left);
+        let write_ref = self.write_ref;
+        let call = self.b.ins().call(write_ref, &[fd, ptr, left]);
+        let written = self.b.inst_results(call)[0];
+        let zero = self.iconst(0);
+        let progressed = self.b.ins().icmp(IntCC::SignedGreaterThan, written, zero);
+        self.brif(progressed, next_block, done_block);
+        self.enter(next_block);
+        let ptr = self.b.ins().iadd(ptr, written);
+        let left = self.b.ins().isub(left, written);
+        self.b.def_var(self.temps.write_ptr, ptr);
+        self.b.def_var(self.temps.write_left, left);
+        let zero = self.iconst(0);
+        let more = self.b.ins().icmp(IntCC::SignedGreaterThan, left, zero);
+        self.brif(more, loop_block, done_block);
+        self.enter(done_block);
     }
 
     /// Appends `true` or `false` for a boolean value to the print buffer.

@@ -33,6 +33,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 - `print` formatting of `Bool` values and decimal `Int` digits in generated
   code.
+- `print` output and trap messages retry a partial `write` instead of losing
+  the remaining bytes.
+- The linker creates its temporary object in a private, exclusively created
+  directory instead of a predictable path.
 
 ### Changed
 

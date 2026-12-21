@@ -1,16 +1,62 @@
 //! Linking of a generated object file into a native executable.
 //!
-//! The object file is written to a unique temporary path next to the requested
-//! output and handed to the system C compiler driver `cc`, which invokes the
-//! system linker. Temporary files are removed on every path, and a partially
-//! written output is removed when the link fails.
+//! The object file is written to a private temporary directory next to the
+//! requested output and handed to the system C compiler driver `cc`, which
+//! invokes the system linker. The directory is created with an exclusive
+//! `mkdir`, so no other process can pre-create its name; it is removed on
+//! every path, and a partially written output is removed when the link fails.
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 static NEXT_ID: AtomicU64 = AtomicU64::new(0);
+
+/// A private scratch directory next to the requested output.
+struct ScratchDir {
+    path: PathBuf,
+}
+
+impl ScratchDir {
+    /// Creates a fresh scratch directory in `directory`.
+    ///
+    /// `mkdir` fails when the name exists, so a name another process has
+    /// taken is skipped and the next id is tried. On Unix the directory is
+    /// created private to the calling user.
+    fn create(directory: &Path) -> Result<ScratchDir, String> {
+        loop {
+            let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
+            let path = directory.join(format!(".reef-{}-{}", std::process::id(), id));
+            match make_private_dir(&path) {
+                Ok(()) => return Ok(ScratchDir { path }),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(format!("cannot write temporary object file: {error}")),
+            }
+        }
+    }
+}
+
+impl Drop for ScratchDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+/// Creates a directory that no other user can enter or alter.
+#[cfg(unix)]
+fn make_private_dir(path: &Path) -> std::io::Result<()> {
+    use std::fs::DirBuilder;
+    use std::os::unix::fs::DirBuilderExt;
+    DirBuilder::new().mode(0o700).create(path)
+}
+
+/// Creates a directory that no other process can enter or alter.
+#[cfg(not(unix))]
+fn make_private_dir(path: &Path) -> std::io::Result<()> {
+    fs::create_dir(path)
+}
 
 /// Links the object bytes into an executable at `output`.
 ///
@@ -18,31 +64,36 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 /// failure the previous contents of `output` are untouched and a partial
 /// output created by the linker is removed.
 pub fn link(object: &[u8], output: &str) -> Result<(), String> {
-    let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-    let pid = std::process::id();
     let output_path = Path::new(output);
     let directory = match output_path.parent() {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    let object_path = directory.join(format!(".reef-{pid}-{id}.o"));
-    let partial_path = directory.join(format!(".reef-{pid}-{id}.out"));
+    let scratch = ScratchDir::create(&directory)?;
+    let object_path = scratch.path.join("object.o");
+    let partial_path = scratch.path.join("output");
 
-    if let Err(error) = fs::write(&object_path, object) {
-        let _ = fs::remove_file(&object_path);
+    let mut object_file = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&object_path)
+    {
+        Ok(file) => file,
+        Err(error) => return Err(format!("cannot write temporary object file: {error}")),
+    };
+    if let Err(error) = object_file.write_all(object) {
         return Err(format!("cannot write temporary object file: {error}"));
     }
+    drop(object_file);
 
     let status = Command::new("cc")
         .arg("-o")
         .arg(&partial_path)
         .arg(&object_path)
         .output();
-    let _ = fs::remove_file(&object_path);
     match status {
         Ok(output) if output.status.success() => {}
         Ok(output) => {
-            let _ = fs::remove_file(&partial_path);
             let detail = single_line(&String::from_utf8_lossy(&output.stderr));
             let exit = output
                 .status
@@ -56,7 +107,6 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
             });
         }
         Err(error) => {
-            let _ = fs::remove_file(&partial_path);
             return Err(format!(
                 "failed to run the system linker driver `cc`: {error}"
             ));
@@ -64,7 +114,6 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     }
 
     if let Err(error) = fs::rename(&partial_path, output_path) {
-        let _ = fs::remove_file(&partial_path);
         return Err(format!("cannot write output file `{output}`: {error}"));
     }
     Ok(())
@@ -77,4 +126,51 @@ fn single_line(text: &str) -> String {
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()
         .join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fresh directory under the system temp directory for one test.
+    fn test_base(tag: &str) -> PathBuf {
+        let base =
+            std::env::temp_dir().join(format!("reef-link-test-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).expect("create test directory");
+        base
+    }
+
+    #[test]
+    fn scratch_directory_is_private_and_removed_on_drop() {
+        let base = test_base("private");
+        let scratch = ScratchDir::create(&base).expect("create scratch directory");
+        assert!(scratch.path.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&scratch.path)
+                .expect("scratch metadata")
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o700, "scratch directory is not private");
+        }
+        let path = scratch.path.clone();
+        drop(scratch);
+        assert!(!path.exists(), "scratch directory was not removed");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scratch_directory_creation_is_exclusive() {
+        let base = test_base("exclusive");
+        let first = ScratchDir::create(&base).expect("create scratch directory");
+        assert!(
+            make_private_dir(&first.path).is_err(),
+            "an existing scratch directory name must not be reused"
+        );
+        let second = ScratchDir::create(&base).expect("create another scratch directory");
+        assert_ne!(first.path, second.path);
+        let _ = fs::remove_dir_all(&base);
+    }
 }
