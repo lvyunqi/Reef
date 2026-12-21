@@ -42,8 +42,6 @@ pub fn run_os(args: &[std::ffi::OsString]) -> i32 {
 /// process exit status: 0 for success or help, 2 for a usage error, and 1 for
 /// a failed build.
 pub fn run(args: &[String]) -> i32 {
-    let _ = std::panic::take_hook();
-    std::panic::set_hook(Box::new(|_| {}));
     let Some(first) = args.first() else {
         return usage_error("missing subcommand", TOP_USAGE);
     };
@@ -270,4 +268,27 @@ fn report(diagnostic: &Diagnostic, file: &str, json: bool) -> i32 {
     };
     eprint!("{rendered}");
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn run_does_not_replace_the_process_panic_hook() {
+        let called = Arc::new(AtomicBool::new(false));
+        let flag = called.clone();
+        std::panic::set_hook(Box::new(move |_| {
+            flag.store(true, Ordering::SeqCst);
+        }));
+        let _ = run(&["--version".to_string()]);
+        let _ = std::panic::catch_unwind(|| panic!("hook probe"));
+        assert!(
+            called.load(Ordering::SeqCst),
+            "driver::run replaced the process panic hook"
+        );
+        let _ = std::panic::take_hook();
+    }
 }

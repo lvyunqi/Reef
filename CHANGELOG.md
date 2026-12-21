@@ -67,6 +67,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   many `print_int` sites do not reserve a slot each.
 - Callee references are stored in a sparse map, so a program with many
   functions no longer initializes an N-entry table per function.
+- The panic hook is installed by the executable entry point, so calling the
+  public driver API no longer alters the host process's panic handling.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
