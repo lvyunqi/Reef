@@ -102,6 +102,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   lines no longer reserves a kilobyte per frame.
 - The room reserved for an integer `print` argument is its real decimal width,
   so a line that fits the buffer is written with a single `write` (REQ-064).
+- The write retry loop is one shared internal function per object file instead
+  of being inlined at every `print` and trap site, so many sites no longer
+  multiply the basic blocks a function carries.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
