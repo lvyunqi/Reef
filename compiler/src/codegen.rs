@@ -84,6 +84,21 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
         literal_ids.push(id);
     }
 
+    let messages = trap_messages(program, file);
+    let mut message_ids: Vec<DataId> = Vec::with_capacity(messages.len());
+    for (index, message) in messages.iter().enumerate() {
+        let id = module
+            .declare_data(&format!("reef.trap.{index}"), Linkage::Local, false, false)
+            .map_err(|e| e.to_string())?;
+        let mut description = DataDescription::new();
+        description.define(message.clone().into_bytes().into_boxed_slice());
+        description.set_align(1);
+        module
+            .define_data(id, &description)
+            .map_err(|e| e.to_string())?;
+        message_ids.push(id);
+    }
+
     let mut memcpy_sig = Signature::new(CallConv::SystemV);
     memcpy_sig.params.push(AbiParam::new(types::I64));
     memcpy_sig.params.push(AbiParam::new(types::I64));
@@ -105,6 +120,8 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
             &literal_ids,
             &literals,
             memcpy_id,
+            &message_ids,
+            &messages,
         )?;
     }
 
@@ -325,6 +342,126 @@ fn function_literals(function: &hir::Function, literals: &[Vec<u8>]) -> Vec<usiz
     used
 }
 
+/// Formats the trap message for `cause` at `location`.
+fn trap_message(file: &str, cause: &str, location: &Location) -> String {
+    format!(
+        "error: runtime trap: {cause} at {file}:{}:{}\n",
+        location.line, location.column
+    )
+}
+
+/// Collects the distinct trap messages a program can emit, sorted.
+fn trap_messages(program: &hir::Program, file: &str) -> Vec<String> {
+    let mut messages = Vec::new();
+    for function in &program.functions {
+        traps_in_block(&function.body, file, &mut messages);
+    }
+    messages.sort();
+    messages.dedup();
+    messages
+}
+
+fn traps_in_block(block: &hir::Block, file: &str, messages: &mut Vec<String>) {
+    for statement in &block.statements {
+        traps_in_statement(statement, file, messages);
+    }
+    if let Some(tail) = &block.tail {
+        traps_in_expr(tail, file, messages);
+    }
+}
+
+fn traps_in_statement(statement: &hir::Stmt, file: &str, messages: &mut Vec<String>) {
+    match statement {
+        hir::Stmt::Let { init, .. } => traps_in_expr(init, file, messages),
+        hir::Stmt::Assign { value, .. } => traps_in_expr(value, file, messages),
+        hir::Stmt::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                traps_in_expr(cond, file, messages);
+                traps_in_block(block, file, messages);
+            }
+            if let Some(block) = else_block {
+                traps_in_block(block, file, messages);
+            }
+        }
+        hir::Stmt::While { cond, body } => {
+            traps_in_expr(cond, file, messages);
+            traps_in_block(body, file, messages);
+        }
+        hir::Stmt::Loop { body } => traps_in_block(body, file, messages),
+        hir::Stmt::Return { value } => {
+            if let Some(value) = value {
+                traps_in_expr(value, file, messages);
+            }
+        }
+        hir::Stmt::Expr(expr) => traps_in_expr(expr, file, messages),
+        hir::Stmt::Block(block) => traps_in_block(block, file, messages),
+        hir::Stmt::Break { .. } | hir::Stmt::Continue { .. } => {}
+    }
+}
+
+fn traps_in_expr(expr: &hir::Expr, file: &str, messages: &mut Vec<String>) {
+    match &expr.kind {
+        hir::ExprKind::Int(_) | hir::ExprKind::Bool(_) | hir::ExprKind::Var(_) => {}
+        hir::ExprKind::Call { args, .. } => {
+            for arg in args {
+                traps_in_expr(arg, file, messages);
+            }
+        }
+        hir::ExprKind::Binary {
+            op,
+            op_location,
+            lhs,
+            rhs,
+        } => {
+            traps_in_expr(lhs, file, messages);
+            traps_in_expr(rhs, file, messages);
+            match op {
+                BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                    messages.push(trap_message(file, "integer overflow", op_location))
+                }
+                BinOp::Div | BinOp::Rem => {
+                    messages.push(trap_message(file, "division by zero", op_location));
+                    messages.push(trap_message(file, "integer overflow", op_location));
+                }
+                _ => {}
+            }
+        }
+        hir::ExprKind::Unary {
+            op,
+            op_location,
+            operand,
+        } => {
+            traps_in_expr(operand, file, messages);
+            if matches!(op, UnOp::Neg) {
+                messages.push(trap_message(file, "integer overflow", op_location));
+            }
+        }
+        hir::ExprKind::Print { args } => {
+            for arg in args {
+                if let hir::PrintArg::Expr(expr) = arg {
+                    traps_in_expr(expr, file, messages);
+                }
+            }
+        }
+    }
+}
+
+/// Returns the trap-message indices used in `function`, sorted.
+fn function_traps(function: &hir::Function, file: &str, messages: &[String]) -> Vec<usize> {
+    let mut used = Vec::new();
+    traps_in_block(&function.body, file, &mut used);
+    let mut indices: Vec<usize> = used
+        .iter()
+        .filter_map(|message| messages.binary_search(message).ok())
+        .collect();
+    indices.sort_unstable();
+    indices.dedup();
+    indices
+}
+
 /// Emits one Reef function into the object module.
 fn emit_function(
     module: &mut ObjectModule,
@@ -337,6 +474,8 @@ fn emit_function(
     literal_ids: &[DataId],
     literals: &[Vec<u8>],
     memcpy_id: FuncId,
+    message_ids: &[DataId],
+    messages: &[String],
 ) -> Result<(), String> {
     let id = func_ids[index];
     let mut ctx = module.make_context();
@@ -359,6 +498,13 @@ fn emit_function(
         literal_refs.insert(
             literal,
             module.declare_data_in_func(literal_ids[literal], &mut ctx.func),
+        );
+    }
+    let mut trap_refs: HashMap<usize, GlobalValue> = HashMap::new();
+    for trap in function_traps(function, file, messages) {
+        trap_refs.insert(
+            trap,
+            module.declare_data_in_func(message_ids[trap], &mut ctx.func),
         );
     }
     let config = module.target_config();
@@ -404,6 +550,8 @@ fn emit_function(
             literal_refs,
             memcpy_ref,
             literals,
+            trap_refs,
+            trap_messages: messages,
         };
         generator.compile_body(function);
         generator.b.seal_all_blocks();
@@ -457,6 +605,10 @@ struct FunctionGen<'a, 'f> {
     memcpy_ref: FuncRef,
     /// Every distinct string literal in the program, in index order.
     literals: &'f [Vec<u8>],
+    /// The data symbol of each trap message used in this function.
+    trap_refs: HashMap<usize, GlobalValue>,
+    /// Every distinct trap message in the program, sorted.
+    trap_messages: &'f [String],
 }
 
 impl<'a, 'f> FunctionGen<'a, 'f> {
@@ -509,26 +661,19 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     /// process writes exactly one line to standard error, retrying partial
     /// writes, exits with status 70, and never returns to the caller.
     fn emit_trap(&mut self, cause: &str, location: &Location) {
-        let message = format!(
-            "error: runtime trap: {cause} at {}:{}:{}\n",
-            self.file, location.line, location.column
-        );
-        let bytes = message.as_bytes();
-        let slot = self.print_buffer_slot();
-        let base = self.b.ins().stack_addr(types::I64, slot, 0i32);
+        let message = trap_message(self.file, cause, location);
+        let index = self
+            .trap_messages
+            .binary_search(&message)
+            .expect("trap message is in the trap table");
+        let symbol = *self
+            .trap_refs
+            .get(&index)
+            .expect("trap message reference is declared");
+        let address = self.b.ins().symbol_value(types::I64, symbol);
         let fd = self.b.ins().iconst(types::I32, 2i64);
-        for chunk in bytes.chunks(PRINT_BUFFER_SIZE) {
-            for (index, byte) in chunk.iter().enumerate() {
-                let offset = self.iconst(index as i64);
-                let address = self.b.ins().iadd(base, offset);
-                let value = self.b.ins().iconst(types::I8, *byte as i64);
-                self.b
-                    .ins()
-                    .store(MemFlagsData::trusted(), value, address, 0i32);
-            }
-            let length = self.iconst(chunk.len() as i64);
-            self.write_all(fd, base, length);
-        }
+        let length = self.iconst(message.len() as i64);
+        self.write_all(fd, address, length);
         let status = self.b.ins().iconst(types::I32, 70i64);
         let exit_ref = self.exit_ref;
         let call = self.b.ins().call(exit_ref, &[status]);
