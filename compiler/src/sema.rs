@@ -101,7 +101,8 @@ fn check_function(
     }
     let completes_normally = block_completes(&function.body);
     let tail = match &function.body.tail {
-        Some(tail) => Some(checker.expected(tail, return_type)?),
+        Some(tail) if completes_normally => Some(checker.expected(tail, return_type)?),
+        Some(tail) => Some(checker.discarded(tail)?),
         None => {
             if return_type != HType::Unit && completes_normally {
                 return Err(missing_value_at_name(
@@ -1143,6 +1144,10 @@ mod tests {
                 .is_ok()
         );
         assert!(checked("fn f() -> Int { return 1; 2 }\nfn main() { }").is_ok());
+        // An unreachable tail is still checked, but need not match the return type.
+        assert!(checked("fn f() -> Int { return 1; false }\nfn main() { }").is_ok());
+        let d = err("fn f() -> Int { return 1; missing }\nfn main() { }");
+        assert_eq!(d.code, codes::E1001);
     }
 
     #[test]
