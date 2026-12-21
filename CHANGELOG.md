@@ -95,6 +95,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   overflows the compiler's stack and aborts without a diagnostic (REQ-078). The
   pipeline returns its outcome to the calling thread, so a caller that holds
   the standard-error lock cannot deadlock against it.
+- A nested `print` argument is checked argument-first like a parenthesised one,
+  so `print(print(missing))` reports the undefined variable (E1001), not E1111.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

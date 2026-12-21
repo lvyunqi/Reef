@@ -818,6 +818,16 @@ const CASES: &[Case] = &[
         help: "move the `print` to statement position, or remove it from this expression.",
     },
     Case {
+        name: "print_inside_print_bad_argument",
+        source: "fn main() {\n    print(print(missing));\n}\n",
+        code: "E1001",
+        line: 2,
+        column: 17,
+        message: "undefined variable `missing`",
+        reason: "no visible `let` binding or parameter has this name at this point in the program.",
+        help: "declare the variable with `let missing = ...;` before this use, or fix the spelling.",
+    },
+    Case {
         name: "print_unit_call",
         source: "fn f() { }\nfn main() {\n    print(f());\n}\n",
         code: "E1105",
@@ -1878,8 +1888,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 116, "the diagnostic corpus has 116 cases");
-    assert_eq!(CASES.len(), 116, "the case table has 116 rows");
+    assert_eq!(names.len(), 117, "the diagnostic corpus has 117 cases");
+    assert_eq!(CASES.len(), 117, "the case table has 117 rows");
 }
 
 // REQ-072, REQ-078: each reported diagnostic is one header line and two

@@ -391,7 +391,16 @@ impl Checker<'_> {
     fn print_arguments(&mut self, args: &[ast::Expr]) -> Result<Vec<hir::PrintArg>, Diagnostic> {
         let mut checked = Vec::with_capacity(args.len());
         for arg in args {
-            if let ExprKind::Print { kw_loc, .. } = &arg.kind {
+            if let ExprKind::Print {
+                kw_loc,
+                args: inner,
+            } = &arg.kind
+            {
+                // Diagnostics ordering: a nested `print` is rejected for its
+                // result type only after its own arguments are checked, so a
+                // direct nested `print` and a parenthesised one report the
+                // same first error.
+                self.print_arguments(inner)?;
                 return Err(print_where_value(*kw_loc));
             }
             if let ExprKind::Str(bytes) = &arg.kind {
