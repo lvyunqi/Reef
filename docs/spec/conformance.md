@@ -46,7 +46,7 @@ that job is green.
 | `REQ-022` | `sema::tests::literal_types`; `tests/e2e.rs::req_050_int_representation` |
 | `REQ-023` | `sema::tests::let_rules`; `tests/diagnostics.rs::let_errors` |
 | `REQ-024` | `sema::tests::scopes_and_shadowing`; `tests/e2e.rs::req_024_scopes` |
-| `REQ-025` | `sema::tests::name_resolution_errors`; `tests/diagnostics.rs::name_errors` |
+| `REQ-025` | `sema::tests::name_resolution_errors`; `tests/diagnostics.rs::name_errors`; `tests/diagnostics.rs::undefined_variable_golden` |
 | `REQ-026` | `sema::tests::assignment_rules`; `tests/diagnostics.rs::assignment_errors`; `tests/e2e.rs::req_026_mutation` |
 | `REQ-027` | `sema::tests::block_values_and_scopes`; `tests/e2e.rs::req_027_block_statements` |
 | `REQ-028` | `sema::tests::if_rules`; `tests/diagnostics.rs::non_bool_condition_golden`; `tests/e2e.rs::req_028_if_chains` |
@@ -96,8 +96,8 @@ that job is green.
 | `REQ-070` | `tests/diagnostics.rs::single_error_stops_build`; `tests/cli.rs::failed_build_leaves_output_untouched` |
 | `REQ-071` | `tests/diagnostics.rs` (all cases); golden files |
 | `REQ-072` | `tests/diagnostics.rs::every_registered_code_is_exercised`; `tests/diagnostics.rs::every_diagnostic_has_three_parts` |
-| `REQ-073` | `tests/diagnostics.rs::type_mismatch_golden` and the other three golden cases |
-| `REQ-074` | `tests/diagnostics.rs::type_mismatch_json_golden` and the other three JSON goldens |
+| `REQ-073` | `tests/diagnostics.rs::type_mismatch_golden` and the other four golden cases |
+| `REQ-074` | `tests/diagnostics.rs::type_mismatch_json_golden` and the other four JSON goldens |
 | `REQ-075` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases` |
 | `REQ-076` | `tests/cli.rs::req_080_help_and_version`; `tests/cli.rs::req_076_success_is_silent` |
 | `REQ-077` | `tests/cli.rs::req_077_driver_errors` |

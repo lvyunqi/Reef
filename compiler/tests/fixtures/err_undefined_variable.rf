@@ -1,0 +1,4 @@
+// An identifier that has no visible binding.
+fn main() {
+    print(missing);
+}

@@ -252,7 +252,7 @@ impl Checker<'_> {
             }
             Stmt::Return { kw_loc, value } => match value {
                 Some(value) => {
-                    let value = self.expected(value, self.return_type)?;
+                    let value = self.return_value(value)?;
                     Ok(hir::Stmt::Return { value: Some(value) })
                 }
                 None => {
@@ -356,6 +356,18 @@ impl Checker<'_> {
             return Err(unit_where_value(checked.location));
         }
         Err(type_mismatch(checked.location, expected, found))
+    }
+
+    /// Checks the operand of `return expr;` against the declared return type.
+    ///
+    /// A `print` expression is `E1111` at the `print` keyword in every
+    /// function, including one that returns unit: a return operand is not a
+    /// unit-block tail (REQ-031).
+    fn return_value(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
+        if let ExprKind::Print { kw_loc, .. } = &expr.kind {
+            return Err(print_where_value(*kw_loc));
+        }
+        self.expected(expr, self.return_type)
     }
 
     fn print_arguments(&mut self, args: &[ast::Expr]) -> Result<Vec<hir::PrintArg>, Diagnostic> {
@@ -1107,6 +1119,9 @@ mod tests {
         assert_eq!(d.code, codes::E1101);
         assert!(d.message.contains("expected `()`"));
         let d = err("fn f() -> Int { return print(1); }\nfn main() { }");
+        assert_eq!(d.code, codes::E1111);
+        // REQ-031: a return operand is a value position in a unit function too.
+        let d = err("fn f() { return print(1); }\nfn main() { }");
         assert_eq!(d.code, codes::E1111);
         let d = err("fn f() -> Int { return g(); }\nfn g() { }\nfn main() { }");
         assert_eq!(d.code, codes::E1105);

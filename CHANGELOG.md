@@ -37,6 +37,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   the remaining bytes.
 - The linker creates its temporary object in a private, exclusively created
   directory instead of a predictable path.
+- A `print` expression as the operand of `return expr;` is now reported as
+  `E1111` in a unit-returning function, as in every other return position.
+- Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
 

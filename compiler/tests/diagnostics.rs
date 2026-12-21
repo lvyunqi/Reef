@@ -738,6 +738,16 @@ const CASES: &[Case] = &[
         help: "move the `print` to statement position, or remove it from this expression.",
     },
     Case {
+        name: "print_as_return_unit_function",
+        source: "fn f() {\n    return print(1);\n}\nfn main() { }\n",
+        code: "E1111",
+        line: 2,
+        column: 12,
+        message: "`print` cannot be used where a value is required",
+        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
+        help: "move the `print` to statement position, or remove it from this expression.",
+    },
+    Case {
         name: "print_as_tail",
         source: "fn f() -> Int {\n    print(1)\n}\nfn main() { }\n",
         code: "E1111",
@@ -1218,6 +1228,9 @@ const MAIN_ERRORS: &[&str] = &[
 ];
 
 /// Case names exercised by one grouped diagnostic test.
+const UNDEFINED_VARIABLE_CASES: &[&str] = &["undefined_variable"];
+
+/// Case names exercised by one grouped diagnostic test.
 const NAME_ERRORS: &[&str] = &[
     "assignment_unknown_variable",
     "call_variable",
@@ -1317,6 +1330,7 @@ const PRINT_ERRORS: &[&str] = &[
     "print_as_argument",
     "print_as_if_condition",
     "print_as_return",
+    "print_as_return_unit_function",
     "print_as_tail",
     "print_as_value",
     "print_as_while_condition",
@@ -1558,6 +1572,33 @@ fn main_errors() {
 #[test]
 fn name_errors() {
     assert_text_group(NAME_ERRORS);
+}
+
+// REQ-025, REQ-073: undefined variable; golden text fixture.
+
+#[test]
+fn undefined_variable_golden() {
+    assert_text_group(UNDEFINED_VARIABLE_CASES);
+    check_golden(
+        "err_undefined_variable.rf",
+        concat!(
+            "err_undefined_variable.rf:3:11: error[E1001]: undefined variable `missing`\n",
+            "  = reason: no visible `let` binding or parameter has this name at this point in the program.\n",
+            "  = help: declare the variable with `let missing = ...;` before this use, or fix the spelling.\n",
+        ),
+        false,
+    );
+}
+
+// REQ-074: the same golden undefined-variable case in compact JSON.
+
+#[test]
+fn undefined_variable_json_golden() {
+    check_golden(
+        "err_undefined_variable.rf",
+        "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1001\",\"file\":\"err_undefined_variable.rf\",\"line\":3,\"column\":11,\"message\":\"undefined variable `missing`\",\"reason\":\"no visible `let` binding or parameter has this name at this point in the program.\",\"help\":\"declare the variable with `let missing = ...;` before this use, or fix the spelling.\"}]}\n",
+        true,
+    );
 }
 
 // REQ-023: `let` bindings need an initializer, a matching type, and a value.
@@ -1804,8 +1845,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 112, "the diagnostic corpus has 112 cases");
-    assert_eq!(CASES.len(), 112, "the case table has 112 rows");
+    assert_eq!(names.len(), 113, "the diagnostic corpus has 113 cases");
+    assert_eq!(CASES.len(), 113, "the case table has 113 rows");
 }
 
 // REQ-072, REQ-078: each reported diagnostic is one header line and two
