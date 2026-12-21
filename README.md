@@ -26,13 +26,17 @@ is run.
 
 The only supported way to build and test Reef is the `compiler` job of the
 GitHub Actions workflow in `.github/workflows/ci.yml`. It builds the workspace
-and runs the test suite on `ubuntu-latest`. CI builds `reef` on Linux x86-64
-and runs the end-to-end suite, which compiles, links, and executes `hello.rf`
-and `fib.rf` and checks that they print `hello` and `fib(30) = 832040`.
+and runs the full test suite on `ubuntu-latest`: the unit tests, the command
+line tests in `compiler/tests/cli.rs`, the diagnostic tests in
+`compiler/tests/diagnostics.rs` (a 112-case corpus with text and JSON
+goldens), and the end-to-end suite in `compiler/tests/e2e.rs`, which
+compiles, links, and executes real programs for the language semantics,
+checked arithmetic traps, and print output.
 
-Local builds are not part of the project's evidence. The specification lives
-in [docs/spec/README.md](docs/spec/README.md); the M1 command line is
-`reef build <file.rf> [-o <output>] [--error-format=text|json]`.
+To see the result of a run, open the Checks tab of the pull request, or run
+`gh run view <run-id>`. Local builds are not part of the project's evidence.
+The specification lives in [docs/spec/README.md](docs/spec/README.md); the M1
+command line is `reef build <file.rf> [-o <output>] [--error-format=text|json]`.
 
 ## License
 

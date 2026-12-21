@@ -112,7 +112,7 @@ that job is green.
 | `REQ-081` | `tests/cli.rs::req_081_output_path`; `tests/cli.rs::failed_build_leaves_output_untouched` |
 | `REQ-082` | `tests/cli.rs::req_082_error_format_option` |
 | `REQ-083` | Design and review only; see gaps |
-| `REQ-084` | `tests/cli.rs::req_084_build_does_not_execute_program`; `tests/e2e.rs` (compiled output shown to be independent of `reef`) |
+| `REQ-084` | `tests/cli.rs::req_084_build_does_not_execute_program`; `tests/e2e.rs::req_084_built_program_runs_without_reef` |
 | `REQ-085` | `tests/cli.rs::req_085_usage_errors` |
 | `REQ-086` | `tests/cli.rs::req_086_exit_statuses`; `tests/e2e.rs::req_056_trap_diagnostic` |
 | `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions` |
@@ -129,6 +129,7 @@ that job is green.
 | `REQ-088` byte-level determinism | The system linker decides the final ELF bytes | Code generation takes no input other than the typed program and has no clock, environment, or randomness; verified by review. Tests do not compare ELF bytes. |
 | Partial `write` retry (`REQ-064`) | Linux regular files and pipes accept the small writes used by `print` in tests | The runtime loop retries short writes; the retry branch is not forced by a test. |
 | Linker failure path (`REQ-077`) | Hard to provoke reliably on the CI image | Exercised by pointing `-o` at an unwritable path, which fails the link step; other linker failures take the same code path. |
+| `E1108` unreachable in M1 | Every expression has type `Int`, `Bool`, or unit, and a unit `print` argument is reported as `E1105` before `E1108` can fire | The code stays in the registry for future types; `tests/diagnostics.rs::every_registered_code_is_exercised` asserts the covered set is the registry minus `E1108` |
 
 ### Out of scope for M1 (non-goals)
 
