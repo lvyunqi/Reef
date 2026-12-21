@@ -1811,6 +1811,50 @@ fn type_mismatch_json_golden() {
     );
 }
 
+// REQ-072, REQ-078: the nesting limit reports a diagnostic with the full
+// three-part text form instead of ending the process.
+
+/// Returns the source of a program nested past the parser's limit.
+fn nesting_limit_source() -> String {
+    let over = (reef::parser::MAX_NESTING_DEPTH + 5) as usize;
+    let mut source = String::from("fn main() {\n    let x = ");
+    source.push_str(&"(".repeat(over));
+    source.push_str("true");
+    source.push_str(&")".repeat(over));
+    source.push_str(";\n}\n");
+    source
+}
+
+#[test]
+fn nesting_limit_reports_its_diagnostic() {
+    let dir = TempDir::new("diag-nesting-limit");
+    let source = nesting_limit_source();
+    let input = write_source(&dir, "case.rf", &source);
+    let run = reef(&dir, &["build", &input, "-o", "prog"]);
+    let stderr = run.err();
+    assert_eq!(run.status, 1, "stderr:\n{stderr}");
+    assert_eq!(run.out(), "", "a diagnostic wrote to standard output");
+    assert_eq!(
+        stderr.lines().count(),
+        3,
+        "expected three lines: {stderr:?}"
+    );
+    // The diagnostic points at the parenthesis that exceeds the limit: the
+    // first one after `MAX_NESTING_DEPTH` levels. The column is one-based, and
+    // `    let x = ` is 12 characters, so the limit-th parenthesis is at 12 + 512.
+    let column = "    let x = ".chars().count() + reef::parser::MAX_NESTING_DEPTH as usize;
+    assert!(
+        stderr.starts_with(&format!(
+            "case.rf:2:{column}: error[E0204]: expression or block nests too deeply\n"
+        )),
+        "unexpected header: {stderr:?}"
+    );
+    assert!(
+        !dir.join("prog").exists(),
+        "a rejected build wrote an output"
+    );
+}
+
 // REQ-072, REQ-079: every code in the registry is exercised by at least one
 // case, and no case reports a code outside the registry.
 //
@@ -1834,6 +1878,7 @@ fn every_registered_code_is_exercised() {
         codes::E0201,
         codes::E0202,
         codes::E0203,
+        codes::E0204,
         codes::E1001,
         codes::E1002,
         codes::E1003,
@@ -1854,10 +1899,14 @@ fn every_registered_code_is_exercised() {
         codes::E1110,
         codes::E1111,
     ];
-    assert_eq!(registry.len(), 27, "the M1 registry has 27 codes");
+    assert_eq!(registry.len(), 28, "the M1 registry has 28 codes");
     let unique: HashSet<&str> = registry.iter().copied().collect();
     assert_eq!(unique.len(), registry.len(), "registry codes are unique");
-    let covered: HashSet<&str> = CASES.iter().map(|case| case.code).collect();
+    // `E0204` is exercised by `nesting_limit_reports_its_diagnostic` below
+    // instead of the corpus table: its source is generated from the parser's
+    // own limit, which is not `const` data the table can hold.
+    let mut covered: HashSet<&str> = CASES.iter().map(|case| case.code).collect();
+    covered.insert(codes::E0204);
     let expected: HashSet<&str> = registry
         .iter()
         .copied()

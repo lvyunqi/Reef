@@ -13,13 +13,25 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
     let mut parser = Parser {
         tokens,
         position: 0,
+        depth: 0,
     };
     parser.program()
 }
 
+/// The nesting depth at which parsing reports `E0204` instead of descending
+/// further.
+///
+/// Every recursive level of the grammar uses a bounded amount of Rust stack, so
+/// the limit keeps the compiler well inside the 64 MiB stack the driver gives
+/// the pipeline. It is far above anything a source file normally contains: a
+/// hand-written program rarely goes beyond a few dozen levels.
+pub const MAX_NESTING_DEPTH: u32 = 512;
+
 struct Parser<'a> {
     tokens: &'a [Token],
     position: usize,
+    /// Current nesting depth of expressions and blocks.
+    depth: u32,
 }
 
 impl Parser<'_> {
@@ -150,6 +162,14 @@ impl Parser<'_> {
     }
 
     fn block(&mut self) -> Result<Block, Diagnostic> {
+        self.enter_nesting()?;
+        let block = self.block_inner();
+        self.depth -= 1;
+        block
+    }
+
+    /// Parses a block after its nesting level has been counted.
+    fn block_inner(&mut self) -> Result<Block, Diagnostic> {
         let location = self.expect(&TokenKind::LBrace, "`{` to start a block")?;
         let mut statements = Vec::new();
         let mut tail = None;
@@ -352,43 +372,99 @@ impl Parser<'_> {
     }
 
     fn expression(&mut self) -> Result<Expr, Diagnostic> {
-        self.binary(1)
+        self.enter_nesting()?;
+        let expr = self.binary(1);
+        self.depth -= 1;
+        expr
+    }
+
+    /// Counts one more level of nesting at the current token, or reports
+    /// `E0204` when the limit is reached.
+    ///
+    /// Every caller releases the level it charged, so the counter returns to
+    /// zero when a construct is complete and separate statements do not
+    /// accumulate.
+    fn enter_nesting(&mut self) -> Result<(), Diagnostic> {
+        self.enter_nesting_at(self.peek().location)
+    }
+
+    /// Counts one more level of nesting, reported at `location`.
+    ///
+    /// Every construct that adds a level to the tree charges through this one
+    /// function, so the bound is the same for parentheses, blocks, prefix
+    /// operators, and binary folds.
+    fn enter_nesting_at(&mut self, location: Location) -> Result<(), Diagnostic> {
+        if self.depth >= MAX_NESTING_DEPTH {
+            return Err(Diagnostic::new(
+                codes::E0204,
+                location,
+                "expression or block nests too deeply",
+                format!(
+                    "the compiler parses at most {MAX_NESTING_DEPTH} nested expressions and blocks, which keeps its own stack bounded."
+                ),
+                "simplify the expression, or split it into intermediate `let` bindings."
+                    .to_string(),
+            ));
+        }
+        self.depth += 1;
+        Ok(())
     }
 
     /// Precedence climbing over the binary operators. `min_precedence` is 1
     /// for `||` through 5 for the multiplicative operators.
     fn binary(&mut self, min_precedence: u8) -> Result<Expr, Diagnostic> {
         let mut lhs = self.unary()?;
-        loop {
+        // Folding an operator wraps its operands, so each fold adds one level to
+        // the tree without adding a parser frame. A left-associative chain such
+        // as `a + b + c + ...` is folded here, so the fold charges the same
+        // nesting budget that parentheses use.
+        let mut charged = 0u32;
+        let result = loop {
             let Some((op, precedence)) = binary_operator(&self.peek().kind) else {
-                break;
+                break Ok(lhs);
             };
             if precedence < min_precedence {
-                break;
+                break Ok(lhs);
             }
             let op_loc = self.peek().location;
+            if let Err(diagnostic) = self.enter_nesting_at(op_loc) {
+                break Err(diagnostic);
+            }
+            charged += 1;
             self.bump();
-            let rhs = self.binary(precedence + 1)?;
-            let location = lhs.location;
-            lhs = Expr {
-                location,
-                kind: ExprKind::Binary {
-                    op,
-                    op_loc,
-                    lhs: Box::new(lhs),
-                    rhs: Box::new(rhs),
-                },
-            };
-        }
-        Ok(lhs)
+            match self.binary(precedence + 1) {
+                Ok(rhs) => {
+                    let location = lhs.location;
+                    lhs = Expr {
+                        location,
+                        kind: ExprKind::Binary {
+                            op,
+                            op_loc,
+                            lhs: Box::new(lhs),
+                            rhs: Box::new(rhs),
+                        },
+                    };
+                }
+                Err(diagnostic) => break Err(diagnostic),
+            }
+        };
+        self.depth -= charged;
+        result
     }
 
     /// Parses a run of prefix operators and its operand.
     ///
-    /// The operators are collected in a loop instead of recursing, so a long
-    /// chain such as `!!!!...` consumes no parser stack per operator. The
-    /// resulting tree is the same one a recursive descent would build.
+    /// The operators are collected in a loop instead of recursing, so parsing
+    /// them costs no parser stack per operator. The resulting tree is the same
+    /// one a recursive descent would build, so the operators still charge the
+    /// nesting budget below.
     fn unary(&mut self) -> Result<Expr, Diagnostic> {
+        // Each operator adds a level of the tree, and the tree is dropped
+        // recursively, so the chain charges the same nesting budget that
+        // parentheses use. The operators are charged as they are consumed, so
+        // the reported token is the first one past the bound, and the budget
+        // they hold is in place while their operand is parsed: `!!(...)`
+        // therefore cannot spend the same levels twice.
         let mut operators = Vec::new();
         loop {
             let (op, op_loc) = match self.peek().kind {
@@ -396,10 +472,21 @@ impl Parser<'_> {
                 TokenKind::Bang => (UnOp::Not, self.peek().location),
                 _ => break,
             };
+            if let Err(diagnostic) = self.enter_nesting_at(op_loc) {
+                self.depth -= operators.len() as u32;
+                return Err(diagnostic);
+            }
             self.bump();
             operators.push((op, op_loc));
         }
-        let mut expr = self.primary()?;
+        let mut expr = match self.primary() {
+            Ok(expr) => expr,
+            Err(diagnostic) => {
+                self.depth -= operators.len() as u32;
+                return Err(diagnostic);
+            }
+        };
+        self.depth -= operators.len() as u32;
         for (op, op_loc) in operators.into_iter().rev() {
             expr = Expr {
                 location: op_loc,
@@ -595,19 +682,23 @@ mod tests {
     }
 
     // A long prefix-operator chain is parsed without consuming parser stack per
-    // operator: the operators are collected in a loop and wrapped afterwards.
+    // operator, and a chain past the nesting bound is rejected before the tree
+    // becomes too deep to drop.
     #[test]
-    fn long_unary_chain_is_parsed_iteratively() {
-        let depth = 5_000;
-        let source = format!("fn main() {{ let x = {}true; }}", "!".repeat(depth));
+    fn long_unary_chain_is_bounded() {
+        // A chain inside the bound still parses, and every operator keeps its
+        // own location: the source reads `fn main() { let x = ...`.
+        let depth = 100u32;
+        let source = format!(
+            "fn main() {{ let x = {}true; }}",
+            "!".repeat(depth as usize)
+        );
         let program = parse_ok(&source);
         let body = &program.functions[0].body;
         let mut expr = match &body.statements[0] {
             Stmt::Let { init, .. } => Some(init),
             other => panic!("unexpected statement: {other:?}"),
         };
-        // Every operator keeps its own location, so the operators of a chain
-        // occupy consecutive columns starting at the first `!`.
         let mut columns = Vec::new();
         while let Some(current) = expr {
             match &current.kind {
@@ -623,12 +714,15 @@ mod tests {
                 other => panic!("unexpected expression: {other:?}"),
             }
         }
-        assert_eq!(columns.len(), depth);
-        // The source reads `fn main() { let x = ...`, so the first `!` is
-        // at column 21.
+        assert_eq!(columns.len(), depth as usize);
         assert_eq!(columns.first().copied(), Some(21));
-        let last = 21 + u32::try_from(depth).expect("depth fits in a column") - 1;
-        assert_eq!(columns.last().copied(), Some(last));
+        assert_eq!(columns.last().copied(), Some(21 + depth - 1));
+
+        // A chain past the bound is rejected with E0204 rather than built.
+        let over = MAX_NESTING_DEPTH as usize + 100;
+        let source = format!("fn main() {{ let x = {}true; }}", "!".repeat(over));
+        let d = parse_err(&source);
+        assert_eq!(d.code, codes::E0204);
     }
 
     // Mixed prefix operators keep their source order: the last one is the

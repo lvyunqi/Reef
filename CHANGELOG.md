@@ -132,6 +132,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Add a command-line test that a program using unreachable code, loop back
   edges, and branch-local bindings never reaches an internal compiler panic
   (REQ-078).
+- Expressions and blocks nested more than 512 levels deep are rejected with the
+  new diagnostic `E0204` instead of driving the compiler past its own recursion.
+  The count is of open expressions and blocks, so the source depth that reaches
+  the bound depends on where the value is written. The bound and the code are
+  proposed for the specification by RFC 0001; until it is accepted they are an
+  implementation limit recorded in the conformance gap table.
 - The end-to-end tests retry launching a program while the kernel reports it
   busy, so a concurrent test's fork cannot fail an unrelated run.
 - Test temporary directories are created exclusively, so a directory left by an
@@ -146,5 +152,7 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   narrow that gap to the linker's share of the final bytes.
 - `docs/spec/conformance.md`: trace `REQ-083` to the new end-to-end test and
   state which unsupported-host branches CI does not execute.
+- `docs/spec/conformance.md`: record the nesting bound and `E0204` as an
+  implementation limit proposed by RFC 0001, not yet part of the specification.
 
 [Unreleased]: https://github.com/lvyunqi/Reef/compare/main...HEAD

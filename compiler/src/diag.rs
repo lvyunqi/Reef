@@ -27,6 +27,8 @@ pub mod codes {
     pub const E0202: &str = "E0202";
     /// A `fn` definition appears inside a block.
     pub const E0203: &str = "E0203";
+    /// An expression or block is nested too deeply for the compiler to parse.
+    pub const E0204: &str = "E0204";
     /// Use of a variable name with no visible binding.
     pub const E1001: &str = "E1001";
     /// Call of a name that is neither a declared function nor a visible

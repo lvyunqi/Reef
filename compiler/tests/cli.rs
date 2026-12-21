@@ -1048,40 +1048,123 @@ fn internal_invariants_hold_for_unreachable_and_looping_code() {
     }
 }
 
+// REQ-078: a deeply nested program is rejected with a diagnostic instead of
+// crashing the compiler. The limit is far above ordinary source text, so a
+// program under it still builds.
+
 #[test]
-fn deeply_nested_expressions_do_not_crash_the_compiler() {
+fn deeply_nested_expressions_report_the_nesting_limit() {
     let dir = TempDir::new("cli-deep-nesting");
-    let depth = 5_000;
-    let unary = format!("fn main() {{\n    print({}true);\n}}\n", "!".repeat(depth));
+    let over = reef::parser::MAX_NESTING_DEPTH as usize + 200;
     let paren = format!(
         "fn main() {{\n    print({}true{});\n}}\n",
-        "(".repeat(depth),
-        ")".repeat(depth)
+        "(".repeat(over),
+        ")".repeat(over)
     );
-    for (name, source) in [("unary.rf", unary), ("paren.rf", paren)] {
+    let nested_block = format!(
+        "fn main() {{\n    {}{}\n}}\n",
+        "{ ".repeat(over),
+        " }".repeat(over)
+    );
+    // A prefix-operator chain builds the same deep tree even though it is
+    // parsed iteratively, so it must hit the bound too rather than fail while
+    // the tree is dropped.
+    let unary = format!("fn main() {{\n    print({}true);\n}}\n", "!".repeat(over));
+    // A left-associative chain folds one level of tree per operator without
+    // adding a parser frame.
+    let mut add = String::from("fn main() {\n    let x = 1");
+    for _ in 0..over {
+        add.push_str(" + 1");
+    }
+    add.push_str(";\n    print(x);\n}\n");
+    // Prefix operators around a nested operand: the outer operators hold their
+    // budget while the operand is parsed, so the two cannot be spent twice.
+    let compound = format!(
+        "fn main() {{\n    let x = {}{}{}true{};\n    print(x);\n}}\n",
+        "!".repeat(over / 2),
+        "!".repeat(over / 2),
+        "(".repeat(over),
+        ")".repeat(over)
+    );
+    for (name, source) in [
+        ("paren.rf", paren),
+        ("blocks.rf", nested_block),
+        ("unary.rf", unary),
+        ("add.rf", add),
+        ("compound.rf", compound),
+    ] {
         let input = write_source(&dir, name, &source);
         let run = reef(&dir, &["build", &input, "-o", "deep.out"]);
-        assert!(
-            run.status != -1,
-            "{name}: the compiler ended without an exit status:\n{}",
-            run.err()
-        );
         let stderr = run.err();
         assert!(
             !stderr.contains("overflowed") && !stderr.contains("panicked"),
             "{name}: the compiler crashed instead of reporting an error:\n{stderr}"
         );
-        match run.status {
-            0 => assert_eq!(stderr, "", "{name}: a successful build is silent"),
-            1 => {
-                // The only failure this test permits is the unsupported-host
-                // driver error of a host without the backend. M1 has no nesting
-                // limit, so any other message would mean the nested expression
-                // was rejected or the build never reached it.
-                assert_driver_error(&run, "unsupported host");
-            }
-            other => panic!("{name}: unexpected exit status {other}:\n{stderr}"),
-        }
+        assert_eq!(run.status, 1, "{name}: stderr:\n{stderr}");
+        assert!(
+            stderr.contains("error[E0204]"),
+            "{name}: expected E0204, got:\n{stderr}"
+        );
+        assert!(
+            !dir.join("deep.out").exists(),
+            "{name}: a rejected build wrote an output"
+        );
+    }
+
+    // The deepest program that still parses goes through the whole pipeline:
+    // parse, check, generate, and drop. Derive its depth from the limit rather
+    // than guessing, so the boundary itself is what gets exercised. A value in
+    // a `let` initializer uses one level before its own parentheses begin, and
+    // the `let` statement inside a block uses another, so the deepest source
+    // depth that still parses is the limit minus those two.
+    let deepest = reef::parser::MAX_NESTING_DEPTH as usize - 2;
+    let accepted = format!(
+        "fn main() {{\n    let x = {}true{};\n    print(x);\n}}\n",
+        "(".repeat(deepest),
+        ")".repeat(deepest)
+    );
+    let input = write_source(&dir, "accepted.rf", &accepted);
+    let run = reef(&dir, &["build", &input, "-o", "accepted.out"]);
+    let stderr = run.err();
+    assert!(
+        !stderr.contains("overflowed") && !stderr.contains("panicked"),
+        "a program at the allowed depth crashed the compiler:\n{stderr}"
+    );
+    assert!(
+        !stderr.contains("error[E0204]"),
+        "a program inside the bound was rejected:\n{stderr}"
+    );
+    // On a supported host the accepted program must really build and be
+    // executable; on any other host the only acceptable outcome is the
+    // unsupported-host driver error, since the backend is Linux-only.
+    if supported() {
+        assert_eq!(run.status, 0, "an accepted program failed:\n{stderr}");
+        assert_eq!(run.out(), "", "a successful build wrote to standard output");
+        assert_eq!(stderr, "", "a successful build wrote to standard error");
+        assert!(
+            dir.join("accepted.out").is_file(),
+            "an accepted build wrote no executable"
+        );
+    } else {
+        assert_driver_error(&run, "unsupported host");
+    }
+
+    // A shallow program still parses.
+    let under = 100usize;
+    let ok = format!(
+        "fn main() {{\n    print({}true{});\n}}\n",
+        "(".repeat(under),
+        ")".repeat(under)
+    );
+    let input = write_source(&dir, "under.rf", &ok);
+    let run = reef(&dir, &["build", &input, "-o", "under.out"]);
+    assert!(
+        !run.err().contains("error[E0204]"),
+        "a shallow program was rejected:\n{}",
+        run.err()
+    );
+    if supported() {
+        assert_eq!(run.status, 0, "a shallow program failed:\n{}", run.err());
     }
 }
 
