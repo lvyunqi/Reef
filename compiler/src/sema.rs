@@ -541,57 +541,89 @@ fn check_binary_operand_types(
 
 // Flow analysis. All of it is purely syntactic: there is no constant folding.
 
+/// What one statement or block tells the flow analysis.
+#[derive(Clone, Copy)]
+struct Flow {
+    /// Whether the construct can reach its end (closing brace or next
+    /// statement).
+    completes: bool,
+    /// Whether it contains a reachable `break` that targets the loop
+    /// enclosing the construct.
+    has_break: bool,
+}
+
 /// Returns `true` if the block can reach its closing brace.
 fn block_completes(block: &ast::Block) -> bool {
-    block.statements.iter().all(completes)
+    flow_block(block).completes
 }
 
-/// Returns `true` if the statement can complete normally.
-fn completes(statement: &Stmt) -> bool {
-    match statement {
-        Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Expr { .. } | Stmt::While { .. } => true,
-        Stmt::Return { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => false,
-        Stmt::Block(block) => block_completes(block),
-        Stmt::If {
-            branches,
-            else_block,
-        } => match else_block {
-            None => true,
-            Some(else_block) => {
-                !(branches.iter().all(|(_, block)| !block_completes(block))
-                    && !block_completes(else_block))
-            }
-        },
-        Stmt::Loop { body } => block_has_break(body),
-    }
-}
-
-/// Returns `true` if the block contains a reachable `break` that targets the
-/// loop whose body this block is.
-fn block_has_break(block: &ast::Block) -> bool {
+/// Computes the flow facts of a block in one pass over its statements.
+///
+/// The analysis is bottom-up with no re-entry: each statement is visited once,
+/// so deeply nested `loop` and block statements stay linear.
+fn flow_block(block: &ast::Block) -> Flow {
+    let mut result = Flow {
+        completes: true,
+        has_break: false,
+    };
     for statement in &block.statements {
-        if statement_has_break(statement) {
-            return true;
-        }
-        if !completes(statement) {
-            return false;
+        let flow = flow(statement);
+        result.has_break |= flow.has_break;
+        if !flow.completes {
+            result.completes = false;
+            break;
         }
     }
-    false
+    result
 }
 
-fn statement_has_break(statement: &Stmt) -> bool {
+/// Computes the flow facts of one statement.
+fn flow(statement: &Stmt) -> Flow {
     match statement {
-        Stmt::Break { .. } => true,
-        Stmt::Block(block) => block_has_break(block),
+        Stmt::Let { .. } | Stmt::Assign { .. } | Stmt::Expr { .. } | Stmt::While { .. } => Flow {
+            completes: true,
+            has_break: false,
+        },
+        Stmt::Return { .. } | Stmt::Continue { .. } => Flow {
+            completes: false,
+            has_break: false,
+        },
+        Stmt::Break { .. } => Flow {
+            completes: false,
+            has_break: true,
+        },
+        Stmt::Block(block) => flow_block(block),
         Stmt::If {
             branches,
             else_block,
         } => {
-            branches.iter().any(|(_, block)| block_has_break(block))
-                || else_block.as_ref().is_some_and(block_has_break)
+            let mut completes = else_block.is_none();
+            let mut has_break = false;
+            for (_, block) in branches {
+                let flow = flow_block(block);
+                completes |= flow.completes;
+                has_break |= flow.has_break;
+            }
+            if let Some(block) = else_block {
+                let flow = flow_block(block);
+                completes |= flow.completes;
+                has_break |= flow.has_break;
+            }
+            Flow {
+                completes,
+                has_break,
+            }
         }
-        _ => false,
+        Stmt::Loop { body } => {
+            // A `loop` completes normally exactly when its body contains a
+            // reachable `break`; that `break` targets this loop, not an outer
+            // one, so it does not propagate further.
+            let flow = flow_block(body);
+            Flow {
+                completes: flow.has_break,
+                has_break: false,
+            }
+        }
     }
 }
 
@@ -1257,6 +1289,18 @@ mod tests {
         assert!(!completes(
             "fn f() -> Int { loop { return 1; break; } }\nfn main() { }"
         ));
+        // Deeply nested loops and blocks are analysed in one pass: before the
+        // flow analysis was linear this nesting was exponential.
+        let mut nested = String::from("fn f() -> Int {\n");
+        for _ in 0..30 {
+            nested.push_str("loop { {");
+        }
+        nested.push_str("return 1;");
+        for _ in 0..30 {
+            nested.push_str("} }");
+        }
+        nested.push_str("\n}\nfn main() { }\n");
+        assert!(checked(&nested).is_ok());
     }
 
     fn completes_if_without_else(source: &str) -> bool {

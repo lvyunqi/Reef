@@ -61,6 +61,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   in the program (quadratic in the number of functions).
 - `reef build` refuses an output path that names the same file as its input,
   instead of overwriting the source.
+- Flow analysis visits each statement once, so deeply nested `loop` and block
+  statements no longer take exponential time.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
