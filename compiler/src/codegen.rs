@@ -305,13 +305,20 @@ fn literals_in_expr(expr: &hir::Expr, literals: &mut Vec<Vec<u8>>) {
     }
 }
 
+/// Returns the index of `bytes` in the sorted literal table, in O(log n).
+fn literal_index(literals: &[Vec<u8>], bytes: &[u8]) -> Option<usize> {
+    literals
+        .binary_search_by(|item| item.as_slice().cmp(bytes))
+        .ok()
+}
+
 /// Returns the literal indices used in `function`.
 fn function_literals(function: &hir::Function, literals: &[Vec<u8>]) -> Vec<usize> {
     let mut all = Vec::new();
     literals_in_block(&function.body, &mut all);
     let mut used: Vec<usize> = all
         .iter()
-        .filter_map(|bytes| literals.iter().position(|item| item == bytes))
+        .filter_map(|bytes| literal_index(literals, bytes))
         .collect();
     used.sort_unstable();
     used.dedup();
@@ -936,11 +943,8 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     /// The bytes live in the object's read-only data; each chunk is copied
     /// into the print buffer with one `memcpy` call.
     fn print_bytes(&mut self, base: Value, bytes: &[u8]) {
-        let index = self
-            .literals
-            .iter()
-            .position(|literal| literal == bytes)
-            .expect("string literal is in the literal table");
+        let index =
+            literal_index(self.literals, bytes).expect("string literal is in the literal table");
         let symbol = *self
             .literal_refs
             .get(&index)
