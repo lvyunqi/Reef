@@ -80,6 +80,27 @@ fn req_011_entry_point_is_main() {
     assert_ran(&run, 0, "main\n");
 }
 
+// REQ-007: a literal with leading zeros denotes its decimal value, not an
+// octal or other reading. The lexer test covers the token; this covers the
+// value the program computes and prints.
+
+#[test]
+fn req_007_leading_zeros_are_decimal() {
+    require_linux!();
+    let source = concat!(
+        "fn main() {\n",
+        "    print(007);\n",
+        "    print(007 + 1);\n",
+        "    print(0008);\n",
+        "    print(010);\n",
+        "    print(00);\n",
+        "}\n",
+    );
+    let run = run_source("req007-zeros", source);
+    // `010` reads as ten, which an octal reading would make eight.
+    assert_ran(&run, 0, "7\n8\n8\n10\n0\n");
+}
+
 // REQ-015: operator precedence and associativity.
 
 #[test]

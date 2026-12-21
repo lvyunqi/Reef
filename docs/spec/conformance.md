@@ -19,7 +19,7 @@ that job is green.
 | `REQ-004` | `lexer::tests::line_comments` |
 | `REQ-005` | `lexer::tests::identifiers_and_keywords` |
 | `REQ-006` | `lexer::tests::operators_longest_match` |
-| `REQ-007` | `lexer::tests::integer_literal_range`; `tests/diagnostics.rs::integer_literal_out_of_range` |
+| `REQ-007` | `lexer::tests::integer_literal_range`; `tests/diagnostics.rs::integer_literal_out_of_range`; `tests/e2e.rs::req_007_leading_zeros_are_decimal` |
 | `REQ-008` | `lexer::tests::string_literals_and_escapes`; `tests/e2e.rs::req_062_print_bytes` |
 
 ### Grammar and evaluation order
