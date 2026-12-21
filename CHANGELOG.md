@@ -86,6 +86,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one, so grouping does not change diagnostic ordering.
 - A failed `poll` is checked: an interrupted wait retries, other errors end
   the write attempt instead of spinning.
+- Single-assignment local bindings and parameters are kept as direct SSA values
+  instead of Cranelift variables, so a function with many non-overlapping
+  `let` bindings no longer grows SSA bookkeeping quadratically; only slots
+  targeted by an assignment keep variable tracking.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

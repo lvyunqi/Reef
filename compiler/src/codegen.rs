@@ -479,6 +479,49 @@ fn function_traps(function: &hir::Function, file: &str, messages: &[String]) -> 
     indices
 }
 
+/// Returns, for every slot in `function`, whether an assignment targets it.
+///
+/// A parameter or a `let` binding is written once unless it is a `mut`
+/// binding that an assignment redefines. Only those reassigned slots need a
+/// Cranelift variable; every other slot keeps its SSA value directly.
+fn assigned_slots(function: &hir::Function) -> Vec<bool> {
+    let mut assigned = vec![false; function.slot_count as usize];
+    mark_assigned_block(&function.body, &mut assigned);
+    assigned
+}
+
+fn mark_assigned_block(block: &hir::Block, assigned: &mut [bool]) {
+    for statement in &block.statements {
+        mark_assigned_statement(statement, assigned);
+    }
+}
+
+fn mark_assigned_statement(statement: &hir::Stmt, assigned: &mut [bool]) {
+    match statement {
+        hir::Stmt::Assign { slot, .. } => assigned[*slot as usize] = true,
+        hir::Stmt::If {
+            branches,
+            else_block,
+        } => {
+            for (_, block) in branches {
+                mark_assigned_block(block, assigned);
+            }
+            if let Some(block) = else_block {
+                mark_assigned_block(block, assigned);
+            }
+        }
+        hir::Stmt::While { body, .. } | hir::Stmt::Loop { body } => {
+            mark_assigned_block(body, assigned)
+        }
+        hir::Stmt::Block(block) => mark_assigned_block(block, assigned),
+        hir::Stmt::Let { .. }
+        | hir::Stmt::Return { .. }
+        | hir::Stmt::Break
+        | hir::Stmt::Continue
+        | hir::Stmt::Expr(_) => {}
+    }
+}
+
 /// Emits one Reef function into the object module.
 fn emit_function(
     module: &mut ObjectModule,
@@ -536,14 +579,22 @@ fn emit_function(
         b.append_block_params_for_function_params(entry);
         b.switch_to_block(entry);
         b.seal_block(entry);
-        let mut slot_vars = Vec::with_capacity(function.slot_count as usize);
-        for _ in 0..function.slot_count {
-            slot_vars.push(b.declare_var(types::I64));
+        let assigned = assigned_slots(function);
+        let mut slots = Vec::with_capacity(function.slot_count as usize);
+        for reassigned in assigned {
+            slots.push(if reassigned {
+                Slot::Variable(b.declare_var(types::I64))
+            } else {
+                Slot::Value(None)
+            });
         }
         let param_values: Vec<Value> = b.block_params(entry).to_vec();
         for (position, value) in param_values.iter().enumerate() {
-            if let Some(var) = slot_vars.get(position).copied() {
-                b.def_var(var, *value);
+            if let Some(slot) = slots.get(position).copied() {
+                match slot {
+                    Slot::Value(_) => slots[position] = Slot::Value(Some(*value)),
+                    Slot::Variable(var) => b.def_var(var, *value),
+                }
             }
         }
         let temps = Temps {
@@ -563,7 +614,7 @@ fn emit_function(
             exit_ref,
             errno_ref,
             poll_ref,
-            slot_vars,
+            slots,
             temps,
             loops: Vec::new(),
             terminated: false,
@@ -605,6 +656,22 @@ struct Temps {
     write_left: Variable,
 }
 
+/// The SSA representation of one variable slot.
+///
+/// A slot that no assignment targets is written exactly once: a parameter at
+/// function entry, or a `let` that is never reassigned. Such a slot keeps its
+/// SSA value directly. Cranelift's SSA builder records every variable in a
+/// dense map over all blocks, so declaring a variable for every `let` makes a
+/// function with many single-assignment bindings grow quadratically. Only
+/// slots that can change are tracked as Cranelift variables.
+#[derive(Clone, Copy)]
+enum Slot {
+    /// A slot defined once, holding its SSA value once emitted.
+    Value(Option<Value>),
+    /// A slot that an assignment can redefine.
+    Variable(Variable),
+}
+
 /// State for emitting one Reef function.
 struct FunctionGen<'a, 'f> {
     b: FunctionBuilder<'a>,
@@ -614,7 +681,7 @@ struct FunctionGen<'a, 'f> {
     exit_ref: FuncRef,
     errno_ref: FuncRef,
     poll_ref: FuncRef,
-    slot_vars: Vec<Variable>,
+    slots: Vec<Slot>,
     temps: Temps,
     loops: Vec<LoopTargets>,
     terminated: bool,
@@ -745,19 +812,42 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
     }
 
+    /// Records `value` as the current definition of `slot`.
+    fn define_slot(&mut self, slot: u32, value: Value) {
+        match &mut self.slots[slot as usize] {
+            Slot::Value(current) => {
+                debug_assert!(
+                    current.is_none(),
+                    "a single-assignment slot is defined once"
+                );
+                *current = Some(value);
+            }
+            Slot::Variable(var) => {
+                let var = *var;
+                self.b.def_var(var, value);
+            }
+        }
+    }
+
+    /// Returns the current value of `slot`.
+    fn read_slot(&mut self, slot: u32) -> Value {
+        match self.slots[slot as usize] {
+            Slot::Value(value) => value.expect("a single-assignment slot is defined before use"),
+            Slot::Variable(var) => self.b.use_var(var),
+        }
+    }
+
     /// Emits one statement in the current open block.
     fn statement(&mut self, statement: &hir::Stmt) {
         self.ensure_open();
         match statement {
             hir::Stmt::Let { slot, init } => {
                 let value = self.expr(init);
-                let var = self.slot_vars[*slot as usize];
-                self.b.def_var(var, value);
+                self.define_slot(*slot, value);
             }
             hir::Stmt::Assign { slot, value } => {
                 let value = self.expr(value);
-                let var = self.slot_vars[*slot as usize];
-                self.b.def_var(var, value);
+                self.define_slot(*slot, value);
             }
             hir::Stmt::If {
                 branches,
@@ -876,7 +966,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 let value = if *value { 1 } else { 0 };
                 self.b.ins().iconst(types::I64, value)
             }
-            hir::ExprKind::Var(slot) => self.b.use_var(self.slot_vars[*slot as usize]),
+            hir::ExprKind::Var(slot) => self.read_slot(*slot),
             hir::ExprKind::Call { function, args } => {
                 let mut values = Vec::with_capacity(args.len());
                 for arg in args {
@@ -1372,5 +1462,86 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         let below = self.b.ins().icmp(IntCC::SignedLessThan, idx, twenty_four);
         self.brif(below, copy_block, done_block);
         self.enter(done_block);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lexer::lex;
+    use crate::parser::parse;
+    use crate::sema;
+
+    fn checked(source: &str) -> hir::Program {
+        let tokens = lex(source).expect("source lexes");
+        let program = parse(&tokens).expect("source parses");
+        sema::check(&program).expect("source checks")
+    }
+
+    #[test]
+    fn only_assigned_slots_declare_cranelift_variables() {
+        let program = checked(concat!(
+            "fn f(a: Int) -> Int {\n",
+            "    let x = a;\n",
+            "    let mut y = x;\n",
+            "    y = y + 1;\n",
+            "    if x > 0 {\n",
+            "        let z = y;\n",
+            "        return z;\n",
+            "    }\n",
+            "    let mut w = 0;\n",
+            "    loop {\n",
+            "        w = w + 1;\n",
+            "        if w > 2 {\n",
+            "            break;\n",
+            "        }\n",
+            "    }\n",
+            "    let mut never_assigned = w;\n",
+            "    never_assigned\n",
+            "}\n",
+            "\n",
+            "fn main() {\n",
+            "    print(f(1));\n",
+            "}\n",
+        ));
+        let f = &program.functions[0];
+        // Slots in declaration order: 0 = a, 1 = x, 2 = y, 3 = z, 4 = w,
+        // 5 = never_assigned. Only `y` and `w` are assignment targets.
+        assert_eq!(
+            assigned_slots(f),
+            vec![false, false, true, false, true, false]
+        );
+    }
+
+    #[test]
+    fn single_assignment_slots_generate_valid_ssa() {
+        // Parameters, immutable `let` bindings in branches and loops, and
+        // unreachable uses all lower to direct SSA values. The Cranelift
+        // verifier runs inside `generate`, so a dominance mistake fails here.
+        let program = checked(concat!(
+            "fn pick(n: Int) -> Int {\n",
+            "    if n == 0 {\n",
+            "        let zero = 10;\n",
+            "        return zero;\n",
+            "    } else {\n",
+            "        let other = n * 2;\n",
+            "        return other + 1;\n",
+            "    }\n",
+            "}\n",
+            "\n",
+            "fn main() {\n",
+            "    let base = pick(4);\n",
+            "    let mut total = 0;\n",
+            "    let mut i = 0;\n",
+            "    while i < 3 {\n",
+            "        let doubled = i * 2;\n",
+            "        total = total + doubled;\n",
+            "        i = i + 1;\n",
+            "    }\n",
+            "    print(base + total);\n",
+            "}\n",
+        ));
+        let bytes = generate(&program, "test.rf").expect("code generation succeeds");
+        assert!(!bytes.is_empty());
     }
 }

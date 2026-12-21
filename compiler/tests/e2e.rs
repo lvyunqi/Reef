@@ -1201,3 +1201,57 @@ fn req_024_function_call_wins_over_variable() {
     let run = run_source("req024-call-namespace", source);
     assert_ran(&run, 0, "5\n42\n");
 }
+
+// REQ-023: a single-assignment binding is a direct SSA value, and bindings in
+// nested blocks, branches, and loops still read the right definition.
+
+#[test]
+fn req_023_single_assignment_bindings_across_control_flow() {
+    require_linux!();
+    let source = concat!(
+        "fn pick(n: Int) -> Int {\n",
+        "    if n == 0 {\n",
+        "        let zero = 10;\n",
+        "        return zero;\n",
+        "    } else {\n",
+        "        let other = n * 2;\n",
+        "        return other + 1;\n",
+        "    }\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    let base = pick(4);\n",
+        "    print(base);\n",
+        "    let mut total = 0;\n",
+        "    let mut i = 0;\n",
+        "    while i < 3 {\n",
+        "        let doubled = i * 2;\n",
+        "        total = total + doubled;\n",
+        "        i = i + 1;\n",
+        "    }\n",
+        "    print(total);\n",
+        "    {\n",
+        "        let inner = total + 1;\n",
+        "        print(inner);\n",
+        "    }\n",
+        "    print(base + total);\n",
+        "}\n",
+    );
+    let run = run_source("req023-single-assignment", source);
+    assert_ran(&run, 0, "9\n6\n7\n15\n");
+}
+
+// REQ-023: many sequential single-assignment bindings each last until their
+// block ends; code generation must not depend on overlapping variable slots.
+
+#[test]
+fn req_023_many_single_assignment_bindings() {
+    require_linux!();
+    let mut body = String::new();
+    for index in 0..200 {
+        body.push_str(&format!("    if true {{\n        let x{index} = {index};\n        if x{index} != {index} {{ print(\"bad\"); }}\n    }}\n"));
+    }
+    let source = format!("fn main() {{\n{body}    print(\"ok\");\n}}\n");
+    let run = run_source("req023-many-bindings", &source);
+    assert_ran(&run, 0, "ok\n");
+}
