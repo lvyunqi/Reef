@@ -649,7 +649,8 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                         self.b
                             .ins()
                             .store(MemFlagsData::trusted(), value, cursor, 0i32);
-                        cursor = self.b.ins().iadd(cursor, self.iconst(1));
+                        let one = self.iconst(1);
+                        cursor = self.b.ins().iadd(cursor, one);
                     }
                     let length = self.iconst(bytes.len() as i64);
                     let next = self.b.ins().iadd(start, length);
