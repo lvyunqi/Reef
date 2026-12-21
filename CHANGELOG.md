@@ -97,6 +97,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   the standard-error lock cannot deadlock against it.
 - A nested `print` argument is checked argument-first like a parenthesised one,
   so `print(print(missing))` reports the undefined variable (E1001), not E1111.
+- Each function's shared `print` buffer is sized to that function's widest
+  `print` line, capped at 1 KiB, so a recursive function that prints short
+  lines no longer reserves a kilobyte per frame.
+- The room reserved for an integer `print` argument is its real decimal width,
+  so a line that fits the buffer is written with a single `write` (REQ-064).
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

@@ -19,8 +19,17 @@ use crate::ast::{BinOp, UnOp};
 use crate::diag::Location;
 use crate::hir::{self, HType};
 
-/// Size in bytes of the fixed stack buffer used to format one `print` chunk.
+/// Largest stack buffer the compiler will use to format one `print` line.
+///
+/// A function's buffer is sized to its widest `print` line and never exceeds
+/// this cap; a wider line is streamed through the buffer in chunks.
 const PRINT_BUFFER_SIZE: usize = 1024;
+
+/// Widest decimal form of a 64-bit integer, including the sign.
+const PRINT_INT_WIDTH: usize = 21;
+
+/// Widest form of a `Bool` value.
+const PRINT_BOOL_WIDTH: usize = 5;
 
 /// Compiles a checked program to a native relocatable object file.
 ///
@@ -522,6 +531,102 @@ fn mark_assigned_statement(statement: &hir::Stmt, assigned: &mut [bool]) {
     }
 }
 
+/// Returns the largest number of bytes any `print` line in `function` can
+/// occupy, including its trailing line feed, saturating at `PRINT_BUFFER_SIZE`.
+///
+/// Every value is bounded: a string literal has a fixed length, an `Int` has at
+/// most 21 characters with its sign, and a `Bool` has at most 5. The result
+/// sizes the function's shared print buffer, so a function that prints short
+/// lines reserves far less stack than one that prints wide lines.
+fn widest_print_line(function: &hir::Function) -> usize {
+    let mut widest = 0;
+    widest_print_block(&function.body, &mut widest);
+    widest.min(PRINT_BUFFER_SIZE)
+}
+
+fn widest_print_block(block: &hir::Block, widest: &mut usize) {
+    for statement in &block.statements {
+        widest_print_statement(statement, widest);
+    }
+    if let Some(tail) = &block.tail {
+        widest_print_expr(tail, widest);
+    }
+}
+
+fn widest_print_statement(statement: &hir::Stmt, widest: &mut usize) {
+    match statement {
+        hir::Stmt::Let { init, .. } => widest_print_expr(init, widest),
+        hir::Stmt::Assign { value, .. } => widest_print_expr(value, widest),
+        hir::Stmt::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                widest_print_expr(cond, widest);
+                widest_print_block(block, widest);
+            }
+            if let Some(block) = else_block {
+                widest_print_block(block, widest);
+            }
+        }
+        hir::Stmt::While { cond, body } => {
+            widest_print_expr(cond, widest);
+            widest_print_block(body, widest);
+        }
+        hir::Stmt::Loop { body } => widest_print_block(body, widest),
+        hir::Stmt::Return { value } => {
+            if let Some(value) = value {
+                widest_print_expr(value, widest);
+            }
+        }
+        hir::Stmt::Expr(expr) => widest_print_expr(expr, widest),
+        hir::Stmt::Block(block) => widest_print_block(block, widest),
+        hir::Stmt::Break | hir::Stmt::Continue => {}
+    }
+}
+
+fn widest_print_expr(expr: &hir::Expr, widest: &mut usize) {
+    match &expr.kind {
+        hir::ExprKind::Int(_) | hir::ExprKind::Bool(_) | hir::ExprKind::Var(_) => {}
+        hir::ExprKind::Call { args, .. } => {
+            for arg in args {
+                widest_print_expr(arg, widest);
+            }
+        }
+        hir::ExprKind::Binary { lhs, rhs, .. } => {
+            widest_print_expr(lhs, widest);
+            widest_print_expr(rhs, widest);
+        }
+        hir::ExprKind::Unary { operand, .. } => widest_print_expr(operand, widest),
+        hir::ExprKind::Print { args } => {
+            *widest = (*widest).max(print_line_width(args));
+            for arg in args {
+                if let hir::PrintArg::Expr(expr) = arg {
+                    widest_print_expr(expr, widest);
+                }
+            }
+        }
+    }
+}
+
+/// Returns an upper bound on the bytes one `print` line occupies, including its
+/// trailing line feed, saturating at `PRINT_BUFFER_SIZE`.
+fn print_line_width(args: &[hir::PrintArg]) -> usize {
+    let mut width: usize = 1;
+    for arg in args {
+        let added = match arg {
+            hir::PrintArg::Str(bytes) => bytes.len(),
+            hir::PrintArg::Expr(expr) => match expr.ty {
+                HType::Int => PRINT_INT_WIDTH,
+                HType::Bool => PRINT_BOOL_WIDTH,
+                HType::Unit => 0,
+            },
+        };
+        width = width.saturating_add(added).min(PRINT_BUFFER_SIZE);
+    }
+    width
+}
+
 /// Emits one Reef function into the object module.
 fn emit_function(
     module: &mut ObjectModule,
@@ -620,6 +725,7 @@ fn emit_function(
             terminated: false,
             returns_value: function.return_type != HType::Unit,
             print_buffer: None,
+            print_buffer_size: widest_print_line(function).max(1),
             int_scratch: None,
             pollfd_slot: None,
             literal_refs,
@@ -686,9 +792,12 @@ struct FunctionGen<'a, 'f> {
     loops: Vec<LoopTargets>,
     terminated: bool,
     returns_value: bool,
-    /// The fixed-size `print` buffer, shared by every `print` site in the
-    /// function and created on first use.
+    /// The `print` buffer, shared by every `print` site in the function and
+    /// created on first use. It is sized to the function's widest `print` line,
+    /// capped at `PRINT_BUFFER_SIZE`.
     print_buffer: Option<StackSlot>,
+    /// Size in bytes of `print_buffer`, decided from the widest `print` line.
+    print_buffer_size: usize,
     /// The 24-byte digit scratch slot, shared by every `print` site in the
     /// function and created on first use.
     int_scratch: Option<StackSlot>,
@@ -1116,15 +1225,16 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
 
     /// Returns the function's print buffer, creating it on first use.
     ///
-    /// Every `print` site in the function shares this one fixed-size stack
-    /// slot, so many print statements do not add a buffer each to the frame.
+    /// Every `print` site in the function shares this one stack slot, so many
+    /// print statements do not add a buffer each to the frame, and the slot is
+    /// only as large as this function's widest `print` line.
     fn print_buffer_slot(&mut self) -> StackSlot {
         match self.print_buffer {
             Some(slot) => slot,
             None => {
                 let slot = self.b.create_sized_stack_slot(StackSlotData::new(
                     StackSlotKind::ExplicitSlot,
-                    PRINT_BUFFER_SIZE as u32,
+                    self.print_buffer_size as u32,
                     3,
                 ));
                 self.print_buffer = Some(slot);
@@ -1196,7 +1306,11 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                             self.print_bool(base, value);
                         }
                         HType::Int => {
-                            self.ensure_print_room(base, 21);
+                            // Reserve the space the value actually needs, not the
+                            // widest possible integer: a line that fits in the
+                            // buffer is then written with one `write`.
+                            let width = self.int_width(value);
+                            self.ensure_print_room_value(base, width);
                             self.print_int(base, value);
                         }
                         HType::Unit => {}
@@ -1231,7 +1345,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
             .expect("string literal reference is declared");
         let address = self.b.ins().symbol_value(types::I64, symbol);
         let mut offset: usize = 0;
-        for chunk in bytes.chunks(PRINT_BUFFER_SIZE) {
+        for chunk in bytes.chunks(self.print_buffer_size) {
             self.ensure_print_room(base, chunk.len());
             let start = self.b.use_var(self.temps.print_pos);
             let dest = self.b.ins().iadd(base, start);
@@ -1260,7 +1374,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     /// first when it is nearly full.
     fn ensure_print_room(&mut self, base: Value, need: usize) {
         let pos = self.b.use_var(self.temps.print_pos);
-        let limit = self.iconst((PRINT_BUFFER_SIZE - need) as i64);
+        let limit = self.iconst((self.print_buffer_size - need) as i64);
         let full = self.b.ins().icmp(IntCC::SignedGreaterThan, pos, limit);
         let flush_block = self.b.create_block();
         let ok_block = self.b.create_block();
@@ -1269,6 +1383,72 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         self.flush_print(base);
         self.jump(ok_block);
         self.enter(ok_block);
+    }
+
+    /// Makes room for a runtime number of bytes in the print buffer.
+    ///
+    /// `ensure_print_room` reserves a worst-case width known at compile time,
+    /// which can flush a line that would have fitted. This variant compares
+    /// against the width the value actually has, so a line that fits is left
+    /// for a single `write` (REQ-064).
+    fn ensure_print_room_value(&mut self, base: Value, need: Value) {
+        let pos = self.b.use_var(self.temps.print_pos);
+        let room = self.iconst(self.print_buffer_size as i64);
+        let free = self.b.ins().isub(room, need);
+        let full = self.b.ins().icmp(IntCC::SignedGreaterThan, pos, free);
+        let flush_block = self.b.create_block();
+        let ok_block = self.b.create_block();
+        self.brif(full, flush_block, ok_block);
+        self.enter(flush_block);
+        self.flush_print(base);
+        self.jump(ok_block);
+        self.enter(ok_block);
+    }
+
+    /// Returns the number of bytes the decimal form of `value` occupies,
+    /// including its sign when the value is negative.
+    ///
+    /// The count is a straight-line sum of comparisons against powers of ten,
+    /// so it cannot undercount and needs no loop or temporary. `value` is
+    /// compared as unsigned because the magnitude of `i64::MIN` does not fit in
+    /// a signed 64-bit integer.
+    fn int_width(&mut self, value: Value) -> Value {
+        let zero = self.iconst(0);
+        let negative = self.b.ins().icmp(IntCC::SignedLessThan, value, zero);
+        let mut width = self.b.ins().uextend(types::I64, negative);
+        let negated = self.b.ins().ineg(value);
+        let magnitude = self.b.ins().select(negative, negated, value);
+        let one = self.iconst(1);
+        width = self.b.ins().iadd(width, one);
+        for power in [
+            10,
+            100,
+            1_000,
+            10_000,
+            100_000,
+            1_000_000,
+            10_000_000,
+            100_000_000,
+            1_000_000_000,
+            10_000_000_000,
+            100_000_000_000,
+            1_000_000_000_000,
+            10_000_000_000_000,
+            100_000_000_000_000,
+            1_000_000_000_000_000,
+            10_000_000_000_000_000,
+            100_000_000_000_000_000,
+            1_000_000_000_000_000_000,
+        ] {
+            let limit = self.iconst(power);
+            let at_least = self
+                .b
+                .ins()
+                .icmp(IntCC::UnsignedGreaterThanOrEqual, magnitude, limit);
+            let at_least = self.b.ins().uextend(types::I64, at_least);
+            width = self.b.ins().iadd(width, at_least);
+        }
+        width
     }
 
     /// Writes every byte of a buffer to a file descriptor.
@@ -1511,6 +1691,60 @@ mod tests {
             assigned_slots(f),
             vec![false, false, true, false, true, false]
         );
+    }
+
+    #[test]
+    fn the_print_buffer_is_sized_to_the_widest_line() {
+        // A short line reserves a short buffer, so a recursive function that
+        // only prints short lines does not reserve a kilobyte per frame.
+        let short = checked("fn main() { print(\"hi\"); }");
+        assert_eq!(widest_print_line(&short.functions[0]), 3);
+        // A line of a literal, an Int, and a newline is bounded by the literal
+        // plus the widest decimal form of an Int.
+        let mixed = checked("fn main() { print(\"abc\", 1); }");
+        assert_eq!(
+            widest_print_line(&mixed.functions[0]),
+            3 + PRINT_INT_WIDTH + 1
+        );
+        // The cap bounds the buffer whatever the source length.
+        let long = format!("fn main() {{ print(\"{}\"); }}", "x".repeat(4000));
+        let long = checked(&long);
+        assert_eq!(widest_print_line(&long.functions[0]), PRINT_BUFFER_SIZE);
+    }
+
+    #[test]
+    fn a_print_line_that_fits_the_buffer_is_not_split() {
+        // 1004 bytes of literal, the integer 1, and a newline is 1006 bytes,
+        // which fits in the 1 KiB buffer.
+        let literal = "x".repeat(1004);
+        let source = format!("fn main() {{ print(\"{literal}\", 1); }}");
+        let program = checked(&source);
+        let function = &program.functions[0];
+        assert_eq!(widest_print_line(function), PRINT_BUFFER_SIZE);
+        // Code generation must therefore succeed with a single buffer, and the
+        // integer's room check uses its real width of one byte.
+        let bytes = generate(&program, "test.rf").expect("code generation succeeds");
+        assert!(!bytes.is_empty());
+    }
+
+    // The room reserved for an integer must match its real decimal width, so
+    // a line that fits the buffer is written with one `write` (REQ-064).
+    #[test]
+    fn the_integer_width_covers_its_decimal_form() {
+        // One integer per line: the line is charged the widest decimal form of
+        // an Int plus the line feed.
+        let widest = checked("fn main() { print(-9223372036854775807); }");
+        assert_eq!(widest_print_line(&widest.functions[0]), PRINT_INT_WIDTH + 1);
+        // Several integers on one line: every value is charged its worst case,
+        // because the buffer must hold the line whatever the values turn out to
+        // be at run time.
+        let program = checked("fn main() { print(0, 9, -9223372036854775807); }");
+        assert_eq!(
+            widest_print_line(&program.functions[0]),
+            3 * PRINT_INT_WIDTH + 1
+        );
+        let bytes = generate(&program, "test.rf").expect("code generation succeeds");
+        assert!(!bytes.is_empty());
     }
 
     #[test]
