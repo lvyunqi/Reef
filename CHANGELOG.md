@@ -125,6 +125,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `Int::MAX`, except the two trapping cases, succeeds (REQ-054, REQ-055).
 - Add an end-to-end test for decimal formatting at the digit-count boundaries
   and at both `Int` extremes (REQ-061).
+- Add an end-to-end test that an assignment in a block which shadows a mutable
+  binding changes only the inner binding (REQ-026).
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

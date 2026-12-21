@@ -47,7 +47,7 @@ that job is green.
 | `REQ-023` | `sema::tests::let_rules`; `tests/diagnostics.rs::let_errors` |
 | `REQ-024` | `sema::tests::scopes_and_shadowing`; `tests/e2e.rs::req_024_scopes` |
 | `REQ-025` | `sema::tests::name_resolution_errors`; `tests/diagnostics.rs::name_errors`; `tests/diagnostics.rs::undefined_variable_golden` |
-| `REQ-026` | `sema::tests::assignment_rules`; `tests/diagnostics.rs::assignment_errors`; `tests/e2e.rs::req_026_mutation` |
+| `REQ-026` | `sema::tests::assignment_rules`; `tests/diagnostics.rs::assignment_errors`; `tests/e2e.rs::req_026_mutation`; `tests/e2e.rs::req_026_assignment_through_shadowing` |
 | `REQ-027` | `sema::tests::block_values_and_scopes`; `tests/e2e.rs::req_027_block_statements` |
 | `REQ-028` | `sema::tests::if_rules`; `tests/diagnostics.rs::non_bool_condition_golden`; `tests/e2e.rs::req_028_if_chains` |
 | `REQ-029` | `sema::tests::while_rules`; `tests/diagnostics.rs::while_condition_is_checked`; `tests/e2e.rs::req_029_while` |

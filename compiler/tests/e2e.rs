@@ -230,6 +230,41 @@ fn req_026_mutation() {
     assert_ran(&run, 0, "5\n6\ntrue\ntrue\n10\n");
 }
 
+// REQ-026: assignment targets the newest visible binding, so an assignment in
+// a nested block that shadows a mutable binding changes only the new one, and
+// the outer binding keeps its value after the block ends. Both bindings are
+// mutable and carry the same name, which is where a slot mix-up would show.
+
+#[test]
+fn req_026_assignment_through_shadowing() {
+    require_linux!();
+    let source = concat!(
+        "fn main() {\n",
+        "    let mut a: Int = 1;\n",
+        "    {\n",
+        "        let mut a: Int = 100;\n",
+        "        a = a + 1;\n",
+        "        print(\"inner \", a);\n",
+        "    }\n",
+        "    print(\"outer \", a);\n",
+        "    a = a * 10;\n",
+        "    print(\"outer \", a);\n",
+        "    let mut b: Int = 2;\n",
+        "    {\n",
+        "        b = b + 40;\n",
+        "        print(\"shared \", b);\n",
+        "    }\n",
+        "    print(\"shared \", b);\n",
+        "}\n",
+    );
+    let run = run_source("req026-shadow", source);
+    assert_ran(
+        &run,
+        0,
+        "inner 101\nouter 1\nouter 10\nshared 42\nshared 42\n",
+    );
+}
+
 // REQ-027: block statements, block scopes, and block values.
 
 #[test]
