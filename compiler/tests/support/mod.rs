@@ -21,12 +21,25 @@ pub struct TempDir {
 impl TempDir {
     /// Creates a uniquely named temporary directory under the system
     /// temporary directory.
+    ///
+    /// `create_dir` fails when the name exists, so a directory left behind by
+    /// an interrupted earlier run is skipped rather than reused with stale
+    /// contents.
     pub fn new(tag: &str) -> TempDir {
-        let id = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("reef-test-{}-{}-{}", std::process::id(), tag, id));
-        fs::create_dir_all(&path).expect("create temporary directory");
-        TempDir { path }
+        loop {
+            let id = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "reef-test-{}-{}-{}",
+                std::process::id(),
+                tag,
+                id
+            ));
+            match fs::create_dir(&path) {
+                Ok(()) => return TempDir { path },
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => panic!("create temporary directory {}: {error}", path.display()),
+            }
+        }
     }
 
     /// The directory path.
