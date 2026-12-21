@@ -69,6 +69,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   functions no longer initializes an N-entry table per function.
 - The panic hook is installed by the executable entry point, so calling the
   public driver API no longer alters the host process's panic handling.
+- String literals live in the object's read-only data section and are copied
+  with `memcpy`, instead of emitting one store instruction per byte.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

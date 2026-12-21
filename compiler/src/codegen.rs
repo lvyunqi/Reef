@@ -8,9 +8,9 @@
 
 use std::collections::HashMap;
 
-use cranelift::codegen::ir::{FuncRef, Function, StackSlot, UserFuncName};
+use cranelift::codegen::ir::{FuncRef, Function, GlobalValue, StackSlot, UserFuncName};
 use cranelift::codegen::isa::CallConv;
-use cranelift::module::{self, FuncId, Linkage, Module};
+use cranelift::module::{self, DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift::native;
 use cranelift::object::{ObjectBuilder, ObjectModule};
 use cranelift::prelude::*;
@@ -69,6 +69,30 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
         .declare_function("main", Linkage::Export, &wrapper_sig)
         .map_err(|e| e.to_string())?;
 
+    let literals = string_literals(program);
+    let mut literal_ids: Vec<DataId> = Vec::with_capacity(literals.len());
+    for (index, bytes) in literals.iter().enumerate() {
+        let id = module
+            .declare_data(&format!("reef.str.{index}"), Linkage::Local, false, false)
+            .map_err(|e| e.to_string())?;
+        let mut description = DataDescription::new();
+        description.define(bytes.clone().into_boxed_slice());
+        description.set_align(1);
+        module
+            .define_data(id, &description)
+            .map_err(|e| e.to_string())?;
+        literal_ids.push(id);
+    }
+
+    let mut memcpy_sig = Signature::new(CallConv::SystemV);
+    memcpy_sig.params.push(AbiParam::new(types::I64));
+    memcpy_sig.params.push(AbiParam::new(types::I64));
+    memcpy_sig.params.push(AbiParam::new(types::I64));
+    memcpy_sig.returns.push(AbiParam::new(types::I64));
+    let memcpy_id = module
+        .declare_function("memcpy", Linkage::Import, &memcpy_sig)
+        .map_err(|e| e.to_string())?;
+
     for (index, function) in program.functions.iter().enumerate() {
         emit_function(
             &mut module,
@@ -78,6 +102,9 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
             write_id,
             exit_id,
             file,
+            &literal_ids,
+            &literals,
+            memcpy_id,
         )?;
     }
 
@@ -202,6 +229,95 @@ fn collect_expr(expr: &hir::Expr, called: &mut Vec<usize>) {
     }
 }
 
+/// Collects the distinct string literal byte strings used in a program.
+fn string_literals(program: &hir::Program) -> Vec<Vec<u8>> {
+    let mut literals = Vec::new();
+    for function in &program.functions {
+        literals_in_block(&function.body, &mut literals);
+    }
+    literals.sort();
+    literals.dedup();
+    literals
+}
+
+fn literals_in_block(block: &hir::Block, literals: &mut Vec<Vec<u8>>) {
+    for statement in &block.statements {
+        literals_in_statement(statement, literals);
+    }
+    if let Some(tail) = &block.tail {
+        literals_in_expr(tail, literals);
+    }
+}
+
+fn literals_in_statement(statement: &hir::Stmt, literals: &mut Vec<Vec<u8>>) {
+    match statement {
+        hir::Stmt::Let { init, .. } => literals_in_expr(init, literals),
+        hir::Stmt::Assign { value, .. } => literals_in_expr(value, literals),
+        hir::Stmt::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                literals_in_expr(cond, literals);
+                literals_in_block(block, literals);
+            }
+            if let Some(block) = else_block {
+                literals_in_block(block, literals);
+            }
+        }
+        hir::Stmt::While { cond, body } => {
+            literals_in_expr(cond, literals);
+            literals_in_block(body, literals);
+        }
+        hir::Stmt::Loop { body } => literals_in_block(body, literals),
+        hir::Stmt::Return { value } => {
+            if let Some(value) = value {
+                literals_in_expr(value, literals);
+            }
+        }
+        hir::Stmt::Expr(expr) => literals_in_expr(expr, literals),
+        hir::Stmt::Block(block) => literals_in_block(block, literals),
+        hir::Stmt::Break { .. } | hir::Stmt::Continue { .. } => {}
+    }
+}
+
+fn literals_in_expr(expr: &hir::Expr, literals: &mut Vec<Vec<u8>>) {
+    match &expr.kind {
+        hir::ExprKind::Int(_) | hir::ExprKind::Bool(_) | hir::ExprKind::Var(_) => {}
+        hir::ExprKind::Call { args, .. } => {
+            for arg in args {
+                literals_in_expr(arg, literals);
+            }
+        }
+        hir::ExprKind::Binary { lhs, rhs, .. } => {
+            literals_in_expr(lhs, literals);
+            literals_in_expr(rhs, literals);
+        }
+        hir::ExprKind::Unary { operand, .. } => literals_in_expr(operand, literals),
+        hir::ExprKind::Print { args } => {
+            for arg in args {
+                match arg {
+                    hir::PrintArg::Str(bytes) => literals.push(bytes.clone()),
+                    hir::PrintArg::Expr(expr) => literals_in_expr(expr, literals),
+                }
+            }
+        }
+    }
+}
+
+/// Returns the literal indices used in `function`.
+fn function_literals(function: &hir::Function, literals: &[Vec<u8>]) -> Vec<usize> {
+    let mut all = Vec::new();
+    literals_in_block(&function.body, &mut all);
+    let mut used: Vec<usize> = all
+        .iter()
+        .filter_map(|bytes| literals.iter().position(|item| item == bytes))
+        .collect();
+    used.sort_unstable();
+    used.dedup();
+    used
+}
+
 /// Emits one Reef function into the object module.
 fn emit_function(
     module: &mut ObjectModule,
@@ -211,6 +327,9 @@ fn emit_function(
     write_id: FuncId,
     exit_id: FuncId,
     file: &str,
+    literal_ids: &[DataId],
+    literals: &[Vec<u8>],
+    memcpy_id: FuncId,
 ) -> Result<(), String> {
     let id = func_ids[index];
     let mut ctx = module.make_context();
@@ -227,6 +346,14 @@ fn emit_function(
     }
     let write_ref = module.declare_func_in_func(write_id, &mut ctx.func);
     let exit_ref = module.declare_func_in_func(exit_id, &mut ctx.func);
+    let memcpy_ref = module.declare_func_in_func(memcpy_id, &mut ctx.func);
+    let mut literal_refs: HashMap<usize, GlobalValue> = HashMap::new();
+    for literal in function_literals(function, literals) {
+        literal_refs.insert(
+            literal,
+            module.declare_data_in_func(literal_ids[literal], &mut ctx.func),
+        );
+    }
     let config = module.target_config();
     let mut fbctx = FunctionBuilderContext::new();
     {
@@ -267,6 +394,9 @@ fn emit_function(
             returns_value: function.return_type != HType::Unit,
             print_buffer: None,
             int_scratch: None,
+            literal_refs,
+            memcpy_ref,
+            literals,
         };
         generator.compile_body(function);
         generator.b.seal_all_blocks();
@@ -314,6 +444,12 @@ struct FunctionGen<'a, 'f> {
     /// The 24-byte digit scratch slot, shared by every `print` site in the
     /// function and created on first use.
     int_scratch: Option<StackSlot>,
+    /// The data symbol of each string literal used in this function.
+    literal_refs: HashMap<usize, GlobalValue>,
+    /// The imported `memcpy` function used to copy literal bytes.
+    memcpy_ref: FuncRef,
+    /// Every distinct string literal in the program, in index order.
+    literals: &'f [Vec<u8>],
 }
 
 impl<'a, 'f> FunctionGen<'a, 'f> {
@@ -796,22 +932,34 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     }
 
     /// Appends a string literal to the print buffer in bounded chunks.
+    ///
+    /// The bytes live in the object's read-only data; each chunk is copied
+    /// into the print buffer with one `memcpy` call.
     fn print_bytes(&mut self, base: Value, bytes: &[u8]) {
+        let index = self
+            .literals
+            .iter()
+            .position(|literal| literal == bytes)
+            .expect("string literal is in the literal table");
+        let symbol = *self
+            .literal_refs
+            .get(&index)
+            .expect("string literal reference is declared");
+        let address = self.b.ins().symbol_value(types::I64, symbol);
+        let mut offset: usize = 0;
         for chunk in bytes.chunks(PRINT_BUFFER_SIZE) {
             self.ensure_print_room(base, chunk.len());
             let start = self.b.use_var(self.temps.print_pos);
-            let mut cursor = self.b.ins().iadd(base, start);
-            for byte in chunk {
-                let value = self.b.ins().iconst(types::I8, *byte as i64);
-                self.b
-                    .ins()
-                    .store(MemFlagsData::trusted(), value, cursor, 0i32);
-                let one = self.iconst(1);
-                cursor = self.b.ins().iadd(cursor, one);
-            }
+            let dest = self.b.ins().iadd(base, start);
+            let offset_value = self.iconst(offset as i64);
+            let src = self.b.ins().iadd(address, offset_value);
+            let count = self.iconst(chunk.len() as i64);
+            let call = self.b.ins().call(self.memcpy_ref, &[dest, src, count]);
+            let _ = self.b.inst_results(call);
             let length = self.iconst(chunk.len() as i64);
             let next = self.b.ins().iadd(start, length);
             self.b.def_var(self.temps.print_pos, next);
+            offset += chunk.len();
         }
     }
 
