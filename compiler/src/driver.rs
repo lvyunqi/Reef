@@ -20,6 +20,21 @@ const TOP_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-form
 /// Usage summary for `reef build`.
 const BUILD_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-format=text|json]";
 
+/// Runs the command line with operating-system argument values.
+///
+/// This is the entry point `main` uses: an argument that is not valid UTF-8
+/// is a usage error (exit status 2) instead of a panic.
+pub fn run_os(args: &[std::ffi::OsString]) -> i32 {
+    let mut utf8 = Vec::with_capacity(args.len());
+    for arg in args {
+        match arg.to_str() {
+            Some(text) => utf8.push(text.to_string()),
+            None => return usage_error("argument is not valid UTF-8", TOP_USAGE),
+        }
+    }
+    run(&utf8)
+}
+
 /// Parses the command line and runs the requested action.
 ///
 /// `args` are the arguments after the program name. The return value is the

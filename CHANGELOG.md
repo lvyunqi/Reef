@@ -49,6 +49,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `E1105` in a unit-returning function too, as in every other return position.
 - A tail expression in a function whose body cannot complete normally is
   checked without requiring it to match the declared return type (REQ-032).
+- A command-line argument that is not valid UTF-8 is reported as a usage
+  error instead of panicking.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

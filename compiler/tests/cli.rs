@@ -981,3 +981,29 @@ fn req_077_driver_errors() {
         assert_eq!(dir.entries(), vec!["hello.rf"]);
     }
 }
+
+// REQ-085: an argument that is not valid UTF-8 is a usage error, not a panic.
+
+#[cfg(unix)]
+#[test]
+fn non_utf8_argument_is_a_usage_error() {
+    use std::ffi::OsString;
+    use std::os::unix::ffi::OsStringExt;
+
+    let dir = TempDir::new("cli-non-utf8");
+    let argument = OsString::from_vec(vec![b'x', 0xFF]);
+    let output = Command::new(env!("CARGO_BIN_EXE_reef"))
+        .current_dir(dir.path())
+        .arg(&argument)
+        .output()
+        .expect("run reef");
+    assert_eq!(output.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.starts_with("error: argument is not valid UTF-8\n"),
+        "{stderr:?}"
+    );
+    assert!(!stderr.contains("panicked"));
+    assert!(output.stdout.is_empty());
+    assert_eq!(dir.entries(), Vec::<String>::new());
+}
