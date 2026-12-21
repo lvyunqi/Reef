@@ -1,0 +1,2010 @@
+//! Diagnostic integration tests: every registered code, exact text and JSON
+//! output, golden cases, and the guarantee that one error stops a build.
+//!
+//! Each case writes a small source program to `case.rf` in its own
+//! temporary directory, runs `reef build`, and checks the exact text or
+//! compact JSON diagnostic, the exit status, the empty standard output, and
+//! that no output program is left behind. The table is the single source for
+//! every grouped test below; [diagnostics.md](../../docs/spec/diagnostics.md)
+//! specifies the codes, locations, and renderings.
+
+mod support;
+
+use std::collections::HashSet;
+
+use reef::diag::codes;
+use support::*;
+
+/// One rejected program and the exact diagnostic it must produce.
+struct Case {
+    /// Name of the case; unique in the table.
+    name: &'static str,
+    /// Source text written to `case.rf`.
+    source: &'static str,
+    /// Expected diagnostic code, such as `E1101`.
+    code: &'static str,
+    /// Expected one-based line.
+    line: u32,
+    /// Expected one-based column.
+    column: u32,
+    /// Expected message line.
+    message: &'static str,
+    /// Expected reason sentence.
+    reason: &'static str,
+    /// Expected help sentence.
+    help: &'static str,
+}
+
+/// Every case in the diagnostic corpus, sorted by name.
+const CASES: &[Case] = &[
+    Case {
+        name: "add_int_bool",
+        source: "fn main() {\n    let x = 1 + true;\n}\n",
+        code: "E1104",
+        line: 2,
+        column: 15,
+        message: "operator `+` cannot be applied to `Int` and `Bool`",
+        reason: "the `+` operator requires two operands of type `Int`.",
+        help: "change both operands to `Int`, or use a different operator.",
+    },
+    Case {
+        name: "add_unit_call",
+        source: "fn g() { }\nfn main() {\n    let x = 1 + g();\n}\n",
+        code: "E1104",
+        line: 3,
+        column: 15,
+        message: "operator `+` cannot be applied to `Int` and `()`",
+        reason: "the `+` operator requires two operands of type `Int`.",
+        help: "change both operands to `Int`, or use a different operator.",
+    },
+    Case {
+        name: "and_bool_int",
+        source: "fn main() {\n    let x = true && 1;\n}\n",
+        code: "E1104",
+        line: 2,
+        column: 18,
+        message: "operator `&&` cannot be applied to `Bool` and `Int`",
+        reason: "the `&&` operator requires two operands of type `Bool`.",
+        help: "change both operands to `Bool`, or use a comparison to produce a `Bool`.",
+    },
+    Case {
+        name: "argument_too_many_and_wrong_type",
+        source: "fn f(a: Int) { }\nfn main() {\n    f(true, false);\n}\n",
+        code: "E1103",
+        line: 3,
+        column: 5,
+        message: "function `f` takes 1 argument, found 2",
+        reason: "the number of arguments in a call must equal the number of parameters in the declaration.",
+        help: "pass exactly 1 argument to `f`.",
+    },
+    Case {
+        name: "argument_unit",
+        source: "fn g() { }\nfn f(a: Int) { }\nfn main() {\n    f(g());\n}\n",
+        code: "E1105",
+        line: 4,
+        column: 7,
+        message: "expression produces no value",
+        reason: "the expression has type `()`, so it cannot be used where a value is required.",
+        help: "call a function that returns a value here, or use this expression as a statement instead.",
+    },
+    Case {
+        name: "argument_wrong_type",
+        source: "fn f(a: Int) { }\nfn main() {\n    f(true);\n}\n",
+        code: "E1101",
+        line: 3,
+        column: 7,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Int`, or change the expected type to `Bool`.",
+    },
+    Case {
+        name: "assign_immutable",
+        source: "fn main() {\n    let a = 1;\n    a = 2;\n}\n",
+        code: "E1106",
+        line: 3,
+        column: 5,
+        message: "cannot assign to immutable variable `a`",
+        reason: "the binding was declared without `mut`, and parameters are always immutable.",
+        help: "declare the binding as `let mut a = ...;` if it must change.",
+    },
+    Case {
+        name: "assign_parameter",
+        source: "fn f(a: Int) {\n    a = 2;\n}\nfn main() { }\n",
+        code: "E1106",
+        line: 2,
+        column: 5,
+        message: "cannot assign to immutable variable `a`",
+        reason: "the binding was declared without `mut`, and parameters are always immutable.",
+        help: "declare the binding as `let mut a = ...;` if it must change.",
+    },
+    Case {
+        name: "assign_wrong_type",
+        source: "fn main() {\n    let mut a = 1;\n    a = true;\n}\n",
+        code: "E1101",
+        line: 3,
+        column: 9,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Int`, or change the expected type to `Bool`.",
+    },
+    Case {
+        name: "assignment_print",
+        source: "fn main() {\n    let mut a = 1;\n    a = print(1);\n}\n",
+        code: "E1111",
+        line: 3,
+        column: 9,
+        message: "`print` cannot be used where a value is required",
+        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
+        help: "move the `print` to statement position, or remove it from this expression.",
+    },
+    Case {
+        name: "assignment_unit",
+        source: "fn g() { }\nfn main() {\n    let mut a = 1;\n    a = g();\n}\n",
+        code: "E1105",
+        line: 4,
+        column: 9,
+        message: "expression produces no value",
+        reason: "the expression has type `()`, so it cannot be used where a value is required.",
+        help: "call a function that returns a value here, or use this expression as a statement instead.",
+    },
+    Case {
+        name: "assignment_unknown_variable",
+        source: "fn main() {\n    x = 1;\n}\n",
+        code: "E1001",
+        line: 2,
+        column: 5,
+        message: "undefined variable `x`",
+        reason: "no visible `let` binding or parameter has this name at this point in the program.",
+        help: "declare the variable with `let x = ...;` before this use, or fix the spelling.",
+    },
+    Case {
+        name: "bare_return_in_int_fn",
+        source: "fn f() -> Int { return; }\nfn main() { }\n",
+        code: "E1107",
+        line: 1,
+        column: 17,
+        message: "`return` without a value in a function returning `Int`",
+        reason: "a function that declares a return type must return a value of that type.",
+        help: "return a value, as in `return value;`, or change the return type.",
+    },
+    Case {
+        name: "break_in_helper_called_from_loop",
+        source: "fn f() {\n    break;\n}\nfn main() {\n    loop { f(); }\n}\n",
+        code: "E1110",
+        line: 2,
+        column: 5,
+        message: "`break` outside a loop",
+        reason: "`break` applies to the innermost enclosing `while` or `loop`, and this statement has no enclosing loop.",
+        help: "remove the `break` statement, or move it inside a loop.",
+    },
+    Case {
+        name: "break_in_if_outside_loop",
+        source: "fn main() {\n    if true {\n        break;\n    }\n}\n",
+        code: "E1110",
+        line: 3,
+        column: 9,
+        message: "`break` outside a loop",
+        reason: "`break` applies to the innermost enclosing `while` or `loop`, and this statement has no enclosing loop.",
+        help: "remove the `break` statement, or move it inside a loop.",
+    },
+    Case {
+        name: "break_outside_loop",
+        source: "fn main() {\n    break;\n}\n",
+        code: "E1110",
+        line: 2,
+        column: 5,
+        message: "`break` outside a loop",
+        reason: "`break` applies to the innermost enclosing `while` or `loop`, and this statement has no enclosing loop.",
+        help: "remove the `break` statement, or move it inside a loop.",
+    },
+    Case {
+        name: "call_variable",
+        source: "fn main() {\n    let a = 1;\n    a();\n}\n",
+        code: "E1007",
+        line: 3,
+        column: 5,
+        message: "variable `a` cannot be called",
+        reason: "a variable holds a value of type `Int` or `Bool`, and only declared functions can be called.",
+        help: "remove the argument list after `a`, or rename the call to the function you meant.",
+    },
+    Case {
+        name: "compare_int_bool",
+        source: "fn main() {\n    let x = 1 < true;\n}\n",
+        code: "E1104",
+        line: 2,
+        column: 15,
+        message: "operator `<` cannot be applied to `Int` and `Bool`",
+        reason: "the `<` operator compares two operands of type `Int`.",
+        help: "change both operands to `Int`, or compare `Bool` values with `==` and `!=`.",
+    },
+    Case {
+        name: "condition_while_unit_call",
+        source: "fn g() { }\nfn main() {\n    while g() { }\n}\n",
+        code: "E1102",
+        line: 3,
+        column: 11,
+        message: "`while` condition must have type `Bool`, found `()`",
+        reason: "a condition decides whether a block runs, so it must be a `Bool`.",
+        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+    },
+    Case {
+        name: "continue_in_if_outside_loop",
+        source: "fn main() {\n    if true {\n        continue;\n    }\n}\n",
+        code: "E1110",
+        line: 3,
+        column: 9,
+        message: "`continue` outside a loop",
+        reason: "`continue` applies to the innermost enclosing `while` or `loop`, and this statement has no enclosing loop.",
+        help: "remove the `continue` statement, or move it inside a loop.",
+    },
+    Case {
+        name: "continue_outside_loop",
+        source: "fn main() {\n    continue;\n}\n",
+        code: "E1110",
+        line: 2,
+        column: 5,
+        message: "`continue` outside a loop",
+        reason: "`continue` applies to the innermost enclosing `while` or `loop`, and this statement has no enclosing loop.",
+        help: "remove the `continue` statement, or move it inside a loop.",
+    },
+    Case {
+        name: "crlf_line_endings",
+        source: "fn main() {\r\n    let x: Bool = 1;\r\n}\r\n",
+        code: "E1101",
+        line: 2,
+        column: 19,
+        message: "type mismatch: expected `Bool`, found `Int`",
+        reason: "a value of type `Int` cannot be used where `Bool` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Bool`, or change the expected type to `Int`.",
+    },
+    Case {
+        name: "duplicate_after_main",
+        source: "fn main() { }\nfn f() { }\nfn f() { }\n",
+        code: "E1003",
+        line: 3,
+        column: 4,
+        message: "function `f` is declared more than once",
+        reason: "every function name must be unique, because a call names its target by that name alone.",
+        help: "rename one of the two functions, or remove the duplicate declaration.",
+    },
+    Case {
+        name: "duplicate_function",
+        source: "fn f() { }\nfn f() { }\nfn main() { }\n",
+        code: "E1003",
+        line: 2,
+        column: 4,
+        message: "function `f` is declared more than once",
+        reason: "every function name must be unique, because a call names its target by that name alone.",
+        help: "rename one of the two functions, or remove the duplicate declaration.",
+    },
+    Case {
+        name: "duplicate_parameter",
+        source: "fn f(a: Int, a: Bool) { }\nfn main() { }\n",
+        code: "E1004",
+        line: 1,
+        column: 14,
+        message: "parameter `a` is declared more than once",
+        reason: "two parameters of one function cannot share a name, because a use of that name would be ambiguous.",
+        help: "rename one of the parameters.",
+    },
+    Case {
+        name: "duplicate_without_main",
+        source: "fn f() { }\nfn f() { }\n",
+        code: "E1003",
+        line: 2,
+        column: 4,
+        message: "function `f` is declared more than once",
+        reason: "every function name must be unique, because a call names its target by that name alone.",
+        help: "rename one of the two functions, or remove the duplicate declaration.",
+    },
+    Case {
+        name: "empty_file",
+        source: "",
+        code: "E1005",
+        line: 1,
+        column: 1,
+        message: "the program has no `main` function",
+        reason: "a Reef program starts executing at the function named `main`, and this file does not define one.",
+        help: "add `fn main() { }` at the top level of the program.",
+    },
+    Case {
+        name: "equality_int_bool",
+        source: "fn main() {\n    let x = 1 == true;\n}\n",
+        code: "E1104",
+        line: 2,
+        column: 15,
+        message: "operator `==` cannot be applied to `Int` and `Bool`",
+        reason: "the `==` operator requires both operands to have the same type, either `Int` or `Bool`.",
+        help: "change both operands to the same type, either `Int` or `Bool`.",
+    },
+    Case {
+        name: "expression_statement_in_block",
+        source: "fn main() {\n    { 1; }\n}\n",
+        code: "E0202",
+        line: 2,
+        column: 7,
+        message: "only a call may be used as an expression statement",
+        reason: "in Reef an expression statement must be a call to a function or to `print`, because other expressions have no effect.",
+        help: "assign the value to a variable, use it as the block's tail expression, or remove the statement.",
+    },
+    Case {
+        name: "first_argument_wrong_type",
+        source: "fn f(a: Int, b: Bool) { }\nfn main() {\n    f(true, 1);\n}\n",
+        code: "E1101",
+        line: 3,
+        column: 7,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Int`, or change the expected type to `Bool`.",
+    },
+    Case {
+        name: "fn_named_print_with_param",
+        source: "fn print(a: Int) { }\nfn main() { }\n",
+        code: "E1003",
+        line: 1,
+        column: 4,
+        message: "function `print` is declared more than once",
+        reason: "every function name must be unique, because a call names its target by that name alone.",
+        help: "rename one of the two functions, or remove the duplicate declaration.",
+    },
+    Case {
+        name: "function_as_argument",
+        source: "fn g() -> Int { 1 }\nfn f(a: Int) { }\nfn main() {\n    f(g);\n}\n",
+        code: "E1008",
+        line: 4,
+        column: 7,
+        message: "function `g` cannot be used as a value",
+        reason: "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
+        help: "call the function as `name(...)`, or use a variable of type `Int` or `Bool` here.",
+    },
+    Case {
+        name: "function_as_assignment_target",
+        source: "fn f() { }\nfn main() {\n    f = 1;\n}\n",
+        code: "E1008",
+        line: 3,
+        column: 5,
+        message: "function `f` cannot be used as a value",
+        reason: "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
+        help: "call the function as `name(...)`, or use a variable of type `Int` or `Bool` here.",
+    },
+    Case {
+        name: "function_as_value",
+        source: "fn f() -> Int { 1 }\nfn main() {\n    let a = f;\n}\n",
+        code: "E1008",
+        line: 3,
+        column: 13,
+        message: "function `f` cannot be used as a value",
+        reason: "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
+        help: "call the function as `name(...)`, or use a variable of type `Int` or `Bool` here.",
+    },
+    Case {
+        name: "if_int_call_condition",
+        source: "fn pick() -> Int { 1 }\nfn main() {\n    if pick() { }\n}\n",
+        code: "E1102",
+        line: 3,
+        column: 8,
+        message: "`if` condition must have type `Bool`, found `Int`",
+        reason: "a condition decides whether a block runs, so it must be a `Bool`.",
+        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+    },
+    Case {
+        name: "if_int_condition",
+        source: "fn main() {\n    if 1 { }\n}\n",
+        code: "E1102",
+        line: 2,
+        column: 8,
+        message: "`if` condition must have type `Bool`, found `Int`",
+        reason: "a condition decides whether a block runs, so it must be a `Bool`.",
+        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+    },
+    Case {
+        name: "if_missing_else_value",
+        source: "fn f() -> Int {\n    if true { 1 }\n}\nfn main() { }\n",
+        code: "E1107",
+        line: 1,
+        column: 4,
+        message: "function `f` may complete without a value",
+        reason: "the body declares the return type `Int` but can reach its closing brace, where it produces no value.",
+        help: "add a tail expression of type `Int`, or make every path return a value.",
+    },
+    Case {
+        name: "if_unit_condition",
+        source: "fn f() { }\nfn main() {\n    if f() { }\n}\n",
+        code: "E1102",
+        line: 3,
+        column: 8,
+        message: "`if` condition must have type `Bool`, found `()`",
+        reason: "a condition decides whether a block runs, so it must be a `Bool`.",
+        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+    },
+    Case {
+        name: "integer_much_too_large",
+        source: "fn main() {\n    let x: Int = 10000000000000000000;\n}\n",
+        code: "E0104",
+        line: 2,
+        column: 18,
+        message: "integer literal `10000000000000000000` is out of range for `Int`",
+        reason: "the largest value an `Int` can hold is 9223372036854775807, and this literal is larger.",
+        help: "use a value between 0 and 9223372036854775807, or build the negative value with arithmetic.",
+    },
+    Case {
+        name: "integer_negative_too_large",
+        source: "fn main() {\n    let x: Int = -9223372036854775808;\n}\n",
+        code: "E0104",
+        line: 2,
+        column: 19,
+        message: "integer literal `9223372036854775808` is out of range for `Int`",
+        reason: "the largest value an `Int` can hold is 9223372036854775807, and this literal is larger.",
+        help: "use a value between 0 and 9223372036854775807, or build the negative value with arithmetic.",
+    },
+    Case {
+        name: "integer_too_large",
+        source: "fn main() {\n    let x: Int = 9223372036854775808;\n}\n",
+        code: "E0104",
+        line: 2,
+        column: 18,
+        message: "integer literal `9223372036854775808` is out of range for `Int`",
+        reason: "the largest value an `Int` can hold is 9223372036854775807, and this literal is larger.",
+        help: "use a value between 0 and 9223372036854775807, or build the negative value with arithmetic.",
+    },
+    Case {
+        name: "invalid_escape",
+        source: "fn main() {\n    print(\"a\\q\");\n}\n",
+        code: "E0103",
+        line: 2,
+        column: 13,
+        message: "invalid escape sequence `\\q`",
+        reason: "the only escapes in a Reef string literal are `\\\\`, `\\\"`, `\\n`, `\\t`, `\\r`, and `\\0`.",
+        help: "remove the backslash if you meant the character itself, or use one of the supported escapes.",
+    },
+    Case {
+        name: "invalid_integer_hex",
+        source: "fn main() {\n    let x = 0x10;\n}\n",
+        code: "E0105",
+        line: 2,
+        column: 13,
+        message: "invalid integer literal `0x10`",
+        reason: "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
+        help: "write the number on its own, or separate it from the following name with a space or an operator.",
+    },
+    Case {
+        name: "invalid_integer_suffix",
+        source: "fn main() {\n    let x = 12abc;\n}\n",
+        code: "E0105",
+        line: 2,
+        column: 13,
+        message: "invalid integer literal `12abc`",
+        reason: "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
+        help: "write the number on its own, or separate it from the following name with a space or an operator.",
+    },
+    Case {
+        name: "let_bool_from_int",
+        source: "fn main() {\n    let x: Bool = 1;\n}\n",
+        code: "E1101",
+        line: 2,
+        column: 19,
+        message: "type mismatch: expected `Bool`, found `Int`",
+        reason: "a value of type `Int` cannot be used where `Bool` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Bool`, or change the expected type to `Int`.",
+    },
+    Case {
+        name: "let_int_from_bool",
+        source: "fn main() {\n    let x: Int = true;\n}\n",
+        code: "E1101",
+        line: 2,
+        column: 18,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Int`, or change the expected type to `Bool`.",
+    },
+    Case {
+        name: "let_string",
+        source: "fn main() {\n    let s = \"text\";\n}\n",
+        code: "E1109",
+        line: 2,
+        column: 13,
+        message: "string literal used outside a `print` argument",
+        reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
+        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+    },
+    Case {
+        name: "let_unit_call",
+        source: "fn f() { }\nfn main() {\n    let x = f();\n}\n",
+        code: "E1105",
+        line: 3,
+        column: 13,
+        message: "expression produces no value",
+        reason: "the expression has type `()`, so it cannot be used where a value is required.",
+        help: "call a function that returns a value here, or use this expression as a statement instead.",
+    },
+    Case {
+        name: "let_without_initializer",
+        source: "fn main() {\n    let x: Int;\n}\n",
+        code: "E0201",
+        line: 2,
+        column: 15,
+        message: "expected `=` after the variable name, found `;`",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write `=` after the variable name at this position, or remove the unexpected token.",
+    },
+    Case {
+        name: "main_unit_return",
+        source: "fn main() -> () { }\n",
+        code: "E0201",
+        line: 1,
+        column: 14,
+        message: "expected a type, `Int` or `Bool`, found `(`",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write a type, `Int` or `Bool` at this position, or remove the unexpected token.",
+    },
+    Case {
+        name: "main_with_bool_return",
+        source: "fn main() -> Bool { true }\n",
+        code: "E1006",
+        line: 1,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`.",
+    },
+    Case {
+        name: "main_with_int_return",
+        source: "fn main() -> Int { 1 }\n",
+        code: "E1006",
+        line: 1,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`.",
+    },
+    Case {
+        name: "main_with_parameter",
+        source: "fn main(x: Int) { }\n",
+        code: "E1006",
+        line: 1,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`.",
+    },
+    Case {
+        name: "missing_closing_brace",
+        source: "fn main() {\n    print(1);\n",
+        code: "E0201",
+        line: 3,
+        column: 1,
+        message: "expected `}` to close the block, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write `}` to close the block at this position, or remove the unexpected token.",
+    },
+    Case {
+        name: "missing_closing_paren",
+        source: "fn main() {\n    print(1;\n}\n",
+        code: "E0201",
+        line: 2,
+        column: 12,
+        message: "expected `,` or `)` after an argument, found `;`",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write `,` or `)` after an argument at this position, or remove the unexpected token.",
+    },
+    Case {
+        name: "missing_expression",
+        source: "fn main() {\n    let x = ;\n}\n",
+        code: "E0201",
+        line: 2,
+        column: 13,
+        message: "expected an expression, found `;`",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write an expression at this position, or remove the unexpected token.",
+    },
+    Case {
+        name: "missing_main",
+        source: "fn helper() { }\n",
+        code: "E1005",
+        line: 1,
+        column: 1,
+        message: "the program has no `main` function",
+        reason: "a Reef program starts executing at the function named `main`, and this file does not define one.",
+        help: "add `fn main() { }` at the top level of the program.",
+    },
+    Case {
+        name: "missing_main_before_duplicate_parameter",
+        source: "fn f(a: Int, a: Int) { }\n",
+        code: "E1005",
+        line: 1,
+        column: 1,
+        message: "the program has no `main` function",
+        reason: "a Reef program starts executing at the function named `main`, and this file does not define one.",
+        help: "add `fn main() { }` at the top level of the program.",
+    },
+    Case {
+        name: "missing_return_value",
+        source: "fn f() -> Int { }\nfn main() { }\n",
+        code: "E1107",
+        line: 1,
+        column: 4,
+        message: "function `f` may complete without a value",
+        reason: "the body declares the return type `Int` but can reach its closing brace, where it produces no value.",
+        help: "add a tail expression of type `Int`, or make every path return a value.",
+    },
+    Case {
+        name: "negate_bool",
+        source: "fn main() {\n    let x = -true;\n}\n",
+        code: "E1104",
+        line: 2,
+        column: 13,
+        message: "operator `-` cannot be applied to `Bool`",
+        reason: "the `-` operator requires an operand of type `Int`.",
+        help: "change the operand to `Int`, or use an operator that accepts `Bool`.",
+    },
+    Case {
+        name: "nested_function",
+        source: "fn main() {\n    fn inner() { }\n}\n",
+        code: "E0203",
+        line: 2,
+        column: 5,
+        message: "function definitions are not allowed inside a block",
+        reason: "a `fn` declaration may appear only at the top level of a program, never inside another function.",
+        help: "move this function to the top level, outside every block.",
+    },
+    Case {
+        name: "non_call_statement",
+        source: "fn main() {\n    1 + 2;\n}\n",
+        code: "E0202",
+        line: 2,
+        column: 5,
+        message: "only a call may be used as an expression statement",
+        reason: "in Reef an expression statement must be a call to a function or to `print`, because other expressions have no effect.",
+        help: "assign the value to a variable, use it as the block's tail expression, or remove the statement.",
+    },
+    Case {
+        name: "not_int",
+        source: "fn main() {\n    let x = !1;\n}\n",
+        code: "E1104",
+        line: 2,
+        column: 13,
+        message: "operator `!` cannot be applied to `Int`",
+        reason: "the `!` operator requires an operand of type `Bool`.",
+        help: "change the operand to `Bool`, or use an operator that accepts `Int`.",
+    },
+    Case {
+        name: "or_short_circuit_types",
+        source: "fn main() {\n    let x = 1 || true;\n}\n",
+        code: "E1104",
+        line: 2,
+        column: 15,
+        message: "operator `||` cannot be applied to `Int` and `Bool`",
+        reason: "the `||` operator requires two operands of type `Bool`.",
+        help: "change both operands to `Bool`, or use a comparison to produce a `Bool`.",
+    },
+    Case {
+        name: "parenthesised_string",
+        source: "fn main() {\n    print((\"x\"));\n}\n",
+        code: "E1109",
+        line: 2,
+        column: 12,
+        message: "string literal used outside a `print` argument",
+        reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
+        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+    },
+    Case {
+        name: "print_argument_unit_block",
+        source: "fn main() {\n    print({ 1; });\n}\n",
+        code: "E0201",
+        line: 2,
+        column: 11,
+        message: "expected an expression, found `{`",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write an expression at this position, or remove the unexpected token.",
+    },
+    Case {
+        name: "print_as_argument",
+        source: "fn f(a: Int) { }\nfn main() {\n    f(print(1));\n}\n",
+        code: "E1111",
+        line: 3,
+        column: 7,
+        message: "`print` cannot be used where a value is required",
+        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
+        help: "move the `print` to statement position, or remove it from this expression.",
+    },
+    Case {
+        name: "print_as_if_condition",
+        source: "fn main() {\n    if print(1) { }\n}\n",
+        code: "E1111",
+        line: 2,
+        column: 8,
+        message: "`print` cannot be used where a value is required",
+        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
+        help: "move the `print` to statement position, or remove it from this expression.",
+    },
+    Case {
+        name: "print_as_nonunit_tail",
+        source: "fn f() -> Int {\n    print(1);\n}\nfn main() { }\n",
+        code: "E1107",
+        line: 1,
+        column: 4,
+        message: "function `f` may complete without a value",
+        reason: "the body declares the return type `Int` but can reach its closing brace, where it produces no value.",
+        help: "add a tail expression of type `Int`, or make every path return a value.",
+    },
+    Case {
+        name: "print_as_return",
+        source: "fn f() -> Int {\n    return print(1);\n}\nfn main() { }\n",
+        code: "E1111",
+        line: 2,
+        column: 12,
+        message: "`print` cannot be used where a value is required",
+        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
+        help: "move the `print` to statement position, or remove it from this expression.",
+    },
+    Case {
+        name: "print_as_tail",
+        source: "fn f() -> Int {\n    print(1)\n}\nfn main() { }\n",
+        code: "E1111",
+        line: 2,
+        column: 5,
+        message: "`print` cannot be used where a value is required",
+        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
+        help: "move the `print` to statement position, or remove it from this expression.",
+    },
+    Case {
+        name: "print_as_value",
+        source: "fn main() {\n    let x = print(1);\n}\n",
+        code: "E1111",
+        line: 2,
+        column: 13,
+        message: "`print` cannot be used where a value is required",
+        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
+        help: "move the `print` to statement position, or remove it from this expression.",
+    },
+    Case {
+        name: "print_as_while_condition",
+        source: "fn main() {\n    while print(1) { }\n}\n",
+        code: "E1111",
+        line: 2,
+        column: 11,
+        message: "`print` cannot be used where a value is required",
+        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
+        help: "move the `print` to statement position, or remove it from this expression.",
+    },
+    Case {
+        name: "print_bad_operator",
+        source: "fn main() {\n    print(1 + true);\n}\n",
+        code: "E1104",
+        line: 2,
+        column: 13,
+        message: "operator `+` cannot be applied to `Int` and `Bool`",
+        reason: "the `+` operator requires two operands of type `Int`.",
+        help: "change both operands to `Int`, or use a different operator.",
+    },
+    Case {
+        name: "print_inside_print",
+        source: "fn main() {\n    print(print(1));\n}\n",
+        code: "E1111",
+        line: 2,
+        column: 11,
+        message: "`print` cannot be used where a value is required",
+        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
+        help: "move the `print` to statement position, or remove it from this expression.",
+    },
+    Case {
+        name: "print_unit_call",
+        source: "fn f() { }\nfn main() {\n    print(f());\n}\n",
+        code: "E1105",
+        line: 3,
+        column: 11,
+        message: "expression produces no value",
+        reason: "the expression has type `()`, so it cannot be used where a value is required.",
+        help: "call a function that returns a value here, or use this expression as a statement instead.",
+    },
+    Case {
+        name: "redeclare_print",
+        source: "fn print() { }\nfn main() { }\n",
+        code: "E1003",
+        line: 1,
+        column: 4,
+        message: "function `print` is declared more than once",
+        reason: "every function name must be unique, because a call names its target by that name alone.",
+        help: "rename one of the two functions, or remove the duplicate declaration.",
+    },
+    Case {
+        name: "return_at_top_level",
+        source: "return 1;\nfn main() { }\n",
+        code: "E0201",
+        line: 1,
+        column: 1,
+        message: "expected a function definition starting with `fn`, found `return`",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write a function definition starting with `fn` at this position, or remove the unexpected token.",
+    },
+    Case {
+        name: "return_call_wrong_type",
+        source: "fn g() -> Bool { true }\nfn f() -> Int { return g(); }\nfn main() { }\n",
+        code: "E1101",
+        line: 2,
+        column: 24,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Int`, or change the expected type to `Bool`.",
+    },
+    Case {
+        name: "return_unit_call",
+        source: "fn g() { }\nfn f() -> Int {\n    return g();\n}\nfn main() { }\n",
+        code: "E1105",
+        line: 3,
+        column: 12,
+        message: "expression produces no value",
+        reason: "the expression has type `()`, so it cannot be used where a value is required.",
+        help: "call a function that returns a value here, or use this expression as a statement instead.",
+    },
+    Case {
+        name: "return_value_in_unit_function",
+        source: "fn f() {\n    return 1;\n}\nfn main() { }\n",
+        code: "E1101",
+        line: 2,
+        column: 12,
+        message: "type mismatch: expected `()`, found `Int`",
+        reason: "a value of type `Int` cannot be used where `()` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `()`, or change the expected type to `Int`.",
+    },
+    Case {
+        name: "return_wrong_type",
+        source: "fn f() -> Int {\n    return true;\n}\nfn main() { }\n",
+        code: "E1101",
+        line: 2,
+        column: 12,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Int`, or change the expected type to `Bool`.",
+    },
+    Case {
+        name: "set_bad_arg",
+        source: "fn f(a: Bool) { }\nfn main() {\n    let x = 1;\n    print(x);\n    f(x);\n}\n",
+        code: "E1101",
+        line: 5,
+        column: 7,
+        message: "type mismatch: expected `Bool`, found `Int`",
+        reason: "a value of type `Int` cannot be used where `Bool` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Bool`, or change the expected type to `Int`.",
+    },
+    Case {
+        name: "string_as_argument",
+        source: "fn f(s: Int) { }\nfn main() {\n    f(\"x\");\n}\n",
+        code: "E1109",
+        line: 3,
+        column: 7,
+        message: "string literal used outside a `print` argument",
+        reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
+        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+    },
+    Case {
+        name: "string_as_print_nested",
+        source: "fn main() {\n    print(print(\"x\"));\n}\n",
+        code: "E1111",
+        line: 2,
+        column: 11,
+        message: "`print` cannot be used where a value is required",
+        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
+        help: "move the `print` to statement position, or remove it from this expression.",
+    },
+    Case {
+        name: "string_assigned",
+        source: "fn main() {\n    let mut a = 1;\n    a = \"x\";\n}\n",
+        code: "E1109",
+        line: 3,
+        column: 9,
+        message: "string literal used outside a `print` argument",
+        reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
+        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+    },
+    Case {
+        name: "string_condition",
+        source: "fn main() {\n    while \"x\" { }\n}\n",
+        code: "E1109",
+        line: 2,
+        column: 11,
+        message: "string literal used outside a `print` argument",
+        reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
+        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+    },
+    Case {
+        name: "string_in_condition",
+        source: "fn main() {\n    if \"x\" { }\n}\n",
+        code: "E1109",
+        line: 2,
+        column: 8,
+        message: "string literal used outside a `print` argument",
+        reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
+        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+    },
+    Case {
+        name: "string_returned",
+        source: "fn f() -> Int {\n    return \"x\";\n}\nfn main() { }\n",
+        code: "E1109",
+        line: 2,
+        column: 12,
+        message: "string literal used outside a `print` argument",
+        reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
+        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+    },
+    Case {
+        name: "subtract_bools",
+        source: "fn main() {\n    let x = true - false;\n}\n",
+        code: "E1104",
+        line: 2,
+        column: 18,
+        message: "operator `-` cannot be applied to `Bool` and `Bool`",
+        reason: "the `-` operator requires two operands of type `Int`.",
+        help: "change both operands to `Int`, or use a different operator.",
+    },
+    Case {
+        name: "tab_in_string_error",
+        source: "fn main() {\n    let x = \"a\\tb\";\n}\n",
+        code: "E1109",
+        line: 2,
+        column: 13,
+        message: "string literal used outside a `print` argument",
+        reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
+        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+    },
+    Case {
+        name: "tab_indent",
+        source: "fn main() {\n\tlet x: Bool = 1;\n}\n",
+        code: "E1101",
+        line: 2,
+        column: 16,
+        message: "type mismatch: expected `Bool`, found `Int`",
+        reason: "a value of type `Int` cannot be used where `Bool` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Bool`, or change the expected type to `Int`.",
+    },
+    Case {
+        name: "tail_call_wrong_type",
+        source: "fn g() -> Bool { true }\nfn f() -> Int { g() }\nfn main() { }\n",
+        code: "E1101",
+        line: 2,
+        column: 17,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Int`, or change the expected type to `Bool`.",
+    },
+    Case {
+        name: "tail_unit_call",
+        source: "fn g() { }\nfn f() -> Int {\n    g()\n}\nfn main() { }\n",
+        code: "E1105",
+        line: 3,
+        column: 5,
+        message: "expression produces no value",
+        reason: "the expression has type `()`, so it cannot be used where a value is required.",
+        help: "call a function that returns a value here, or use this expression as a statement instead.",
+    },
+    Case {
+        name: "tail_wrong_type",
+        source: "fn f() -> Int {\n    true\n}\nfn main() { }\n",
+        code: "E1101",
+        line: 2,
+        column: 5,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Int`, or change the expected type to `Bool`.",
+    },
+    Case {
+        name: "too_few_arguments",
+        source: "fn f(a: Int, b: Int) { }\nfn main() {\n    f();\n}\n",
+        code: "E1103",
+        line: 3,
+        column: 5,
+        message: "function `f` takes 2 arguments, found 0",
+        reason: "the number of arguments in a call must equal the number of parameters in the declaration.",
+        help: "pass exactly 2 arguments to `f`.",
+    },
+    Case {
+        name: "too_many_arguments",
+        source: "fn f(a: Int) -> Int { a }\nfn main() {\n    print(f(1, 2));\n}\n",
+        code: "E1103",
+        line: 3,
+        column: 11,
+        message: "function `f` takes 1 argument, found 2",
+        reason: "the number of arguments in a call must equal the number of parameters in the declaration.",
+        help: "pass exactly 1 argument to `f`.",
+    },
+    Case {
+        name: "unary_minus_of_bool_expr",
+        source: "fn main() {\n    let x = -(1 < 2);\n}\n",
+        code: "E1104",
+        line: 2,
+        column: 13,
+        message: "operator `-` cannot be applied to `Bool`",
+        reason: "the `-` operator requires an operand of type `Int`.",
+        help: "change the operand to `Int`, or use an operator that accepts `Bool`.",
+    },
+    Case {
+        name: "undefined_variable",
+        source: "fn main() {\n    print(missing);\n}\n",
+        code: "E1001",
+        line: 2,
+        column: 11,
+        message: "undefined variable `missing`",
+        reason: "no visible `let` binding or parameter has this name at this point in the program.",
+        help: "declare the variable with `let missing = ...;` before this use, or fix the spelling.",
+    },
+    Case {
+        name: "unexpected_char",
+        source: "fn main() {\n    @\n}\n",
+        code: "E0101",
+        line: 2,
+        column: 5,
+        message: "unexpected character `@`",
+        reason: "this character is not part of a Reef token, a string literal, or a comment.",
+        help: "remove the character, or put the text in a string literal or a `//` comment.",
+    },
+    Case {
+        name: "unicode_identifier",
+        source: "fn main() {\n    let café = 1; let x: Bool = café;\n}\n",
+        code: "E1101",
+        line: 2,
+        column: 33,
+        message: "type mismatch: expected `Bool`, found `Int`",
+        reason: "a value of type `Int` cannot be used where `Bool` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Bool`, or change the expected type to `Int`.",
+    },
+    Case {
+        name: "unicode_in_string",
+        source: "fn main() {\n    print(\"日本語\"); @\n}\n",
+        code: "E0101",
+        line: 2,
+        column: 19,
+        message: "unexpected character `@`",
+        reason: "this character is not part of a Reef token, a string literal, or a comment.",
+        help: "remove the character, or put the text in a string literal or a `//` comment.",
+    },
+    Case {
+        name: "unicode_string_message",
+        source: "fn main() {\n    let x = \"日本語\";\n}\n",
+        code: "E1109",
+        line: 2,
+        column: 13,
+        message: "string literal used outside a `print` argument",
+        reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
+        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+    },
+    Case {
+        name: "unicode_undefined",
+        source: "fn main() {\n    print(café);\n}\n",
+        code: "E1001",
+        line: 2,
+        column: 11,
+        message: "undefined variable `café`",
+        reason: "no visible `let` binding or parameter has this name at this point in the program.",
+        help: "declare the variable with `let café = ...;` before this use, or fix the spelling.",
+    },
+    Case {
+        name: "unknown_function",
+        source: "fn main() {\n    missing();\n}\n",
+        code: "E1002",
+        line: 2,
+        column: 5,
+        message: "unknown function `missing`",
+        reason: "a call must name a declared function, and no function of this name is declared in the program.",
+        help: "declare the function at the top level, or fix the spelling of the name.",
+    },
+    Case {
+        name: "unterminated_string",
+        source: "fn main() {\n    print(\"oops);\n}\n",
+        code: "E0102",
+        line: 2,
+        column: 11,
+        message: "unterminated string literal",
+        reason: "a string literal must end with a closing double quote on the same line it starts on.",
+        help: "add the closing `\"` before the end of the line.",
+    },
+    Case {
+        name: "variable_before_binding",
+        source: "fn main() {\n    print(a);\n    let a = 1;\n}\n",
+        code: "E1001",
+        line: 2,
+        column: 11,
+        message: "undefined variable `a`",
+        reason: "no visible `let` binding or parameter has this name at this point in the program.",
+        help: "declare the variable with `let a = ...;` before this use, or fix the spelling.",
+    },
+    Case {
+        name: "variable_out_of_scope",
+        source: "fn main() {\n    { let a = 1; }\n    print(a);\n}\n",
+        code: "E1001",
+        line: 3,
+        column: 11,
+        message: "undefined variable `a`",
+        reason: "no visible `let` binding or parameter has this name at this point in the program.",
+        help: "declare the variable with `let a = ...;` before this use, or fix the spelling.",
+    },
+    Case {
+        name: "while_expression_condition",
+        source: "fn main() {\n    while 1 + 2 { }\n}\n",
+        code: "E1102",
+        line: 2,
+        column: 11,
+        message: "`while` condition must have type `Bool`, found `Int`",
+        reason: "a condition decides whether a block runs, so it must be a `Bool`.",
+        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+    },
+    Case {
+        name: "while_int_call_condition",
+        source: "fn pick() -> Int { 1 }\nfn main() {\n    while pick() { }\n}\n",
+        code: "E1102",
+        line: 3,
+        column: 11,
+        message: "`while` condition must have type `Bool`, found `Int`",
+        reason: "a condition decides whether a block runs, so it must be a `Bool`.",
+        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+    },
+    Case {
+        name: "while_int_condition",
+        source: "fn main() {\n    while 1 { }\n}\n",
+        code: "E1102",
+        line: 2,
+        column: 11,
+        message: "`while` condition must have type `Bool`, found `Int`",
+        reason: "a condition decides whether a block runs, so it must be a `Bool`.",
+        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+    },
+    Case {
+        name: "while_unit_condition",
+        source: "fn f() { }\nfn main() {\n    while f() { }\n}\n",
+        code: "E1102",
+        line: 3,
+        column: 11,
+        message: "`while` condition must have type `Bool`, found `()`",
+        reason: "a condition decides whether a block runs, so it must be a `Bool`.",
+        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+    },
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const LEXICAL_ERRORS: &[&str] = &[
+    "invalid_escape",
+    "unexpected_char",
+    "unicode_in_string",
+    "unterminated_string",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const LOCATION_CASES: &[&str] = &[
+    "crlf_line_endings",
+    "tab_in_string_error",
+    "tab_indent",
+    "unicode_identifier",
+    "unicode_string_message",
+    "unicode_undefined",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const INTEGER_LITERAL_CASES: &[&str] = &[
+    "integer_much_too_large",
+    "integer_negative_too_large",
+    "integer_too_large",
+    "invalid_integer_hex",
+    "invalid_integer_suffix",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const SYNTAX_ERRORS: &[&str] = &[
+    "expression_statement_in_block",
+    "main_unit_return",
+    "missing_closing_brace",
+    "missing_closing_paren",
+    "missing_expression",
+    "non_call_statement",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const DECLARATION_ERRORS: &[&str] = &[
+    "duplicate_after_main",
+    "duplicate_function",
+    "duplicate_parameter",
+    "duplicate_without_main",
+    "fn_named_print_with_param",
+    "nested_function",
+    "redeclare_print",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const MAIN_ERRORS: &[&str] = &[
+    "empty_file",
+    "main_with_bool_return",
+    "main_with_int_return",
+    "main_with_parameter",
+    "missing_main",
+    "missing_main_before_duplicate_parameter",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const NAME_ERRORS: &[&str] = &[
+    "assignment_unknown_variable",
+    "call_variable",
+    "function_as_argument",
+    "function_as_assignment_target",
+    "function_as_value",
+    "undefined_variable",
+    "unknown_function",
+    "variable_before_binding",
+    "variable_out_of_scope",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const LET_ERRORS: &[&str] = &[
+    "let_bool_from_int",
+    "let_int_from_bool",
+    "let_string",
+    "let_unit_call",
+    "let_without_initializer",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const ASSIGNMENT_ERRORS: &[&str] = &[
+    "assign_immutable",
+    "assign_parameter",
+    "assign_wrong_type",
+    "assignment_unit",
+    "string_assigned",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const BAD_OPERATOR_TYPES: &[&str] = &[
+    "add_int_bool",
+    "add_unit_call",
+    "and_bool_int",
+    "compare_int_bool",
+    "equality_int_bool",
+    "negate_bool",
+    "not_int",
+    "or_short_circuit_types",
+    "subtract_bools",
+    "unary_minus_of_bool_expr",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const NON_BOOL_CONDITION_CASES: &[&str] = &[
+    "if_int_call_condition",
+    "if_int_condition",
+    "if_unit_condition",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const WHILE_CONDITION_CASES: &[&str] = &[
+    "condition_while_unit_call",
+    "while_expression_condition",
+    "while_int_call_condition",
+    "while_int_condition",
+    "while_unit_condition",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const WRONG_ARG_COUNT_CASES: &[&str] = &[
+    "argument_too_many_and_wrong_type",
+    "too_few_arguments",
+    "too_many_arguments",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const CALL_ERRORS: &[&str] = &[
+    "argument_unit",
+    "argument_wrong_type",
+    "first_argument_wrong_type",
+    "set_bad_arg",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const RETURN_ERRORS: &[&str] = &[
+    "bare_return_in_int_fn",
+    "if_missing_else_value",
+    "missing_return_value",
+    "print_as_nonunit_tail",
+    "return_at_top_level",
+    "return_call_wrong_type",
+    "return_unit_call",
+    "return_value_in_unit_function",
+    "return_wrong_type",
+    "string_returned",
+    "tail_call_wrong_type",
+    "tail_unit_call",
+    "tail_wrong_type",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const PRINT_ERRORS: &[&str] = &[
+    "assignment_print",
+    "print_argument_unit_block",
+    "print_as_argument",
+    "print_as_if_condition",
+    "print_as_return",
+    "print_as_tail",
+    "print_as_value",
+    "print_as_while_condition",
+    "print_bad_operator",
+    "print_inside_print",
+    "print_unit_call",
+    "string_as_print_nested",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const STRING_OUTSIDE_PRINT_CASES: &[&str] = &[
+    "let_string",
+    "parenthesised_string",
+    "string_as_argument",
+    "string_assigned",
+    "string_condition",
+    "string_in_condition",
+    "string_returned",
+];
+
+/// Case names exercised by one grouped diagnostic test.
+const LOOP_CONTROL_ERRORS: &[&str] = &[
+    "break_in_helper_called_from_loop",
+    "break_in_if_outside_loop",
+    "break_outside_loop",
+    "continue_in_if_outside_loop",
+    "continue_outside_loop",
+];
+
+/// Returns the case called `name`, panicking when the table has no such case.
+fn case_named(name: &str) -> &'static Case {
+    CASES
+        .iter()
+        .find(|case| case.name == name)
+        .unwrap_or_else(|| panic!("no diagnostic case named `{name}`"))
+}
+
+/// Expected text rendering of `case` when the source is named `case.rf`.
+fn expected_text(case: &Case) -> String {
+    format!(
+        "case.rf:{}:{}: error[{}]: {}\n  = reason: {}\n  = help: {}\n",
+        case.line, case.column, case.code, case.message, case.reason, case.help
+    )
+}
+
+/// Quotes `text` as a JSON string the way the compact diagnostic format
+/// does: only quote, backslash, and control characters are escaped, and
+/// non-ASCII text stays as UTF-8.
+fn json_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for ch in text.chars() {
+        match ch {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\u{08}' => out.push_str("\\b"),
+            '\u{0c}' => out.push_str("\\f"),
+            ch if (ch as u32) < 0x20 => {
+                out.push_str(&format!("\\u{:04x}", ch as u32));
+            }
+            ch => out.push(ch),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// Expected compact JSON rendering of `case` when the source is named
+/// `case.rf`, with fields in the specified order.
+fn expected_json(case: &Case) -> String {
+    format!(
+        "{{\"diagnostics\":[{{\"severity\":\"error\",\"code\":{},\"file\":\"case.rf\",\"line\":{},\"column\":{},\"message\":{},\"reason\":{},\"help\":{}}}]}}\n",
+        json_string(case.code),
+        case.line,
+        case.column,
+        json_string(case.message),
+        json_string(case.reason),
+        json_string(case.help)
+    )
+}
+
+/// Builds `case` in a fresh directory using the text format (or the compact
+/// JSON format when `json` is true) and checks the failed build's status,
+/// streams, and leftover files. Returns the directory and the run.
+fn run_case(tag: &str, case: &Case, json: bool) -> (TempDir, Run) {
+    let dir = TempDir::new(tag);
+    let input = write_source(&dir, "case.rf", case.source);
+    let run = if json {
+        reef(
+            &dir,
+            &["build", "--error-format=json", &input, "-o", "prog"],
+        )
+    } else {
+        build(&dir, &input, "prog")
+    };
+    assert_eq!(
+        run.status,
+        1,
+        "case `{}` should fail the build:\n{}",
+        case.name,
+        run.err()
+    );
+    assert_eq!(
+        run.out(),
+        "",
+        "case `{}` wrote to standard output",
+        case.name
+    );
+    assert!(
+        !dir.join("prog").exists(),
+        "case `{}` left an output program behind",
+        case.name
+    );
+    assert_eq!(
+        dir.entries(),
+        vec!["case.rf".to_string()],
+        "case `{}` left unexpected files behind",
+        case.name
+    );
+    (dir, run)
+}
+
+/// Checks that `case` reports exactly its expected text diagnostic.
+fn assert_text(case: &Case) {
+    let (_dir, run) = run_case("diag-text", case, false);
+    assert_eq!(
+        run.err(),
+        expected_text(case),
+        "text diagnostic for case `{}`",
+        case.name
+    );
+}
+
+/// Asserts that `names` is non-empty, has no duplicates, and names only
+/// cases in `CASES`.
+fn check_group(names: &[&str]) {
+    assert!(!names.is_empty(), "a diagnostic group must not be empty");
+    let mut seen = HashSet::new();
+    for name in names {
+        assert!(seen.insert(*name), "duplicate case `{name}` in a group");
+        let _ = case_named(name);
+    }
+}
+
+/// Runs the text-format build for every case named in `names`.
+fn assert_text_group(names: &[&str]) {
+    check_group(names);
+    for name in names {
+        assert_text(case_named(name));
+    }
+}
+
+/// Runs one golden fixture with `--error-format=json` when `json` is true
+/// (text otherwise) and checks it against its expected rendering.
+fn check_golden(fixture: &str, expected: &str, json: bool) {
+    let dir = TempDir::new("golden");
+    let input = copy_fixture(&dir, fixture);
+    let run = if json {
+        reef(
+            &dir,
+            &["build", "--error-format=json", &input, "-o", "prog"],
+        )
+    } else {
+        build(&dir, &input, "prog")
+    };
+    let format = if json { "JSON" } else { "text" };
+    assert_eq!(
+        run.status,
+        1,
+        "{fixture} ({format}) did not fail the build:\n{}",
+        run.err()
+    );
+    assert_eq!(
+        run.out(),
+        "",
+        "{fixture} ({format}) wrote to standard output"
+    );
+    assert!(
+        !dir.join("prog").exists(),
+        "{fixture} ({format}) left an output program behind"
+    );
+    assert_eq!(run.err(), expected, "{fixture} ({format}) diagnostic");
+    assert_eq!(
+        dir.entries(),
+        vec![fixture.to_string()],
+        "{fixture} ({format}) left unexpected files"
+    );
+}
+
+// REQ-001 to REQ-008: lexical errors and scalar-value source locations.
+
+#[test]
+fn lexical_errors() {
+    assert_text_group(LEXICAL_ERRORS);
+}
+
+// REQ-002: diagnostic columns count Unicode scalar values, not bytes, and
+// tabs count as one column each. CRLF line endings are handled as well.
+
+#[test]
+fn locations_use_columns_in_scalar_values() {
+    assert_text_group(LOCATION_CASES);
+}
+
+// REQ-007: integer literals outside the signed 64-bit range, and malformed
+// integer literals, are rejected by the lexer.
+
+#[test]
+fn integer_literal_out_of_range() {
+    assert_text_group(INTEGER_LITERAL_CASES);
+}
+
+// REQ-010, REQ-012 to REQ-014, REQ-018, REQ-019: syntax errors.
+
+#[test]
+fn syntax_errors() {
+    assert_text_group(SYNTAX_ERRORS);
+}
+
+// REQ-032, REQ-039: declaration checks for functions, parameters, and `print`.
+
+#[test]
+fn declaration_errors() {
+    assert_text_group(DECLARATION_ERRORS);
+}
+
+// REQ-011, REQ-034: `main` must exist, take no parameters, and have no
+// return type.
+
+#[test]
+fn main_errors() {
+    assert_text_group(MAIN_ERRORS);
+}
+
+// REQ-025: name resolution errors.
+
+#[test]
+fn name_errors() {
+    assert_text_group(NAME_ERRORS);
+}
+
+// REQ-023: `let` bindings need an initializer, a matching type, and a value.
+
+#[test]
+fn let_errors() {
+    assert_text_group(LET_ERRORS);
+}
+
+// REQ-026: assignment rules.
+
+#[test]
+fn assignment_errors() {
+    assert_text_group(ASSIGNMENT_ERRORS);
+}
+
+// REQ-021: operators reject operands of the wrong type in either position.
+
+#[test]
+fn bad_operator_types() {
+    assert_text_group(BAD_OPERATOR_TYPES);
+}
+
+// REQ-028, REQ-073: `if` conditions must be `Bool`; golden text fixture.
+
+#[test]
+fn non_bool_condition_golden() {
+    assert_text_group(NON_BOOL_CONDITION_CASES);
+    check_golden(
+        "err_non_bool_condition.rf",
+        concat!(
+            "err_non_bool_condition.rf:3:8: error[E1102]: `if` condition must have type `Bool`, found `Int`\n",
+            "  = reason: a condition decides whether a block runs, so it must be a `Bool`.\n",
+            "  = help: write a comparison such as `x < 0`, or use a variable of type `Bool`.\n",
+        ),
+        false,
+    );
+}
+
+// REQ-074: the same golden `if` condition case in compact JSON.
+
+#[test]
+fn non_bool_condition_json_golden() {
+    check_golden(
+        "err_non_bool_condition.rf",
+        "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1102\",\"file\":\"err_non_bool_condition.rf\",\"line\":3,\"column\":8,\"message\":\"`if` condition must have type `Bool`, found `Int`\",\"reason\":\"a condition decides whether a block runs, so it must be a `Bool`.\",\"help\":\"write a comparison such as `x < 0`, or use a variable of type `Bool`.\"}]}\n",
+        true,
+    );
+}
+
+// REQ-029: `while` conditions are checked exactly like `if` conditions.
+
+#[test]
+fn while_condition_is_checked() {
+    assert_text_group(WHILE_CONDITION_CASES);
+}
+
+// REQ-033, REQ-073: call arity errors; golden text fixture.
+
+#[test]
+fn wrong_arg_count_golden() {
+    assert_text_group(WRONG_ARG_COUNT_CASES);
+    check_golden(
+        "err_wrong_arg_count.rf",
+        concat!(
+            "err_wrong_arg_count.rf:7:11: error[E1103]: function `add` takes 2 arguments, found 1\n",
+            "  = reason: the number of arguments in a call must equal the number of parameters in the declaration.\n",
+            "  = help: pass exactly 2 arguments to `add`.\n",
+        ),
+        false,
+    );
+}
+
+// REQ-074: the same golden wrong-argument-count case in compact JSON.
+
+#[test]
+fn wrong_arg_count_json_golden() {
+    check_golden(
+        "err_wrong_arg_count.rf",
+        "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1103\",\"file\":\"err_wrong_arg_count.rf\",\"line\":7,\"column\":11,\"message\":\"function `add` takes 2 arguments, found 1\",\"reason\":\"the number of arguments in a call must equal the number of parameters in the declaration.\",\"help\":\"pass exactly 2 arguments to `add`.\"}]}\n",
+        true,
+    );
+}
+
+// REQ-033: argument type errors in calls.
+
+#[test]
+fn call_errors() {
+    assert_text_group(CALL_ERRORS);
+}
+
+// REQ-031: return and tail-expression rules.
+
+#[test]
+fn return_errors() {
+    assert_text_group(RETURN_ERRORS);
+}
+
+// REQ-060, REQ-066: `print` may only appear in statement or unit-tail
+// position, and its arguments must be string literals, `Int`, or `Bool`.
+
+#[test]
+fn print_errors() {
+    assert_text_group(PRINT_ERRORS);
+}
+
+// REQ-018, REQ-066, REQ-073: string literals are not values and may appear
+// only directly as `print` arguments; golden text fixture.
+
+#[test]
+fn string_outside_print() {
+    assert_text_group(STRING_OUTSIDE_PRINT_CASES);
+    check_golden(
+        "err_string_value.rf",
+        concat!(
+            "err_string_value.rf:3:13: error[E1109]: string literal used outside a `print` argument\n",
+            "  = reason: a string literal is not a value in Reef and may appear only directly as an argument of `print`.\n",
+            "  = help: move the string into a `print` argument, or use an `Int` or `Bool` value here.\n",
+        ),
+        false,
+    );
+}
+
+// REQ-074: the same golden string-outside-print case in compact JSON.
+
+#[test]
+fn string_outside_print_json_golden() {
+    check_golden(
+        "err_string_value.rf",
+        "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1109\",\"file\":\"err_string_value.rf\",\"line\":3,\"column\":13,\"message\":\"string literal used outside a `print` argument\",\"reason\":\"a string literal is not a value in Reef and may appear only directly as an argument of `print`.\",\"help\":\"move the string into a `print` argument, or use an `Int` or `Bool` value here.\"}]}\n",
+        true,
+    );
+}
+
+// REQ-035: `break` and `continue` are only allowed inside a loop, and only
+// the loops of the enclosing function bodies count.
+
+#[test]
+fn loop_control_errors() {
+    assert_text_group(LOOP_CONTROL_ERRORS);
+}
+
+// REQ-020, REQ-073: a type mismatch in `let x: Bool = 1;` outside `main`;
+// golden text fixture.
+
+#[test]
+fn type_mismatch_golden() {
+    check_golden(
+        "err_type_mismatch.rf",
+        concat!(
+            "err_type_mismatch.rf:3:19: error[E1101]: type mismatch: expected `Bool`, found `Int`\n",
+            "  = reason: a value of type `Int` cannot be used where `Bool` is required; Reef has no implicit conversions.\n",
+            "  = help: change the expression to produce `Bool`, or change the expected type to `Int`.\n",
+        ),
+        false,
+    );
+}
+
+// REQ-074: the same golden type-mismatch case in compact JSON.
+
+#[test]
+fn type_mismatch_json_golden() {
+    check_golden(
+        "err_type_mismatch.rf",
+        "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1101\",\"file\":\"err_type_mismatch.rf\",\"line\":3,\"column\":19,\"message\":\"type mismatch: expected `Bool`, found `Int`\",\"reason\":\"a value of type `Int` cannot be used where `Bool` is required; Reef has no implicit conversions.\",\"help\":\"change the expression to produce `Bool`, or change the expected type to `Int`.\"}]}\n",
+        true,
+    );
+}
+
+// REQ-072, REQ-079: every code in the registry is exercised by at least one
+// case, and no case reports a code outside the registry.
+//
+// `E1108` is the one exception. It applies to a `print` argument that is
+// neither a string literal, an `Int`, nor a `Bool`. In M1 every expression
+// has one of the three types `Int`, `Bool`, or unit, so the only way to
+// reach that check is a unit argument, which the type checker reports as
+// `E1105` before `E1108` can fire. The check also rejects `print` and string
+// literals in argument position as `E1111` and `E1109`. `E1108` therefore
+// stays in the registry for future types but is unreachable in M1; this gap
+// is recorded in `docs/spec/conformance.md`.
+
+#[test]
+fn every_registered_code_is_exercised() {
+    let registry: &[&str] = &[
+        codes::E0101,
+        codes::E0102,
+        codes::E0103,
+        codes::E0104,
+        codes::E0105,
+        codes::E0201,
+        codes::E0202,
+        codes::E0203,
+        codes::E1001,
+        codes::E1002,
+        codes::E1003,
+        codes::E1004,
+        codes::E1005,
+        codes::E1006,
+        codes::E1007,
+        codes::E1008,
+        codes::E1101,
+        codes::E1102,
+        codes::E1103,
+        codes::E1104,
+        codes::E1105,
+        codes::E1106,
+        codes::E1107,
+        codes::E1108,
+        codes::E1109,
+        codes::E1110,
+        codes::E1111,
+    ];
+    assert_eq!(registry.len(), 27, "the M1 registry has 27 codes");
+    let unique: HashSet<&str> = registry.iter().copied().collect();
+    assert_eq!(unique.len(), registry.len(), "registry codes are unique");
+    let covered: HashSet<&str> = CASES.iter().map(|case| case.code).collect();
+    let expected: HashSet<&str> = registry
+        .iter()
+        .copied()
+        .filter(|code| *code != codes::E1108)
+        .collect();
+    assert_eq!(
+        covered, expected,
+        "the exercised codes should be the registry minus the unreachable E1108"
+    );
+    let mut names = HashSet::new();
+    for case in CASES {
+        assert!(
+            names.insert(case.name),
+            "duplicate diagnostic case name `{}`",
+            case.name
+        );
+        assert!(
+            registry.contains(&case.code),
+            "case `{}` uses unregistered code `{}`",
+            case.name,
+            case.code
+        );
+        assert!(
+            case.name
+                .chars()
+                .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit() || ch == '_'),
+            "case name `{}` should be lowercase with underscores",
+            case.name
+        );
+    }
+    assert_eq!(names.len(), 112, "the diagnostic corpus has 112 cases");
+    assert_eq!(CASES.len(), 112, "the case table has 112 rows");
+}
+
+// REQ-072, REQ-078: each reported diagnostic is one header line and two
+// indented parts: a reason sentence ending with a period and a help
+// sentence ending with a period. The message is non-empty and has no final
+// period; no internal compiler wording leaks into a diagnostic.
+
+#[test]
+fn every_diagnostic_has_three_parts() {
+    for case in CASES {
+        assert!(
+            !case.message.is_empty(),
+            "case `{}` has an empty message",
+            case.name
+        );
+        assert!(
+            !case.message.ends_with('.'),
+            "message of `{}` should not end with a period",
+            case.name
+        );
+        assert!(
+            case.message
+                .ends_with(|ch: char| ch.is_alphanumeric() || "`)\"'".contains(ch)),
+            "message of `{}` should end with a word or quoted token",
+            case.name
+        );
+        assert!(
+            case.reason.ends_with('.'),
+            "reason of `{}` should end with a period",
+            case.name
+        );
+        assert!(
+            case.help.ends_with('.'),
+            "help of `{}` should end with a period",
+            case.name
+        );
+        let (_dir, run) = run_case("diag-parts", case, false);
+        let stderr = run.err();
+        let lines: Vec<&str> = stderr.lines().collect();
+        assert_eq!(
+            lines.len(),
+            3,
+            "case `{}` should report exactly three lines: {stderr:?}",
+            case.name
+        );
+        let header = format!(
+            "case.rf:{}:{}: error[{}]: {}",
+            case.line, case.column, case.code, case.message
+        );
+        assert_eq!(lines[0], header, "header line of case `{}`", case.name);
+        assert_eq!(
+            lines[1],
+            format!("  = reason: {}", case.reason),
+            "reason line of case `{}`",
+            case.name
+        );
+        assert_eq!(
+            lines[2],
+            format!("  = help: {}", case.help),
+            "help line of case `{}`",
+            case.name
+        );
+        let lower = stderr.to_ascii_lowercase();
+        for leak in ["panicked", "backtrace", "internal compiler", "rustc"] {
+            assert!(
+                !lower.contains(leak),
+                "case `{}` leaked `{leak}` into its diagnostic: {stderr:?}",
+                case.name
+            );
+        }
+    }
+}
+
+// REQ-071, REQ-074, REQ-075: every case renders the same diagnostic in text
+// and in compact JSON, each exactly as specified, with the JSON fields in
+// the fixed order `severity`, `code`, `file`, `line`, `column`, `message`,
+// `reason`, `help`.
+
+#[test]
+fn text_and_json_agree_for_all_cases() {
+    for case in CASES {
+        let (_text_dir, text_run) = run_case("diag-agree-text", case, false);
+        let text = text_run.err().to_string();
+        assert_eq!(
+            text,
+            expected_text(case),
+            "text diagnostic for `{}`",
+            case.name
+        );
+        let (_json_dir, json_run) = run_case("diag-agree-json", case, true);
+        let json = json_run.err().to_string();
+        assert_eq!(
+            json,
+            expected_json(case),
+            "JSON diagnostic for `{}`",
+            case.name
+        );
+        // Cross-check that both renderings carry the same code, location, and
+        // three text parts, independent of the expected-string helpers.
+        assert!(
+            json.starts_with("{\"diagnostics\":[{\"severity\":\"error\",\"code\":"),
+            "JSON envelope for `{}`",
+            case.name
+        );
+        let code_field = format!("\"code\":{}", json_string(case.code));
+        let file_field = format!("\"file\":{}", json_string("case.rf"));
+        let line_field = format!("\"line\":{},", case.line);
+        let column_field = format!("\"column\":{},", case.column);
+        let message_field = format!("\"message\":{}", json_string(case.message));
+        let reason_field = format!("\"reason\":{}", json_string(case.reason));
+        let help_field = format!("\"help\":{}", json_string(case.help));
+        let mut at = 0;
+        for field in [
+            &code_field,
+            &file_field,
+            &line_field,
+            &column_field,
+            &message_field,
+            &reason_field,
+            &help_field,
+        ] {
+            let found = json[at..].find(field.as_str()).unwrap_or_else(|| {
+                panic!(
+                    "JSON for `{}` lacks field {field} in order: {json}",
+                    case.name
+                )
+            });
+            at += found + field.len();
+        }
+        let text_header = format!(
+            "case.rf:{}:{}: error[{}]: {}\n",
+            case.line, case.column, case.code, case.message
+        );
+        assert!(
+            text.starts_with(&text_header),
+            "text header for `{}`",
+            case.name
+        );
+        assert!(
+            json.ends_with("}]}\n"),
+            "JSON terminator for `{}`",
+            case.name
+        );
+        assert_eq!(
+            json.matches("\"severity\"").count(),
+            1,
+            "one diagnostic in JSON for `{}`",
+            case.name
+        );
+    }
+}
+
+// REQ-070: a program with two independent type errors reports only the first
+// one and stops the build. The second error (`let b: Int = true;` on line 3)
+// must never appear in either format.
+
+#[test]
+fn single_error_stops_build() {
+    let case = Case {
+        name: "single_error_stops_build",
+        source: "fn main() {\n    let a: Bool = 1;\n    let b: Int = true;\n}\n",
+        code: "E1101",
+        line: 2,
+        column: 19,
+        message: "type mismatch: expected `Bool`, found `Int`",
+        reason: "a value of type `Int` cannot be used where `Bool` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Bool`, or change the expected type to `Int`.",
+    };
+    let (_dir, run) = run_case("single-error-text", &case, false);
+    let stderr = run.err().to_string();
+    assert_eq!(stderr, expected_text(&case));
+    assert_eq!(
+        stderr.matches("error[").count(),
+        1,
+        "only the first error is reported: {stderr:?}"
+    );
+    assert!(
+        !stderr.contains("line 3") && !stderr.contains(":3:"),
+        "the second error leaked: {stderr:?}"
+    );
+    assert!(
+        !stderr.to_ascii_lowercase().contains("found `Bool`"),
+        "the second error leaked: {stderr:?}"
+    );
+
+    let (_json_dir, json_run) = run_case("single-error-json", &case, true);
+    let json = json_run.err().to_string();
+    assert_eq!(json, expected_json(&case));
+    assert_eq!(
+        json.matches("\"severity\"").count(),
+        1,
+        "exactly one JSON diagnostic: {json:?}"
+    );
+    assert!(
+        json.contains("\"line\":2,\"column\":19,"),
+        "first error location: {json:?}"
+    );
+    assert!(
+        !json.contains("\"line\":3"),
+        "the second error leaked into JSON: {json:?}"
+    );
+}

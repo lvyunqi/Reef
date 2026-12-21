@@ -1,0 +1,19 @@
+// Evaluation order is observable through print.
+fn one() -> Int {
+    print("one");
+    return 1;
+}
+
+fn two() -> Int {
+    print("two");
+    return 2;
+}
+
+fn three() -> Int {
+    print("three");
+    return 3;
+}
+
+fn main() {
+    print(one() + two() * three());
+}

@@ -1,0 +1,983 @@
+//! Command line interface tests for the `reef` driver.
+//!
+//! These tests cover the command line contract of [cli.md](../../docs/spec/cli.md):
+//! help and version output, output path handling, exit statuses, usage and
+//! driver errors, and the artifacts a build leaves behind. Tests that need a
+//! successful build return early on hosts without the Linux x86-64 backend,
+//! exactly like the end-to-end suite.
+
+mod support;
+
+use std::fs;
+use std::path::Path;
+use std::process::Command;
+
+use support::*;
+
+/// The top-level usage summary printed by `reef --help` and by top-level
+/// usage errors.
+const TOP_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-format=text|json]\n       reef --version\n       reef --help";
+
+/// The usage summary printed by `reef build --help` and by build usage
+/// errors.
+const BUILD_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-format=text|json]";
+
+/// Returns whether the backend and linker are available on this host.
+fn supported() -> bool {
+    cfg!(all(target_os = "linux", target_arch = "x86_64"))
+}
+
+/// Returns from the calling test when the host has no supported backend.
+macro_rules! require_linux {
+    () => {
+        if !supported() {
+            eprintln!("skipping: the backend targets Linux x86-64 only");
+            return;
+        }
+    };
+}
+
+/// The sorted entry names of an arbitrary directory.
+fn names(path: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(path)
+        .expect("read directory")
+        .map(|entry| {
+            entry
+                .expect("read directory entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    names
+}
+
+/// Runs `reef` in `dir` with `args` and extra environment variables.
+fn reef_env(dir: &TempDir, args: &[&str], envs: &[(&str, &str)]) -> Run {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_reef"));
+    command.current_dir(dir.path()).args(args);
+    for (key, value) in envs {
+        command.env(key, value);
+    }
+    let output = command
+        .output()
+        .unwrap_or_else(|error| panic!("run reef {args:?}: {error}"));
+    Run {
+        stdout: output.stdout,
+        stderr: output.stderr,
+        status: output.status.code().unwrap_or(-1),
+    }
+}
+
+/// Asserts that `run` is exactly the usage error `message` followed by
+/// `usage`.
+fn assert_usage_error(dir: &TempDir, args: &[&str], message: &str, usage: &str) {
+    let run = reef(dir, args);
+    assert_eq!(
+        run.status,
+        2,
+        "reef {args:?} did not exit with status 2:\n{}",
+        run.err()
+    );
+    assert_eq!(run.out(), "", "reef {args:?} wrote to standard output");
+    assert_eq!(
+        run.err(),
+        format!("error: {message}\n{usage}\n"),
+        "stderr for reef {args:?}"
+    );
+}
+
+/// Asserts that `run` is a failed build reported as a single driver-error
+/// line mentioning `fragment`.
+fn assert_driver_error(run: &Run, fragment: &str) {
+    assert_eq!(run.status, 1, "expected a failed build:\n{}", run.err());
+    assert_eq!(run.out(), "", "a driver error wrote to standard output");
+    let stderr = run.err();
+    assert!(
+        stderr.starts_with("error: "),
+        "a driver error starts with `error: `: {stderr:?}"
+    );
+    assert!(
+        stderr.contains(fragment),
+        "a driver error should mention {fragment:?}: {stderr:?}"
+    );
+    assert!(
+        stderr.ends_with('\n'),
+        "driver error has no final line feed"
+    );
+    assert_eq!(
+        stderr.matches('\n').count(),
+        1,
+        "a driver error must be one line: {stderr:?}"
+    );
+    assert!(
+        !stderr.contains("error["),
+        "a source diagnostic leaked into a driver error: {stderr:?}"
+    );
+    assert!(
+        !stderr.contains("panicked") && !stderr.contains("stack backtrace"),
+        "internal compiler details leaked into a driver error: {stderr:?}"
+    );
+}
+
+/// Builds and runs `path`, requiring status 0 and `hello` output.
+fn assert_prints_hello(dir: &TempDir, path: &str) {
+    let run = run_program(&dir.join(path));
+    assert_eq!(run.status, 0, "running {path} failed:\n{}", run.err());
+    assert_eq!(run.out(), "hello\n");
+    assert_eq!(run.err(), "");
+}
+
+// REQ-080: help and version output, and the build usage.
+
+#[test]
+fn req_080_help_and_version() {
+    let dir = TempDir::new("cli-help");
+
+    let help = reef(&dir, &["--help"]);
+    assert_eq!(help.status, 0);
+    assert_eq!(help.err(), "");
+    assert_eq!(help.out(), format!("{TOP_USAGE}\n"));
+
+    let version = reef(&dir, &["--version"]);
+    assert_eq!(version.status, 0);
+    assert_eq!(version.err(), "");
+    assert_eq!(
+        version.out(),
+        format!("reef {}\n", env!("CARGO_PKG_VERSION"))
+    );
+    assert_eq!(version.out().lines().count(), 1);
+    assert!(version.out().starts_with("reef "));
+
+    let build_help = reef(&dir, &["build", "--help"]);
+    assert_eq!(build_help.status, 0);
+    assert_eq!(build_help.err(), "");
+    assert_eq!(build_help.out(), format!("{BUILD_USAGE}\n"));
+
+    // With no arguments, `reef` is a usage error (REQ-085).
+    assert_usage_error(&dir, &[], "missing subcommand", TOP_USAGE);
+
+    assert_eq!(dir.entries(), Vec::<String>::new());
+}
+
+// REQ-081: output path handling, including default `a.out` and `-o<path>`.
+
+#[test]
+fn req_081_output_path() {
+    require_linux!();
+    let dir = TempDir::new("cli-output");
+    let input = copy_fixture(&dir, "hello.rf");
+
+    // Omitted `-o` writes `a.out` in the current directory.
+    let run = reef(&dir, &["build", &input]);
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert_eq!(run.err(), "");
+    assert!(
+        dir.join("a.out").is_file(),
+        "default output a.out is missing"
+    );
+    assert_prints_hello(&dir, "a.out");
+    fs::remove_file(dir.join("a.out")).expect("remove a.out");
+
+    // `-o <path>` after the input path.
+    build_ok(&dir, &input, "after");
+    assert_prints_hello(&dir, "after");
+
+    // `-o <path>` before the input path.
+    let run = reef(&dir, &["build", "-o", "before", &input]);
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert_eq!(run.err(), "");
+    assert_prints_hello(&dir, "before");
+
+    // `-o<path>` concatenated, before and after the input path.
+    let run = reef(&dir, &["build", &input, "-oattached"]);
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_prints_hello(&dir, "attached");
+    let run = reef(&dir, &["build", "-oattached2", &input]);
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_prints_hello(&dir, "attached2");
+
+    // Options and the input path may be interleaved.
+    let run = reef(
+        &dir,
+        &["build", "--error-format=text", &input, "-o", "interleaved"],
+    );
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_prints_hello(&dir, "interleaved");
+
+    // `--` followed by exactly one path supplies the input path.
+    let run = reef(&dir, &["build", "-o", "afterdashdash", "--", &input]);
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_prints_hello(&dir, "afterdashdash");
+
+    // The input path string is used verbatim in diagnostics and traps.
+    fs::create_dir(dir.join("sub")).expect("create sub directory");
+    fs::copy(
+        fixtures().join("err_type_mismatch.rf"),
+        dir.join("sub").join("bad.rf"),
+    )
+    .expect("copy invalid fixture");
+    let bad = reef(&dir, &["build", "sub/bad.rf", "-o", "badout"]);
+    assert_eq!(bad.status, 1);
+    assert_eq!(bad.out(), "");
+    assert!(
+        bad.err().starts_with("sub/bad.rf:3:19: error[E1101]: "),
+        "diagnostic does not use the input path verbatim: {:?}",
+        bad.err()
+    );
+    assert!(
+        !dir.join("badout").exists(),
+        "failed build created its output"
+    );
+
+    fs::copy(
+        fixtures().join("div_zero.rf"),
+        dir.join("sub").join("trap.rf"),
+    )
+    .expect("copy trap fixture");
+    let built = reef(&dir, &["build", "sub/trap.rf", "-o", "trap"]);
+    assert_eq!(built.status, 0, "stderr: {}", built.err());
+    let trapped = run_program(&dir.join("trap"));
+    assert_eq!(trapped.status, 70);
+    assert_eq!(trapped.out(), "before\n");
+    assert_eq!(
+        trapped.err(),
+        "error: runtime trap: division by zero at sub/trap.rf:5:13\n"
+    );
+
+    // Output inside an existing subdirectory leaves its temporaries there
+    // only for the duration of the link.
+    let sub_out = reef(&dir, &["build", &input, "-o", "sub/inner"]);
+    assert_eq!(sub_out.status, 0, "stderr: {}", sub_out.err());
+    assert_prints_hello(&dir, "sub/inner");
+    assert_eq!(
+        names(&dir.join("sub")),
+        vec!["bad.rf", "inner", "trap.rf"]
+            .into_iter()
+            .map(String::from)
+            .collect::<Vec<String>>()
+    );
+    for name in dir.entries() {
+        assert!(
+            !name.starts_with('.') && !name.ends_with(".o"),
+            "a temporary file was left behind: {name}"
+        );
+    }
+}
+
+// REQ-070, REQ-081: a failed build never creates or modifies the output.
+
+#[test]
+fn failed_build_leaves_output_untouched() {
+    let dir = TempDir::new("cli-untouched");
+    let bad = copy_fixture(&dir, "err_type_mismatch.rf");
+
+    // Without an existing file, a failed build creates nothing.
+    let run = build(&dir, &bad, "prog");
+    assert_eq!(run.status, 1);
+    assert_eq!(run.out(), "");
+    assert!(run.err().contains("error[E1101]"), "{}", run.err());
+    assert!(!dir.join("prog").exists(), "failed build created `prog`");
+    assert_eq!(dir.entries(), vec!["err_type_mismatch.rf"]);
+
+    // With an existing file, a failed build leaves it byte for byte alone.
+    fs::write(dir.join("prog"), b"previous output\n").expect("write sentinel output");
+    let run = build(&dir, &bad, "prog");
+    assert_eq!(run.status, 1);
+    assert_eq!(run.out(), "");
+    assert!(
+        run.err()
+            .starts_with("err_type_mismatch.rf:3:19: error[E1101]: "),
+        "{}",
+        run.err()
+    );
+    assert_eq!(
+        fs::read(dir.join("prog")).expect("read sentinel output"),
+        b"previous output\n"
+    );
+    assert_eq!(dir.entries(), vec!["err_type_mismatch.rf", "prog"]);
+
+    // On a supported host a *successful* build replaces the output, and a
+    // later failed build (here: failed link) leaves the successful one.
+    if supported() {
+        let hello = copy_fixture(&dir, "hello.rf");
+        build_ok(&dir, &hello, "prog");
+        assert_prints_hello(&dir, "prog");
+
+        let failed = build(&dir, &bad, "prog");
+        assert_eq!(failed.status, 1);
+        assert_prints_hello(&dir, "prog");
+
+        let empty_bin = TempDir::new("cli-untouched-empty-bin");
+        let path = empty_bin.path().to_str().expect("PATH is UTF-8");
+        let unlinkable = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", path)]);
+        assert_eq!(unlinkable.status, 1);
+        assert_eq!(unlinkable.out(), "");
+        assert!(
+            unlinkable
+                .err()
+                .starts_with("error: failed to run the system linker driver `cc`"),
+            "{}",
+            unlinkable.err()
+        );
+        assert_prints_hello(&dir, "prog");
+        assert_eq!(
+            dir.entries(),
+            vec!["err_type_mismatch.rf", "hello.rf", "prog"]
+        );
+    }
+}
+
+// REQ-082: `--error-format` selects text or JSON diagnostics.
+
+#[test]
+fn req_082_error_format_option() {
+    let dir = TempDir::new("cli-format");
+    let input = copy_fixture(&dir, "err_type_mismatch.rf");
+
+    let text = reef(&dir, &["build", &input]);
+    assert_eq!(text.status, 1);
+    assert_eq!(text.out(), "");
+    let text_lines: Vec<&str> = text.err().lines().collect();
+    assert_eq!(text_lines.len(), 3, "stderr: {:?}", text.err());
+    assert!(
+        text_lines[0].starts_with("err_type_mismatch.rf:3:19: error[E1101]: "),
+        "{}",
+        text_lines[0]
+    );
+    assert!(text_lines[1].starts_with("  = reason: "));
+    assert!(text_lines[2].starts_with("  = help: "));
+
+    // `--error-format=text` is the default, before or after the input.
+    let before = reef(&dir, &["build", "--error-format=text", &input]);
+    assert_eq!(before.status, 1);
+    assert_eq!(before.err(), text.err());
+    let after = reef(&dir, &["build", &input, "--error-format=text"]);
+    assert_eq!(after.status, 1);
+    assert_eq!(after.err(), text.err());
+
+    // `--error-format=json` before and after the input produces the same
+    // single JSON line.
+    let json_after = reef(&dir, &["build", &input, "--error-format=json"]);
+    assert_eq!(json_after.status, 1);
+    assert_eq!(json_after.out(), "");
+    let json_before = reef(&dir, &["build", "--error-format=json", &input]);
+    assert_eq!(json_before.status, 1);
+    assert_eq!(json_before.err(), json_after.err());
+    let json = json_after.err();
+    assert!(json.ends_with('\n'), "JSON diagnostic has no final newline");
+    assert_eq!(
+        json.matches('\n').count(),
+        1,
+        "JSON must be one line: {json:?}"
+    );
+    assert!(
+        json.starts_with(concat!(
+            "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1101\",",
+            "\"file\":\"err_type_mismatch.rf\",\"line\":3,\"column\":19,"
+        )),
+        "JSON diagnostic: {json:?}"
+    );
+    assert!(json.contains("\"message\":\"type mismatch: expected `Bool`, found `Int`\""));
+    assert!(!json.contains("  = reason: "));
+
+    // The option applies to every diagnostic of the build, whatever stage
+    // produced it.
+    let lex_input = write_source(&dir, "lex.rf", "fn main() {\n    @\n}\n");
+    let lex = reef(&dir, &["build", "--error-format=json", &lex_input]);
+    assert_eq!(lex.status, 1);
+    assert_eq!(lex.out(), "");
+    assert!(
+        lex.err().starts_with(concat!(
+            "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E0101\",",
+            "\"file\":\"lex.rf\",\"line\":2,\"column\":5,"
+        )),
+        "JSON lexer diagnostic: {:?}",
+        lex.err()
+    );
+    assert_eq!(lex.err().matches('\n').count(), 1);
+
+    let parse_input = write_source(&dir, "parse.rf", "fn main( {\n}\n");
+    let parse = reef(&dir, &["build", &parse_input, "--error-format=json"]);
+    assert_eq!(parse.status, 1);
+    assert_eq!(parse.out(), "");
+    assert!(
+        parse.err().starts_with(concat!(
+            "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E0201\",",
+            "\"file\":\"parse.rf\",\"line\":1,\"column\":10,"
+        )),
+        "JSON parser diagnostic: {:?}",
+        parse.err()
+    );
+
+    // Any other value for `--error-format` is a usage error.
+    assert_usage_error(
+        &dir,
+        &["build", &input, "--error-format=yaml"],
+        "unknown error format `yaml` (expected `text` or `json`)",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", "--error-format=", &input],
+        "unknown error format `` (expected `text` or `json`)",
+        BUILD_USAGE,
+    );
+    assert!(!dir.join("a.out").exists(), "failed build created a.out");
+}
+
+// REQ-084: a build never executes the program it compiles.
+
+#[test]
+fn req_084_build_does_not_execute_program() {
+    require_linux!();
+    let dir = TempDir::new("cli-noexec");
+    let source = concat!(
+        "fn main() {\n",
+        "    print(\"EXECUTED-DURING-BUILD\");\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "marker.rf", source);
+    let run = build(&dir, &input, "marker");
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_eq!(run.out(), "", "the build printed the program's output");
+    assert_eq!(run.err(), "");
+    assert!(
+        !run.out().contains("EXECUTED-DURING-BUILD"),
+        "the build executed the compiled program"
+    );
+    assert_eq!(
+        dir.entries(),
+        vec!["marker".to_string(), "marker.rf".to_string()]
+    );
+    let run = run_program(&dir.join("marker"));
+    assert_eq!(run.status, 0);
+    assert_eq!(run.out(), "EXECUTED-DURING-BUILD\n");
+    assert_eq!(run.err(), "");
+
+    // A program that traps at run time still compiles successfully: the
+    // compiler never runs it.
+    let trap_input = copy_fixture(&dir, "div_zero.rf");
+    let run = build(&dir, &trap_input, "trap");
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert_eq!(run.err(), "");
+    let run = run_program(&dir.join("trap"));
+    assert_eq!(run.status, 70);
+    assert_eq!(run.out(), "before\n");
+    assert_eq!(
+        run.err(),
+        "error: runtime trap: division by zero at div_zero.rf:5:13\n"
+    );
+}
+
+// REQ-085: usage errors are reported before any stage runs, exit 2, and
+// print `error: <message>` plus a usage line to standard error.
+
+#[test]
+fn req_085_usage_errors() {
+    let dir = TempDir::new("cli-usage");
+    let source = write_source(&dir, "hello.rf", "fn main() {\n    print(\"hello\");\n}\n");
+    let before = dir.entries();
+
+    // Top-level: no subcommand, unknown subcommand, unknown option.
+    assert_usage_error(&dir, &[], "missing subcommand", TOP_USAGE);
+    assert_usage_error(
+        &dir,
+        &["frobnicate"],
+        "unknown subcommand `frobnicate`",
+        TOP_USAGE,
+    );
+    assert_usage_error(&dir, &["buildx"], "unknown subcommand `buildx`", TOP_USAGE);
+    assert_usage_error(&dir, &["--bogus"], "unknown option `--bogus`", TOP_USAGE);
+    assert_usage_error(
+        &dir,
+        &["--error-format=json"],
+        "unknown option `--error-format=json`",
+        TOP_USAGE,
+    );
+
+    // Build: input path problems.
+    assert_usage_error(&dir, &["build"], "missing input path", BUILD_USAGE);
+    assert_usage_error(
+        &dir,
+        &["build", "-o", "prog"],
+        "missing input path",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", "a.rf", "b.rf"],
+        "more than one input path",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", "a.rf", "b.rf", "c.rf"],
+        "more than one input path",
+        BUILD_USAGE,
+    );
+
+    // Build: options and their values.
+    assert_usage_error(
+        &dir,
+        &["build", &source, "--release"],
+        "unknown option `--release`",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", "--nope", &source],
+        "unknown option `--nope`",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", &source, "-o"],
+        "missing value for `-o`",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", "-o", "--error-format=json", &source],
+        "missing value for `-o`",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", &source, "-o", "x", "-o", "y"],
+        "option `-o` given more than once",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", "-ox", "-oy", &source],
+        "option `-o` given more than once",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", &source, "--error-format=yaml"],
+        "unknown error format `yaml` (expected `text` or `json`)",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", "--error-format=bogus", &source],
+        "unknown error format `bogus` (expected `text` or `json`)",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", &source, "--error-format"],
+        "missing value for `--error-format` (use `--error-format=text|json`)",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &[
+            "build",
+            &source,
+            "--error-format=text",
+            "--error-format=json",
+        ],
+        "option `--error-format` given more than once",
+        BUILD_USAGE,
+    );
+
+    // Build: `--` must be followed by exactly one input path.
+    let after_dashdash = "`--` must be followed by exactly one input path";
+    assert_usage_error(&dir, &["build", "--"], after_dashdash, BUILD_USAGE);
+    assert_usage_error(
+        &dir,
+        &["build", "--", "a.rf", "b.rf"],
+        after_dashdash,
+        BUILD_USAGE,
+    );
+    assert_usage_error(&dir, &["build", "--", "-x"], after_dashdash, BUILD_USAGE);
+    assert_usage_error(
+        &dir,
+        &["build", "a.rf", "--", "b.rf"],
+        after_dashdash,
+        BUILD_USAGE,
+    );
+
+    // Usage errors are detected before reading the input file: the option
+    // errors win over the missing file, and no diagnostic is produced.
+    assert_usage_error(
+        &dir,
+        &["build", "absent.rf", "--bad-option"],
+        "unknown option `--bad-option`",
+        BUILD_USAGE,
+    );
+    let no_input = reef(&dir, &["build", "absent.rf"]);
+    assert_eq!(no_input.status, 1, "a non-usage error must exit 1");
+
+    // `--error-format=json` does not turn usage errors into JSON diagnostics.
+    assert_usage_error(
+        &dir,
+        &["build", "--error-format=json", "--release", &source],
+        "unknown option `--release`",
+        BUILD_USAGE,
+    );
+
+    // A single path after `--` is accepted as the input path.
+    let accepted = reef(&dir, &["build", "--", "absent.rf"]);
+    assert_eq!(
+        accepted.status, 1,
+        "`--` followed by one path is a valid command line"
+    );
+    assert!(
+        accepted.err().starts_with("error: cannot read `absent.rf`"),
+        "{}",
+        accepted.err()
+    );
+
+    // No usage error created any file.
+    assert_eq!(dir.entries(), before);
+}
+
+// REQ-086 and REQ-065: the four exit statuses of the compiler and the
+// programs it builds.
+
+#[test]
+fn req_086_exit_statuses() {
+    let dir = TempDir::new("cli-statuses");
+
+    // 0: help and version.
+    assert_eq!(reef(&dir, &["--help"]).status, 0);
+    assert_eq!(reef(&dir, &["--version"]).status, 0);
+    assert_eq!(reef(&dir, &["build", "--help"]).status, 0);
+
+    // 1: a failed build with a diagnostic.
+    let bad = copy_fixture(&dir, "err_type_mismatch.rf");
+    let diagnostic = build(&dir, &bad, "bad");
+    assert_eq!(diagnostic.status, 1);
+    assert!(!dir.join("bad").exists());
+
+    // 1: an unreadable input file.
+    assert_eq!(reef(&dir, &["build", "absent.rf"]).status, 1);
+
+    // 2: usage errors.
+    assert_eq!(reef(&dir, &[]).status, 2);
+    assert_eq!(reef(&dir, &["build"]).status, 2);
+    assert_eq!(reef(&dir, &["build", "--release"]).status, 2);
+
+    let hello = copy_fixture(&dir, "hello.rf");
+    if supported() {
+        // 0: a successful build.
+        let built = build(&dir, &hello, "hello");
+        assert_eq!(built.status, 0, "stderr: {}", built.err());
+        let ran = run_program(&dir.join("hello"));
+        assert_eq!(ran.status, 0);
+        assert_eq!(ran.out(), "hello\n");
+
+        // 1: a link failure.
+        let empty_bin = TempDir::new("cli-statuses-empty-bin");
+        let path = empty_bin.path().to_str().expect("PATH is UTF-8");
+        let link_failure = reef_env(&dir, &["build", &hello, "-o", "nolink"], &[("PATH", path)]);
+        assert_eq!(link_failure.status, 1);
+        assert_eq!(link_failure.out(), "");
+        assert!(!dir.join("nolink").exists());
+
+        // 70: a compiled program that traps.
+        let trap = copy_fixture(&dir, "div_zero.rf");
+        let built = build(&dir, &trap, "trap");
+        assert_eq!(built.status, 0, "stderr: {}", built.err());
+        let trapped = run_program(&dir.join("trap"));
+        assert_eq!(trapped.status, 70);
+        assert_eq!(trapped.out(), "before\n");
+        assert_eq!(
+            trapped.err(),
+            "error: runtime trap: division by zero at div_zero.rf:5:13\n"
+        );
+    } else {
+        // On an unsupported host even a valid program is a failed build.
+        let run = build(&dir, &hello, "hello");
+        assert_eq!(run.status, 1);
+        assert_eq!(run.out(), "");
+        assert_eq!(
+            run.err(),
+            "error: unsupported host: Reef targets Linux x86-64 only\n"
+        );
+        assert!(!dir.join("hello").exists());
+    }
+}
+
+// REQ-087: artifacts, permissions, and cleanup.
+
+#[test]
+fn req_087_artifacts_and_permissions() {
+    require_linux!();
+    let dir = TempDir::new("cli-artifacts");
+    let input = copy_fixture(&dir, "hello.rf");
+
+    let run = build(&dir, &input, "prog");
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert_eq!(run.err(), "");
+    assert_eq!(dir.entries(), vec!["hello.rf", "prog"]);
+    assert_prints_hello(&dir, "prog");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let metadata = fs::metadata(dir.join("prog")).expect("metadata for built program");
+        let mode = metadata.permissions().mode();
+        assert!(mode & 0o111 != 0, "no executable bit is set: mode {mode:o}");
+        assert!(
+            mode & 0o100 != 0,
+            "owner execute bit is not set: mode {mode:o}"
+        );
+    }
+
+    // The object file is removed from the directory holding the output.
+    let out_dir = dir.join("out");
+    fs::create_dir(&out_dir).expect("create output directory");
+    let nested = build(&dir, &input, "out/prog");
+    assert_eq!(nested.status, 0, "stderr: {}", nested.err());
+    assert_prints_hello(&dir, "out/prog");
+    assert_eq!(names(&out_dir), vec!["prog"]);
+    assert_eq!(dir.entries(), vec!["hello.rf", "out", "prog"]);
+
+    // A failed compile leaves no artifact at all.
+    let bad = copy_fixture(&dir, "err_type_mismatch.rf");
+    let failed = build(&dir, &bad, "badprog");
+    assert_eq!(failed.status, 1);
+    assert!(!dir.join("badprog").exists());
+    assert_eq!(
+        dir.entries(),
+        vec!["err_type_mismatch.rf", "hello.rf", "out", "prog"]
+    );
+
+    // A failed link removes its temporary object and writes no output.
+    let clean = TempDir::new("cli-artifacts-link");
+    let hello = copy_fixture(&clean, "hello.rf");
+    let empty_bin = TempDir::new("cli-artifacts-empty-bin");
+    let path = empty_bin.path().to_str().expect("PATH is UTF-8");
+    let failed = reef_env(&clean, &["build", &hello, "-o", "prog"], &[("PATH", path)]);
+    assert_eq!(failed.status, 1);
+    assert_eq!(failed.out(), "");
+    assert_eq!(clean.entries(), vec!["hello.rf"]);
+    assert!(!clean.join("prog").exists());
+
+    // Default output `a.out` is an executable in the current directory too.
+    let default = TempDir::new("cli-artifacts-default");
+    let hello = copy_fixture(&default, "hello.rf");
+    let built = reef(&default, &["build", &hello]);
+    assert_eq!(built.status, 0, "stderr: {}", built.err());
+    assert_eq!(built.out(), "");
+    assert_eq!(built.err(), "");
+    assert_eq!(default.entries(), vec!["a.out", "hello.rf"]);
+    assert_prints_hello(&default, "a.out");
+}
+
+// REQ-089: M1 accepts no options beyond the three documented ones.
+
+#[test]
+fn req_089_no_extra_options() {
+    let dir = TempDir::new("cli-extra-options");
+    let source = write_source(&dir, "hello.rf", "fn main() {\n    print(\"hello\");\n}\n");
+    let before = dir.entries();
+
+    let rejected = [
+        "--release",
+        "-O2",
+        "-O",
+        "--emit=obj",
+        "--emit",
+        "--target=x86_64-unknown-linux-gnu",
+        "--target",
+        "-v",
+        "--verbose",
+        "--debug",
+        "--opt-level=0",
+        "--out-dir",
+        "--color=never",
+        "--json",
+        "-g",
+    ];
+    for option in rejected {
+        assert_usage_error(
+            &dir,
+            &["build", &source, option],
+            &format!("unknown option `{option}`"),
+            BUILD_USAGE,
+        );
+        assert_usage_error(
+            &dir,
+            &["build", option, &source],
+            &format!("unknown option `{option}`"),
+            BUILD_USAGE,
+        );
+    }
+    assert_eq!(dir.entries(), before, "a rejected option created a file");
+
+    // There is no `reef run` subcommand, nor any other subcommand.
+    assert_usage_error(
+        &dir,
+        &["run", &source],
+        "unknown subcommand `run`",
+        TOP_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["check", &source],
+        "unknown subcommand `check`",
+        TOP_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["fmt", "--check"],
+        "unknown subcommand `fmt`",
+        TOP_USAGE,
+    );
+
+    // Environment variables do not change compilation: the documented
+    // options, the source, and the toolchain on PATH are all a build reads.
+    if supported() {
+        let env_dir = TempDir::new("cli-extra-options-env");
+        let input = copy_fixture(&env_dir, "hello.rf");
+        let run = reef_env(
+            &env_dir,
+            &["build", &input, "-o", "prog"],
+            &[
+                ("CC", "/nonexistent/reef-test-cc"),
+                ("REEF_OPT_LEVEL", "2"),
+                ("REEF_TARGET", "bogus-target"),
+                ("REEF_OUTPUT", "elsewhere"),
+                ("REEF_ERROR_FORMAT", "json"),
+                ("RUSTFLAGS", "--reef-test-flag"),
+            ],
+        );
+        assert_eq!(run.status, 0, "stderr: {}", run.err());
+        assert_eq!(run.out(), "");
+        assert_eq!(run.err(), "");
+        assert_prints_hello(&env_dir, "prog");
+        assert_eq!(env_dir.entries(), vec!["hello.rf", "prog"]);
+    }
+}
+
+// REQ-076 and REQ-063: a successful build is silent.
+
+#[test]
+fn req_076_success_is_silent() {
+    require_linux!();
+    let dir = TempDir::new("cli-silent");
+    let input = copy_fixture(&dir, "hello.rf");
+
+    let plain = build(&dir, &input, "plain");
+    assert_eq!(plain.status, 0, "stderr: {}", plain.err());
+    assert_eq!(plain.out(), "");
+    assert_eq!(plain.err(), "");
+
+    // `--error-format=json` changes nothing on success.
+    let json = reef(
+        &dir,
+        &["build", "--error-format=json", &input, "-o", "jsonprog"],
+    );
+    assert_eq!(json.status, 0, "stderr: {}", json.err());
+    assert_eq!(json.out(), "");
+    assert_eq!(json.err(), "");
+
+    // Nor does writing to the default output path.
+    let default = reef(&dir, &["build", &input]);
+    assert_eq!(default.status, 0, "stderr: {}", default.err());
+    assert_eq!(default.out(), "");
+    assert_eq!(default.err(), "");
+    assert!(dir.join("a.out").is_file());
+
+    // The program itself writes only what its `print` statements produce.
+    let ran = run_program(&dir.join("plain"));
+    assert_eq!(ran.status, 0);
+    assert_eq!(ran.out(), "hello\n");
+    assert_eq!(ran.err(), "");
+
+    assert_eq!(
+        dir.entries(),
+        vec!["a.out", "hello.rf", "jsonprog", "plain"]
+    );
+}
+
+// REQ-077 (and REQ-078): driver errors are single `error:` lines, exit 1,
+// and are not affected by `--error-format`.
+
+#[test]
+fn req_077_driver_errors() {
+    let dir = TempDir::new("cli-driver-errors");
+
+    // A missing input file.
+    let missing = reef(&dir, &["build", "missing.rf"]);
+    assert_driver_error(&missing, "cannot read `missing.rf`");
+    assert_eq!(dir.entries(), Vec::<String>::new());
+
+    // `--error-format=json` does not change driver errors.
+    let missing_json = reef(&dir, &["build", "missing.rf", "--error-format=json"]);
+    assert_driver_error(&missing_json, "cannot read `missing.rf`");
+    assert!(
+        !missing_json.err().starts_with('{'),
+        "driver error was formatted as JSON"
+    );
+
+    // An unreadable input: a directory is not a source file.
+    let directory = reef(&dir, &["build", "."]);
+    assert_driver_error(&directory, "cannot read `.`");
+
+    if supported() {
+        let hello = copy_fixture(&dir, "hello.rf");
+
+        // An output path whose directory does not exist cannot be written.
+        let unwritable = reef(&dir, &["build", &hello, "-o", "missing-dir/prog"]);
+        assert_driver_error(&unwritable, "cannot write temporary object file");
+        assert!(!dir.join("missing-dir").exists());
+
+        // A link failure: no `cc` on PATH.
+        let empty_bin = TempDir::new("cli-driver-errors-empty-bin");
+        let path = empty_bin.path().to_str().expect("PATH is UTF-8");
+        let link_failure = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", path)]);
+        assert_driver_error(&link_failure, "failed to run the system linker driver `cc`");
+        assert_eq!(dir.entries(), vec!["hello.rf"]);
+
+        // The same with JSON selected: still one text line.
+        let link_failure_json = reef_env(
+            &dir,
+            &["build", "--error-format=json", &hello, "-o", "prog"],
+            &[("PATH", path)],
+        );
+        assert_driver_error(
+            &link_failure_json,
+            "failed to run the system linker driver `cc`",
+        );
+        assert_eq!(dir.entries(), vec!["hello.rf"]);
+
+        // The same input builds once a linker is available again.
+        let built = build(&dir, &hello, "prog");
+        assert_eq!(built.status, 0, "stderr: {}", built.err());
+        assert_prints_hello(&dir, "prog");
+    } else {
+        // An unsupported host is reported as a driver error, not a panic or a
+        // source diagnostic.
+        let hello = copy_fixture(&dir, "hello.rf");
+        let run = build(&dir, &hello, "prog");
+        assert_eq!(run.status, 1);
+        assert_eq!(run.out(), "");
+        assert_eq!(
+            run.err(),
+            "error: unsupported host: Reef targets Linux x86-64 only\n"
+        );
+        assert!(!dir.join("prog").exists());
+
+        let run_json = reef(
+            &dir,
+            &["build", "--error-format=json", &hello, "-o", "prog"],
+        );
+        assert_eq!(
+            run_json.err(),
+            "error: unsupported host: Reef targets Linux x86-64 only\n"
+        );
+        assert_eq!(dir.entries(), vec!["hello.rf"]);
+    }
+}

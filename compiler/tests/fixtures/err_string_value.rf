@@ -1,0 +1,4 @@
+// A string literal bound to a variable.
+fn main() {
+    let s = "text";
+}

@@ -1,0 +1,10 @@
+// The extremes of Int, printed as decimal text.
+fn main() {
+    let max: Int = 9223372036854775807;
+    let min: Int = -9223372036854775807 - 1;
+    print(max);
+    print(min);
+    print(min < max);
+    print(min == min);
+    print(max != min);
+}

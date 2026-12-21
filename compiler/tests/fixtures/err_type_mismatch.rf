@@ -1,0 +1,5 @@
+// A `Bool` annotation with an `Int` initializer.
+fn main() {
+    let a: Bool = 1;
+    print(a);
+}

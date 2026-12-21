@@ -1,0 +1,15 @@
+// Booleans, comparisons, and the short-circuit operators.
+fn main() {
+    print(true);
+    print(false);
+    print(1 < 2);
+    print(1 <= 1);
+    print(2 > 1);
+    print(2 >= 3);
+    print(1 == 1);
+    print(1 != 2);
+    print(true == false);
+    print(true && false);
+    print(true || false);
+    print(!false);
+}

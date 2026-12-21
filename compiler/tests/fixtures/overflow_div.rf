@@ -1,0 +1,6 @@
+// The only division that overflows is Int::MIN / -1.
+fn main() {
+    let min: Int = -9223372036854775807 - 1;
+    print(min);
+    print(min / -1);
+}

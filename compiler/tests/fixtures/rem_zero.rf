@@ -1,0 +1,5 @@
+// The remainder operator traps on a zero divisor too.
+fn main() {
+    let zero: Int = 0;
+    print(1 % zero);
+}

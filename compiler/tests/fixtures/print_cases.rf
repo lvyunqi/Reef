@@ -1,0 +1,12 @@
+// Formatting of every printable form, and the empty print.
+fn main() {
+    print("text");
+    print("a", "b", "c");
+    print(0);
+    print(-1);
+    print(1234567890123456789);
+    print(true);
+    print(false);
+    print("n=", 42, " ok=", true);
+    print();
+}

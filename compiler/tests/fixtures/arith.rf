@@ -1,0 +1,14 @@
+// Addition, subtraction, multiplication, division and remainder.
+fn main() {
+    print(2 + 3);
+    print(7 - 10);
+    print(6 * 7);
+    print(7 / 2);
+    print(-7 / 2);
+    print(7 / -2);
+    print(-7 / -2);
+    print(7 % 2);
+    print(-7 % 2);
+    print(7 % -2);
+    print(-7 % -2);
+}

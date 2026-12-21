@@ -1,0 +1,6 @@
+// Output written before a trap is kept; the trap line follows it.
+fn main() {
+    let zero: Int = 0;
+    print("before");
+    print(1 / zero);
+}

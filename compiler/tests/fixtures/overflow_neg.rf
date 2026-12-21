@@ -1,0 +1,7 @@
+// Unary minus traps on the one value whose negation is not representable.
+fn main() {
+    let min: Int = -9223372036854775807 - 1;
+    print(min);
+    let x: Int = -min;
+    print(x);
+}

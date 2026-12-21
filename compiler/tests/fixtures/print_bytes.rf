@@ -1,0 +1,10 @@
+// Every escaped byte, and a multi-byte UTF-8 character.
+fn main() {
+    print("a\tb");
+    print("line\nbreak");
+    print("cr\rhere");
+    print("back\\slash");
+    print("quote\"end");
+    print("nul\0byte");
+    print("中文 é");
+}

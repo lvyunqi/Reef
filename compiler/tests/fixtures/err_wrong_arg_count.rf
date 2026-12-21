@@ -1,0 +1,8 @@
+// A call that passes one argument to a two-parameter function.
+fn add(a: Int, b: Int) -> Int {
+    return a + b;
+}
+
+fn main() {
+    print(add(1));
+}

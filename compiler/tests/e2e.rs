@@ -1,0 +1,1075 @@
+//! End-to-end tests: compile a program with `reef build`, run the result, and
+//! check its standard output, standard error, and exit status.
+//!
+//! Every program in this file is compiled, linked, and executed for real. The
+//! backend and the system linker are only available on Linux x86-64, so each
+//! test returns early on any other host instead of failing.
+
+mod support;
+
+use std::fs;
+use std::process::Command;
+
+use support::*;
+
+/// Returns whether the backend and linker are available on this host.
+fn supported() -> bool {
+    cfg!(all(target_os = "linux", target_arch = "x86_64"))
+}
+
+/// Returns from the calling test when the host has no supported backend.
+macro_rules! require_linux {
+    () => {
+        if !supported() {
+            eprintln!("skipping: the backend targets Linux x86-64 only");
+            return;
+        }
+    };
+}
+
+/// Builds and runs `source`, returning the run.
+fn run_source(tag: &str, source: &str) -> Run {
+    build_and_run_source(tag, source)
+}
+
+/// Asserts that a run exited with `status` and printed exactly `stdout`.
+fn assert_ran(run: &Run, status: i32, stdout: &str) {
+    assert_eq!(run.status, status, "stderr:\n{}", run.err());
+    assert_eq!(run.out(), stdout);
+    assert_eq!(run.err(), "");
+}
+
+/// Asserts that a run trapped with exactly `trap` on standard error.
+fn assert_trapped(run: &Run, stdout: &str, trap: &str) {
+    assert_eq!(run.status, 70, "stderr:\n{}", run.err());
+    assert_eq!(run.out(), stdout);
+    assert_eq!(run.err(), trap);
+}
+
+// The two programs the specification names in its reproduction sentence.
+
+#[test]
+fn hello_fixture_prints_hello() {
+    require_linux!();
+    let run = build_and_run_fixture("hello.rf");
+    assert_ran(&run, 0, "hello\n");
+}
+
+#[test]
+fn fib_fixture_prints_fib_30() {
+    require_linux!();
+    let run = build_and_run_fixture("fib.rf");
+    assert_ran(&run, 0, "fib(30) = 832040\n");
+}
+
+// REQ-011: the entry point is the function named `main`.
+
+#[test]
+fn req_011_entry_point_is_main() {
+    require_linux!();
+    let source = concat!(
+        "fn helper() {\n",
+        "    print(\"helper\");\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    print(\"main\");\n",
+        "}\n",
+    );
+    let run = run_source("req011", source);
+    assert_ran(&run, 0, "main\n");
+}
+
+// REQ-015: operator precedence and associativity.
+
+#[test]
+fn req_015_precedence() {
+    require_linux!();
+    let source = concat!(
+        "fn main() {\n",
+        "    print(2 + 3 * 4);\n",
+        "    print((2 + 3) * 4);\n",
+        "    print(1 - 2 - 3);\n",
+        "    print(2 * 3 % 4);\n",
+        "    print(-2 * 3);\n",
+        "    print(1 < 2 == true);\n",
+        "    print(!true == false);\n",
+        "    print(1 + 2 < 4 && 3 > 2);\n",
+        "    print(true || false && false);\n",
+        "}\n",
+    );
+    let run = run_source("req015", source);
+    assert_ran(&run, 0, "14\n20\n-4\n2\n-6\ntrue\ntrue\ntrue\ntrue\n");
+}
+
+// REQ-016 and REQ-057: short-circuit evaluation and left-to-right order.
+
+#[test]
+fn req_016_short_circuit() {
+    require_linux!();
+    let source = concat!(
+        "fn loud() -> Bool {\n",
+        "    print(\"loud\");\n",
+        "    return true;\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    print(false && loud());\n",
+        "    print(true || loud());\n",
+        "    print(true && loud());\n",
+        "    print(false || loud());\n",
+        "}\n",
+    );
+    let run = run_source("req016", source);
+    assert_ran(&run, 0, "false\ntrue\nloud\ntrue\nloud\ntrue\n");
+}
+
+// REQ-019: tail expressions are the value of a block.
+
+#[test]
+fn req_019_tail_expressions() {
+    require_linux!();
+    let source = concat!(
+        "fn double(n: Int) -> Int {\n",
+        "    n * 2\n",
+        "}\n",
+        "\n",
+        "fn chained() -> Int {\n",
+        "    double(10) + 1\n",
+        "}\n",
+        "\n",
+        "fn say() {\n",
+        "    print(\"say\")\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    print(double(21));\n",
+        "    print(chained());\n",
+        "    say();\n",
+        "}\n",
+    );
+    let run = run_source("req019", source);
+    assert_ran(&run, 0, "42\n21\nsay\n");
+}
+
+// ---------------------------------------------------------------------------
+// M1 requirement coverage: language semantics, arithmetic and traps, printing.
+// Every test below names the requirement it verifies in a leading comment.
+// ---------------------------------------------------------------------------
+
+// REQ-024: lexical scopes, shadowing, and the separate value and function namespaces.
+
+#[test]
+fn req_024_scopes() {
+    require_linux!();
+
+    let source = concat!(
+        "fn shadow(p: Int) {\n",
+        "    print(p);\n",
+        "    let p: Bool = true;\n",
+        "    print(p);\n",
+        "}\n",
+        "\n",
+        "fn helper() -> Int {\n",
+        "    7\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    let x: Int = 1;\n",
+        "    {\n",
+        "        let x: Bool = true;\n",
+        "        print(x);\n",
+        "        let x: Int = 9;\n",
+        "        print(x);\n",
+        "    }\n",
+        "    print(x);\n",
+        "    let y: Int = helper();\n",
+        "    print(y);\n",
+        "    print(helper());\n",
+        "    let mut z: Int = 3;\n",
+        "    {\n",
+        "        z = 4;\n",
+        "        print(z);\n",
+        "    }\n",
+        "    print(z);\n",
+        "    shadow(9);\n",
+        "}\n",
+    );
+    let run = run_source("req024", source);
+    assert_ran(&run, 0, "true\n9\n1\n7\n7\n4\n4\n9\ntrue\n");
+}
+
+// REQ-026: assignment to mutable locals, including through a loop.
+
+#[test]
+fn req_026_mutation() {
+    require_linux!();
+
+    let source = concat!(
+        "fn main() {\n",
+        "    let mut n: Int = 0;\n",
+        "    n = 5;\n",
+        "    print(n);\n",
+        "    n = n + 1;\n",
+        "    print(n);\n",
+        "    let mut flag: Bool = false;\n",
+        "    flag = !flag;\n",
+        "    print(flag);\n",
+        "    flag = n == 6;\n",
+        "    print(flag);\n",
+        "    let mut total: Int = 0;\n",
+        "    let mut i: Int = 1;\n",
+        "    while i <= 4 {\n",
+        "        total = total + i;\n",
+        "        i = i + 1;\n",
+        "    }\n",
+        "    print(total);\n",
+        "}\n",
+    );
+    let run = run_source("req026", source);
+    assert_ran(&run, 0, "5\n6\ntrue\ntrue\n10\n");
+}
+
+// REQ-027: block statements, block scopes, and block values.
+
+#[test]
+fn req_027_block_statements() {
+    require_linux!();
+
+    let source = concat!(
+        "fn main() {\n",
+        "    let mut x: Int = 1;\n",
+        "    {\n",
+        "        let x: Int = 2;\n",
+        "        print(x);\n",
+        "    }\n",
+        "    print(x);\n",
+        "    {\n",
+        "        let y: Int = 5;\n",
+        "        print(y);\n",
+        "    }\n",
+        "    {\n",
+        "        x = x + 1;\n",
+        "    }\n",
+        "    print(x);\n",
+        "    print(\"done\");\n",
+        "}\n",
+    );
+    let run = run_source("req027", source);
+    assert_ran(&run, 0, "2\n1\n5\n2\ndone\n");
+}
+
+// REQ-028: if/else chains.
+
+#[test]
+fn req_028_if_chains() {
+    require_linux!();
+
+    let source = concat!(
+        "fn classify(n: Int) -> Int {\n",
+        "    if n < 0 {\n",
+        "        return -1;\n",
+        "    } else if n == 0 {\n",
+        "        return 0;\n",
+        "    } else {\n",
+        "        return 1;\n",
+        "    }\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    print(classify(-5));\n",
+        "    print(classify(0));\n",
+        "    print(classify(9));\n",
+        "    let mut x: Int = 3;\n",
+        "    if x == 1 {\n",
+        "        print(\"one\");\n",
+        "    } else if x == 2 {\n",
+        "        print(\"two\");\n",
+        "    } else if x == 3 {\n",
+        "        print(\"three\");\n",
+        "    } else {\n",
+        "        print(\"other\");\n",
+        "    }\n",
+        "    if x == 0 {\n",
+        "        print(\"no\");\n",
+        "    }\n",
+        "    if true {\n",
+        "        if false {\n",
+        "            print(\"inner-false\");\n",
+        "        } else {\n",
+        "            print(\"inner-else\");\n",
+        "        }\n",
+        "    }\n",
+        "}\n",
+    );
+    let run = run_source("req028", source);
+    assert_ran(&run, 0, "-1\n0\n1\nthree\ninner-else\n");
+}
+
+// REQ-029: while loops evaluate their condition each iteration.
+
+#[test]
+fn req_029_while() {
+    require_linux!();
+
+    let source = concat!(
+        "fn tick(n: Int) -> Bool {\n",
+        "    print(\"check \", n);\n",
+        "    return n < 3;\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    let mut i: Int = 0;\n",
+        "    while tick(i) {\n",
+        "        print(\"body \", i);\n",
+        "        i = i + 1;\n",
+        "    }\n",
+        "    while false {\n",
+        "        print(\"never\");\n",
+        "    }\n",
+        "    print(\"done\");\n",
+        "}\n",
+    );
+    let run = run_source("req029", source);
+    assert_ran(
+        &run,
+        0,
+        "check 0\nbody 0\ncheck 1\nbody 1\ncheck 2\nbody 2\ncheck 3\ndone\n",
+    );
+}
+
+// REQ-030: loop and break.
+
+#[test]
+fn req_030_loop() {
+    require_linux!();
+
+    let source = concat!(
+        "fn main() {\n",
+        "    let mut n: Int = 0;\n",
+        "    loop {\n",
+        "        n = n + 1;\n",
+        "        if n == 3 {\n",
+        "            break;\n",
+        "        }\n",
+        "        print(n);\n",
+        "    }\n",
+        "    print(\"after \", n);\n",
+        "    loop {\n",
+        "        print(\"once\");\n",
+        "        break;\n",
+        "    }\n",
+        "}\n",
+    );
+    let run = run_source("req030", source);
+    assert_ran(&run, 0, "1\n2\nafter 3\nonce\n");
+}
+
+// REQ-031: return from functions, with and without a value.
+
+#[test]
+fn req_031_returns() {
+    require_linux!();
+
+    let source = concat!(
+        "fn early(n: Int) -> Int {\n",
+        "    if n > 0 {\n",
+        "        return n * 2;\n",
+        "    }\n",
+        "    return 0;\n",
+        "}\n",
+        "\n",
+        "fn find(target: Int) -> Int {\n",
+        "    let mut i: Int = 0;\n",
+        "    loop {\n",
+        "        if i == target {\n",
+        "            return i * 10;\n",
+        "        }\n",
+        "        i = i + 1;\n",
+        "    }\n",
+        "}\n",
+        "\n",
+        "fn unit_early(flag: Bool) {\n",
+        "    if flag {\n",
+        "        return;\n",
+        "    }\n",
+        "    print(\"after\");\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    print(early(5));\n",
+        "    print(early(0));\n",
+        "    print(find(3));\n",
+        "    unit_early(true);\n",
+        "    unit_early(false);\n",
+        "    print(\"done\");\n",
+        "}\n",
+    );
+    let run = run_source("req031", source);
+    assert_ran(&run, 0, "10\n0\n30\nafter\ndone\n");
+}
+
+// REQ-032: function declarations, parameters, and recursion.
+
+#[test]
+fn req_032_functions() {
+    require_linux!();
+
+    let source = concat!(
+        "fn main() {\n",
+        "    print(add(2, 3));\n",
+        "    greet(7);\n",
+        "    print(factorial(6));\n",
+        "    print(pick(true, 10, 20));\n",
+        "    print(pick(false, 10, 20));\n",
+        "}\n",
+        "\n",
+        "fn add(a: Int, b: Int) -> Int {\n",
+        "    a + b\n",
+        "}\n",
+        "\n",
+        "fn greet(n: Int) {\n",
+        "    print(\"hello \", n);\n",
+        "}\n",
+        "\n",
+        "fn factorial(n: Int) -> Int {\n",
+        "    if n <= 1 {\n",
+        "        return 1;\n",
+        "    }\n",
+        "    return n * factorial(n - 1);\n",
+        "}\n",
+        "\n",
+        "fn pick(flag: Bool, yes: Int, no: Int) -> Int {\n",
+        "    if flag {\n",
+        "        return yes;\n",
+        "    }\n",
+        "    no\n",
+        "}\n",
+    );
+    let run = run_source("req032", source);
+    assert_ran(&run, 0, "5\nhello 7\n720\n10\n20\n");
+}
+
+// REQ-033: calls evaluate arguments left to right.
+
+#[test]
+fn req_033_calls() {
+    require_linux!();
+
+    let source = concat!(
+        "fn trace(n: Int) -> Int {\n",
+        "    print(\"arg \", n);\n",
+        "    return n;\n",
+        "}\n",
+        "\n",
+        "fn combine(a: Int, b: Int, c: Int) -> Int {\n",
+        "    return a * 100 + b * 10 + c;\n",
+        "}\n",
+        "\n",
+        "fn noop() {\n",
+        "    print(\"noop\");\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    print(combine(trace(1), trace(2), trace(3)));\n",
+        "    noop();\n",
+        "    trace(9);\n",
+        "    print(combine(4, combine(5, 6, 7), 8));\n",
+        "}\n",
+    );
+    let run = run_source("req033", source);
+    assert_ran(&run, 0, "arg 1\narg 2\narg 3\n123\nnoop\narg 9\n6078\n");
+}
+
+// REQ-034: a normal main exits with status zero; an empty main too.
+
+#[test]
+fn req_034_main_exit_zero() {
+    require_linux!();
+
+    let source = concat!("fn main() {\n", "    print(\"ok\");\n", "}\n",);
+    let run = run_source("req034", source);
+    assert_ran(&run, 0, "ok\n");
+
+    let empty = concat!("fn main() {}\n",);
+    let run = run_source("req034-empty", empty);
+    assert_ran(&run, 0, "");
+}
+
+// REQ-035: break and continue in loops.
+
+#[test]
+fn req_035_break_continue() {
+    require_linux!();
+
+    let source = concat!(
+        "fn main() {\n",
+        "    let mut i: Int = 0;\n",
+        "    let mut sum: Int = 0;\n",
+        "    while i < 10 {\n",
+        "        i = i + 1;\n",
+        "        if i % 2 == 0 {\n",
+        "            continue;\n",
+        "        }\n",
+        "        if i > 7 {\n",
+        "            break;\n",
+        "        }\n",
+        "        sum = sum + i;\n",
+        "    }\n",
+        "    print(sum);\n",
+        "\n",
+        "    let mut n: Int = 0;\n",
+        "    loop {\n",
+        "        n = n + 1;\n",
+        "        if n == 2 {\n",
+        "            continue;\n",
+        "        }\n",
+        "        print(\"loop \", n);\n",
+        "        if n >= 4 {\n",
+        "            break;\n",
+        "        }\n",
+        "    }\n",
+        "\n",
+        "    let mut a: Int = 0;\n",
+        "    while a < 2 {\n",
+        "        let mut b: Int = 0;\n",
+        "        while b < 3 {\n",
+        "            b = b + 1;\n",
+        "            if b == 2 {\n",
+        "                break;\n",
+        "            }\n",
+        "            print(\"a=\", a, \" b=\", b);\n",
+        "        }\n",
+        "        a = a + 1;\n",
+        "    }\n",
+        "}\n",
+    );
+    let run = run_source("req035", source);
+    assert_ran(&run, 0, "16\nloop 1\nloop 3\nloop 4\na=0 b=1\na=1 b=1\n");
+}
+
+// REQ-036: code after return, break, or continue is unreachable but checked.
+
+#[test]
+fn req_036_unreachable_code() {
+    require_linux!();
+
+    let source = concat!(
+        "fn pick(n: Int) -> Int {\n",
+        "    return n;\n",
+        "    print(\"unreachable in pick\");\n",
+        "}\n",
+        "\n",
+        "fn unit_return() {\n",
+        "    return;\n",
+        "    print(\"unreachable in unit\");\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    print(pick(7));\n",
+        "    unit_return();\n",
+        "    loop {\n",
+        "        print(\"once\");\n",
+        "        break;\n",
+        "        print(\"unreachable after break\");\n",
+        "    }\n",
+        "    let mut i: Int = 0;\n",
+        "    while i < 2 {\n",
+        "        i = i + 1;\n",
+        "        continue;\n",
+        "        print(\"never\");\n",
+        "    }\n",
+        "    print(\"end\");\n",
+        "}\n",
+    );
+    let run = run_source("req036", source);
+    assert_ran(&run, 0, "7\nonce\nend\n");
+}
+
+// REQ-037: mutually recursive functions.
+
+#[test]
+fn req_037_mutual_recursion() {
+    require_linux!();
+
+    let source = concat!(
+        "fn is_even(n: Int) -> Bool {\n",
+        "    if n == 0 {\n",
+        "        return true;\n",
+        "    }\n",
+        "    return is_odd(n - 1);\n",
+        "}\n",
+        "\n",
+        "fn is_odd(n: Int) -> Bool {\n",
+        "    if n == 0 {\n",
+        "        return false;\n",
+        "    }\n",
+        "    return is_even(n - 1);\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    print(is_even(10));\n",
+        "    print(is_odd(10));\n",
+        "    print(is_even(7));\n",
+        "    print(is_odd(7));\n",
+        "}\n",
+    );
+    let run = run_source("req037", source);
+    assert_ran(&run, 0, "true\nfalse\nfalse\ntrue\n");
+}
+
+// REQ-050: the extremes of Int print as decimal text.
+
+#[test]
+fn req_050_int_representation() {
+    require_linux!();
+    let run = build_and_run_fixture("int_bounds.rf");
+    assert_ran(
+        &run,
+        0,
+        "9223372036854775807\n-9223372036854775808\ntrue\ntrue\ntrue\n",
+    );
+}
+
+// REQ-051: checked arithmetic traps on overflow for addition, subtraction,
+// and multiplication.
+
+#[test]
+fn req_051_checked_arithmetic() {
+    require_linux!();
+
+    let add = concat!(
+        "fn main() {\n",
+        "    print(9223372036854775807 + 1);\n",
+        "}\n",
+    );
+    let run = run_source("req051-add", add);
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: integer overflow at case.rf:2:31\n",
+    );
+
+    let sub = concat!(
+        "fn main() {\n",
+        "    let min: Int = -9223372036854775807 - 1;\n",
+        "    print(min - 1);\n",
+        "}\n",
+    );
+    let run = run_source("req051-sub", sub);
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: integer overflow at case.rf:3:15\n",
+    );
+
+    let mul = concat!(
+        "fn main() {\n",
+        "    print(9223372036854775807 * 2);\n",
+        "}\n",
+    );
+    let run = run_source("req051-mul", mul);
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: integer overflow at case.rf:2:31\n",
+    );
+}
+
+// REQ-052: unary negation traps at Int::MIN and works elsewhere.
+
+#[test]
+fn req_052_unary_negation_traps_at_min() {
+    require_linux!();
+    let run = build_and_run_fixture("overflow_neg.rf");
+    assert_trapped(
+        &run,
+        "-9223372036854775808\n",
+        "error: runtime trap: integer overflow at overflow_neg.rf:5:18\n",
+    );
+
+    let source = concat!(
+        "fn main() {\n",
+        "    print(-9223372036854775807);\n",
+        "    let x: Int = 5;\n",
+        "    print(-x);\n",
+        "    print(-(2 + 3));\n",
+        "}\n",
+    );
+    let run = run_source("req052-ok", source);
+    assert_ran(&run, 0, "-9223372036854775807\n-5\n-5\n");
+}
+
+// REQ-053: addition, subtraction, and multiplication.
+
+#[test]
+fn req_053_add_sub_mul() {
+    require_linux!();
+    let run = build_and_run_fixture("arith.rf");
+    assert_ran(&run, 0, "5\n-3\n42\n3\n-3\n-3\n3\n1\n-1\n1\n-1\n");
+
+    let source = concat!(
+        "fn main() {\n",
+        "    print(2 + 3);\n",
+        "    print(7 - 10);\n",
+        "    print(6 * 7);\n",
+        "    print(9223372036854775807 - 1);\n",
+        "    print(-9223372036854775807 - 1);\n",
+        "    print(3037000499 * 3037000499);\n",
+        "    print(1000000000 * 1000000000);\n",
+        "    print(0 - 5);\n",
+        "    print(9223372036854775807 + 0);\n",
+        "}\n",
+    );
+    let run = run_source("req053", source);
+    assert_ran(
+        &run,
+        0,
+        "5\n-3\n42\n9223372036854775806\n-9223372036854775808\n9223372030926249001\n1000000000000000000\n-5\n9223372036854775807\n",
+    );
+}
+
+// REQ-054: division truncates towards zero; division by zero and Int::MIN /
+// -1 trap.
+
+#[test]
+fn req_054_division_truncates_towards_zero() {
+    require_linux!();
+
+    let source = concat!(
+        "fn main() {\n",
+        "    print(7 / 2);\n",
+        "    print(-7 / 2);\n",
+        "    print(7 / -2);\n",
+        "    print(-7 / -2);\n",
+        "    print(0 / 5);\n",
+        "    print(1 / 1);\n",
+        "}\n",
+    );
+    let run = run_source("req054", source);
+    assert_ran(&run, 0, "3\n-3\n-3\n3\n0\n1\n");
+    let run = build_and_run_fixture("div_zero.rf");
+    assert_trapped(
+        &run,
+        "before\n",
+        "error: runtime trap: division by zero at div_zero.rf:5:13\n",
+    );
+    let run = build_and_run_fixture("overflow_div.rf");
+    assert_trapped(
+        &run,
+        "-9223372036854775808\n",
+        "error: runtime trap: integer overflow at overflow_div.rf:5:15\n",
+    );
+}
+
+// REQ-055: the remainder takes the sign of the dividend; remainder by zero
+// and Int::MIN % -1 trap.
+
+#[test]
+fn req_055_remainder_sign() {
+    require_linux!();
+
+    let source = concat!(
+        "fn main() {\n",
+        "    print(7 % 2);\n",
+        "    print(-7 % 2);\n",
+        "    print(7 % -2);\n",
+        "    print(-7 % -2);\n",
+        "    print(0 % 3);\n",
+        "}\n",
+    );
+    let run = run_source("req055", source);
+    assert_ran(&run, 0, "1\n-1\n1\n-1\n0\n");
+    let run = build_and_run_fixture("rem_zero.rf");
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: division by zero at rem_zero.rf:4:13\n",
+    );
+    let run = build_and_run_fixture("overflow_rem.rf");
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: integer overflow at overflow_rem.rf:4:15\n",
+    );
+}
+
+// REQ-056: runtime trap diagnostics: exact text, exit status 70, output kept.
+
+#[test]
+fn req_056_trap_diagnostic() {
+    require_linux!();
+    let run = build_and_run_fixture("overflow_neg.rf");
+    assert_trapped(
+        &run,
+        "-9223372036854775808\n",
+        "error: runtime trap: integer overflow at overflow_neg.rf:5:18\n",
+    );
+    let run = build_and_run_fixture("overflow_div.rf");
+    assert_trapped(
+        &run,
+        "-9223372036854775808\n",
+        "error: runtime trap: integer overflow at overflow_div.rf:5:15\n",
+    );
+    let run = build_and_run_fixture("div_zero.rf");
+    assert_trapped(
+        &run,
+        "before\n",
+        "error: runtime trap: division by zero at div_zero.rf:5:13\n",
+    );
+    let run = build_and_run_fixture("rem_zero.rf");
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: division by zero at rem_zero.rf:4:13\n",
+    );
+    let run = build_and_run_fixture("overflow_rem.rf");
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: integer overflow at overflow_rem.rf:4:15\n",
+    );
+}
+
+// REQ-057: evaluation order is left to right and depth first.
+
+#[test]
+fn req_057_evaluation_order() {
+    require_linux!();
+    let run = build_and_run_fixture("order.rf");
+    assert_ran(&run, 0, "one\ntwo\nthree\n7\n");
+
+    let source = concat!(
+        "fn step(n: Int) -> Int {\n",
+        "    print(n);\n",
+        "    return n;\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    let x: Int = step(1) + step(2) * step(3);\n",
+        "    print(x);\n",
+        "    print(step(4), step(5));\n",
+        "}\n",
+    );
+    let run = run_source("req057-step", source);
+    assert_ran(&run, 0, "1\n2\n3\n7\n4\n5\n45\n");
+}
+
+// REQ-058: a trap is unrecoverable: no later statement runs.
+
+#[test]
+fn req_058_traps_are_unrecoverable() {
+    require_linux!();
+
+    let source = concat!(
+        "fn main() {\n",
+        "    let mut x: Int = 1;\n",
+        "    print(\"first\");\n",
+        "    x = 1 / 0;\n",
+        "    print(\"never\");\n",
+        "}\n",
+    );
+    let run = run_source("req058", source);
+    assert_trapped(
+        &run,
+        "first\n",
+        "error: runtime trap: division by zero at case.rf:4:11\n",
+    );
+
+    let boom = concat!(
+        "fn boom(n: Int) -> Int {\n",
+        "    return 100 / n;\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    print(\"before\");\n",
+        "    let mut i: Int = 0;\n",
+        "    while i < 3 {\n",
+        "        print(boom(i));\n",
+        "        i = i + 1;\n",
+        "    }\n",
+        "    print(\"after\");\n",
+        "}\n",
+    );
+    let run = run_source("req058-boom", boom);
+    assert_trapped(
+        &run,
+        "before\n",
+        "error: runtime trap: division by zero at case.rf:2:16\n",
+    );
+}
+
+// REQ-059: comparisons never trap.
+
+#[test]
+fn req_059_comparisons_never_trap() {
+    require_linux!();
+    let run = build_and_run_fixture("bools.rf");
+    assert_ran(
+        &run,
+        0,
+        "true\nfalse\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\n",
+    );
+    let run = build_and_run_fixture("int_bounds.rf");
+    assert_ran(
+        &run,
+        0,
+        "9223372036854775807\n-9223372036854775808\ntrue\ntrue\ntrue\n",
+    );
+
+    let source = concat!(
+        "fn main() {\n",
+        "    let max: Int = 9223372036854775807;\n",
+        "    let min: Int = -9223372036854775807 - 1;\n",
+        "    print(min < max);\n",
+        "    print(min == min);\n",
+        "    print(max != min);\n",
+        "    print(min <= max);\n",
+        "    print(max >= min);\n",
+        "    print(min > max);\n",
+        "}\n",
+    );
+    let run = run_source("req059", source);
+    assert_ran(&run, 0, "true\ntrue\ntrue\ntrue\ntrue\nfalse\n");
+}
+
+// REQ-060: print arguments: string literals, Int, Bool, and no arguments.
+
+#[test]
+fn req_060_print_arguments() {
+    require_linux!();
+
+    let source = concat!(
+        "fn say() {\n",
+        "    print(\"tail\")\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    let n: Int = 40;\n",
+        "    let b: Bool = true;\n",
+        "    print(\"n=\", n + 2, \" b=\", b);\n",
+        "    print();\n",
+        "    print(n);\n",
+        "    print(b);\n",
+        "    say();\n",
+        "    print(\"sum=\", 1 + 2, \" ok=\", 3 < 4);\n",
+        "}\n",
+    );
+    let run = run_source("req060", source);
+    assert_ran(&run, 0, "n=42 b=true\n\n40\ntrue\ntail\nsum=3 ok=true\n");
+}
+
+// REQ-061: print formatting for every printable form.
+
+#[test]
+fn req_061_print_formatting() {
+    require_linux!();
+    let run = build_and_run_fixture("print_cases.rf");
+    assert_ran(
+        &run,
+        0,
+        "text\nabc\n0\n-1\n1234567890123456789\ntrue\nfalse\nn=42 ok=true\n\n",
+    );
+
+    let source = concat!(
+        "fn main() {\n",
+        "    print(0);\n",
+        "    print(10);\n",
+        "    print(-100);\n",
+        "    print(-9223372036854775807 - 1);\n",
+        "    print(9223372036854775807);\n",
+        "    print(true, false);\n",
+        "    print(\"\");\n",
+        "    print(\"a\", 1, true);\n",
+        "}\n",
+    );
+    let run = run_source("req061", source);
+    assert_ran(
+        &run,
+        0,
+        "0\n10\n-100\n-9223372036854775808\n9223372036854775807\ntruefalse\n\na1true\n",
+    );
+}
+
+// REQ-062: print writes string bytes exactly: tabs, newlines, CR, backslash,
+// quote, NUL, and multi-byte UTF-8.
+
+#[test]
+fn req_062_print_bytes() {
+    require_linux!();
+    let run = build_and_run_fixture("print_bytes.rf");
+    assert_eq!(run.status, 0, "stderr:\n{}", run.err());
+    assert_eq!(run.stderr, b"");
+    assert_eq!(
+        run.stdout,
+        b"a\tb\nline\nbreak\ncr\rhere\nback\\slash\nquote\"end\nnul\0byte\n\xe4\xb8\xad\xe6\x96\x87 \xc3\xa9\n".to_vec()
+    );
+}
+
+// REQ-063: a successful program writes nothing but its print output.
+
+#[test]
+fn req_063_program_output_streams() {
+    require_linux!();
+
+    let source = concat!(
+        "fn main() {\n",
+        "    let mut i: Int = 0;\n",
+        "    while i < 3 {\n",
+        "        i = i + 1;\n",
+        "    }\n",
+        "}\n",
+    );
+    let run = run_source("req063", source);
+    assert_ran(&run, 0, "");
+    let run = build_and_run_fixture("hello.rf");
+    assert_ran(&run, 0, "hello\n");
+}
+
+// REQ-064: output written before a trap is visible.
+
+#[test]
+fn req_064_output_before_trap() {
+    require_linux!();
+    let run = build_and_run_fixture("div_zero.rf");
+    assert_trapped(
+        &run,
+        "before\n",
+        "error: runtime trap: division by zero at div_zero.rf:5:13\n",
+    );
+
+    let source = concat!(
+        "fn main() {\n",
+        "    print(\"one\");\n",
+        "    print(\"two\");\n",
+        "    let zero: Int = 0;\n",
+        "    print(1 / zero);\n",
+        "    print(\"never\");\n",
+        "}\n",
+    );
+    let run = run_source("req064", source);
+    assert_trapped(
+        &run,
+        "one\ntwo\n",
+        "error: runtime trap: division by zero at case.rf:5:13\n",
+    );
+}
+
+// REQ-084: a built program runs without reef on PATH or in the environment.
+
+#[test]
+fn req_084_built_program_runs_without_reef() {
+    require_linux!();
+    let dir = TempDir::new("req084");
+    let input = copy_fixture(&dir, "hello.rf");
+    build_ok(&dir, &input, "prog");
+    let bare = TempDir::new("req084-bare");
+    fs::copy(dir.join("prog"), bare.join("hello-copy")).expect("copy the built program");
+    let output = Command::new(bare.join("hello-copy"))
+        .env_clear()
+        .output()
+        .expect("run the copied program");
+    assert_eq!(output.status.code(), Some(0));
+    assert_eq!(output.stdout, b"hello\n");
+    assert!(output.stderr.is_empty());
+}

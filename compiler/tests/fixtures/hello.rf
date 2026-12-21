@@ -1,0 +1,4 @@
+// The smallest useful program: one line of text.
+fn main() {
+    print("hello");
+}
