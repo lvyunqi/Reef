@@ -1011,6 +1011,44 @@ fn req_077_driver_errors() {
 // exit status and never with a stack overflow or panic output.
 
 #[test]
+fn internal_invariants_hold_for_unreachable_and_looping_code() {
+    // REQ-078: no user program may reach an internal compiler panic. These
+    // programs exercise the shapes that touch the compiler's own invariants:
+    // single-assignment slots used after an early `return`, calls that appear
+    // only in unreachable code, and slots read across a loop's back edge.
+    let cases: &[&str] = &[
+        "fn main() { return; let x = 1; print(x); }\n",
+        "fn f() -> Int { return 1; 2 } fn main() { print(f()); }\n",
+        "fn main() { loop { break; let y = 2; print(y); } }\n",
+        "fn g() -> Int { 1 } fn main() { return; g(); }\n",
+        "fn main() { return; { let z = 3; print(z); } }\n",
+        "fn f() -> Int { loop { return 1; } 2 } fn main() { print(f()); }\n",
+        "fn g() -> Int { 1 } fn f() -> Int { return 1; g() } fn main() { print(f()); }\n",
+        "fn g() -> Int { 1 } fn main() { return; while false { g(); } }\n",
+        "fn main() { let x = 1; let mut i = 0; while i < x { i = i + 1; } print(i); }\n",
+        "fn main() { let mut i = 0; while i < 3 { let k = i * 2; i = i + 1; print(k); } }\n",
+        "fn main() { let mut i = 0; loop { let n = i + 1; print(n); i = i + 1; if i == 2 { break; } } }\n",
+        "fn main() { let mut i = 0; while i < 2 { let p = i; i = i + 1; let mut j = 0; while j < 2 { let q = j; j = j + 1; print(p + q); } } }\n",
+    ];
+    let dir = TempDir::new("cli-invariants");
+    for (index, source) in cases.iter().enumerate() {
+        let name = format!("case{index}.rf");
+        let input = write_source(&dir, &name, source);
+        let run = reef(&dir, &["build", &input, "-o", "prog"]);
+        let stderr = run.err();
+        assert!(
+            !stderr.contains("panicked") && !stderr.contains("overflowed"),
+            "{name} reached an internal compiler panic:\n{stderr}"
+        );
+        assert!(
+            run.status == 0 || run.status == 1,
+            "{name} exited with {status}:\n{stderr}",
+            status = run.status
+        );
+    }
+}
+
+#[test]
 fn deeply_nested_expressions_do_not_crash_the_compiler() {
     let dir = TempDir::new("cli-deep-nesting");
     let depth = 5_000;

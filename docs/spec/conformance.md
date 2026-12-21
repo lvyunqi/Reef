@@ -101,7 +101,7 @@ that job is green.
 | `REQ-075` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases` |
 | `REQ-076` | `tests/cli.rs::req_080_help_and_version`; `tests/cli.rs::req_076_success_is_silent` |
 | `REQ-077` | `tests/cli.rs::req_077_driver_errors` |
-| `REQ-078` | `tests/cli.rs::req_077_driver_errors`; `tests/diagnostics.rs::every_diagnostic_has_three_parts` |
+| `REQ-078` | `tests/cli.rs::req_077_driver_errors`; `tests/diagnostics.rs::every_diagnostic_has_three_parts`; `tests/cli.rs::internal_invariants_hold_for_unreachable_and_looping_code` |
 | `REQ-079` | `tests/diagnostics.rs::every_registered_code_is_exercised` |
 
 ### Command line and pipeline
