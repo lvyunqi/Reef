@@ -51,6 +51,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   checked without requiring it to match the declared return type (REQ-032).
 - A command-line argument that is not valid UTF-8 is reported as a usage
   error instead of panicking.
+- A backslash immediately before a line feed inside a string literal is
+  reported as an unterminated string (E0102), not an invalid escape (E0103).
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

@@ -360,6 +360,9 @@ impl Lexer {
                 let Some(escaped) = self.peek(0) else {
                     return Err(unterminated_string(start));
                 };
+                if escaped == '\n' || (escaped == '\r' && self.peek(1) == Some('\n')) {
+                    return Err(unterminated_string(start));
+                }
                 let decoded = match escaped {
                     '\\' => Some(b'\\'),
                     '"' => Some(b'"'),
@@ -601,6 +604,10 @@ mod tests {
         let d = error("let x = \"never closed");
         assert_eq!(d.code, codes::E0102);
         assert_eq!(d.location, Location::new(1, 9));
+        // REQ-008: a backslash before a line feed leaves the string unterminated.
+        let d = error("\"a\\\nb\"");
+        assert_eq!(d.code, codes::E0102);
+        assert_eq!(d.location, Location::new(1, 1));
     }
 
     #[test]
