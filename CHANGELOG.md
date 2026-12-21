@@ -129,6 +129,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   binding changes only the inner binding (REQ-026).
 - Add an end-to-end test that integer literals with leading zeros denote their
   decimal value (REQ-007).
+- The end-to-end tests retry launching a program while the kernel reports it
+  busy, so a concurrent test's fork cannot fail an unrelated run.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

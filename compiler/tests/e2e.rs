@@ -8,7 +8,6 @@
 mod support;
 
 use std::fs;
-use std::process::Command;
 
 use support::*;
 
@@ -1197,10 +1196,7 @@ fn req_084_built_program_runs_without_reef() {
     build_ok(&dir, &input, "prog");
     let bare = TempDir::new("req084-bare");
     fs::copy(dir.join("prog"), bare.join("hello-copy")).expect("copy the built program");
-    let output = Command::new(bare.join("hello-copy"))
-        .env_clear()
-        .output()
-        .expect("run the copied program");
+    let output = run_program_without_environment(&bare.join("hello-copy"));
     assert_eq!(output.status.code(), Some(0));
     assert_eq!(output.stdout, b"hello\n");
     assert!(output.stderr.is_empty());
@@ -1222,10 +1218,7 @@ fn req_083_program_runs_after_the_source_is_gone() {
     let elsewhere = TempDir::new("req083-elsewhere");
     fs::copy(dir.join("prog"), elsewhere.join("standalone")).expect("copy the built program");
     fs::remove_file(dir.join("prog")).expect("remove the original program");
-    let output = Command::new(elsewhere.join("standalone"))
-        .env_clear()
-        .output()
-        .expect("run the standalone program");
+    let output = run_program_without_environment(&elsewhere.join("standalone"));
     assert_eq!(output.status.code(), Some(0), "the program did not run");
     assert_eq!(output.stdout, b"hello\n");
     assert!(output.stderr.is_empty());

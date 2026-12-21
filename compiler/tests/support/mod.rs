@@ -182,11 +182,50 @@ pub fn build_fails(dir: &TempDir, input: &str, output: &str) -> Run {
 }
 
 /// Runs a compiled program.
+///
+/// `exec` can fail with `ETXTBSY` when another test thread forked while this
+/// binary was being written, because the child inherited the write descriptor
+/// for a moment. That is a property of the test harness, not of the program, so
+/// the launch is retried until the descriptor is gone.
 pub fn run_program(path: &Path) -> Run {
-    let output = Command::new(path)
-        .output()
-        .unwrap_or_else(|error| panic!("run {}: {error}", path.display()));
+    let mut attempts = 0;
+    let output = loop {
+        match Command::new(path).output() {
+            Ok(output) => break output,
+            Err(error) => {
+                attempts += 1;
+                let busy = error.kind() == std::io::ErrorKind::ExecutableFileBusy;
+                if !busy || attempts > 100 {
+                    panic!("run {}: {error}", path.display());
+                }
+                std::thread::yield_now();
+            }
+        }
+    };
     Run::from_output(output)
+}
+
+/// Runs a compiled program with an empty environment.
+///
+/// Like [`run_program`], the launch is retried while the kernel reports the
+/// executable as busy: another test thread may have forked with the file's
+/// write descriptor open for a moment. An empty environment also removes
+/// `PATH`, which is what the REQ-083 and REQ-084 tests need.
+pub fn run_program_without_environment(path: &Path) -> std::process::Output {
+    let mut attempts = 0;
+    loop {
+        match Command::new(path).env_clear().output() {
+            Ok(output) => return output,
+            Err(error) => {
+                attempts += 1;
+                let busy = error.kind() == std::io::ErrorKind::ExecutableFileBusy;
+                if !busy || attempts > 100 {
+                    panic!("run {}: {error}", path.display());
+                }
+                std::thread::yield_now();
+            }
+        }
+    }
 }
 
 /// Copies a fixture, builds it to `prog`, runs it, and returns the run.
