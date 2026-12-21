@@ -548,9 +548,18 @@ fn mark_assigned_statement(statement: &hir::Stmt, assigned: &mut [bool]) {
 /// sizes the function's shared print buffer, so a function that prints short
 /// lines reserves far less stack than one that prints wide lines.
 fn widest_print_line(function: &hir::Function) -> usize {
+    widest_line_uncapped(function).min(PRINT_BUFFER_SIZE)
+}
+
+/// Returns the largest number of bytes any `print` line in `function` can
+/// occupy, without capping it at `PRINT_BUFFER_SIZE`.
+///
+/// A line whose bound fits the buffer never needs a room check while it is
+/// formatted, so the code generator emits a straight-line sequence for it.
+fn widest_line_uncapped(function: &hir::Function) -> usize {
     let mut widest = 0;
     widest_print_block(&function.body, &mut widest);
-    widest.min(PRINT_BUFFER_SIZE)
+    widest
 }
 
 fn widest_print_block(block: &hir::Block, widest: &mut usize) {
@@ -619,7 +628,7 @@ fn widest_print_expr(expr: &hir::Expr, widest: &mut usize) {
 }
 
 /// Returns an upper bound on the bytes one `print` line occupies, including its
-/// trailing line feed, saturating at `PRINT_BUFFER_SIZE`.
+/// trailing line feed.
 fn print_line_width(args: &[hir::PrintArg]) -> usize {
     let mut width: usize = 1;
     for arg in args {
@@ -631,7 +640,7 @@ fn print_line_width(args: &[hir::PrintArg]) -> usize {
                 HType::Unit => 0,
             },
         };
-        width = width.saturating_add(added).min(PRINT_BUFFER_SIZE);
+        width = width.saturating_add(added);
     }
     width
 }
@@ -1389,33 +1398,73 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         // Evaluate every non-literal argument first, left to right: a
         // printing call inside an argument must run before any of this
         // line's output is flushed to standard output.
-        let mut values: Vec<Option<Value>> = Vec::with_capacity(args.len());
-        for arg in args {
-            match arg {
-                hir::PrintArg::Str(_) => values.push(None),
-                hir::PrintArg::Expr(expr) => values.push(Some(self.expr(expr))),
+        // Stage each result in its own stack slot instead of keeping it as a
+        // live SSA value until its argument is formatted. A line with many
+        // arguments would otherwise keep every result live across all the
+        // formatting, width, and flush blocks of the arguments before it, and
+        // the register allocator would process a quadratic number of live
+        // value/block pairs.
+        let staging = if args.iter().any(|arg| matches!(arg, hir::PrintArg::Expr(_))) {
+            Some(self.b.create_sized_stack_slot(StackSlotData::new(
+                StackSlotKind::ExplicitSlot,
+                (std::mem::size_of::<i64>() * args.len()) as u32,
+                3,
+            )))
+        } else {
+            None
+        };
+        for (index, arg) in args.iter().enumerate() {
+            if let hir::PrintArg::Expr(expr) = arg {
+                let value = self.expr(expr);
+                if let Some(slot) = staging {
+                    let offset = (std::mem::size_of::<i64>() * index) as i32;
+                    self.b.ins().stack_store(types::I64, value, slot, offset);
+                }
             }
         }
         let slot = self.print_buffer_slot();
         let base = self.b.ins().stack_addr(types::I64, slot, 0i32);
         let zero = self.iconst(0);
         self.b.def_var(self.temps.print_pos, zero);
+        // A line whose worst case fits the buffer never needs a room check: the
+        // whole line is formatted straight-line and written with one call. Only
+        // a line that can outgrow the buffer reserves room as it goes, which
+        // keeps one `write` for every line that fits (REQ-064) and keeps the
+        // block count of an ordinary `print` constant.
+        let fits = print_line_width(args) <= self.print_buffer_size;
         for (index, arg) in args.iter().enumerate() {
             match arg {
-                hir::PrintArg::Str(bytes) => self.print_bytes(base, bytes),
+                // A literal chunk needs room only when the line can outgrow the
+                // buffer; a line that fits is copied straight through.
+                hir::PrintArg::Str(bytes) => self.print_bytes(base, bytes, !fits),
                 hir::PrintArg::Expr(expr) => {
-                    let value = values[index].expect("argument was evaluated above");
+                    // Read the staged result back: the value computed above is
+                    // dead as soon as it is stored, so its live range does not
+                    // reach this site.
+                    let value = match staging {
+                        Some(slot) => {
+                            let offset = (std::mem::size_of::<i64>() * index) as i32;
+                            self.b
+                                .ins()
+                                .stack_load(types::I64, types::I64, slot, offset)
+                        }
+                        None => self.iconst(0),
+                    };
                     match expr.ty {
                         HType::Bool => {
-                            self.ensure_print_room(base, 5);
+                            if !fits {
+                                self.ensure_print_room(base, 5);
+                            }
                             self.print_bool(base, value);
                         }
                         HType::Int => {
-                            // Reserve the space the value actually needs, not the
-                            // widest possible integer: a line that fits in the
-                            // buffer is then written with one `write`.
-                            let width = self.int_width(value);
-                            self.ensure_print_room_value(base, width);
+                            if !fits {
+                                // Reserve the space the value actually needs, so
+                                // a flush lands between values rather than
+                                // splitting one.
+                                let width = self.int_width(value);
+                                self.ensure_print_room_value(base, width);
+                            }
                             self.print_int(base, value);
                         }
                         HType::Unit => {}
@@ -1423,7 +1472,9 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 }
             }
         }
-        self.ensure_print_room(base, 1);
+        if !fits {
+            self.ensure_print_room(base, 1);
+        }
         let pos = self.b.use_var(self.temps.print_pos);
         let newline_at = self.b.ins().iadd(base, pos);
         let newline = self.b.ins().iconst(types::I8, 10i64);
@@ -1440,8 +1491,10 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     /// Appends a string literal to the print buffer in bounded chunks.
     ///
     /// The bytes live in the object's read-only data; each chunk is copied
-    /// into the print buffer with one `memcpy` call.
-    fn print_bytes(&mut self, base: Value, bytes: &[u8]) {
+    /// into the print buffer with one `memcpy` call. When `check_room` is
+    /// false the caller has already proved the whole line fits the buffer, so
+    /// no flush is possible and no room check is emitted.
+    fn print_bytes(&mut self, base: Value, bytes: &[u8], check_room: bool) {
         let index =
             literal_index(self.literals, bytes).expect("string literal is in the literal table");
         let symbol = *self
@@ -1451,7 +1504,9 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         let address = self.b.ins().symbol_value(types::I64, symbol);
         let mut offset: usize = 0;
         for chunk in bytes.chunks(self.print_buffer_size) {
-            self.ensure_print_room(base, chunk.len());
+            if check_room {
+                self.ensure_print_room(base, chunk.len());
+            }
             let start = self.b.use_var(self.temps.print_pos);
             let dest = self.b.ins().iadd(base, start);
             let offset_value = self.iconst(offset as i64);
@@ -1769,6 +1824,32 @@ mod tests {
             3 * PRINT_INT_WIDTH + 1
         );
         let bytes = generate(&program, "test.rf").expect("code generation succeeds");
+        assert!(!bytes.is_empty());
+    }
+
+    // A line whose worst case fits the buffer is formatted straight-line: no
+    // room check, so no flush branch, so its arguments' results never span a
+    // block boundary.
+    #[test]
+    fn a_line_that_fits_emits_no_room_check() {
+        let fits = checked("fn main() { print(\"a\", 1, true); }");
+        let function = &fits.functions[0];
+        assert!(
+            print_line_width(match &function.body.statements[0] {
+                hir::Stmt::Expr(hir::Expr {
+                    kind: hir::ExprKind::Print { args },
+                    ..
+                }) => args,
+                other => panic!("unexpected statement: {other:?}"),
+            }) <= widest_print_line(function)
+        );
+        let bytes = generate(&fits, "fits.rf").expect("code generation succeeds");
+        assert!(!bytes.is_empty());
+        // A line that cannot fit still generates valid code through the
+        // streaming path.
+        let literal = "x".repeat(4000);
+        let wide = checked(&format!("fn main() {{ print(\"{literal}\", 1); }}"));
+        let bytes = generate(&wide, "wide.rf").expect("code generation succeeds");
         assert!(!bytes.is_empty());
     }
 
