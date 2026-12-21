@@ -90,6 +90,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   instead of Cranelift variables, so a function with many non-overlapping
   `let` bindings no longer grows SSA bookkeeping quadratically; only slots
   targeted by an assignment keep variable tracking.
+- A chain of prefix operators is parsed iteratively, and the build pipeline runs
+  on a thread with a 64 MiB stack, so a deeply nested expression no longer
+  overflows the compiler's stack and aborts without a diagnostic (REQ-078). The
+  pipeline returns its outcome to the calling thread, so a caller that holds
+  the standard-error lock cannot deadlock against it.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

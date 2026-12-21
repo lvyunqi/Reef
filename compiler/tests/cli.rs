@@ -1002,6 +1002,51 @@ fn req_077_driver_errors() {
     }
 }
 
+// REQ-078: a deeply nested expression is handled without crashing the compiler.
+//
+// Parsing and type checking follow the expression tree recursively, so these
+// programs need more stack than a default main thread provides. The driver
+// runs the pipeline on a thread with a large stack, and a chain of prefix
+// operators is parsed iteratively. Either way the build ends with a normal
+// exit status and never with a stack overflow or panic output.
+
+#[test]
+fn deeply_nested_expressions_do_not_crash_the_compiler() {
+    let dir = TempDir::new("cli-deep-nesting");
+    let depth = 5_000;
+    let unary = format!("fn main() {{\n    print({}true);\n}}\n", "!".repeat(depth));
+    let paren = format!(
+        "fn main() {{\n    print({}true{});\n}}\n",
+        "(".repeat(depth),
+        ")".repeat(depth)
+    );
+    for (name, source) in [("unary.rf", unary), ("paren.rf", paren)] {
+        let input = write_source(&dir, name, &source);
+        let run = reef(&dir, &["build", &input, "-o", "deep.out"]);
+        assert!(
+            run.status != -1,
+            "{name}: the compiler ended without an exit status:\n{}",
+            run.err()
+        );
+        let stderr = run.err();
+        assert!(
+            !stderr.contains("overflowed") && !stderr.contains("panicked"),
+            "{name}: the compiler crashed instead of reporting an error:\n{stderr}"
+        );
+        match run.status {
+            0 => assert_eq!(stderr, "", "{name}: a successful build is silent"),
+            1 => {
+                // The only failure this test permits is the unsupported-host
+                // driver error of a host without the backend. M1 has no nesting
+                // limit, so any other message would mean the nested expression
+                // was rejected or the build never reached it.
+                assert_driver_error(&run, "unsupported host");
+            }
+            other => panic!("{name}: unexpected exit status {other}:\n{stderr}"),
+        }
+    }
+}
+
 // REQ-085: an argument that is not valid UTF-8 is a usage error, not a panic.
 
 #[cfg(unix)]

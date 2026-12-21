@@ -383,22 +383,34 @@ impl Parser<'_> {
         Ok(lhs)
     }
 
+    /// Parses a run of prefix operators and its operand.
+    ///
+    /// The operators are collected in a loop instead of recursing, so a long
+    /// chain such as `!!!!...` consumes no parser stack per operator. The
+    /// resulting tree is the same one a recursive descent would build.
     fn unary(&mut self) -> Result<Expr, Diagnostic> {
-        let (op, op_loc) = match self.peek().kind {
-            TokenKind::Minus => (UnOp::Neg, self.peek().location),
-            TokenKind::Bang => (UnOp::Not, self.peek().location),
-            _ => return self.primary(),
-        };
-        self.bump();
-        let operand = self.unary()?;
-        Ok(Expr {
-            location: op_loc,
-            kind: ExprKind::Unary {
-                op,
-                op_loc,
-                operand: Box::new(operand),
-            },
-        })
+        let mut operators = Vec::new();
+        loop {
+            let (op, op_loc) = match self.peek().kind {
+                TokenKind::Minus => (UnOp::Neg, self.peek().location),
+                TokenKind::Bang => (UnOp::Not, self.peek().location),
+                _ => break,
+            };
+            self.bump();
+            operators.push((op, op_loc));
+        }
+        let mut expr = self.primary()?;
+        for (op, op_loc) in operators.into_iter().rev() {
+            expr = Expr {
+                location: op_loc,
+                kind: ExprKind::Unary {
+                    op,
+                    op_loc,
+                    operand: Box::new(expr),
+                },
+            };
+        }
+        Ok(expr)
     }
 
     fn primary(&mut self) -> Result<Expr, Diagnostic> {
@@ -580,6 +592,83 @@ mod tests {
         let program = parse_ok(source);
         let body = &program.functions[0].body;
         show(body.tail.as_ref().expect("function should have a tail"))
+    }
+
+    // A long prefix-operator chain is parsed without consuming parser stack per
+    // operator: the operators are collected in a loop and wrapped afterwards.
+    #[test]
+    fn long_unary_chain_is_parsed_iteratively() {
+        let depth = 5_000;
+        let source = format!("fn main() {{ let x = {}true; }}", "!".repeat(depth));
+        let program = parse_ok(&source);
+        let body = &program.functions[0].body;
+        let mut expr = match &body.statements[0] {
+            Stmt::Let { init, .. } => Some(init),
+            other => panic!("unexpected statement: {other:?}"),
+        };
+        // Every operator keeps its own location, so the operators of a chain
+        // occupy consecutive columns starting at the first `!`.
+        let mut columns = Vec::new();
+        while let Some(current) = expr {
+            match &current.kind {
+                ExprKind::Unary { op, operand, .. } => {
+                    assert_eq!(*op, UnOp::Not);
+                    columns.push(current.location.column);
+                    expr = Some(operand);
+                }
+                ExprKind::Bool(value) => {
+                    assert!(*value);
+                    expr = None;
+                }
+                other => panic!("unexpected expression: {other:?}"),
+            }
+        }
+        assert_eq!(columns.len(), depth);
+        // The source reads `fn main() { let x = ...`, so the first `!` is
+        // at column 21.
+        assert_eq!(columns.first().copied(), Some(21));
+        let last = 21 + u32::try_from(depth).expect("depth fits in a column") - 1;
+        assert_eq!(columns.last().copied(), Some(last));
+    }
+
+    // Mixed prefix operators keep their source order: the last one is the
+    // innermost, and each expression is located at its own operator.
+    #[test]
+    fn mixed_unary_chain_keeps_order_and_locations() {
+        let program = parse_ok("fn main() { let x = !-!true; }");
+        let body = &program.functions[0].body;
+        let init = match &body.statements[0] {
+            Stmt::Let { init, .. } => init,
+            other => panic!("unexpected statement: {other:?}"),
+        };
+        assert_eq!(init.location, Location::new(1, 21));
+        let ExprKind::Unary {
+            op: UnOp::Not,
+            operand,
+            ..
+        } = &init.kind
+        else {
+            panic!("outermost operator should be `!`");
+        };
+        assert_eq!(operand.location, Location::new(1, 22));
+        let ExprKind::Unary {
+            op: UnOp::Neg,
+            operand,
+            ..
+        } = &operand.kind
+        else {
+            panic!("second operator should be `-`");
+        };
+        assert_eq!(operand.location, Location::new(1, 23));
+        let ExprKind::Unary {
+            op: UnOp::Not,
+            operand,
+            ..
+        } = &operand.kind
+        else {
+            panic!("innermost operator should be `!`");
+        };
+        assert!(matches!(operand.kind, ExprKind::Bool(true)));
     }
 
     #[test]

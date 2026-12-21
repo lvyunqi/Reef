@@ -220,38 +220,100 @@ fn same_file(input: &str, output: &str) -> bool {
     }
 }
 
+/// Stack size of the thread that runs the build pipeline.
+///
+/// Parsing and type checking follow the expression tree recursively, so a
+/// deeply nested program needs more stack than the default main-thread stack
+/// provides. Rust's own compiler runs its work on a thread with a large stack
+/// for the same reason. 64 MiB raises the practical nesting limit well beyond
+/// anything a source file normally contains; a program deep enough to exhaust
+/// it still ends the process, because a Rust stack overflow cannot be caught.
+const PIPELINE_STACK_SIZE: usize = 64 * 1024 * 1024;
+
+/// The result of the build pipeline, as a value so that the thread running it
+/// never writes to standard error.
+///
+/// Rust's standard error lock is reentrant within one thread, so writing from
+/// the pipeline thread would deadlock a library caller that holds the lock
+/// while calling [`build`]. The caller renders the outcome instead.
+enum Outcome {
+    /// The build finished with this process exit status.
+    ///
+    /// A host without the backend reports an error instead of a status, so
+    /// this variant is unused there.
+    #[cfg_attr(
+        not(all(target_os = "linux", target_arch = "x86_64")),
+        allow(dead_code)
+    )]
+    Status(i32),
+    /// A source diagnostic, rendered by the caller.
+    Diagnostic(Box<Diagnostic>),
+    /// A driver error message, written by the caller.
+    Error(String),
+}
+
 /// Runs the build pipeline for one source file.
+///
+/// The pipeline runs on its own thread so that a deeply nested expression tree
+/// cannot overflow the stack of the caller. The outcome is reported on the
+/// calling thread; a failure to start the thread is itself a driver error.
 fn compile(input: &str, output: &str, json: bool) -> i32 {
     if same_file(input, output) {
         return driver_error(&format!(
             "output path `{output}` is the same file as the input `{input}`"
         ));
     }
+    let source_path = input.to_string();
+    let output_path = output.to_string();
+    let worker = std::thread::Builder::new()
+        .name("reef-pipeline".to_string())
+        .stack_size(PIPELINE_STACK_SIZE)
+        .spawn(move || pipeline(&source_path, &output_path));
+    let outcome = match worker {
+        Ok(handle) => match handle.join() {
+            Ok(outcome) => outcome,
+            Err(_) => {
+                let _ = std::io::stderr().flush();
+                return driver_error("internal error: the compiler failed unexpectedly");
+            }
+        },
+        Err(error) => {
+            return driver_error(&format!("cannot start the compiler thread: {error}"));
+        }
+    };
+    match outcome {
+        Outcome::Status(status) => status,
+        Outcome::Diagnostic(diagnostic) => report(&diagnostic, input, json),
+        Outcome::Error(message) => driver_error(&message),
+    }
+}
+
+/// Runs the stages of the build pipeline in order and reports the outcome.
+fn pipeline(input: &str, output: &str) -> Outcome {
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let source = match fs::read_to_string(input) {
             Ok(source) => source,
-            Err(error) => return driver_error(&format!("cannot read `{input}`: {error}")),
+            Err(error) => {
+                return Outcome::Error(format!("cannot read `{input}`: {error}"));
+            }
         };
         let tokens = match lexer::lex(&source) {
             Ok(tokens) => tokens,
-            Err(diagnostic) => return report(&diagnostic, input, json),
+            Err(diagnostic) => return Outcome::Diagnostic(Box::new(diagnostic)),
         };
         let program = match parser::parse(&tokens) {
             Ok(program) => program,
-            Err(diagnostic) => return report(&diagnostic, input, json),
+            Err(diagnostic) => return Outcome::Diagnostic(Box::new(diagnostic)),
         };
         let checked = match sema::check(&program) {
             Ok(checked) => checked,
-            Err(diagnostic) => return report(&diagnostic, input, json),
+            Err(diagnostic) => return Outcome::Diagnostic(Box::new(diagnostic)),
         };
         emit(&checked, input, output)
     }));
     match outcome {
-        Ok(status) => status,
-        Err(_) => {
-            let _ = std::io::stderr().flush();
-            driver_error("internal error: the compiler failed unexpectedly")
-        }
+        Ok(outcome) => outcome,
+        Err(_) => Outcome::Error("internal error: the compiler failed unexpectedly".to_string()),
     }
 }
 
@@ -260,21 +322,21 @@ fn compile(input: &str, output: &str, json: bool) -> i32 {
 /// The backend and the system linker driver target Linux x86-64 only; on
 /// any other host the build fails with a driver error instead.
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-fn emit(checked: &hir::Program, input: &str, output: &str) -> i32 {
+fn emit(checked: &hir::Program, input: &str, output: &str) -> Outcome {
     let object = match codegen::generate(checked, input) {
         Ok(object) => object,
-        Err(message) => return driver_error(&format!("code generation failed: {message}")),
+        Err(message) => return Outcome::Error(format!("code generation failed: {message}")),
     };
     if let Err(message) = link::link(&object, output) {
-        return driver_error(&message);
+        return Outcome::Error(message);
     }
-    0
+    Outcome::Status(0)
 }
 
 /// Reports that this host has no supported backend.
 #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-fn emit(_checked: &hir::Program, _input: &str, _output: &str) -> i32 {
-    driver_error("unsupported host: Reef targets Linux x86-64 only")
+fn emit(_checked: &hir::Program, _input: &str, _output: &str) -> Outcome {
+    Outcome::Error("unsupported host: Reef targets Linux x86-64 only".to_string())
 }
 
 /// Writes one diagnostic to standard error and returns the failed-build status.
@@ -291,8 +353,39 @@ fn report(diagnostic: &Diagnostic, file: &str, json: bool) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diag::codes;
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
+
+    // The pipeline reports its outcome as a value instead of writing it while
+    // it runs, so the thread that holds the standard-error lock cannot deadlock
+    // against the pipeline thread.
+    #[test]
+    fn the_pipeline_reports_a_diagnostic_instead_of_writing_it() {
+        let directory = temporary_directory("reef-pipeline");
+        let input = directory.join("bad.rf");
+        std::fs::write(&input, "fn main() { let x: Int = true; }\n").expect("write source");
+        let input = input.to_string_lossy().into_owned();
+        let outcome = pipeline(&input, "out");
+        let _ = std::fs::remove_dir_all(&directory);
+        match outcome {
+            Outcome::Diagnostic(diagnostic) => {
+                assert_eq!(diagnostic.code, codes::E1101, "a type mismatch is E1101");
+            }
+            Outcome::Status(status) => panic!("the pipeline reported status {status}"),
+            Outcome::Error(message) => panic!("the pipeline reported the error {message}"),
+        }
+    }
+
+    /// A uniquely named temporary directory for one test.
+    fn temporary_directory(tag: &str) -> std::path::PathBuf {
+        static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let directory = std::env::temp_dir().join(format!("{tag}-{}-{id}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).expect("create temporary directory");
+        directory
+    }
 
     #[test]
     fn run_does_not_replace_the_process_panic_hook() {
