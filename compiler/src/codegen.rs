@@ -6,6 +6,8 @@
 //! `Int` is a signed 64-bit integer, `Bool` is 0 or 1, and unit has no
 //! representation. Arithmetic checks and runtime traps are emitted inline.
 
+use std::collections::HashMap;
+
 use cranelift::codegen::ir::{FuncRef, Function, StackSlot, UserFuncName};
 use cranelift::codegen::isa::CallConv;
 use cranelift::module::{self, FuncId, Linkage, Module};
@@ -216,9 +218,12 @@ fn emit_function(
         UserFuncName::user(0, id.as_u32()),
         function_signature(function),
     );
-    let mut func_refs: Vec<Option<FuncRef>> = vec![None; func_ids.len()];
+    let mut func_refs: HashMap<usize, FuncRef> = HashMap::new();
     for caller in called_functions(function) {
-        func_refs[caller] = Some(module.declare_func_in_func(func_ids[caller], &mut ctx.func));
+        func_refs.insert(
+            caller,
+            module.declare_func_in_func(func_ids[caller], &mut ctx.func),
+        );
     }
     let write_ref = module.declare_func_in_func(write_id, &mut ctx.func);
     let exit_ref = module.declare_func_in_func(exit_id, &mut ctx.func);
@@ -295,7 +300,7 @@ struct Temps {
 struct FunctionGen<'a, 'f> {
     b: FunctionBuilder<'a>,
     file: &'f str,
-    func_refs: Vec<Option<FuncRef>>,
+    func_refs: HashMap<usize, FuncRef>,
     write_ref: FuncRef,
     exit_ref: FuncRef,
     slot_vars: Vec<Variable>,
@@ -560,7 +565,10 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 for arg in args {
                     values.push(self.expr(arg));
                 }
-                let reference = self.func_refs[*function].expect("callee reference is declared");
+                let reference = *self
+                    .func_refs
+                    .get(function)
+                    .expect("callee reference is declared");
                 let call = self.b.ins().call(reference, &values);
                 let result = {
                     let results = self.b.inst_results(call);
