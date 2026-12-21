@@ -1027,3 +1027,22 @@ fn non_utf8_argument_is_a_usage_error() {
     assert!(output.stdout.is_empty());
     assert_eq!(dir.entries(), Vec::<String>::new());
 }
+
+// REQ-081: an output path that is the input file must not overwrite the source.
+
+#[test]
+fn output_path_must_not_be_the_input() {
+    require_linux!();
+    let dir = TempDir::new("cli-same-input");
+    let input = copy_fixture(&dir, "hello.rf");
+    let before = fs::read(dir.join(&input)).expect("read source");
+    let run = reef(&dir, &["build", &input, "-o", &input]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert!(run.err().starts_with("error: output path"));
+    assert_eq!(fs::read(dir.join(&input)).expect("read source"), before);
+    let run = reef(&dir, &["build", &input, "-o", "./hello.rf"]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert_eq!(fs::read(dir.join(&input)).expect("read source"), before);
+    assert_eq!(dir.entries(), vec!["hello.rf"]);
+}

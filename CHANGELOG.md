@@ -59,6 +59,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   chunks, so trap sites no longer reserve a stack slot each.
 - Each function declares only the functions it calls, instead of every function
   in the program (quadratic in the number of functions).
+- `reef build` refuses an output path that names the same file as its input,
+  instead of overwriting the source.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

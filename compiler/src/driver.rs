@@ -8,6 +8,7 @@
 use std::fs;
 use std::io::Write;
 use std::panic::AssertUnwindSafe;
+use std::path::{Path, PathBuf};
 
 use crate::diag::Diagnostic;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
@@ -175,8 +176,41 @@ fn driver_error(message: &str) -> i32 {
     1
 }
 
+/// Returns whether `output` names the same file as `input`.
+///
+/// Both sides are resolved through the filesystem so that relative paths,
+/// `./` prefixes and equivalent spellings compare equal. A missing output
+/// file is resolved through its parent directory.
+fn same_file(input: &str, output: &str) -> bool {
+    let input_path = match fs::canonicalize(input) {
+        Ok(path) => path,
+        Err(_) => return false,
+    };
+    match fs::canonicalize(output) {
+        Ok(path) => path == input_path,
+        Err(_) => {
+            let output_path = PathBuf::from(output);
+            let Some(name) = output_path.file_name() else {
+                return false;
+            };
+            let parent = match output_path.parent() {
+                Some(parent) if !parent.as_os_str().is_empty() => parent,
+                _ => Path::new("."),
+            };
+            fs::canonicalize(parent)
+                .map(|dir| dir.join(name) == input_path)
+                .unwrap_or(false)
+        }
+    }
+}
+
 /// Runs the build pipeline for one source file.
 fn compile(input: &str, output: &str, json: bool) -> i32 {
+    if same_file(input, output) {
+        return driver_error(&format!(
+            "output path `{output}` is the same file as the input `{input}`"
+        ));
+    }
     let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
         let source = match fs::read_to_string(input) {
             Ok(source) => source,
