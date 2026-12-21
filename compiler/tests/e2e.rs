@@ -1002,6 +1002,39 @@ fn req_060_print_arguments() {
     assert_ran(&run, 0, "n=42 b=true\n\n40\ntrue\ntail\nsum=3 ok=true\n");
 }
 
+// REQ-061: decimal formatting at the digit-count boundaries and at the two
+// extreme values, including the shortest and longest forms. Adjacent `Int`
+// arguments are concatenated without a separator, so the two 18/19-digit
+// values on one line must run together.
+
+#[test]
+fn req_061_decimal_digit_boundaries() {
+    require_linux!();
+    let source = concat!(
+        "fn main() {\n",
+        "    print(0);\n",
+        "    print(\"9=\", 9, \" 10=\", 10, \" 99=\", 99, \" 100=\", 100);\n",
+        "    print(\"-9=\", -9, \" -10=\", -10, \" -99=\", -99, \" -100=\", -100);\n",
+        "    print(999999999999999999, 1000000000000000000);\n",
+        "    print(9223372036854775807);\n",
+        "    print(-9223372036854775807 - 1);\n",
+        "}\n",
+    );
+    let run = run_source("req061-digits", source);
+    assert_ran(
+        &run,
+        0,
+        concat!(
+            "0\n",
+            "9=9 10=10 99=99 100=100\n",
+            "-9=-9 -10=-10 -99=-99 -100=-100\n",
+            "9999999999999999991000000000000000000\n",
+            "9223372036854775807\n",
+            "-9223372036854775808\n",
+        ),
+    );
+}
+
 // REQ-061: print formatting for every printable form.
 
 #[test]
