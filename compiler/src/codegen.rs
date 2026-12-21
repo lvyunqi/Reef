@@ -1241,7 +1241,26 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         let one = self.iconst(1);
         let no_timeout = self.b.ins().iconst(types::I32, -1i64);
         let poll_call = self.b.ins().call(self.poll_ref, &[pollfd, one, no_timeout]);
-        let _ = self.b.inst_results(poll_call);
+        let poll_result = self.b.inst_results(poll_call)[0];
+        let poll_zero = self.b.ins().iconst(types::I32, 0i64);
+        let poll_failed = self
+            .b
+            .ins()
+            .icmp(IntCC::SignedLessThan, poll_result, poll_zero);
+        let poll_error_block = self.b.create_block();
+        let poll_ready_block = self.b.create_block();
+        self.brif(poll_failed, poll_error_block, poll_ready_block);
+        self.enter(poll_error_block);
+        let poll_errno_call = self.b.ins().call(self.errno_ref, &[]);
+        let poll_errno_ptr = self.b.inst_results(poll_errno_call)[0];
+        let poll_errno =
+            self.b
+                .ins()
+                .load(types::I32, MemFlagsData::trusted(), poll_errno_ptr, 0i32);
+        let poll_eintr = self.b.ins().iconst(types::I32, 4i64);
+        let poll_is_eintr = self.b.ins().icmp(IntCC::Equal, poll_errno, poll_eintr);
+        self.brif(poll_is_eintr, poll_block, done_block);
+        self.enter(poll_ready_block);
         self.jump(loop_block);
         self.enter(advance_block);
         let ptr = self.b.ins().iadd(ptr, written);
