@@ -513,9 +513,9 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     ) -> Value {
         match op {
             BinOp::And => {
+                let left = self.expr(lhs);
                 let zero = self.iconst(0);
                 self.b.def_var(self.temps.and_tmp, zero);
-                let left = self.expr(lhs);
                 let rhs_block = self.b.create_block();
                 let done_block = self.b.create_block();
                 self.brif(left, rhs_block, done_block);
@@ -529,9 +529,9 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 self.b.use_var(tmp)
             }
             BinOp::Or => {
+                let left = self.expr(lhs);
                 let one = self.iconst(1);
                 self.b.def_var(self.temps.or_tmp, one);
-                let left = self.expr(lhs);
                 let rhs_block = self.b.create_block();
                 let done_block = self.b.create_block();
                 self.brif(left, done_block, rhs_block);

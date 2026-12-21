@@ -1073,3 +1073,20 @@ fn req_084_built_program_runs_without_reef() {
     assert_eq!(output.stdout, b"hello\n");
     assert!(output.stderr.is_empty());
 }
+
+// REQ-016: nested short-circuit expressions must keep their own results.
+
+#[test]
+fn req_016_nested_short_circuit() {
+    require_linux!();
+    let source = concat!(
+        "fn main() {\n",
+        "    print(!(true && true) && true);\n",
+        "    print(!(false || false) || false);\n",
+        "    print(true && (true || false));\n",
+        "    print(false || (true && true));\n",
+        "}\n",
+    );
+    let run = run_source("req016-nested", source);
+    assert_ran(&run, 0, "false\ntrue\ntrue\ntrue\n");
+}
