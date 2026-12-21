@@ -762,6 +762,49 @@ fn req_054_division_truncates_towards_zero() {
     );
 }
 
+// REQ-054, REQ-055: every division and remainder other than `Int::MIN / -1`
+// and `Int::MIN % -1` succeeds, including the extreme dividends.
+
+#[test]
+fn req_054_division_near_the_extremes_succeeds() {
+    require_linux!();
+    let source = concat!(
+        "fn main() {\n",
+        "    let min: Int = -9223372036854775807 - 1;\n",
+        "    let max: Int = 9223372036854775807;\n",
+        "    print(min / 1);\n",
+        "    print(min / 2);\n",
+        "    print(min / -2);\n",
+        "    print(min % 2);\n",
+        "    print(min % -2);\n",
+        "    print(max / 1);\n",
+        "    print(max / -1);\n",
+        "    print(max % -1);\n",
+        "    print(max / 2);\n",
+        "    print(0 / -1);\n",
+        "    print(0 % -1);\n",
+        "}\n",
+    );
+    let run = run_source("req054-extremes", source);
+    assert_ran(
+        &run,
+        0,
+        concat!(
+            "-9223372036854775808\n",
+            "-4611686018427387904\n",
+            "4611686018427387904\n",
+            "0\n",
+            "0\n",
+            "9223372036854775807\n",
+            "-9223372036854775807\n",
+            "0\n",
+            "4611686018427387903\n",
+            "0\n",
+            "0\n",
+        ),
+    );
+}
+
 // REQ-055: the remainder takes the sign of the dividend; remainder by zero
 // and Int::MIN % -1 trap.
 

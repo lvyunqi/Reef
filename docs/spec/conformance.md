@@ -70,8 +70,8 @@ that job is green.
 | `REQ-051` | `tests/e2e.rs::req_051_checked_arithmetic` (trap fixtures) |
 | `REQ-052` | `tests/e2e.rs::req_052_unary_negation_traps_at_min` (`overflow_neg.rf`) |
 | `REQ-053` | `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`); trap fixtures |
-| `REQ-054` | `tests/e2e.rs::req_054_division_truncates_towards_zero` (`arith.rf`, `overflow_div.rf`, `div_zero.rf`) |
-| `REQ-055` | `tests/e2e.rs::req_055_remainder_sign` (`arith.rf`, `overflow_rem.rf`, `rem_zero.rf`) |
+| `REQ-054` | `tests/e2e.rs::req_054_division_truncates_towards_zero` (`arith.rf`, `overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds` |
+| `REQ-055` | `tests/e2e.rs::req_055_remainder_sign` (`arith.rf`, `overflow_rem.rf`, `rem_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds` |
 | `REQ-056` | `tests/e2e.rs::req_056_trap_diagnostic` (all trap fixtures) |
 | `REQ-057` | `tests/e2e.rs::req_057_evaluation_order` (`order.rf`) |
 | `REQ-058` | `tests/e2e.rs::req_058_traps_are_unrecoverable`; `tests/cli.rs::req_085_usage_errors` |
