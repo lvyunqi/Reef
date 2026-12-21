@@ -31,6 +31,32 @@ const PRINT_INT_WIDTH: usize = 21;
 /// Widest form of a `Bool` value.
 const PRINT_BOOL_WIDTH: usize = 5;
 
+// Counts the room checks emitted by the current thread while a test builds a
+// program. Only a test reads it: it exists so a test can assert that a line
+// that fits the print buffer is formatted without a flush branch.
+#[cfg(test)]
+std::thread_local! {
+    static ROOM_CHECKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Clears the room-check count for the current thread.
+#[cfg(test)]
+fn reset_room_checks() {
+    ROOM_CHECKS.with(|count| count.set(0));
+}
+
+/// Returns the room-check count of the current thread.
+#[cfg(test)]
+fn room_checks() -> usize {
+    ROOM_CHECKS.with(|count| count.get())
+}
+
+/// Records one emitted room check.
+#[cfg(test)]
+fn note_room_check() {
+    ROOM_CHECKS.with(|count| count.set(count.get() + 1));
+}
+
 /// Compiles a checked program to a native relocatable object file.
 ///
 /// `file` is the source path shown verbatim in runtime trap messages. The
@@ -645,6 +671,87 @@ fn print_line_width(args: &[hir::PrintArg]) -> usize {
     width
 }
 
+/// Returns the largest number of expression arguments any `print` site in
+/// `function` has.
+///
+/// The function's shared argument-staging slot is sized to this count, so one
+/// site with many arguments does not make the frame grow with every other
+/// `print` site's argument count.
+fn widest_print_staging(function: &hir::Function) -> usize {
+    let mut widest = 0;
+    widest_staging_block(&function.body, &mut widest);
+    widest
+}
+
+fn widest_staging_block(block: &hir::Block, widest: &mut usize) {
+    for statement in &block.statements {
+        widest_staging_statement(statement, widest);
+    }
+    if let Some(tail) = &block.tail {
+        widest_staging_expr(tail, widest);
+    }
+}
+
+fn widest_staging_statement(statement: &hir::Stmt, widest: &mut usize) {
+    match statement {
+        hir::Stmt::Let { init, .. } => widest_staging_expr(init, widest),
+        hir::Stmt::Assign { value, .. } => widest_staging_expr(value, widest),
+        hir::Stmt::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                widest_staging_expr(cond, widest);
+                widest_staging_block(block, widest);
+            }
+            if let Some(block) = else_block {
+                widest_staging_block(block, widest);
+            }
+        }
+        hir::Stmt::While { cond, body } => {
+            widest_staging_expr(cond, widest);
+            widest_staging_block(body, widest);
+        }
+        hir::Stmt::Loop { body } => widest_staging_block(body, widest),
+        hir::Stmt::Return { value } => {
+            if let Some(value) = value {
+                widest_staging_expr(value, widest);
+            }
+        }
+        hir::Stmt::Expr(expr) => widest_staging_expr(expr, widest),
+        hir::Stmt::Block(block) => widest_staging_block(block, widest),
+        hir::Stmt::Break | hir::Stmt::Continue => {}
+    }
+}
+
+fn widest_staging_expr(expr: &hir::Expr, widest: &mut usize) {
+    match &expr.kind {
+        hir::ExprKind::Int(_) | hir::ExprKind::Bool(_) | hir::ExprKind::Var(_) => {}
+        hir::ExprKind::Call { args, .. } => {
+            for arg in args {
+                widest_staging_expr(arg, widest);
+            }
+        }
+        hir::ExprKind::Binary { lhs, rhs, .. } => {
+            widest_staging_expr(lhs, widest);
+            widest_staging_expr(rhs, widest);
+        }
+        hir::ExprKind::Unary { operand, .. } => widest_staging_expr(operand, widest),
+        hir::ExprKind::Print { args } => {
+            let count = args
+                .iter()
+                .filter(|arg| matches!(arg, hir::PrintArg::Expr(_)))
+                .count();
+            *widest = (*widest).max(count);
+            for arg in args {
+                if let hir::PrintArg::Expr(expr) = arg {
+                    widest_staging_expr(expr, widest);
+                }
+            }
+        }
+    }
+}
+
 /// Emits the shared `write_all` helper: write every byte, retrying short and
 /// interrupted writes and waiting for writability on `EAGAIN`.
 ///
@@ -865,6 +972,8 @@ fn emit_function(
             print_buffer: None,
             print_buffer_size: widest_print_line(function).max(1),
             int_scratch: None,
+            print_staging: None,
+            print_staging_size: widest_print_staging(function),
             literal_refs,
             memcpy_ref,
             literals,
@@ -934,6 +1043,12 @@ struct FunctionGen<'a, 'f> {
     /// The 24-byte digit scratch slot, shared by every `print` site in the
     /// function and created on first use.
     int_scratch: Option<StackSlot>,
+    /// Shared stack slot that holds the evaluated result of each expression
+    /// argument of one `print` site, so a result is not kept as a live SSA
+    /// value across the formatting of the earlier arguments.
+    print_staging: Option<StackSlot>,
+    /// Number of expression arguments of the widest `print` site, in slots.
+    print_staging_size: usize,
     /// The data symbol of each string literal used in this function.
     literal_refs: HashMap<usize, GlobalValue>,
     /// The imported `memcpy` function used to copy literal bytes.
@@ -1373,6 +1488,25 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
     }
 
+    /// Returns the function's shared print-argument staging slot, creating it
+    /// on first use. Its size is the widest `print` site's expression
+    /// argument count times one `i64`; a function with no expression
+    /// arguments never calls this.
+    fn print_staging_slot(&mut self) -> StackSlot {
+        match self.print_staging {
+            Some(slot) => slot,
+            None => {
+                let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+                    StackSlotKind::ExplicitSlot,
+                    (std::mem::size_of::<i64>() * self.print_staging_size.max(1)) as u32,
+                    3,
+                ));
+                self.print_staging = Some(slot);
+                slot
+            }
+        }
+    }
+
     /// Returns the function's 24-byte integer digit scratch slot, creating
     /// it on first use; every `print_int` site shares it.
     fn int_scratch_slot(&mut self) -> StackSlot {
@@ -1398,28 +1532,28 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         // Evaluate every non-literal argument first, left to right: a
         // printing call inside an argument must run before any of this
         // line's output is flushed to standard output.
-        // Stage each result in its own stack slot instead of keeping it as a
+        // Stage each result in a shared stack slot instead of keeping it as a
         // live SSA value until its argument is formatted. A line with many
         // arguments would otherwise keep every result live across all the
         // formatting, width, and flush blocks of the arguments before it, and
         // the register allocator would process a quadratic number of live
-        // value/block pairs.
+        // value/block pairs. The slot is shared by every print site in the
+        // function and sized to the widest site's expression argument count,
+        // and only expression arguments take a slot.
         let staging = if args.iter().any(|arg| matches!(arg, hir::PrintArg::Expr(_))) {
-            Some(self.b.create_sized_stack_slot(StackSlotData::new(
-                StackSlotKind::ExplicitSlot,
-                (std::mem::size_of::<i64>() * args.len()) as u32,
-                3,
-            )))
+            Some(self.print_staging_slot())
         } else {
             None
         };
-        for (index, arg) in args.iter().enumerate() {
+        let mut staging_index = 0usize;
+        for arg in args {
             if let hir::PrintArg::Expr(expr) = arg {
                 let value = self.expr(expr);
                 if let Some(slot) = staging {
-                    let offset = (std::mem::size_of::<i64>() * index) as i32;
+                    let offset = (std::mem::size_of::<i64>() * staging_index) as i32;
                     self.b.ins().stack_store(types::I64, value, slot, offset);
                 }
+                staging_index += 1;
             }
         }
         let slot = self.print_buffer_slot();
@@ -1432,7 +1566,8 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         // keeps one `write` for every line that fits (REQ-064) and keeps the
         // block count of an ordinary `print` constant.
         let fits = print_line_width(args) <= self.print_buffer_size;
-        for (index, arg) in args.iter().enumerate() {
+        let mut staging_index = 0usize;
+        for arg in args {
             match arg {
                 // A literal chunk needs room only when the line can outgrow the
                 // buffer; a line that fits is copied straight through.
@@ -1443,13 +1578,14 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                     // reach this site.
                     let value = match staging {
                         Some(slot) => {
-                            let offset = (std::mem::size_of::<i64>() * index) as i32;
+                            let offset = (std::mem::size_of::<i64>() * staging_index) as i32;
                             self.b
                                 .ins()
                                 .stack_load(types::I64, types::I64, slot, offset)
                         }
                         None => self.iconst(0),
                     };
+                    staging_index += 1;
                     match expr.ty {
                         HType::Bool => {
                             if !fits {
@@ -1533,6 +1669,8 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     /// Makes room for `need` more bytes in the print buffer, flushing it
     /// first when it is nearly full.
     fn ensure_print_room(&mut self, base: Value, need: usize) {
+        #[cfg(test)]
+        note_room_check();
         let pos = self.b.use_var(self.temps.print_pos);
         let limit = self.iconst((self.print_buffer_size - need) as i64);
         let full = self.b.ins().icmp(IntCC::SignedGreaterThan, pos, limit);
@@ -1552,6 +1690,8 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     /// against the width the value actually has, so a line that fits is left
     /// for a single `write` (REQ-064).
     fn ensure_print_room_value(&mut self, base: Value, need: Value) {
+        #[cfg(test)]
+        note_room_check();
         let pos = self.b.use_var(self.temps.print_pos);
         let room = self.iconst(self.print_buffer_size as i64);
         let free = self.b.ins().isub(room, need);
@@ -1830,27 +1970,56 @@ mod tests {
     // A line whose worst case fits the buffer is formatted straight-line: no
     // room check, so no flush branch, so its arguments' results never span a
     // block boundary.
+    // The staging slot is shared by every print site and sized to the widest
+    // site's expression argument count, so a function with several print sites
+    // does not reserve staging storage per site, and string literals take none.
+    #[test]
+    fn the_staging_slot_is_shared_and_counts_only_expressions() {
+        // Three expression arguments at the widest site; the literals add none.
+        let program = checked(concat!(
+            "fn main() {\n",
+            "    print(1, 2, 3);\n",
+            "    print(\"a\", \"b\", \"c\", \"d\", 4);\n",
+            "    print(\"only text\");\n",
+            "}\n",
+        ));
+        let function = &program.functions[0];
+        assert_eq!(widest_print_staging(function), 3);
+        // A function that prints only literals needs no staging slot at all.
+        let literals = checked("fn main() { print(\"only text\", \"more\"); }");
+        assert_eq!(widest_print_staging(&literals.functions[0]), 0);
+        // Many print sites must not multiply the staging size.
+        let mut body = String::new();
+        for index in 0..50 {
+            body.push_str(&format!("    print({index});\n"));
+        }
+        let many = checked(&format!("fn main() {{\n{body}}}\n"));
+        assert_eq!(widest_print_staging(&many.functions[0]), 1);
+    }
+
     #[test]
     fn a_line_that_fits_emits_no_room_check() {
         let fits = checked("fn main() { print(\"a\", 1, true); }");
-        let function = &fits.functions[0];
-        assert!(
-            print_line_width(match &function.body.statements[0] {
-                hir::Stmt::Expr(hir::Expr {
-                    kind: hir::ExprKind::Print { args },
-                    ..
-                }) => args,
-                other => panic!("unexpected statement: {other:?}"),
-            }) <= widest_print_line(function)
+        reset_room_checks();
+        let fits_bytes = generate(&fits, "fits.rf").expect("code generation succeeds");
+        assert!(!fits_bytes.is_empty());
+        assert_eq!(
+            room_checks(),
+            0,
+            "a fitting line must not emit a room check"
         );
-        let bytes = generate(&fits, "fits.rf").expect("code generation succeeds");
-        assert!(!bytes.is_empty());
+
         // A line that cannot fit still generates valid code through the
-        // streaming path.
+        // streaming path, and that path does emit room checks.
         let literal = "x".repeat(4000);
         let wide = checked(&format!("fn main() {{ print(\"{literal}\", 1); }}"));
-        let bytes = generate(&wide, "wide.rf").expect("code generation succeeds");
-        assert!(!bytes.is_empty());
+        reset_room_checks();
+        let wide_bytes = generate(&wide, "wide.rf").expect("code generation succeeds");
+        assert!(!wide_bytes.is_empty());
+        assert!(
+            room_checks() > 0,
+            "a line that can outgrow the buffer must emit room checks"
+        );
     }
 
     // One write helper serves every call site: the retry loop is emitted once

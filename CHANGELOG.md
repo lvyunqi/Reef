@@ -105,10 +105,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - The write retry loop is one shared internal function per object file instead
   of being inlined at every `print` and trap site, so many sites no longer
   multiply the basic blocks a function carries.
-- `print` stages its argument results in a stack slot and formats a line that
-  fits the buffer without any flush branch, so a long argument list no longer
-  keeps every result live across the formatting code and compile time stays
-  near linear in the number of arguments.
+- `print` stages its argument results in one stack slot shared by every
+  `print` site of the function and sized to the widest site's expression
+  argument count, so a long argument list no longer keeps every result live
+  across the formatting code, and neither many print sites nor many string
+  literals grow the frame. A line that fits the buffer is formatted without a
+  flush branch, so compile time stays near linear in the number of arguments.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
