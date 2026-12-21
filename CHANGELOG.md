@@ -117,6 +117,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Add a test that compiles one source twice and requires byte-identical object
   files, so no emitted order can start depending on a hash map's iteration
   order (REQ-088).
+- Add an end-to-end test that deletes the source file and runs the produced
+  program from another directory with an empty environment (REQ-083).
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
@@ -125,5 +127,7 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   the `REQ-084` end-to-end test.
 - `docs/spec/conformance.md`: name the new `REQ-088` determinism test and
   narrow that gap to the linker's share of the final bytes.
+- `docs/spec/conformance.md`: trace `REQ-083` to the new end-to-end test and
+  state which unsupported-host branches CI does not execute.
 
 [Unreleased]: https://github.com/lvyunqi/Reef/compare/main...HEAD

@@ -111,7 +111,7 @@ that job is green.
 | `REQ-080` | `tests/cli.rs::req_080_help_and_version` |
 | `REQ-081` | `tests/cli.rs::req_081_output_path`; `tests/cli.rs::failed_build_leaves_output_untouched` |
 | `REQ-082` | `tests/cli.rs::req_082_error_format_option` |
-| `REQ-083` | Design and review only; see gaps |
+| `REQ-083` | `tests/e2e.rs::req_083_program_runs_after_the_source_is_gone`; see gaps for other hosts |
 | `REQ-084` | `tests/cli.rs::req_084_build_does_not_execute_program`; `tests/e2e.rs::req_084_built_program_runs_without_reef` |
 | `REQ-085` | `tests/cli.rs::req_085_usage_errors` |
 | `REQ-086` | `tests/cli.rs::req_086_exit_statuses`; `tests/e2e.rs::req_056_trap_diagnostic` |
@@ -125,7 +125,7 @@ that job is green.
 
 | Item | Why | How it is handled |
 | --- | --- | --- |
-| `REQ-083` other hosts | CI runs Linux x86-64 only, which is the only supported host | The driver rejects non-Linux and non-x86-64 hosts at compile time; verified by reading `compiler/src/driver.rs` in review. No test runs on another host. |
+| `REQ-083` other hosts | CI runs Linux x86-64 only, which is the only supported host | The driver selects its backend with `cfg(all(target_os = "linux", target_arch = "x86_64"))` and reports the unsupported-host driver error otherwise; `tests/cli.rs` asserts that error on such a host in `req_077_driver_errors`, `req_087_artifacts_and_permissions`, and `deeply_nested_expressions_do_not_crash_the_compiler`, but CI never runs those branches because it builds on Linux. No test runs `reef build` on another host. |
 | `REQ-088` link-time determinism | The system linker decides the final ELF bytes | `codegen::tests::the_object_is_identical_for_identical_source` compiles one source twice and requires byte-identical objects, so every emitted order comes from the program rather than from a hash map. Two `reef build` runs are not compared, because the linker may embed timestamps. |
 | Partial `write` retry (`REQ-064`) | Linux regular files and pipes accept the small writes used by `print` in tests | The runtime loop retries short writes; the retry branch is not forced by a test. |
 | Linker failure path (`REQ-077`) | Hard to provoke reliably on the CI image | Exercised by pointing `-o` at an unwritable path, which fails the link step; other linker failures take the same code path. |

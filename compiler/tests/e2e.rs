@@ -1074,6 +1074,31 @@ fn req_084_built_program_runs_without_reef() {
     assert!(output.stderr.is_empty());
 }
 
+// REQ-083: the produced program is a native executable that needs neither the
+// reef binary nor the source file at run time.
+
+#[test]
+fn req_083_program_runs_after_the_source_is_gone() {
+    require_linux!();
+    let dir = TempDir::new("req083");
+    let input = copy_fixture(&dir, "hello.rf");
+    build_ok(&dir, &input, "prog");
+    // Remove the source and move the program to a directory it has never been
+    // built in, then run it with an empty environment.
+    fs::remove_file(dir.join(&input)).expect("remove the source file");
+    assert!(!dir.join(&input).exists());
+    let elsewhere = TempDir::new("req083-elsewhere");
+    fs::copy(dir.join("prog"), elsewhere.join("standalone")).expect("copy the built program");
+    fs::remove_file(dir.join("prog")).expect("remove the original program");
+    let output = Command::new(elsewhere.join("standalone"))
+        .env_clear()
+        .output()
+        .expect("run the standalone program");
+    assert_eq!(output.status.code(), Some(0), "the program did not run");
+    assert_eq!(output.stdout, b"hello\n");
+    assert!(output.stderr.is_empty());
+}
+
 // REQ-061: print evaluates its arguments left to right before any output of
 // the line is written, even when the line is streamed in chunks.
 
