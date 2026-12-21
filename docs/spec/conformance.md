@@ -130,6 +130,7 @@ that job is green.
 | Partial `write` retry (`REQ-064`) | Linux regular files and pipes accept the small writes used by `print` in tests | The runtime loop retries short writes; the retry branch is not forced by a test. |
 | Linker failure path (`REQ-077`) | Hard to provoke reliably on the CI image | Exercised by pointing `-o` at an unwritable path, which fails the link step; other linker failures take the same code path. |
 | `E1108` unreachable in M1 | Every expression has type `Int`, `Bool`, or unit, and a unit `print` argument is reported as `E1105` before `E1108` can fire | The code stays in the registry for future types; `tests/diagnostics.rs::every_registered_code_is_exercised` asserts the covered set is the registry minus `E1108` |
+| Expression nesting depth | This slice defines no nesting limit, so `REQ-078` has nothing to report for a program nested too deeply for the compiler's stack | A chain of prefix operators is parsed iteratively, and the build pipeline runs on a thread with a 64 MiB stack, so ordinary programs are far below the limit; `tests/cli.rs::deeply_nested_expressions_do_not_crash_the_compiler` builds 5,000-level unary and parenthesised programs. A program nested deeper than the stack holds still ends the process without a diagnostic, because a Rust stack overflow cannot be caught. A hard guarantee needs a nesting limit and its diagnostic in this specification. |
 
 ### Out of scope for M1 (non-goals)
 
