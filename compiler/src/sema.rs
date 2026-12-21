@@ -297,7 +297,9 @@ impl Checker<'_> {
 
     /// Checks a condition, which must have type `Bool`.
     fn condition(&mut self, expr: &ast::Expr, keyword: &str) -> Result<hir::Expr, Diagnostic> {
-        if let ExprKind::Print { kw_loc, .. } = &expr.kind {
+        if let ExprKind::Print { kw_loc, args } = &expr.kind {
+            // Check the arguments before rejecting the result type.
+            self.print_arguments(args)?;
             return Err(print_where_value(*kw_loc));
         }
         let checked = self.value(expr)?;
@@ -311,7 +313,11 @@ impl Checker<'_> {
     /// expectation about which type it has.
     fn value(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
         match &expr.kind {
-            ExprKind::Print { kw_loc, .. } => Err(print_where_value(*kw_loc)),
+            ExprKind::Print { kw_loc, args } => {
+                // Check the arguments before rejecting the result type.
+                self.print_arguments(args)?;
+                Err(print_where_value(*kw_loc))
+            }
             _ => self.infer(expr),
         }
     }
@@ -338,10 +344,12 @@ impl Checker<'_> {
     /// subexpressions are checked first, then its result against `expected`.
     fn expected(&mut self, expr: &ast::Expr, expected: HType) -> Result<hir::Expr, Diagnostic> {
         if let ExprKind::Print { kw_loc, args } = &expr.kind {
+            // Diagnostics ordering: an expression's own subexpressions are
+            // checked before its result against the expected type.
+            let args = self.print_arguments(args)?;
             if expected != HType::Unit {
                 return Err(print_where_value(*kw_loc));
             }
-            let args = self.print_arguments(args)?;
             return Ok(hir::Expr {
                 kind: hir::ExprKind::Print { args },
                 ty: HType::Unit,
@@ -1006,6 +1014,11 @@ mod tests {
         assert_eq!(d.code, codes::E1105);
         let d = err("fn main() { let a = print(1); }");
         assert_eq!(d.code, codes::E1111);
+        // Subexpressions are checked before the result type (diagnostics.md).
+        let d = err("fn main() { let x: Int = print(missing); }");
+        assert_eq!(d.code, codes::E1001);
+        let d = err("fn main() { if print(missing) { } }");
+        assert_eq!(d.code, codes::E1001);
         // A `let` without a semicolon is a parse error.
         let d = err("fn main() { let a = 1 }");
         assert_eq!(d.code, codes::E0201);

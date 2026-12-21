@@ -78,6 +78,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   called even when a variable of the same name is in scope (REQ-024).
 - Trap messages live in the object's read-only data, so a trap site no longer
   emits one instruction sequence per message byte.
+- A `print` expression's arguments are checked before its result type is
+  rejected, matching the documented diagnostic ordering.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
