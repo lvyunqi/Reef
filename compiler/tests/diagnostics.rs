@@ -848,6 +848,16 @@ const CASES: &[Case] = &[
         help: "call a function that returns a value here, or use this expression as a statement instead.",
     },
     Case {
+        name: "return_unit_call_in_unit_function",
+        source: "fn g() { }\nfn f() {\n    return g();\n}\nfn main() { }\n",
+        code: "E1105",
+        line: 3,
+        column: 12,
+        message: "expression produces no value",
+        reason: "the expression has type `()`, so it cannot be used where a value is required.",
+        help: "call a function that returns a value here, or use this expression as a statement instead.",
+    },
+    Case {
         name: "return_value_in_unit_function",
         source: "fn f() {\n    return 1;\n}\nfn main() { }\n",
         code: "E1101",
@@ -1315,6 +1325,7 @@ const RETURN_ERRORS: &[&str] = &[
     "return_at_top_level",
     "return_call_wrong_type",
     "return_unit_call",
+    "return_unit_call_in_unit_function",
     "return_value_in_unit_function",
     "return_wrong_type",
     "string_returned",
@@ -1845,8 +1856,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 113, "the diagnostic corpus has 113 cases");
-    assert_eq!(CASES.len(), 113, "the case table has 113 rows");
+    assert_eq!(names.len(), 114, "the diagnostic corpus has 114 cases");
+    assert_eq!(CASES.len(), 114, "the case table has 114 rows");
 }
 
 // REQ-072, REQ-078: each reported diagnostic is one header line and two

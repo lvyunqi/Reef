@@ -45,6 +45,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   line, including when the line is streamed in chunks.
 - All `print` statements in a function share one 1 KiB print buffer, so a
   recursive function with many print sites does not reserve a buffer per site.
+- A unit expression as the operand of `return expr;` is now reported as
+  `E1105` in a unit-returning function too, as in every other return position.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed

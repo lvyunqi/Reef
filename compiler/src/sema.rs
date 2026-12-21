@@ -360,14 +360,23 @@ impl Checker<'_> {
 
     /// Checks the operand of `return expr;` against the declared return type.
     ///
-    /// A `print` expression is `E1111` at the `print` keyword in every
-    /// function, including one that returns unit: a return operand is not a
+    /// A `print` expression is `E1111` at the `print` keyword, and a unit
+    /// expression is `E1105` at the start of the expression, in every
+    /// function including one that returns unit: a return operand is never a
     /// unit-block tail (REQ-031).
     fn return_value(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
-        if let ExprKind::Print { kw_loc, .. } = &expr.kind {
-            return Err(print_where_value(*kw_loc));
+        let checked = self.value(expr)?;
+        if checked.ty == HType::Unit {
+            return Err(unit_where_value(checked.location));
         }
-        self.expected(expr, self.return_type)
+        if checked.ty == self.return_type {
+            return Ok(checked);
+        }
+        Err(type_mismatch(
+            checked.location,
+            self.return_type,
+            checked.ty,
+        ))
     }
 
     fn print_arguments(&mut self, args: &[ast::Expr]) -> Result<Vec<hir::PrintArg>, Diagnostic> {
@@ -1124,6 +1133,9 @@ mod tests {
         let d = err("fn f() { return print(1); }\nfn main() { }");
         assert_eq!(d.code, codes::E1111);
         let d = err("fn f() -> Int { return g(); }\nfn g() { }\nfn main() { }");
+        assert_eq!(d.code, codes::E1105);
+        // A unit expression is E1105 in a unit function's return operand too.
+        let d = err("fn f() { return g(); }\nfn g() { }\nfn main() { }");
         assert_eq!(d.code, codes::E1105);
         // A body that cannot complete normally satisfies any return type.
         assert!(
