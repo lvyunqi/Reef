@@ -76,7 +76,17 @@ impl Parser<'_> {
 
     fn function(&mut self) -> Result<Function, Diagnostic> {
         self.expect(&TokenKind::Fn, "`fn`")?;
-        let (name, name_loc) = self.identifier("a function name")?;
+        // `print` is a keyword, but declaring `fn print` is a semantic error
+        // (E1003 at the name), not a syntax error, so accept it here.
+        let (name, name_loc) = match self.identifier("a function name") {
+            Ok(named) => named,
+            Err(_) if self.peek().kind == TokenKind::Print => {
+                let location = self.peek().location;
+                self.bump();
+                ("print".to_string(), location)
+            }
+            Err(diagnostic) => return Err(diagnostic),
+        };
         self.expect(&TokenKind::LParen, "`(` after the function name")?;
         let mut params = Vec::new();
         if self.peek().kind != TokenKind::RParen {
@@ -594,7 +604,8 @@ mod tests {
         // `let` must keep its semicolon even before `}`.
         let d = parse_err("fn main() { let x = 1 }");
         assert_eq!(d.code, codes::E0201);
-        assert_eq!(d.location, Location::new(1, 24));
+        // E0201 is reported at the unexpected token, which here is the `}`.
+        assert_eq!(d.location, Location::new(1, 23));
         // `return` without `;` followed by another statement is an error.
         let d = parse_err("fn f() -> Int { return 1 let x = 2; }");
         assert_eq!(d.code, codes::E0201);
@@ -602,7 +613,8 @@ mod tests {
         // Missing `;` after `break` in the middle of a block.
         let d = parse_err("fn f() { loop { break x = 1; } }");
         assert_eq!(d.code, codes::E0201);
-        assert_eq!(d.location, Location::new(1, 24));
+        // Reported at the `x`, the token where the `;` was expected.
+        assert_eq!(d.location, Location::new(1, 23));
     }
 
     #[test]
@@ -615,10 +627,12 @@ mod tests {
         // syntax error at the `=`.
         let d = parse_err("fn main() { let x = (y = 2); }");
         assert_eq!(d.code, codes::E0201);
-        assert_eq!(d.location, Location::new(1, 22));
+        // Reported at the offending `=`, the token the grammar does not allow.
+        assert_eq!(d.location, Location::new(1, 24));
         let d = parse_err("fn main() { let x = 1 = 2; }");
         assert_eq!(d.code, codes::E0201);
-        assert_eq!(d.location, Location::new(1, 21));
+        // Also at the `=`, not at the `1` before it.
+        assert_eq!(d.location, Location::new(1, 23));
         // `==` is not an assignment.
         assert!(parse(&lex("fn main() { let x = 1 == 2; }").unwrap()).is_ok());
     }
@@ -628,12 +642,13 @@ mod tests {
         assert!(parse(&lex("fn main() { f(); print(1); }").unwrap()).is_ok());
         let d = parse_err("fn main() { 1 + 2; }");
         assert_eq!(d.code, codes::E0202);
-        assert_eq!(d.location, Location::new(1, 14));
+        // E0202 is reported at the first token of the expression.
+        assert_eq!(d.location, Location::new(1, 13));
         let d = parse_err("fn main() { x; }");
         assert_eq!(d.code, codes::E0202);
         let d = parse_err("fn main() { (f()); }");
         assert_eq!(d.code, codes::E0202);
-        assert_eq!(d.location, Location::new(1, 14));
+        assert_eq!(d.location, Location::new(1, 13));
         // A call without a semicolon is a tail expression, not a statement.
         let program = parse_ok("fn main() { f() }");
         assert!(program.functions[0].body.statements.is_empty());
@@ -649,7 +664,8 @@ mod tests {
         assert_eq!(tail("fn f() -> Int { 1 + 2 % 3 }"), "(1 + (2 % 3))");
         assert_eq!(
             tail("fn f() -> Bool { 1 + 2 < 3 * 4 && true || false }"),
-            "(((1 + 2) < (3 * 4)) && true) || false"
+            // `show` parenthesises every binary expression, including the top.
+            "((((1 + 2) < (3 * 4)) && true) || false)"
         );
         assert_eq!(
             tail("fn f() -> Bool { true || false && false }"),
@@ -690,14 +706,15 @@ mod tests {
         assert_eq!(d.code, codes::E0201);
         let d = parse_err("fn main() { f(1 2); }");
         assert_eq!(d.code, codes::E0201);
-        assert_eq!(d.location, Location::new(1, 18));
+        // Reported at the stray `2`, where `,` or `)` was expected.
+        assert_eq!(d.location, Location::new(1, 17));
         // `print` needs parentheses too.
         let d = parse_err("fn main() { print; }");
         assert_eq!(d.code, codes::E0201);
         // A missing closing parenthesis is reported at the offending token.
         let d = parse_err("fn main() { f(1; }");
         assert_eq!(d.code, codes::E0201);
-        assert_eq!(d.location, Location::new(1, 18));
+        assert_eq!(d.location, Location::new(1, 16));
         // Calls may nest.
         assert_eq!(tail("fn f() -> Int { g(h(1), 2) }"), "g(h(1),2)");
     }
@@ -721,7 +738,8 @@ mod tests {
         // `if` is a statement, never an expression.
         let d = parse_err("fn main() { let x = if true { 1 } else { 2 }; }");
         assert_eq!(d.code, codes::E0201);
-        assert_eq!(d.location, Location::new(1, 22));
+        // Reported at the `if`, where an expression was expected.
+        assert_eq!(d.location, Location::new(1, 21));
     }
 
     #[test]

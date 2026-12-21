@@ -10,7 +10,9 @@ use std::io::Write;
 use std::panic::AssertUnwindSafe;
 
 use crate::diag::Diagnostic;
-use crate::{codegen, lexer, link, parser, sema};
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+use crate::{codegen, link};
+use crate::{hir, lexer, parser, sema};
 
 /// Short usage summary printed by `reef --help`.
 const TOP_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-format=text|json]\n       reef --version\n       reef --help";
@@ -168,22 +170,7 @@ fn compile(input: &str, output: &str, json: bool) -> i32 {
             Ok(checked) => checked,
             Err(diagnostic) => return report(&diagnostic, input, json),
         };
-        #[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
-        {
-            let _ = &checked;
-            return driver_error("unsupported host: Reef targets Linux x86-64 only");
-        }
-        #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
-        {
-            let object = match codegen::generate(&checked, input) {
-                Ok(object) => object,
-                Err(message) => return driver_error(&format!("code generation failed: {message}")),
-            };
-            if let Err(message) = link::link(&object, output) {
-                return driver_error(&message);
-            }
-        }
-        0
+        emit(&checked, input, output)
     }));
     match outcome {
         Ok(status) => status,
@@ -192,6 +179,28 @@ fn compile(input: &str, output: &str, json: bool) -> i32 {
             driver_error("internal error: the compiler failed unexpectedly")
         }
     }
+}
+
+/// Lowers a checked program to an object file and links it at `output`.
+///
+/// The backend and the system linker driver target Linux x86-64 only; on
+/// any other host the build fails with a driver error instead.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn emit(checked: &hir::Program, input: &str, output: &str) -> i32 {
+    let object = match codegen::generate(checked, input) {
+        Ok(object) => object,
+        Err(message) => return driver_error(&format!("code generation failed: {message}")),
+    };
+    if let Err(message) = link::link(&object, output) {
+        return driver_error(&message);
+    }
+    0
+}
+
+/// Reports that this host has no supported backend.
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+fn emit(_checked: &hir::Program, _input: &str, _output: &str) -> i32 {
+    driver_error("unsupported host: Reef targets Linux x86-64 only")
 }
 
 /// Writes one diagnostic to standard error and returns the failed-build status.

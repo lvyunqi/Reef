@@ -52,7 +52,6 @@ struct Checker<'a> {
     next_slot: u32,
     loop_depth: u32,
     return_type: HType,
-    function_name_loc: Location,
 }
 
 fn check_function(
@@ -92,7 +91,6 @@ fn check_function(
         next_slot: function.params.len() as u32,
         loop_depth: 0,
         return_type,
-        function_name_loc: function.name_loc,
     };
 
     // The function body's own block scope.
@@ -276,7 +274,7 @@ impl Checker<'_> {
                 }
                 Ok(hir::Stmt::Continue)
             }
-            Stmt::Expr { expr } => Ok(hir::Stmt::Expr(self.value(expr)?)),
+            Stmt::Expr { expr } => Ok(hir::Stmt::Expr(self.discarded(expr)?)),
             Stmt::Block(block) => Ok(hir::Stmt::Block(self.discard_block(block)?)),
         }
     }
@@ -289,7 +287,7 @@ impl Checker<'_> {
             statements.push(self.statement(statement)?);
         }
         let tail = match &block.tail {
-            Some(tail) => Some(self.value(tail)?),
+            Some(tail) => Some(self.discarded(tail)?),
             None => None,
         };
         self.pop_scope();
@@ -313,6 +311,24 @@ impl Checker<'_> {
     fn value(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
         match &expr.kind {
             ExprKind::Print { kw_loc, .. } => Err(print_where_value(*kw_loc)),
+            _ => self.infer(expr),
+        }
+    }
+
+    /// Checks an expression whose value is discarded: an expression statement,
+    /// or the tail of a block whose value is dropped. `print` is valid here
+    /// ([io.md](../../docs/spec/io.md) REQ-060), and any other expression is
+    /// checked for its own errors while its type is ignored.
+    fn discarded(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
+        match &expr.kind {
+            ExprKind::Print { kw_loc, args } => {
+                let args = self.print_arguments(args)?;
+                Ok(hir::Expr {
+                    kind: hir::ExprKind::Print { args },
+                    ty: HType::Unit,
+                    location: *kw_loc,
+                })
+            }
             _ => self.infer(expr),
         }
     }
@@ -845,8 +861,10 @@ mod tests {
     use crate::parser::parse;
 
     fn checked(source: &str) -> Result<hir::Program, Diagnostic> {
-        let tokens = lex(source).expect("source should lex");
-        let program = parse(&tokens).expect("source should parse");
+        // Lex and parse errors are part of the result: several tests assert on
+        // them (for example an out-of-range literal is a lexical error).
+        let tokens = lex(source)?;
+        let program = parse(&tokens)?;
         check(&program)
     }
 
@@ -923,7 +941,8 @@ mod tests {
         assert!(checked("fn main() { let a = 1; let b: Int = a; }").is_ok());
         let d = err("fn main() { let a: Bool = 1; }");
         assert_eq!(d.code, codes::E1101);
-        assert_eq!(d.location, Location::new(1, 21));
+        // Reported at the start of the initializer, per REQ-023.
+        assert_eq!(d.location, Location::new(1, 27));
         let d = err("fn main() { let a = 1; let b: Int = a; let a: Bool = 1; }");
         assert_eq!(d.code, codes::E1101);
         let d = err("fn main() { let a = f(); }\nfn f() { }");
@@ -973,14 +992,15 @@ mod tests {
     fn name_resolution_errors() {
         let d = err("fn main() { let b = a; }");
         assert_eq!(d.code, codes::E1001);
-        assert_eq!(d.location, Location::new(1, 19));
+        assert_eq!(d.location, Location::new(1, 21));
         let d = err("fn main() { let b = main; }");
         assert_eq!(d.code, codes::E1008);
         let d = err("fn main() { let f = 1; f(); }");
         assert_eq!(d.code, codes::E1007);
         let d = err("fn main() { nope(); }");
         assert_eq!(d.code, codes::E1002);
-        assert_eq!(d.location, Location::new(1, 14));
+        // REQ-025: reported at the callee name.
+        assert_eq!(d.location, Location::new(1, 13));
         // Functions may be called before their declaration.
         assert!(checked("fn main() { f(); }\nfn f() { }").is_ok());
         // Variables and functions are separate namespaces.
@@ -996,7 +1016,7 @@ mod tests {
         assert!(checked("fn main() { let mut a = 1; a = 2; }").is_ok());
         let d = err("fn main() { let a = 1; a = 2; }");
         assert_eq!(d.code, codes::E1106);
-        assert_eq!(d.location, Location::new(1, 25));
+        assert_eq!(d.location, Location::new(1, 24));
         let d = err("fn main() { a = 2; }");
         assert_eq!(d.code, codes::E1001);
         let d = err("fn main() { main = 2; }");
@@ -1018,9 +1038,10 @@ mod tests {
         // A bare block statement may have a tail; its value is discarded.
         assert!(checked("fn main() { { 1 } }").is_ok());
         assert!(checked("fn main() { { print(1) } }").is_ok());
-        // Unit expressions are values in some positions only.
+        // A block is not an expression (`grammar.md` REQ-019), so `let a = { }`
+        // is a syntax error at the `{`, not a unit-value type error.
         let d = err("fn main() { let a = { }; }");
-        assert_eq!(d.code, codes::E1105);
+        assert_eq!(d.code, codes::E0201);
         // A value tail in a unit function is a mismatch against `()`.
         let d = err("fn f() { 1 }\nfn main() { }");
         assert_eq!(d.code, codes::E1101);
@@ -1033,7 +1054,7 @@ mod tests {
         assert!(checked("fn main() { if 1 < 2 { } else if false { } else { } }").is_ok());
         let d = err("fn main() { if 1 { } }");
         assert_eq!(d.code, codes::E1102);
-        assert_eq!(d.location, Location::new(1, 18));
+        assert_eq!(d.location, Location::new(1, 16));
         let d = err("fn main() { if print(1) { } }");
         assert_eq!(d.code, codes::E1111);
         let d = err("fn main() { if true { } else if 1 { } }");
@@ -1079,7 +1100,7 @@ mod tests {
         assert!(checked("fn f() { return }\nfn main() { }").is_ok());
         let d = err("fn f() -> Int { return; }\nfn main() { }");
         assert_eq!(d.code, codes::E1107);
-        assert_eq!(d.location, Location::new(1, 20));
+        assert_eq!(d.location, Location::new(1, 17));
         let d = err("fn f() -> Int { return true; }\nfn main() { }");
         assert_eq!(d.code, codes::E1101);
         let d = err("fn f() { return 1; }\nfn main() { }");
@@ -1123,7 +1144,8 @@ mod tests {
         // A wrong tail type is E1101 at the tail.
         let d = err("fn f() -> Int { true }\nfn main() { }");
         assert_eq!(d.code, codes::E1101);
-        assert_eq!(d.location, Location::new(1, 18));
+        // REQ-032: a mismatched tail is reported at the start of the tail.
+        assert_eq!(d.location, Location::new(1, 17));
     }
 
     #[test]
@@ -1131,7 +1153,7 @@ mod tests {
         assert!(checked("fn f(a: Int, b: Bool) { }\nfn main() { f(1, true); }").is_ok());
         let d = err("fn f(a: Int) { }\nfn main() { f(1, 2); }");
         assert_eq!(d.code, codes::E1103);
-        assert_eq!(d.location, Location::new(2, 14));
+        assert_eq!(d.location, Location::new(2, 13));
         let d = err("fn f(a: Int) { }\nfn main() { f(true); }");
         assert_eq!(d.code, codes::E1101);
         let d = err("fn f(a: Int) { }\nfn main() { f(print(1)); }");
@@ -1146,7 +1168,7 @@ mod tests {
         // Arguments are checked left to right: the first error wins.
         let d = err("fn f(a: Int, b: Bool) { }\nfn main() { f(true, 1); }");
         assert_eq!(d.code, codes::E1101);
-        assert_eq!(d.location, Location::new(2, 14));
+        assert_eq!(d.location, Location::new(2, 15));
     }
 
     #[test]
@@ -1259,8 +1281,10 @@ mod tests {
     fn predefined_names() {
         // `print` is a builtin and not a user function.
         assert!(checked("fn main() { print(1); }").is_ok());
+        // `print` is a keyword, so it cannot begin an assignment target: the
+        // parser rejects it before any name resolution happens (E0201).
         let d = err("fn main() { print = 1; }");
-        assert_eq!(d.code, codes::E1008);
+        assert_eq!(d.code, codes::E0201);
         // A parameter may not be named `print`, because it is a keyword.
         let d = err("fn f(print: Int) { }\nfn main() { }");
         assert_eq!(d.code, codes::E0201);
