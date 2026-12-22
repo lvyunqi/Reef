@@ -213,6 +213,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - The write-shim tests log their injections and assert the log, use a
   relative LD_PRELOAD path, and use an empty print() for the zero-progress
   case.
+- README.md: the diagnostic corpus is 119 cases, not 117; docs/spec/io.md:
+  its requirement range is REQ-060 to REQ-066, not REQ-069.
 - The linker partial-failure test is gated to the supported host; the
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows

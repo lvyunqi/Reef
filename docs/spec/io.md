@@ -1,7 +1,7 @@
 # Input and output
 
 Normative requirements in this document use identifiers `REQ-060` to
-`REQ-069`.
+`REQ-066`.
 
 ## `print`
 
