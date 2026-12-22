@@ -32,20 +32,22 @@ larger stack. Neither is normative, and both only move the threshold.
 ## Scope and non-goals
 
 **REQ-001.** The grammar MUST bound nesting. Parsing tracks the number of
-currently open expressions and blocks and reports `E0204` at the token that
-would open the 512th; that token is the first one the compiler refuses.
+open levels, accepts a program that reaches 512 levels, and reports `E0204` at
+the first token that would open the 513th.
 
-**REQ-002.** Every construct that deepens the syntax tree counts one level: an
-enclosing expression, including a parenthesised one and the argument of a call;
-an enclosing block; each prefix operator; and each binary fold, so the
-left-associative chain `a + b + c` counts two levels. The diagnostic is
-reported at the first token that passes the bound.
+**REQ-002.** Every construct that deepens the syntax tree counts one level: a
+block, an expression, each prefix operator, and each binary fold, so the
+left-associative chain `a + b + c` counts two levels. A block and the
+expression inside it are separate levels, and each argument of a call is its
+own expression. The diagnostic is reported at the first token that passes the
+bound.
 
 **REQ-003.** The bound counts constructs rather than source parentheses. The
-enclosing statement and the enclosing initializer or call each use a level
-before the argument's own parentheses begin, and prefix operators hold their
-levels while their operand is parsed, so the source depth that reaches the
-bound depends on where the value is written.
+enclosing block and the enclosing initializer or call each use a level before
+the first parenthesis in the value, and prefix operators hold their levels
+while their operand is parsed, so the source depth that reaches the bound
+depends on where the value is written: 510 parentheses around a value in a
+`let` initializer reach the bound, and one more is rejected.
 
 **REQ-004.** `E0204` is reported in the three-part diagnostic form of REQ-073
 and is registered in the code registry.

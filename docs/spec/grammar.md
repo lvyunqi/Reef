@@ -129,20 +129,23 @@ unit value; they are not expressions and cannot be used as a tail. An empty
 block has unit value.
 
 **REQ-041.** Nesting is bounded so that the compiler's own recursion stays
-finite. Every construct that deepens the syntax tree counts one level: an
-enclosing expression, including a parenthesised one and the argument of a call;
-an enclosing block; each prefix operator; and each binary fold, so the
-left-associative chain `a + b + c` counts two levels. Parsing tracks the number
-of open levels and reports `E0204` at the first token that would open the 512th
-level; that token is the first one the compiler refuses.
+finite. Every construct that deepens the syntax tree counts one level: a block,
+an expression, each prefix operator, and each binary fold, so the
+left-associative chain `a + b + c` counts two levels. A block and the
+expression inside it are separate levels: `let x = true;` in a function body
+uses one level for the function body and one for the initializer, and each
+argument of a call is its own expression. Parsing tracks the number of open
+levels, accepts a program that reaches 512 levels, and reports `E0204` at the
+first token that would open the 513th.
 
-The bound counts constructs rather than source parentheses. The enclosing
-statement and the enclosing initializer or call each use a level before the
-argument's own parentheses begin, and prefix operators hold their levels while
-their operand is parsed, so the source depth that reaches the bound depends on
-where the value is written. Programs nested past the bound are rejected the same
-way regardless of the shape that nests them, which is part of M1's guarantee
-that an input either builds or is rejected with a diagnostic.
+The bound counts constructs rather than source parentheses. The enclosing block
+and the enclosing initializer or call each use a level before the first
+parenthesis in the value, and prefix operators hold their levels while their
+operand is parsed, so the source depth that reaches the bound depends on where
+the value is written: 510 parentheses around a value in a `let` initializer
+reach the bound, and one more is rejected. Programs past the bound are rejected
+the same way regardless of the shape that nests them, which is part of M1's
+guarantee that an input either builds or is rejected with a diagnostic.
 
 ## Ambiguities resolved
 

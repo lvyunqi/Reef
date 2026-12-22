@@ -1871,9 +1871,14 @@ fn the_specification_states_the_nesting_bound() {
     let grammar = fs::read_to_string(spec.join("grammar.md")).expect("read grammar.md");
     let diagnostics = fs::read_to_string(spec.join("diagnostics.md")).expect("read diagnostics.md");
     let bound = reef::parser::MAX_NESTING_DEPTH;
+    // The specification states the maximum accepted depth, and that the level
+    // past it is the one refused. Compare with runs of whitespace collapsed, so
+    // the check does not depend on where the paragraph wraps.
+    let flat = grammar.split_whitespace().collect::<Vec<_>>().join(" ");
     assert!(
-        grammar.contains(&format!(
-            "reports `E0204` at the first token that would open the {bound}th"
+        flat.contains(&format!(
+            "accepts a program that reaches {bound} levels, and reports `E0204` at the first token that would open the {}th",
+            bound + 1
         )),
         "grammar.md does not state the nesting bound {bound}"
     );

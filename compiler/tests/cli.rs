@@ -1149,6 +1149,27 @@ fn deeply_nested_expressions_report_the_nesting_limit() {
         assert_driver_error(&run, "unsupported host");
     }
 
+    // One parenthesis more than the accepted depth opens the level past the
+    // bound, so the boundary is pinned on both sides by the real binary.
+    let over = deepest + 1;
+    let rejected = format!(
+        "fn main() {{\n    let x = {}true{};\n    print(x);\n}}\n",
+        "(".repeat(over),
+        ")".repeat(over)
+    );
+    let input = write_source(&dir, "rejected.rf", &rejected);
+    let run = reef(&dir, &["build", &input, "-o", "rejected.out"]);
+    assert_eq!(run.status, 1, "stderr:\n{}", run.err());
+    assert!(
+        run.err().contains("error[E0204]"),
+        "one level past the bound must be rejected:\n{}",
+        run.err()
+    );
+    assert!(
+        !dir.join("rejected.out").exists(),
+        "a rejected build wrote an output"
+    );
+
     // A shallow program still parses.
     let under = 100usize;
     let ok = format!(
