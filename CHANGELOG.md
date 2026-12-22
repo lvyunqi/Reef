@@ -225,6 +225,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   reports the descriptor writable (REQ-064).
 - Add an end-to-end test that a short write in the middle of a chunked
   (over-buffer) print still produces the complete line (REQ-064).
+- Ignore SIGPIPE at the generated program's entry, so a write to a pipe whose
+  reader has closed returns EPIPE and the program continues instead of being
+  killed by the signal (REQ-064). Add a Linux end-to-end test for it.
 - The linker partial-failure test is gated to the supported host; the
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows

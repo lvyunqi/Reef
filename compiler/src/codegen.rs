@@ -138,6 +138,19 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
         .declare_function("poll", Linkage::Import, &poll_sig)
         .map_err(|e| e.to_string())?;
 
+    // The generated program writes with `write` and handles its errors, but
+    // a write to a pipe whose reader has closed raises SIGPIPE first, whose
+    // default action would kill the process before the error path runs.
+    // Ignore SIGPIPE (13) so `write` returns EPIPE and the program follows
+    // REQ-064 (the write attempt ends, the program continues).
+    let mut signal_sig = Signature::new(CallConv::SystemV);
+    signal_sig.params.push(AbiParam::new(types::I32));
+    signal_sig.params.push(AbiParam::new(types::I64));
+    signal_sig.returns.push(AbiParam::new(types::I64));
+    let signal_id = module
+        .declare_function("signal", Linkage::Import, &signal_sig)
+        .map_err(|e| e.to_string())?;
+
     let mut wrapper_sig = Signature::new(CallConv::SystemV);
     wrapper_sig.returns.push(AbiParam::new(types::I32));
     let wrapper_id = module
@@ -222,6 +235,7 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
     ctx.func =
         Function::with_name_signature(UserFuncName::user(0, wrapper_id.as_u32()), wrapper_sig);
     let main_ref = module.declare_func_in_func(user_main, &mut ctx.func);
+    let signal_ref = module.declare_func_in_func(signal_id, &mut ctx.func);
     let mut fbctx = FunctionBuilderContext::new();
     {
         let mut builder = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
@@ -229,6 +243,11 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
         builder.append_block_params_for_function_params(entry);
         builder.switch_to_block(entry);
         builder.seal_block(entry);
+        // Ignore SIGPIPE so a write to a closed pipe returns EPIPE instead of
+        // killing the process (REQ-064).
+        let sigpipe = builder.ins().iconst(types::I32, 13i64);
+        let sig_ign = builder.ins().iconst(types::I64, 1i64);
+        builder.ins().call(signal_ref, &[sigpipe, sig_ign]);
         builder.ins().call(main_ref, &[]);
         let zero = builder.ins().iconst(types::I32, 0i64);
         builder.ins().return_(&[zero]);

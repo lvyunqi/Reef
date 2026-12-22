@@ -1811,3 +1811,45 @@ fn req_064_short_write_recovers_across_chunked_print() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), format!("{text}\n"));
     assert!(output.stderr.is_empty());
 }
+
+// REQ-064: a write to a pipe whose reader has closed must not kill the
+// program by SIGPIPE. The read end is closed before the child starts, so
+// write returns EPIPE and the program continues to its next statement: a
+// following division by zero still traps with status 70.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_closed_stdout_pipe_does_not_kill_the_program() {
+    require_linux!();
+    let dir = TempDir::new("req064-sigpipe");
+    let source = concat!(
+        "fn main() {\n",
+        "    print(\"first\");\n",
+        "    let zero: Int = 0;\n",
+        "    print(1 / zero);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "case.rf", source);
+    build_ok(&dir, &input, "prog");
+
+    let (reader, writer) = std::io::pipe().expect("create a pipe");
+    drop(reader); // close the read end before the child writes
+    let output = std::process::Command::new("./prog")
+        .current_dir(dir.path())
+        .stdout(std::process::Stdio::from(writer))
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("run prog with a closed stdout pipe");
+    assert_eq!(
+        output.status.code(),
+        Some(70),
+        "SIGPIPE killed the program instead of letting it continue: {:?}",
+        output.status
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: runtime trap: division by zero at case.rf:4:13\n",
+        "stderr: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
