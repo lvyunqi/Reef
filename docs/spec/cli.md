@@ -119,9 +119,10 @@ compiler version, target instruction set, and toolchain: given the same
 inputs, the generated machine code and object-file bytes are identical, and
 do not depend on the clock, process ids, or the environment above the
 executable path. The input path is one of the inputs because a runtime trap
-message in the object contains the path exactly as given to `reef build`
-(REQ-056); two different spellings of one file may therefore produce
-different objects. The target instruction set is one of the inputs because
+message in the object contains the path given to `reef build`, escaped when
+it contains a backslash, line feed, or carriage return (REQ-056, REQ-090);
+two different spellings of one file may therefore produce different
+objects. The target instruction set is one of the inputs because
 the backend selects the CPU features of the host it runs on. The
 specification makes no requirement on the exact bytes of the ELF file, which
 the system linker may vary.

@@ -112,7 +112,7 @@ Codes in use in M1:
 | `E0205` | A function declaration has more parameters than the implementation limit | The name of the first parameter past the limit |
 | `E1001` | Use of a variable name with no visible binding | The name |
 | `E1002` | Call of a name that is neither a declared function nor a visible variable | The callee name |
-| `E1003` | Duplicate function name | The second function name |
+| `E1003` | Duplicate function name, or a function declared with the reserved builtin name `print` | The second function name, or the `print` name |
 | `E1004` | Duplicate parameter name in one function | The second parameter name |
 | `E1005` | The program has no `main` function | Line 1, column 1 |
 | `E1006` | `main` declares parameters or a return type | The `main` name |

@@ -269,6 +269,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Set the temporary object file's mode to 0600 on the open handle before the
   linker runs, so a umask such as 0400 cannot strip the owner read bit; the
   umask CLI test covers 0100 and 0400.
+- `docs/spec`: resolve three contradictions. REQ-019 now says a user
+  function call may be a block tail, and only `print` is limited to a
+  unit-typed tail (matching REQ-014); REQ-088 says the trap path is escaped
+  as REQ-090 describes; the E1003 registry row also covers a single
+  `fn print` declaration at the `print` name.
 - The chunked short-write end-to-end test now uses 2500 bytes of distinct
   four-digit blocks (so a repeated or dropped byte at a chunk or retry
   boundary changes the output) and makes the preload shim log each

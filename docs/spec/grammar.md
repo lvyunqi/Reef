@@ -136,10 +136,11 @@ other literal forms in M1.
 **REQ-019.** If a block contains a tail expression, that expression is the
 block's value. It is written without a trailing semicolon and must be the last
 item before `}`. `if`, `while`, and `loop` used as a statement have unit
-value; they are not expressions and cannot be used as a tail. `print(...)` is
-the one call form that may be a tail expression: its value is unit and it is
-valid only where the block's expected type is unit (REQ-014). An empty block
-has unit value.
+value; they are not expressions and cannot be used as a tail. A call to a
+user function MAY be the tail expression; its value must match the block's
+expected type. `print(...)` is a call form with unit value and is valid as
+a tail only where the block's expected type is unit (REQ-014). An empty
+block has unit value.
 
 **REQ-041.** Nesting is bounded so that the compiler's own recursion stays
 finite. The nesting depth of a program is the height of its syntax tree: the
