@@ -228,6 +228,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Ignore SIGPIPE at the generated program's entry, so a write to a pipe whose
   reader has closed returns EPIPE and the program continues instead of being
   killed by the signal (REQ-064). Add a Linux end-to-end test for it.
+- Set the scratch directory's 0700 mode and the output's owner execute bit
+  explicitly after creation, so a restrictive umask cannot break the build
+  (REQ-087). Add a CLI test with umask 0100.
 - The linker partial-failure test is gated to the supported host; the
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows

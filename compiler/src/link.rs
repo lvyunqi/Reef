@@ -45,11 +45,17 @@ impl Drop for ScratchDir {
 }
 
 /// Creates a directory that no other user can enter or alter.
+///
+/// A directory's mode is filtered by the process umask: a umask such as 0100
+/// would strip the owner's search bit from the 0700 request and make the
+/// directory unusable. Set the mode explicitly after creation (chmod is not
+/// subject to the umask).
 #[cfg(unix)]
 fn make_private_dir(path: &Path) -> std::io::Result<()> {
     use std::fs::DirBuilder;
-    use std::os::unix::fs::DirBuilderExt;
-    DirBuilder::new().mode(0o700).create(path)
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    DirBuilder::new().mode(0o700).create(path)?;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
 }
 
 /// Creates a directory that no other process can enter or alter.
@@ -129,6 +135,24 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
             "cannot write output file `{}`: {error}",
             crate::diag::escape_text(output)
         ));
+    }
+    // A restrictive umask can strip the owner execute bit cc gave the
+    // output; REQ-087 requires the executable bit, so set it explicitly.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        match fs::metadata(output_path) {
+            Ok(metadata) => {
+                let mut permissions = metadata.permissions();
+                permissions.set_mode(permissions.mode() | 0o100);
+                if let Err(error) = fs::set_permissions(output_path, permissions) {
+                    return Err(format!("cannot set the output file permission: {error}"));
+                }
+            }
+            Err(error) => {
+                return Err(format!("cannot read the output file metadata: {error}"));
+            }
+        }
     }
     Ok(())
 }

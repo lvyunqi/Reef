@@ -1095,6 +1095,38 @@ fn linker_failure_detail_escapes_paths() {
     );
 }
 
+// REQ-087: a restrictive umask must not make the private scratch directory
+// unusable. A umask of 0100 would strip the owner's search bit from a 0700
+// mkdir request; the build must still succeed and leave a working program.
+
+#[cfg(unix)]
+#[test]
+fn build_succeeds_under_a_restrictive_umask() {
+    require_linux!();
+    let dir = TempDir::new("cli-umask");
+    let input = copy_fixture(&dir, "hello.rf");
+
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg("umask 0100; exec \"$1\" build \"$2\" -o prog")
+        .arg("sh")
+        .arg(env!("CARGO_BIN_EXE_reef"))
+        .arg(&input)
+        .current_dir(dir.path())
+        .output()
+        .expect("run reef under the umask");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert!(output.stderr.is_empty());
+    assert_prints_hello(&dir, "prog");
+    assert_eq!(dir.entries(), vec!["hello.rf", "prog"]);
+}
+
 // REQ-078: a deeply nested expression is handled without crashing the compiler.
 //
 // Parsing and type checking follow the expression tree recursively, so these

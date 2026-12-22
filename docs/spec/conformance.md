@@ -118,7 +118,7 @@ that job is green.
 | `REQ-084` | `tests/cli.rs::req_084_build_does_not_execute_program`; `tests/e2e.rs::req_084_built_program_runs_without_reef` |
 | `REQ-085` | `tests/cli.rs::req_085_usage_errors` |
 | `REQ-086` | `tests/cli.rs::req_086_exit_statuses`; `tests/e2e.rs::req_056_trap_diagnostic` |
-| `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions` |
+| `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions`; `tests/cli.rs::build_succeeds_under_a_restrictive_umask` |
 | `REQ-088` | `codegen::tests::the_object_is_identical_for_identical_source`; see gaps for the linker's share |
 | `REQ-089` | `tests/cli.rs::req_089_no_extra_options` |
 
