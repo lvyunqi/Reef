@@ -241,6 +241,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Never allocate the requested output name as the scratch directory name, so
   a build targeting `.reef-<pid>-<n>` succeeds; add unit and CLI tests
   (REQ-081, REQ-087).
+- The internal-invariants CLI test now requires each valid program to build
+  and run on the supported host instead of accepting status 1 (an internal
+  error would have passed it); REQ-078's panic-to-internal-error wrapper is
+  unit-tested through guard_pipeline.
 - `docs/spec` grammar: REQ-010 now says a program is zero or more function
   definitions, matching the EBNF and the E1005 path for an empty source file.
 - Add a trap end-to-end test whose source path contains a line feed, so the

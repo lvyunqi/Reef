@@ -311,7 +311,7 @@ fn compile(input: &str, output: &str, json: bool) -> i32 {
 
 /// Runs the stages of the build pipeline in order and reports the outcome.
 fn pipeline(input: &str, output: &str) -> Outcome {
-    let outcome = std::panic::catch_unwind(AssertUnwindSafe(|| {
+    guard_pipeline(|| {
         let source = match fs::read_to_string(input) {
             Ok(source) => source,
             Err(error) => {
@@ -334,8 +334,15 @@ fn pipeline(input: &str, output: &str) -> Outcome {
             Err(diagnostic) => return Outcome::Diagnostic(Box::new(diagnostic)),
         };
         emit(&checked, input, output)
-    }));
-    match outcome {
+    })
+}
+
+/// Runs `body` and turns a panic into the single internal-error outcome.
+///
+/// REQ-078: an unexpected internal failure is reported as one driver error
+/// that mentions an internal error, never as panic output or a backtrace.
+fn guard_pipeline(body: impl FnOnce() -> Outcome) -> Outcome {
+    match std::panic::catch_unwind(AssertUnwindSafe(body)) {
         Ok(outcome) => outcome,
         Err(_) => Outcome::Error("internal error: the compiler failed unexpectedly".to_string()),
     }
@@ -409,6 +416,23 @@ mod tests {
         let _ = std::fs::remove_dir_all(&directory);
         std::fs::create_dir_all(&directory).expect("create temporary directory");
         directory
+    }
+
+    // REQ-078: an unexpected internal failure becomes one internal-error
+    // outcome, so the caller reports a driver error, not panic output.
+    #[test]
+    fn guard_pipeline_turns_a_panic_into_the_internal_error_outcome() {
+        let outcome = guard_pipeline(|| -> Outcome { panic!("simulated internal failure") });
+        match outcome {
+            Outcome::Error(message) => assert_eq!(
+                message, "internal error: the compiler failed unexpectedly",
+                "the internal error wording is part of REQ-078"
+            ),
+            Outcome::Status(status) => panic!("a panic reported status {status}"),
+            Outcome::Diagnostic(diagnostic) => {
+                panic!("a panic reported diagnostic {}", diagnostic.code)
+            }
+        }
     }
 
     #[test]

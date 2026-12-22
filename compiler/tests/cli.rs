@@ -1205,17 +1205,30 @@ fn internal_invariants_hold_for_unreachable_and_looping_code() {
     for (index, source) in cases.iter().enumerate() {
         let name = format!("case{index}.rf");
         let input = write_source(&dir, &name, source);
-        let run = reef(&dir, &["build", &input, "-o", "prog"]);
+        let output = format!("prog{index}");
+        let run = reef(&dir, &["build", &input, "-o", &output]);
         let stderr = run.err();
         assert!(
             !stderr.contains("panicked") && !stderr.contains("overflowed"),
             "{name} reached an internal compiler panic:\n{stderr}"
         );
-        assert!(
-            run.status == 0 || run.status == 1,
-            "{name} exited with {status}:\n{stderr}",
-            status = run.status
-        );
+        // These are valid programs: on the supported host each must build and
+        // run, not merely avoid a panic. An internal error (status 1) or a
+        // link failure must fail the test instead of passing it.
+        if supported() {
+            assert_eq!(run.status, 0, "{name} did not build:\n{stderr}");
+            assert_eq!(run.out(), "", "{name}: a successful build wrote stdout");
+            assert_eq!(stderr, "", "{name}: a successful build wrote stderr");
+            assert!(
+                dir.join(&output).is_file(),
+                "{name}: no output program was written"
+            );
+            let built = run_program(&dir.join(&output));
+            assert_eq!(built.status, 0, "{name}: the program failed");
+            assert!(built.stderr.is_empty(), "{name}: the program wrote stderr");
+        } else {
+            assert_driver_error(&run, "unsupported host");
+        }
     }
 }
 
