@@ -1816,9 +1816,13 @@ fn type_mismatch_json_golden() {
 // REQ-072, REQ-078: the nesting limit reports a diagnostic with the full
 // three-part text form instead of ending the process.
 
-/// Returns the source of a program nested past the parser's limit.
+/// Returns the source of a program nested one level past the parser's limit.
+///
+/// The deepest accepted value in a `let` initializer is the bound minus the
+/// function body block and the initializer itself, so one more parenthesis is
+/// the first refused level.
 fn nesting_limit_source() -> String {
-    let over = (reef::parser::MAX_NESTING_DEPTH + 5) as usize;
+    let over = reef::parser::MAX_NESTING_DEPTH as usize - 1;
     let mut source = String::from("fn main() {\n    let x = ");
     source.push_str(&"(".repeat(over));
     source.push_str("true");
@@ -1841,15 +1845,24 @@ fn nesting_limit_reports_its_diagnostic() {
         3,
         "expected three lines: {stderr:?}"
     );
-    // The diagnostic points at the parenthesis that exceeds the limit: the
-    // first one after `MAX_NESTING_DEPTH` levels. The column is one-based, and
-    // `    let x = ` is 12 characters, so the limit-th parenthesis is at 12 + 512.
+    // The diagnostic points at the parenthesis that would open the level past
+    // the bound. The column is one-based, `    let x = ` is 12 characters, and
+    // the refused parenthesis is the bound-th one in the value.
     let column = "    let x = ".chars().count() + reef::parser::MAX_NESTING_DEPTH as usize;
-    assert!(
-        stderr.starts_with(&format!(
-            "case.rf:2:{column}: error[E0204]: expression or block nests too deeply\n"
-        )),
-        "unexpected header: {stderr:?}"
+    // REQ-072 fixes the three-line form and REQ-075 keeps the text and JSON
+    // renderings in step, so the whole line is checked, not just its prefix.
+    assert_eq!(
+        stderr,
+        format!(
+            concat!(
+                "case.rf:2:{column}: error[E0204]: expression or block nests too deeply\n",
+                "  = reason: the compiler parses at most {bound} nested expressions and blocks, which keeps its own stack bounded.\n",
+                "  = help: simplify the expression, or split it into intermediate `let` bindings.\n",
+            ),
+            column = column,
+            bound = reef::parser::MAX_NESTING_DEPTH,
+        ),
+        "unexpected diagnostic: {stderr:?}"
     );
     assert!(
         !dir.join("prog").exists(),
