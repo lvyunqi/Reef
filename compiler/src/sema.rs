@@ -22,7 +22,10 @@ pub const MAX_FUNCTION_PARAMETERS: u32 = 1024;
 pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
     let mut names: HashMap<String, usize> = HashMap::new();
     for (index, function) in program.functions.iter().enumerate() {
-        if function.name == "print" || names.contains_key(&function.name) {
+        if function.name == "print" {
+            return Err(redeclare_print(&function.name_loc));
+        }
+        if names.contains_key(&function.name) {
             return Err(duplicate_function(&function.name_loc, &function.name));
         }
         names.insert(function.name.clone(), index);
@@ -718,6 +721,18 @@ fn duplicate_function(location: &Location, name: &str) -> Diagnostic {
         format!("function `{name}` is declared more than once"),
         "every function name must be unique, because a call names its target by that name alone.",
         "rename one of the two functions, or remove the duplicate declaration.",
+    )
+}
+
+/// `print` is a builtin name, not a user function; declaring one is E1003
+/// at the name, worded for a single declaration that reuses the builtin.
+fn redeclare_print(location: &Location) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1003,
+        *location,
+        "function `print` cannot be declared: the name is reserved for the builtin",
+        "the builtin `print` is not a user function and its name cannot be declared or shadowed.",
+        "rename the function to another name.",
     )
 }
 

@@ -269,6 +269,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Set the temporary object file's mode to 0600 on the open handle before the
   linker runs, so a umask such as 0400 cannot strip the owner read bit; the
   umask CLI test covers 0100 and 0400.
+- A single function declared as `print` now gets its own E1003 message: the
+  name is reserved for the builtin, so the old "declared more than once"
+  wording and its duplicate-function help are no longer used for it.
 - `docs/spec` grammar: REQ-010 now says a program is zero or more function
   definitions, matching the EBNF and the E1005 path for an empty source file.
 - Add a trap end-to-end test whose source path contains a line feed, so the
