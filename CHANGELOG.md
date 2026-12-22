@@ -231,6 +231,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Set the scratch directory's 0700 mode and the output's owner execute bit
   explicitly after creation, so a restrictive umask cannot break the build
   (REQ-087). Add a CLI test with umask 0100.
+- `docs/spec` grammar: REQ-010 now says a program is zero or more function
+  definitions, matching the EBNF and the E1005 path for an empty source file.
 - The linker partial-failure test is gated to the supported host; the
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows

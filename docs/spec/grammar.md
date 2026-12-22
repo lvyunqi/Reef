@@ -17,9 +17,11 @@ type       = "Int" | "Bool" ;
 block      = "{" { statement } [ tail ] "}" ;
 ```
 
-**REQ-010.** A program is one or more function definitions. Functions are
-declared at top level only; nested functions are not part of M1 and are
-rejected with `E0203` at the `fn` keyword.
+**REQ-010.** A program is a sequence of zero or more function definitions.
+Functions are declared at top level only; nested functions are not part of M1
+and are rejected with `E0203` at the `fn` keyword. A program that defines no
+`main` function — including the empty source file — is rejected at
+declaration checks with `E1005` ([semantics.md](semantics.md) `REQ-034`).
 
 **REQ-011.** The names `Reef`, `REEF`, `reef` are not special. The entry point
 is the function named `main`. Every program MUST define exactly one `main`
