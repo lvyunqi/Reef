@@ -2223,3 +2223,51 @@ fn single_error_stops_build() {
         "the second error leaked into JSON: {json:?}"
     );
 }
+
+// The traceability table names the test that verifies each requirement. A
+// reference that no longer names a real function is a record that misleads its
+// reader, so every `tests/<file>.rs::<name>` and `<module>::tests::<name>`
+// reference in conformance.md must resolve.
+
+#[test]
+fn the_conformance_table_names_only_existing_tests() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let conformance =
+        fs::read_to_string(root.join("docs/spec/conformance.md")).expect("read conformance.md");
+    let mut checked = 0usize;
+    let mut missing = Vec::new();
+    for token in conformance
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != ':' && c != '.' && c != '/')
+    {
+        if token.contains(".rs::") {
+            let (file, name) = token.split_once("::").expect("a token with .rs:: has ::");
+            checked += 1;
+            let path = root.join("compiler").join(file);
+            match fs::read_to_string(&path) {
+                Ok(text) if text.contains(&format!("fn {name}")) => {}
+                _ => missing.push(token.to_string()),
+            }
+        } else if token.contains("::tests::") {
+            let (module, name) = token
+                .split_once("::tests::")
+                .expect("a token with ::tests:: has it");
+            if module.contains(':') || name.contains(':') {
+                continue;
+            }
+            checked += 1;
+            let path = root.join("compiler/src").join(format!("{module}.rs"));
+            match fs::read_to_string(&path) {
+                Ok(text) if text.contains(&format!("fn {name}")) => {}
+                _ => missing.push(token.to_string()),
+            }
+        }
+    }
+    assert!(
+        checked > 100,
+        "the check must see the table's references: {checked}"
+    );
+    assert!(
+        missing.is_empty(),
+        "conformance.md names tests that do not exist: {missing:?}"
+    );
+}
