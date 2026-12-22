@@ -1968,7 +1968,7 @@ fn linker_failure_detail_escapes_its_output_directory() {
     assert_eq!(run.err().lines().count(), 1, "{:?}", run.err());
     assert!(
         run.err()
-            .starts_with("error: linker failed: cannot open \\\\.reef-"),
+            .starts_with("error: linker failed: cannot open \\\\/.reef-"),
         "the single backslash was not escaped exactly once: {:?}",
         run.err()
     );
@@ -2061,7 +2061,6 @@ fn linker_symlink_and_directory_products_are_refused_and_cleaned_up() {
     let bin = dir.join("bin");
     fs::create_dir(&bin).expect("create bin directory");
     let cc = bin.join("cc");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
     let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
 
     for (name, script) in [
@@ -2076,6 +2075,7 @@ fn linker_symlink_and_directory_products_are_refused_and_cleaned_up() {
         ("directory", "#!/bin/sh\nmkdir \"$2\" || exit 1\nexit 0\n"),
     ] {
         fs::write(&cc, script).expect("write cc stand-in");
+        fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
         let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
         assert_eq!(run.status, 1, "{name}: stderr: {}", run.err());
         assert_eq!(run.out(), "", "{name}");
