@@ -1717,6 +1717,15 @@ mod tests {
         assert_eq!(d.code, codes::E1106);
         // The tail expression sees the bindings of its block.
         assert!(checked("fn f() -> Int { let a = 1; a }\nfn main() { }").is_ok());
+        // recheck5 05: the parser's E0202 help for a non-call statement names
+        // rewrites that also type check: a string goes into print(...), a
+        // parenthesised call drops its parentheses, and another expression is
+        // bound with let or printed. Each rewrite below is one the help
+        // names, checked in the context the original statement sat in.
+        assert!(checked("fn main() { print(\"a\"); }").is_ok());
+        assert!(checked("fn f() { }\nfn main() { f(); }").is_ok());
+        assert!(checked("fn main() { let x = 1 + 2; print(x); }").is_ok());
+        assert!(checked("fn main() { print(1 + 2); }").is_ok());
         // REQ-023, REQ-024: a new binding is not visible in its own
         // initializer; the initializer is resolved in the scope before the
         // statement, so `let x = x;` without an outer x is E1001, and

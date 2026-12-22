@@ -336,8 +336,8 @@ const CASES: &[Case] = &[
         line: 2,
         column: 7,
         message: "only a call may be used as an expression statement",
-        reason: "in Reef an expression statement must be a call to a function or to `print`, because other expressions have no effect.",
-        help: "assign the value to a variable, use it as the block's tail expression, or remove the statement.",
+        reason: "in Reef an expression statement must be a call to a function or to `print`; other expressions are not statements.",
+        help: "bind the value with `let`, print it with `print(...)`, or remove the statement.",
     },
     Case {
         name: "first_argument_wrong_type",
@@ -686,8 +686,8 @@ const CASES: &[Case] = &[
         line: 2,
         column: 5,
         message: "only a call may be used as an expression statement",
-        reason: "in Reef an expression statement must be a call to a function or to `print`, because other expressions have no effect.",
-        help: "assign the value to a variable, use it as the block's tail expression, or remove the statement.",
+        reason: "in Reef an expression statement must be a call to a function or to `print`; other expressions are not statements.",
+        help: "bind the value with `let`, print it with `print(...)`, or remove the statement.",
     },
     Case {
         name: "non_call_statement_string",
@@ -696,7 +696,7 @@ const CASES: &[Case] = &[
         line: 2,
         column: 5,
         message: "only a call may be used as an expression statement",
-        reason: "in Reef an expression statement must be a call to a function or to `print`; a string literal is only valid as a `print` argument.",
+        reason: "in Reef an expression statement must be a call to a function or to `print`; other expressions are not statements.",
         help: "print the string with `print(...);`, or remove the statement.",
     },
     Case {
@@ -726,8 +726,18 @@ const CASES: &[Case] = &[
         line: 2,
         column: 5,
         message: "only a call may be used as an expression statement",
-        reason: "in Reef an expression statement must be a call to a function or to `print`; parentheses around it are not a statement.",
-        help: "remove the parentheses around the `print(...)` call.",
+        reason: "in Reef an expression statement must be a call to a function or to `print`; other expressions are not statements.",
+        help: "remove the parentheses around the call; a call is a statement on its own.",
+    },
+    Case {
+        name: "parenthesised_print_nested_statement",
+        source: "fn main() {\n    ((print(1)));\n}\n",
+        code: "E0202",
+        line: 2,
+        column: 5,
+        message: "only a call may be used as an expression statement",
+        reason: "in Reef an expression statement must be a call to a function or to `print`; other expressions are not statements.",
+        help: "remove the parentheses around the call; a call is a statement on its own.",
     },
     Case {
         name: "parenthesised_string",
@@ -738,6 +748,16 @@ const CASES: &[Case] = &[
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
         help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+    },
+    Case {
+        name: "parenthesised_string_statement",
+        source: "fn main() {\n    (\"x\");\n}\n",
+        code: "E0202",
+        line: 2,
+        column: 5,
+        message: "only a call may be used as an expression statement",
+        reason: "in Reef an expression statement must be a call to a function or to `print`; other expressions are not statements.",
+        help: "print the string with `print(...);`, or remove the statement.",
     },
     Case {
         name: "print_argument_unit_block",
@@ -1298,7 +1318,9 @@ const SYNTAX_ERRORS: &[&str] = &[
     "missing_expression",
     "non_call_statement",
     "non_call_statement_string",
+    "parenthesised_print_nested_statement",
     "parenthesised_print_statement",
+    "parenthesised_string_statement",
 ];
 
 /// Case names exercised by one grouped diagnostic test.
@@ -1441,6 +1463,7 @@ const PRINT_ERRORS: &[&str] = &[
 /// Case names exercised by one grouped diagnostic test.
 const STRING_OUTSIDE_PRINT_CASES: &[&str] = &[
     "let_string",
+    "parenthesised_print_nested_statement",
     "parenthesised_string",
     "string_as_argument",
     "string_assigned",
@@ -2274,8 +2297,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 122, "the diagnostic corpus has 122 cases");
-    assert_eq!(CASES.len(), 122, "the case table has 122 rows");
+    assert_eq!(names.len(), 124, "the diagnostic corpus has 124 cases");
+    assert_eq!(CASES.len(), 124, "the case table has 124 rows");
 }
 
 // REQ-072, REQ-078: each reported diagnostic is one header line and two

@@ -212,35 +212,7 @@ impl Parser<'_> {
                             ExprKind::Call { .. } | ExprKind::Print { .. } => {
                                 statements.push(Stmt::Expr { expr });
                             }
-                            ExprKind::Str(_) => {
-                                return Err(Diagnostic::new(
-                                    codes::E0202,
-                                    expr.location,
-                                    "only a call may be used as an expression statement",
-                                    "in Reef an expression statement must be a call to a function or to `print`; a string literal is only valid as a `print` argument.",
-                                    "print the string with `print(...);`, or remove the statement.",
-                                ));
-                            }
-                            ExprKind::Paren(inner)
-                                if matches!(&inner.kind, ExprKind::Print { .. }) =>
-                            {
-                                return Err(Diagnostic::new(
-                                    codes::E0202,
-                                    expr.location,
-                                    "only a call may be used as an expression statement",
-                                    "in Reef an expression statement must be a call to a function or to `print`; parentheses around it are not a statement.",
-                                    "remove the parentheses around the `print(...)` call.",
-                                ));
-                            }
-                            _ => {
-                                return Err(Diagnostic::new(
-                                    codes::E0202,
-                                    expr.location,
-                                    "only a call may be used as an expression statement",
-                                    "in Reef an expression statement must be a call to a function or to `print`, because other expressions have no effect.",
-                                    "assign the value to a variable, use it as the block's tail expression, or remove the statement.",
-                                ));
-                            }
+                            _ => return Err(expression_statement(&expr)),
                         }
                     } else if self.peek().kind == TokenKind::RBrace {
                         tail = Some(expr);
@@ -666,6 +638,46 @@ impl Parser<'_> {
     }
 }
 
+/// E0202 for an expression used as a statement that is not a call.
+///
+/// The help is chosen from the expression's shape (after stripping any
+/// parentheses) so every suggested edit parses and checks (REQ-072): a
+/// string literal is told to move into `print(...);`, a parenthesised call
+/// to drop its parentheses, and any other expression to bind its value or
+/// print it, rather than a tail expression that may not match the block's
+/// expected type. The reason names the grammar rule; it does not claim the
+/// expression has no effect, because a nested call may print or trap.
+fn expression_statement(expr: &Expr) -> Diagnostic {
+    let reason = "in Reef an expression statement must be a call to a function or to `print`; other expressions are not statements.";
+    let help = match inner_kind(expr) {
+        ExprKind::Str(_) => {
+            "print the string with `print(...);`, or remove the statement.".to_string()
+        }
+        ExprKind::Call { .. } | ExprKind::Print { .. }
+            if matches!(expr.kind, ExprKind::Paren(_)) =>
+        {
+            "remove the parentheses around the call; a call is a statement on its own.".to_string()
+        }
+        _ => "bind the value with `let`, print it with `print(...)`, or remove the statement."
+            .to_string(),
+    };
+    Diagnostic::new(
+        codes::E0202,
+        expr.location,
+        "only a call may be used as an expression statement",
+        reason,
+        help,
+    )
+}
+
+/// Returns the expression kind left after stripping any outer parentheses.
+fn inner_kind(expr: &Expr) -> &ExprKind {
+    match &expr.kind {
+        ExprKind::Paren(inner) => inner_kind(inner),
+        kind => kind,
+    }
+}
+
 /// The diagnostic reported when a construct would add the level past
 /// `MAX_NESTING_DEPTH`, located at `location`.
 fn too_deep(location: Location) -> Diagnostic {
@@ -1068,12 +1080,22 @@ mod tests {
         assert!(else_block.is_none());
     }
 
-    // REQ-072: E0202 help names an edit that parses: a string literal
-    // statement is told to move into print(...), and a parenthesised print
-    // statement to drop its parentheses; the suggested programs parse.
+    // REQ-072: E0202 help names an edit that parses and checks. A string
+    // literal statement is told to move into print(...); a parenthesised
+    // call (of print or a function) to drop its parentheses; every other
+    // expression to bind it with let, print it, or remove the statement.
+    // Each suggested program parses, and the nesting of parentheses does not
+    // change which shape is recognized.
     #[test]
     fn expression_statement_help_suggests_a_call_form() {
         let d = parse_err("fn main() { \"a\"; }");
+        assert_eq!(d.code, codes::E0202);
+        assert!(d.help.contains("print(...)"), "{}", d.help);
+        assert!(parse(&lex("fn main() { print(\"a\"); }").unwrap()).is_ok());
+
+        // A parenthesised string is still a string statement: the parens are
+        // transparent to the shape.
+        let d = parse_err("fn main() { (\"a\"); }");
         assert_eq!(d.code, codes::E0202);
         assert!(d.help.contains("print(...)"), "{}", d.help);
         assert!(parse(&lex("fn main() { print(\"a\"); }").unwrap()).is_ok());
@@ -1083,12 +1105,29 @@ mod tests {
         assert!(d.help.contains("remove the parentheses"), "{}", d.help);
         assert!(parse(&lex("fn main() { print(1); }").unwrap()).is_ok());
 
-        // Other expressions keep the generic help.
+        // Doubly parenthesised print and a parenthesised user call also parse
+        // once the parentheses are removed.
+        let d = parse_err("fn main() { ((print(1))); }");
+        assert_eq!(d.code, codes::E0202);
+        assert!(d.help.contains("remove the parentheses"), "{}", d.help);
+        assert!(parse(&lex("fn main() { print(1); }").unwrap()).is_ok());
+
+        let d = parse_err("fn main() { (f()); }");
+        assert_eq!(d.code, codes::E0202);
+        assert!(d.help.contains("remove the parentheses"), "{}", d.help);
+        assert!(parse(&lex("fn main() { f(); }").unwrap()).is_ok());
+
+        // Other expressions do not get the tail suggestion (a value tail of
+        // main would be E1101): the help names let or print, both of which
+        // parse as statements.
         let d = parse_err("fn main() { 1 + 2; }");
-        assert!(
-            d.help.contains("use it as the block's tail expression"),
-            "{}",
-            d.help
-        );
+        assert_eq!(d.code, codes::E0202);
+        assert!(d.help.contains("let"), "{}", d.help);
+        assert!(d.help.contains("print(...)"), "{}", d.help);
+        assert!(!d.help.contains("tail expression"), "{}", d.help);
+        assert!(parse(&lex("fn main() { let x = 1 + 2; }").unwrap()).is_ok());
+        assert!(parse(&lex("fn main() { print(1 + 2); }").unwrap()).is_ok());
+        // The reason no longer claims other expressions have no effect.
+        assert!(!d.reason.contains("no effect"), "{}", d.reason);
     }
 }

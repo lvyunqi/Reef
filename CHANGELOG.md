@@ -274,6 +274,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck5 05: E0202 help is chosen from the expression shape after
+  stripping outer parentheses: a string literal says to move into
+  `print(...);`, a parenthesised call (of `print` or a function) says to
+  drop the parentheses, and any other expression suggests `let` or
+  `print(...)` rather than a tail expression that may mismatch the block.
+  The reason no longer claims other expressions have no effect. Add two
+  corpus cases (`parenthesised_string_statement`,
+  `parenthesised_print_nested_statement`), update the four E0202 case
+  texts and the parser help test, and check the suggested rewrites in sema.
 - recheck5 03/04: diagnostic help now receives the operator's operand
   requirement and the unit-return/unit-tail position. `-b()` no longer
   says to drop the argument list (E1104), `1 + g` names the needed `Int`
