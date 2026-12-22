@@ -136,11 +136,14 @@ empty, argument list. Calls to functions declared later in the file are
 allowed. There are no lambdas, no method calls, and no first-class functions.
 Names that are not followed by `(` denote values.
 
-**REQ-018.** `true` and `false` are booleans. A string literal is only valid as
-an argument of `print`; in any expression that reaches the type checker it is
-an error `E1109`. A string-literal statement is rejected earlier by the
-parser as `E0202` (REQ-014), because the parser stops before name resolution
-and typing. There are no other literal forms in M1.
+**REQ-018.** `true` and `false` are booleans. A string literal is valid only
+as a direct argument of `print`: a string literal that is a direct `print`
+argument is accepted as text and does not need a type, while in any other
+expression that reaches the type checker it is an error `E1109` (a
+parenthesised string, such as `print(("x"))`, is not a direct argument). A
+string-literal statement is rejected earlier by the parser as `E0202`
+(REQ-014), because the parser stops before name resolution and typing. There
+are no other literal forms in M1.
 
 **REQ-019.** If a block contains a tail expression, that expression is the
 block's value. It is written without a trailing semicolon and must be the last
@@ -166,13 +169,23 @@ reports `E0204` at the first token that would open the 513th.
 The bound counts the shape of the tree rather than the order of parsing. A
 tall subexpression keeps its levels when an enclosing group or operator wraps
 it, and a completed operand does not count against a later operand of the same
-chain. The enclosing block and the enclosing initializer or call each use a
-level before the first parenthesis in the value, so the source depth that
-reaches the bound depends on where the value is written: 510 parentheses
-around a value in a `let` initializer reach the bound, and one more is
-rejected. Programs past the bound are rejected the same way regardless of the
-shape that nests them, which is part of M1's guarantee that an input either
-builds or is rejected with a diagnostic.
+chain. A block, a parenthesised group, a prefix operator, a call, and a binary
+operator each add one level above the expression they contain; a leaf
+expression adds none of its own. In `let x = true;` inside a function body,
+the block is level 1 and the leaf `true` is at level 2 (the initializer
+position itself adds no extra level beyond the block). In
+`let x = (((true)));` the block is level 1, each parenthesis is one more
+level, and the leaf sits inside them; 510 parentheses (levels 1..511 for block
+and groups) leave the leaf at level 512 and are accepted, and the 511th
+parenthesis opens level 513 and is rejected.
+
+`E0204` is attributed to the token that opens the level past the bound: the
+`{` of a block, the `(` of a parenthesised group (not the first token inside
+it), the prefix operator token, the binary operator token of a fold, or the
+first token of a call or argument expression that is itself too deep. Programs
+past the bound are rejected the same way regardless of the shape that nests
+them, which is part of M1's guarantee that an input either builds or is
+rejected with a diagnostic.
 
 ## Ambiguities resolved
 

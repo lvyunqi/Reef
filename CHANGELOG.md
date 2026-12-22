@@ -274,6 +274,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck7 B1-B4: REQ-041 now separates the tree-height formula (a leaf adds
+  no level; 510 parentheses in a `let` are accepted, 511 rejected) from the
+  E0204 attribution token (block `{`, group `(`, prefix/binary operator, or
+  the first token of an over-deep call or argument); REQ-025 and the E1001
+  registry row state that a declared function name is E1008 for reads and
+  assignment targets; REQ-018 names the direct `print` string argument as
+  the one untyped expression and the E0202 row says an unwrapped call;
+  REQ-051 distinguishes discarding high bits from the checked truncating
+  division of REQ-054/055.
 - recheck7 A6-A8: the parser tracks how many open levels are blocks, so an
   expression that would be the 513th level after 512 blocks gets the
   reduce-nested-blocks help instead of advice to simplify a literal; E0105

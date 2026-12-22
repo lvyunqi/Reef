@@ -74,7 +74,10 @@ a function.
 
 **REQ-025.** A variable name that has no visible binding is error `E1001`,
 reported at the name, except that a variable expression that names a declared
-function is error `E1008` at the name. A call whose callee is the name of a
+function is error `E1008` at the name. This rule covers a name read as a
+variable (not followed by `(`) and the target of an assignment; for an
+assignment target that names a declared function, REQ-026 states that the
+error is `E1008` at the name as well. A call whose callee is the name of a
 visible variable is error `E1007` at the callee name, but only when no
 function of that name is declared: a declared function wins over a variable
 of the same name (REQ-024). A call whose callee is neither a declared function

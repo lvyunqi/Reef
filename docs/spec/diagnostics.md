@@ -109,11 +109,11 @@ Codes in use in M1:
 | `E0104` | Integer literal above `9223372036854775807` | First digit |
 | `E0105` | Invalid integer literal (letter or identifier character directly after digits) | First digit |
 | `E0201` | Unexpected token or end of file, where a specific token or construct was expected | The unexpected token, or the end of the file |
-| `E0202` | An expression that is not a call is used as a statement | First token of the expression |
+| `E0202` | An expression that is not an unwrapped call (including a parenthesised call) is used as a statement | First token of the expression |
 | `E0203` | A `fn` definition appears inside a block | The `fn` keyword |
 | `E0204` | An expression, block, prefix operator, or binary fold nests past the implementation limit | The first token that would open the level past the limit |
 | `E0205` | A function declaration has more parameters than the implementation limit | The name of the first parameter past the limit |
-| `E1001` | Use of a variable name with no visible binding | The name |
+| `E1001` | Use of a variable name with no visible binding (a declared function name is `E1008`, not `E1001`) | The name |
 | `E1002` | Call of a name that is neither a declared function nor a visible variable | The callee name |
 | `E1003` | Duplicate function name, or a function declared with the reserved builtin name `print` | The second function name, or the `print` name |
 | `E1004` | Duplicate parameter name in one function | The second parameter name |

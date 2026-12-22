@@ -12,9 +12,11 @@ range from `-9223372036854775808` (`-2^63`) to `9223372036854775807`
 
 **REQ-051.** Every arithmetic operator is checked. `+`, `-`, `*`, unary `-`,
 `/`, and `%` MUST produce a value that is mathematically defined within the
-`Int` range. They MUST NOT wrap, saturate, or truncate. If the mathematical
-result is outside the `Int` range, the program traps as described in
-REQ-056.
+`Int` range. They MUST NOT wrap, saturate, or discard high bits to hide an
+out-of-range result. (Integer division and remainder truncate towards zero as
+defined in REQ-054 and REQ-055; that is the defined quotient, not an overflow.)
+If the mathematical result is outside the `Int` range, the program traps as
+described in REQ-056.
 
 **REQ-052.** Unary `-x` yields the negation of `x`. It traps when `x` is
 `-9223372036854775808`, the only value whose negation is not representable.
