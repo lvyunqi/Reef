@@ -11,7 +11,7 @@ of: a string literal, an `Int` expression, or a `Bool` expression. A `print`
 argument is checked as follows, left to right: an argument that is itself a
 `print` call is error `E1111` at its `print` keyword; an argument whose type is
 unit (for example a call to a function with no return type, or a parenthesised
-block) is error `E1105` at the start of the argument; a string literal is
+call to one) is error `E1105` at the start of the argument; a string literal is
 accepted; any other argument whose type is neither `Int` nor `Bool` is error
 `E1108` at the start of the argument. A string literal used anywhere other
 than directly as an argument of `print` is error `E1109` at the literal; a

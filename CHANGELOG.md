@@ -252,6 +252,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - `docs/spec/semantics.md`: REQ-033's final sentence no longer claims every
   value position reports a unit call as E1105; conditions report E1102,
   operator operands E1104, and the remaining value positions E1105.
+- `docs/spec/grammar.md`: the EBNF primary now spells out the `print` call
+  form (print is a keyword), REQ-012 notes the semicolon omission the EBNF
+  does not write, and REQ-019 says `print` may be a unit-tail expression;
+  io.md replaces the unreachable parenthesised-block example.
 - `docs/spec` grammar: REQ-010 now says a program is zero or more function
   definitions, matching the EBNF and the E1005 path for an empty source file.
 - Add a trap end-to-end test whose source path contains a line feed, so the

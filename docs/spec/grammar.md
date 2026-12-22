@@ -47,7 +47,9 @@ tail       = expr ;
 **REQ-012.** `let`, `return`, `break`, and `continue` statements end with a
 semicolon. A semicolon directly before the closing `}` of a block MAY be
 omitted for `return`, `break`, and `continue`; it MUST NOT be omitted for
-`let`. For example `if n < 2 { return n }` is well formed, and so is
+`let`. The EBNF above writes the semicolon as required; read `return_stmt`,
+`break_stmt`, and `continue_stmt` with this omission allowed before `}`.
+For example `if n < 2 { return n }` is well formed, and so is
 `if n < 2 { return n; }`.
 
 **REQ-013.** Assignment is recognised by an identifier followed by `=`. It is
@@ -91,8 +93,15 @@ multiplicative = unary { ( "*" | "/" | "%" ) unary } ;
 unary      = ( "-" | "!" ) unary | primary ;
 primary    = INT | "true" | "false" | STRING
            | IDENT [ "(" [ expr { "," expr } ] ")" ]
+           | "print" "(" [ expr { "," expr } ] ")"
            | "(" expr ")" ;
 ```
+
+`print` is a keyword, not an `IDENT`, so its call form is written out in
+`primary`. The form parses anywhere an expression is expected, but the type
+checker accepts it only as a statement or as the tail of a block whose
+expected type is unit; in any other position it is error `E1111`
+([io.md](io.md) `REQ-060`).
 
 **REQ-015.** Operator precedence from highest to lowest is: unary `-` and `!`;
 `*`, `/`, `%`; `+`, `-`; `==`, `!=`, `<`, `<=`, `>`, `>=`; `&&`; `||`.
@@ -126,9 +135,11 @@ other literal forms in M1.
 
 **REQ-019.** If a block contains a tail expression, that expression is the
 block's value. It is written without a trailing semicolon and must be the last
-item before `}`. `if`, `while`, `loop`, and `print` used as a statement have
-unit value; they are not expressions and cannot be used as a tail. An empty
-block has unit value.
+item before `}`. `if`, `while`, and `loop` used as a statement have unit
+value; they are not expressions and cannot be used as a tail. `print(...)` is
+the one call form that may be a tail expression: its value is unit and it is
+valid only where the block's expected type is unit (REQ-014). An empty block
+has unit value.
 
 **REQ-041.** Nesting is bounded so that the compiler's own recursion stays
 finite. The nesting depth of a program is the height of its syntax tree: the
