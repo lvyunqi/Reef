@@ -274,6 +274,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck7 A2: the reef executable now ignores SIGXFSZ (25) at entry (the
+  only `unsafe` in the package; the library keeps `#![forbid(unsafe_code)]`),
+  so a write to a regular file past RLIMIT_FSIZE returns EFBIG and takes the
+  normal error path instead of terminating the process: `--help` exits 1
+  with a driver error, a usage error keeps status 2 when stderr is limited,
+  and a failed object write reports a driver error, keeps the old output
+  and cleans its scratch directory. Add a Linux CLI test under `ulimit -f 0`.
 - recheck7 A1: the partial output's inode is now compared with the previous
   output's before check_linked can add the owner read bit, and a partial
   output with more than one hard link is refused before any chmod, so a cc

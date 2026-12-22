@@ -893,6 +893,100 @@ fn compiler_stream_write_failures_keep_their_exit_statuses() {
     assert_eq!(dir.entries(), vec!["err_type_mismatch.rf", "prog"]);
 }
 
+// REQ-080, REQ-086, REQ-087: a write to a regular file past RLIMIT_FSIZE
+// raises SIGXFSZ, whose default action would terminate the compiler before
+// its error handling and cleanup run. The compiler ignores SIGXFSZ at entry
+// (recheck7 A2): help output to a size-limited file is a driver error with
+// status 1, a usage error keeps status 2 when stderr is size-limited, and a
+// failed object write leaves the old output and no scratch directory.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compiler_keeps_exit_codes_and_cleanup_under_a_file_size_limit() {
+    use std::process::Stdio;
+    let dir = TempDir::new("cli-fsize");
+    let hello = copy_fixture(&dir, "hello.rf");
+    fs::write(dir.join("prog"), b"old\n").expect("write sentinel output");
+
+    let run_limited = |args: &[&str], stdout: fs::File, stderr: Option<fs::File>| {
+        let mut command = Command::new("bash");
+        command
+            .arg("-c")
+            .arg("ulimit -c 0; ulimit -f 0; exec \"$0\" \"$@\"")
+            .arg(env!("CARGO_BIN_EXE_reef"))
+            .args(args)
+            .current_dir(dir.path())
+            .stdout(stdout)
+            .stdin(Stdio::null());
+        if let Some(stderr) = stderr {
+            command.stderr(stderr);
+        } else {
+            command.stderr(Stdio::piped());
+        }
+        command.output().expect("run reef under a file size limit")
+    };
+
+    // Help output to a size-limited regular file: driver error, exit 1.
+    let out = fs::File::create(dir.join("help.out")).expect("create help.out");
+    let output = run_limited(&["--help"], out, None);
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "help write past RLIMIT_FSIZE must exit 1: {:?}, stderr {:?}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.starts_with("error: cannot write to standard output: "),
+        "unexpected driver error: {stderr:?}"
+    );
+    assert_eq!(stderr.matches('\n').count(), 1, "{stderr:?}");
+
+    // Usage error with a size-limited stderr: status 2 is kept.
+    let err_file = fs::File::create(dir.join("usage.err")).expect("create usage.err");
+    let output = run_limited(
+        &[],
+        fs::File::create(dir.join("usage.out")).expect("create"),
+        Some(err_file),
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(2),
+        "usage error under a file size limit must keep status 2: {:?}",
+        output.status
+    );
+
+    // Object write to a size-limited directory: the compiler reports a driver
+    // error (not a signal), leaves the old output untouched and cleans its
+    // scratch directory. The file-size limit applies to every file the
+    // compiler writes, including the temporary object and its directory.
+    let output = run_limited(
+        &["build", &hello, "-o", "prog"],
+        fs::File::create(dir.join("b.out")).expect("create"),
+        None,
+    );
+    assert_eq!(
+        output.status.code(),
+        Some(1),
+        "a limited object write must be a driver error with status 1, not a signal: {:?}, stderr {:?}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read(dir.join("prog")).expect("read sentinel output"),
+        b"old\n",
+        "a failed build changed the old output"
+    );
+    let mut entries = dir.entries();
+    entries.retain(|name| !name.ends_with(".out") && !name.ends_with(".err"));
+    assert_eq!(
+        entries,
+        vec!["hello.rf", "prog"],
+        "scratch files were left behind"
+    );
+}
+
 // REQ-087: artifacts, permissions, and cleanup.
 
 #[test]
