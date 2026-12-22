@@ -166,7 +166,11 @@ are visible in every function body regardless of declaration order; direct
 and mutual recursion are allowed. A call used as an expression statement
 discards its result; a call to a function with return type `T` used as a
 statement is still valid. A call to a function with return type unit used
-where a value is required is error `E1105` at the start of the call.
+where a value is required is reported by the rule for that position: a
+condition is `E1102` (REQ-028, REQ-029), an operator operand is `E1104`
+(REQ-021), and any other value position — an argument, a `let` initializer,
+an assignment, a `return` operand, or a non-unit tail — is `E1105` at the
+start of the call. A `print` call in such a position is `E1111`.
 
 **REQ-034.** Every program MUST declare exactly one function named `main`;
 if there is none the error is `E1005` reported at line 1, column 1. `main`

@@ -249,6 +249,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   function of that name is declared, matching REQ-024's namespace rule and
   the implementation; trace `req_024_function_call_wins_over_variable` to
   REQ-024.
+- `docs/spec/semantics.md`: REQ-033's final sentence no longer claims every
+  value position reports a unit call as E1105; conditions report E1102,
+  operator operands E1104, and the remaining value positions E1105.
 - `docs/spec` grammar: REQ-010 now says a program is zero or more function
   definitions, matching the EBNF and the E1005 path for an empty source file.
 - Add a trap end-to-end test whose source path contains a line feed, so the
