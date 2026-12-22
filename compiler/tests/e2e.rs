@@ -1752,3 +1752,62 @@ fn req_064_eagain_write_waits_for_poll_and_retries() {
         "the runtime did not call poll after EAGAIN: {log:?}"
     );
 }
+
+// REQ-064: a line longer than the print buffer is written in chunks; a
+// short write in the middle of the chunked print must still reassemble the
+// complete line.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_short_write_recovers_across_chunked_print() {
+    require_linux!();
+    let dir = TempDir::new("req064-chunk-short");
+    let text = "x".repeat(2_500);
+    let source = format!("fn main() {{\n    print(\"{text}\");\n}}\n");
+    let input = write_source(&dir, "case.rf", &source);
+    build_ok(&dir, &input, "prog");
+
+    let shim = dir.join("shim.c");
+    fs::write(
+        &shim,
+        concat!(
+            "#define _GNU_SOURCE\n",
+            "#include <dlfcn.h>\n",
+            "#include <unistd.h>\n",
+            "#include <fcntl.h>\n",
+            "#include <stdlib.h>\n",
+            "#include <string.h>\n",
+            "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
+            "static long shorted = 0;\n",
+            "ssize_t write(int fd, const void *buf, size_t count) {\n",
+            "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
+            "    if (fd == 1 && count > 2) { shorted++; return real_write(fd, buf, count / 2); }\n",
+            "    return real_write(fd, buf, count);\n",
+            "}\n",
+        ),
+    )
+    .expect("write the write shim");
+    let shim_so = dir.join("shim.so");
+    let status = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&shim_so)
+        .arg(&shim)
+        .arg("-ldl")
+        .status()
+        .expect("run cc for the shim");
+    assert!(status.success(), "cc could not build the write shim");
+
+    let output = std::process::Command::new("./prog")
+        .current_dir(dir.path())
+        .env("LD_PRELOAD", "./shim.so")
+        .output()
+        .expect("run prog with the shim");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), format!("{text}\n"));
+    assert!(output.stderr.is_empty());
+}

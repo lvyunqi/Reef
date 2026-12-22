@@ -223,6 +223,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   a directory name containing a line feed.
 - Add an end-to-end test that a write returning EAGAIN is retried after poll
   reports the descriptor writable (REQ-064).
+- Add an end-to-end test that a short write in the middle of a chunked
+  (over-buffer) print still produces the complete line (REQ-064).
 - The linker partial-failure test is gated to the supported host; the
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows
