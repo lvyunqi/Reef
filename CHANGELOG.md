@@ -221,6 +221,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Escape the output and object paths inside a `cc` failure detail before the
   detail is collapsed to one driver-error line (REQ-090), with a CLI test for
   a directory name containing a line feed.
+- Add an end-to-end test that a write returning EAGAIN is retried after poll
+  reports the descriptor writable (REQ-064).
 - The linker partial-failure test is gated to the supported host; the
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows

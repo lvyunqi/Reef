@@ -1670,3 +1670,85 @@ fn req_064_zero_progress_write_ends_the_attempt() {
         "the shim did not inject a zero-byte write: {log:?}"
     );
 }
+
+// REQ-064: a write that returns EAGAIN is retried after poll() reports the
+// descriptor writable. A preloaded shim makes the first write fail with
+// EAGAIN and logs the poll call.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_eagain_write_waits_for_poll_and_retries() {
+    require_linux!();
+    let dir = TempDir::new("req064-eagain");
+    let source = "fn main() {\n    print(\"after eagain\");\n}\n";
+    let input = write_source(&dir, "case.rf", source);
+    build_ok(&dir, &input, "prog");
+
+    let shim = dir.join("shim.c");
+    fs::write(
+        &shim,
+        concat!(
+            "#define _GNU_SOURCE\n",
+            "#include <dlfcn.h>\n",
+            "#include <unistd.h>\n",
+            "#include <errno.h>\n",
+            "#include <fcntl.h>\n",
+            "#include <stdlib.h>\n",
+            "#include <string.h>\n",
+            "#include <poll.h>\n",
+            "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
+            "static int (*real_poll)(struct pollfd *, nfds_t, int) = 0;\n",
+            "static int eagain_done = 0;\n",
+            "static void note(const char *what) {\n",
+            "    const char *path = getenv(\"REEF_WRITE_SHIM_LOG\");\n",
+            "    if (!path) return;\n",
+            "    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);\n",
+            "    if (fd >= 0) { real_write(fd, what, strlen(what)); close(fd); }\n",
+            "}\n",
+            "int poll(struct pollfd *fds, nfds_t n, int timeout) {\n",
+            "    if (!real_poll) real_poll = (int (*)(struct pollfd *, nfds_t, int))dlsym(RTLD_NEXT, \"poll\");\n",
+            "    note(\"poll\\n\");\n",
+            "    return real_poll(fds, n, timeout);\n",
+            "}\n",
+            "ssize_t write(int fd, const void *buf, size_t count) {\n",
+            "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
+            "    if (fd == 1 && !eagain_done) { eagain_done = 1; errno = EAGAIN; note(\"eagain\\n\"); return -1; }\n",
+            "    return real_write(fd, buf, count);\n",
+            "}\n",
+        ),
+    )
+    .expect("write the write shim");
+    let shim_so = dir.join("shim.so");
+    let status = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&shim_so)
+        .arg(&shim)
+        .arg("-ldl")
+        .status()
+        .expect("run cc for the shim");
+    assert!(status.success(), "cc could not build the write shim");
+
+    let output = std::process::Command::new("./prog")
+        .current_dir(dir.path())
+        .env("LD_PRELOAD", "./shim.so")
+        .env("REEF_WRITE_SHIM_LOG", "shim.log")
+        .output()
+        .expect("run prog with the shim");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "after eagain\n");
+    assert!(output.stderr.is_empty());
+    let log = fs::read_to_string(dir.join("shim.log")).expect("read the shim log");
+    assert!(
+        log.contains("eagain"),
+        "the shim did not inject EAGAIN: {log:?}"
+    );
+    assert!(
+        log.contains("poll"),
+        "the runtime did not call poll after EAGAIN: {log:?}"
+    );
+}
