@@ -25,10 +25,18 @@ impl ScratchDir {
     /// `mkdir` fails when the name exists, so a name another process has
     /// taken is skipped and the next id is tried. On Unix the directory is
     /// created private to the calling user.
-    fn create(directory: &Path) -> Result<ScratchDir, String> {
+    /// The name the caller asked for as the output is never used for the
+    /// scratch directory: a build may target a file called `.reef-...`, and
+    /// claiming that name would make the final rename land on a directory.
+    fn create(directory: &Path, reserved: &Path) -> Result<ScratchDir, String> {
+        let reserved_name = reserved.file_name();
         loop {
             let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
-            let path = directory.join(format!(".reef-{}-{}", std::process::id(), id));
+            let name = format!(".reef-{}-{}", std::process::id(), id);
+            if Some(name.as_str()) == reserved_name.and_then(|name| name.to_str()) {
+                continue;
+            }
+            let path = directory.join(&name);
             match make_private_dir(&path) {
                 Ok(()) => return Ok(ScratchDir { path }),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -98,7 +106,7 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
         Some(parent) if !parent.as_os_str().is_empty() => parent.to_path_buf(),
         _ => PathBuf::from("."),
     };
-    let scratch = ScratchDir::create(&directory)?;
+    let scratch = ScratchDir::create(&directory, output_path)?;
     let object_path = scratch.path.join("object.o");
     let partial_path = scratch.path.join("output");
 
@@ -237,7 +245,8 @@ mod tests {
     #[test]
     fn scratch_directory_is_private_and_removed_on_drop() {
         let base = test_base("private");
-        let scratch = ScratchDir::create(&base).expect("create scratch directory");
+        let scratch =
+            ScratchDir::create(&base, &base.join("prog")).expect("create scratch directory");
         assert!(scratch.path.is_dir());
         #[cfg(unix)]
         {
@@ -274,7 +283,8 @@ mod tests {
             let _ = fs::remove_dir_all(&base);
             return;
         }
-        let scratch = ScratchDir::create(&base).expect("create scratch directory");
+        let scratch =
+            ScratchDir::create(&base, &base.join("prog")).expect("create scratch directory");
         let mode = fs::metadata(&scratch.path)
             .expect("scratch metadata")
             .permissions()
@@ -288,14 +298,32 @@ mod tests {
     }
 
     #[test]
+    fn scratch_directory_never_takes_the_output_name() {
+        let base = test_base("collision");
+        // The next name the allocator would try is the one to reserve; the
+        // created directory must skip it.
+        let next = NEXT_ID.load(Ordering::Relaxed);
+        let reserved = base.join(format!(".reef-{}-{}", std::process::id(), next));
+        let scratch = ScratchDir::create(&base, &reserved).expect("create scratch directory");
+        assert_ne!(
+            scratch.path.file_name(),
+            reserved.file_name(),
+            "the scratch directory reused the reserved output name"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn scratch_directory_creation_is_exclusive() {
         let base = test_base("exclusive");
-        let first = ScratchDir::create(&base).expect("create scratch directory");
+        let first =
+            ScratchDir::create(&base, &base.join("prog")).expect("create scratch directory");
         assert!(
             make_private_dir(&first.path).is_err(),
             "an existing scratch directory name must not be reused"
         );
-        let second = ScratchDir::create(&base).expect("create another scratch directory");
+        let second = ScratchDir::create(&base, &base.join("prog"))
+            .expect("create another scratch directory");
         assert_ne!(first.path, second.path);
         let _ = fs::remove_dir_all(&base);
     }

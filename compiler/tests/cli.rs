@@ -1127,6 +1127,48 @@ fn build_succeeds_under_a_restrictive_umask() {
     assert_eq!(dir.entries(), vec!["hello.rf", "prog"]);
 }
 
+// REQ-081, REQ-087: the scratch directory never claims the output name, so
+// an output named like a scratch candidate (`.reef-<pid>-0`) still builds.
+
+#[cfg(unix)]
+#[test]
+fn output_named_like_a_scratch_directory_builds() {
+    require_linux!();
+    let dir = TempDir::new("cli-scratch-name");
+    copy_fixture(&dir, "hello.rf");
+
+    // After exec the child has the shell's pid, so the first scratch
+    // candidate name equals the requested output name.
+    let output = Command::new("sh")
+        .arg("-c")
+        .arg("exec \"$1\" build hello.rf -o \".reef-$$-0\"")
+        .arg("sh")
+        .arg(env!("CARGO_BIN_EXE_reef"))
+        .current_dir(dir.path())
+        .output()
+        .expect("run reef with a scratch-like output name");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+    assert!(output.stderr.is_empty());
+
+    let mut names: Vec<String> = fs::read_dir(dir.path())
+        .expect("read dir")
+        .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    assert_eq!(names.len(), 2, "extra files left: {names:?}");
+    assert_eq!(names[0], "hello.rf");
+    assert!(names[1].starts_with(".reef-"), "{names:?}");
+    let built = run_program(&dir.join(&names[1]));
+    assert_eq!(built.status, 0);
+    assert_eq!(built.out(), "hello\n");
+}
+
 // REQ-078: a deeply nested expression is handled without crashing the compiler.
 //
 // Parsing and type checking follow the expression tree recursively, so these
