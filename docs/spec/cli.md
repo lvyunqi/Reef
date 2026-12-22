@@ -82,7 +82,10 @@ that is not valid UTF-8; and an argument after `--help` or `--version`. A path
 beginning with `-` is not accepted in M1. An error line is `error: <message>`
 followed by the usage text: three lines for an error in the top-level
 command line, and the single build usage line for an error inside `reef
-build`.
+build`. A non-UTF-8 argument is assigned to the command line the first
+argument selects: with `build` as the first argument the error uses the
+single build usage line, wherever the bad argument appears, and otherwise
+the three-line top-level summary.
 
 **REQ-086.** Exit statuses: 0 for a successful build (or `--help` /
 `--version` when its text is written); 1 for a failed build, including a

@@ -1727,6 +1727,9 @@ fn nesting_limit_counts_the_height_of_the_tree() {
 }
 
 // REQ-085: an argument that is not valid UTF-8 is a usage error, not a panic.
+// The usage text is the one for the command line being parsed: the three-line
+// top-level summary for a top-level argument, and the single build usage line
+// when the command is `reef build`, whatever position the bad argument is in.
 
 #[cfg(unix)]
 #[test]
@@ -1735,20 +1738,62 @@ fn non_utf8_argument_is_a_usage_error() {
     use std::os::unix::ffi::OsStringExt;
 
     let dir = TempDir::new("cli-non-utf8");
-    let argument = OsString::from_vec(vec![b'x', 0xFF]);
-    let output = Command::new(env!("CARGO_BIN_EXE_reef"))
-        .current_dir(dir.path())
-        .arg(&argument)
-        .output()
-        .expect("run reef");
+    let bad_path = || OsString::from_vec(vec![b'x', 0xFF]);
+    let bad_option = || OsString::from_vec(vec![b'-', b'o', b'x', 0xFF]);
+
+    let run = |args: &[OsString]| {
+        Command::new(env!("CARGO_BIN_EXE_reef"))
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .expect("run reef")
+    };
+
+    // Top-level: a non-UTF-8 argv[1] is an unknown top-level argument.
+    let output = run(&[bad_path()]);
     assert_eq!(output.status.code(), Some(2));
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.starts_with("error: argument is not valid UTF-8\n"),
-        "{stderr:?}"
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!("error: argument is not valid UTF-8\n{TOP_USAGE}\n")
     );
-    assert!(!stderr.contains("panicked"));
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"));
     assert!(output.stdout.is_empty());
+
+    // `reef build <bad>`: the input path argument is not valid UTF-8; the
+    // error line is followed by the one-line build usage, not the top-level
+    // three-line summary.
+    let output = run(&[OsString::from("build"), bad_path()]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!("error: argument is not valid UTF-8\n{BUILD_USAGE}\n")
+    );
+    assert!(output.stdout.is_empty());
+
+    // `reef build -o <bad> hello.rf`: a non-UTF-8 option value under build.
+    let output = run(&[
+        OsString::from("build"),
+        OsString::from("-o"),
+        bad_path(),
+        OsString::from("hello.rf"),
+    ]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!("error: argument is not valid UTF-8\n{BUILD_USAGE}\n")
+    );
+    assert!(output.stdout.is_empty());
+
+    // `reef build <bad with -o prefix>`: the invalid byte is inside an
+    // option token itself.
+    let output = run(&[OsString::from("build"), bad_option()]);
+    assert_eq!(output.status.code(), Some(2));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        format!("error: argument is not valid UTF-8\n{BUILD_USAGE}\n")
+    );
+    assert!(output.stdout.is_empty());
+
     assert_eq!(dir.entries(), Vec::<String>::new());
 }
 

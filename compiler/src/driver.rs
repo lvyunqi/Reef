@@ -24,13 +24,23 @@ const BUILD_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-fo
 /// Runs the command line with operating-system argument values.
 ///
 /// This is the entry point `main` uses: an argument that is not valid UTF-8
-/// is a usage error (exit status 2) instead of a panic.
+/// is a usage error (exit status 2) instead of a panic. The usage that is
+/// printed depends on the subcommand the non-UTF-8 argument belongs to: once
+/// the first argument is `build`, the error uses the one-line build usage
+/// (REQ-085), even when the invalid argument is the subcommand-adjacent
+/// path or option value.
 pub fn run_os(args: &[std::ffi::OsString]) -> i32 {
+    let build_command = args.first().is_some_and(|first| first == "build");
+    let usage = if build_command {
+        BUILD_USAGE
+    } else {
+        TOP_USAGE
+    };
     let mut utf8 = Vec::with_capacity(args.len());
     for arg in args {
         match arg.to_str() {
             Some(text) => utf8.push(text.to_string()),
-            None => return usage_error("argument is not valid UTF-8", TOP_USAGE),
+            None => return usage_error("argument is not valid UTF-8", usage),
         }
     }
     run(&utf8)
