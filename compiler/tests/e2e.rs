@@ -1491,4 +1491,33 @@ fn req_064_write_failure_ends_the_attempt_and_the_program_continues() {
         output.stderr.is_empty(),
         "a failed write must not write a diagnostic"
     );
+
+    // A trap after the failed print proves that execution continued: the
+    // program is not killed or stopped by the failed write.
+    let trap_source = concat!(
+        "fn main() {\n",
+        "    print(\"before\");\n",
+        "    let zero: Int = 0;\n",
+        "    print(1 / zero);\n",
+        "}\n",
+    );
+    let trap_input = write_source(&dir, "trap.rf", trap_source);
+    build_ok(&dir, &trap_input, "trapprog");
+    let full = fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("open /dev/full");
+    let output = std::process::Command::new(dir.join("trapprog"))
+        .stdout(full)
+        .output()
+        .expect("run trapprog");
+    assert_eq!(
+        output.status.code(),
+        Some(70),
+        "a trap after a failed write must still trap"
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: runtime trap: division by zero at trap.rf:4:13\n"
+    );
 }

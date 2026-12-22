@@ -202,5 +202,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   the expected type (which is impossible: `main` cannot declare a return
   type and the change gives E1006). It now says to remove the value or print
   it.
+- The parameter-count limit is checked over every declaration before any body
+  is checked, so a call from an earlier body no longer hides the E0205
+  diagnostic.
+- The linker partial-failure test is gated to the supported host; the
+  conformance test-name check no longer accepts a function name that only
+  appears inside a string literal; the write-failure test now also shows
+  that execution continues to a later trap.
 
 [Unreleased]: https://github.com/lvyunqi/Reef/compare/main...HEAD

@@ -1011,6 +1011,7 @@ fn req_077_driver_errors() {
 fn linker_that_writes_and_fails_is_a_clean_link_failure() {
     use std::os::unix::fs::PermissionsExt;
 
+    require_linux!();
     let dir = TempDir::new("cli-linker-partial");
     let hello = copy_fixture(&dir, "hello.rf");
     let previous = dir.join("prog");

@@ -36,6 +36,19 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
         return Err(bad_main_signature(&main_function.name_loc));
     }
 
+    // The parameter-count limit is a declaration check: it runs over every
+    // declaration before any body is checked, so an oversized declaration is
+    // reported even when an earlier body would fail against it first.
+    for function in program.functions.iter() {
+        if function.params.len() > MAX_FUNCTION_PARAMETERS as usize {
+            return Err(too_many_parameters(
+                &function.params[MAX_FUNCTION_PARAMETERS as usize].name_loc,
+                &function.name,
+                function.params.len(),
+            ));
+        }
+    }
+
     let mut functions = Vec::with_capacity(program.functions.len());
     for function in program.functions.iter() {
         functions.push(check_function(program, &names, function)?);
@@ -75,14 +88,6 @@ fn check_function(
             return Err(duplicate_param(&param.name_loc, &param.name));
         }
     }
-    if function.params.len() > MAX_FUNCTION_PARAMETERS as usize {
-        return Err(too_many_parameters(
-            &function.params[MAX_FUNCTION_PARAMETERS as usize].name_loc,
-            &function.name,
-            function.params.len(),
-        ));
-    }
-
     let return_type = match function.return_type {
         Some(Type::Int) => HType::Int,
         Some(Type::Bool) => HType::Bool,
@@ -1356,6 +1361,15 @@ mod tests {
             vec!["1"; MAX_FUNCTION_PARAMETERS as usize + 1].join(", ")
         );
         assert_eq!(err(&called).code, codes::E0205);
+
+        // The limit is a declaration check: it is reported at the oversized
+        // declaration even when an earlier body calls it with the wrong
+        // number of arguments first.
+        let forward = format!(
+            "fn main() {{ f(1); }}\nfn f({}) {{ }}",
+            params(MAX_FUNCTION_PARAMETERS as usize + 1)
+        );
+        assert_eq!(err(&forward).code, codes::E0205);
     }
 
     #[test]

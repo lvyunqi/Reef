@@ -126,8 +126,9 @@ path as a JSON string.
 The phases run in this order: reading, lexing, parsing, declaration checks,
 type checking. The first error found ends the build, so later errors are never
 reported. Within declaration checks the order is: duplicate function names in
-source order; then `main` existence; then the `main` signature; then parameter
-duplicates and function bodies in source order.
+source order; then `main` existence; then the `main` signature; then the
+parameter-count limit over every declaration; then parameter duplicates and
+function bodies in source order.
 
 For an expression, the type checker first checks the expression's own
 operands and subexpressions left to right, then checks the result against the

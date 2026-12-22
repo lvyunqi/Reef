@@ -51,11 +51,11 @@ single system call: a line MAY be written with more than one write operation,
 and a line longer than the print buffer is written in chunks. If the
 operating system accepts only part of a write, the compiler's runtime MAY
 retry the remaining bytes; the logical output MUST still be the complete
-line. If a write cannot make progress (it returns zero bytes, or an error
-other than interruption or a retryable condition) the write attempt ends and
-the rest of that line is not written; the program continues. M1 makes no
-guarantee about interleaving with other processes that share the same file
-descriptor.
+line. If a write cannot make progress — it returns zero bytes, or an error
+other than interruption or a retryable condition — that write attempt ends
+without a diagnostic and the program continues; the bytes it did not accept
+are not written, and later writes are still attempted. M1 makes no guarantee
+about interleaving with other processes that share the same file descriptor.
 
 ## Exit status
 

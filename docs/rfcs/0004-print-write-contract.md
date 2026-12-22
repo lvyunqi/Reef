@@ -34,8 +34,9 @@ their order, not the number of write operations: a line MAY be written with
 more than one write operation, and a line longer than the print buffer is
 written in chunks.
 **REQ-002.** If a write cannot make progress — it returns zero bytes, or an
-error other than interruption or a retryable condition — the write attempt
-ends and the rest of that line is not written; the program continues.
+error other than interruption or a retryable condition — that write attempt
+ends without a diagnostic and the program continues; the bytes it did not
+accept are not written, and later writes are still attempted.
 **REQ-003.** A write that fails with interruption or a retryable condition
 is retried; the logical output MUST still be the complete line.
 

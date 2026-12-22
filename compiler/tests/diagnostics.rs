@@ -2457,29 +2457,48 @@ fn the_conformance_table_names_only_existing_tests() {
 
 /// Returns whether `text` declares a test function named exactly `name`.
 ///
-/// The name must be a whole function identifier, not a prefix of a longer
-/// one: `req_077_driver` must not match `req_077_driver_errors`. The
-/// function must also carry a `#[test]` attribute (possibly after
-/// `#[cfg(...)]` lines), so a helper of the same name does not count.
+/// Only a declaration line counts: a line that starts with `fn <name>(`
+/// after optional indentation. A string literal that happens to contain
+/// such text is not a declaration. The declaration must carry a `#[test]`
+/// attribute in the attribute block immediately above it.
 fn declares_test(text: &str, name: &str) -> bool {
     let needle = format!("fn {name}(");
-    for (at, _) in text.match_indices(&needle) {
-        if at > 0 {
-            let before = text[..at].chars().last().unwrap();
-            if before.is_ascii_alphanumeric() || before == '_' {
-                continue;
-            }
+    let lines: Vec<&str> = text.lines().collect();
+    for (index, line) in lines.iter().enumerate() {
+        if !line.trim_start().starts_with(&needle) {
+            continue;
         }
-        let line_start = text[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
-        let attribute_area = &text[..line_start];
-        if attribute_area
-            .lines()
-            .rev()
-            .take(4)
-            .any(|line| line.trim() == "#[test]")
-        {
+        let mut above = index;
+        let mut has_test = false;
+        while above > 0 {
+            let candidate = lines[above - 1].trim();
+            if !candidate.starts_with("#[") {
+                break;
+            }
+            if candidate == "#[test]" {
+                has_test = true;
+            }
+            above -= 1;
+        }
+        if has_test {
             return true;
         }
     }
     false
+}
+
+// A name that merely appears in a source-string literal, or a declaration
+// with no #[test] attribute, is not a test. The helper must not accept it.
+#[test]
+fn declares_test_rejects_literals_and_plain_functions() {
+    let literal =
+        "fn req_060_parenthesised_print_tail() {\n    let source = concat!(\"fn say() {\");\n}\n";
+    assert!(!declares_test(literal, "say"));
+    assert!(!declares_test("fn helper() {}\n", "helper"));
+    assert!(declares_test("#[test]\nfn real_one() {}\n", "real_one"));
+    assert!(declares_test(
+        "#[cfg(unix)]\n#[test]\nfn real_two() {}\n",
+        "real_two"
+    ));
+    assert!(!declares_test("#[test]\nfn real_three() {}\n", "real_thre"));
 }
