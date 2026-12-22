@@ -49,13 +49,27 @@ impl Drop for ScratchDir {
 /// A directory's mode is filtered by the process umask: a umask such as 0100
 /// would strip the owner's search bit from the 0700 request and make the
 /// directory unusable. Set the mode explicitly after creation (chmod is not
-/// subject to the umask).
+/// subject to the umask), keeping the setgid bit a setgid parent directory
+/// made the kernel copy: clearing it would make files the linker creates
+/// belong to the wrong group. If setting the mode fails, remove the
+/// directory again so a failed build leaves nothing behind.
 #[cfg(unix)]
 fn make_private_dir(path: &Path) -> std::io::Result<()> {
     use std::fs::DirBuilder;
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     DirBuilder::new().mode(0o700).create(path)?;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
+    let inherited_setgid = fs::symlink_metadata(path)
+        .map(|metadata| metadata.permissions().mode() & 0o2000)
+        .unwrap_or(0);
+    let result = fs::set_permissions(
+        path,
+        std::fs::Permissions::from_mode(0o700 | inherited_setgid),
+    );
+    if let Err(error) = result {
+        let _ = fs::remove_dir(path);
+        return Err(error);
+    }
+    Ok(())
 }
 
 /// Creates a directory that no other process can enter or alter.
@@ -124,6 +138,26 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
         }
     }
 
+    // A restrictive umask can strip the owner execute bit cc gave the
+    // partial output; REQ-087 requires the executable bit, so set it on the
+    // partial path before the rename — the rename is the final commit step,
+    // and a failure before it leaves the old output untouched (REQ-081).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        match fs::metadata(&partial_path) {
+            Ok(metadata) => {
+                let mut permissions = metadata.permissions();
+                permissions.set_mode(permissions.mode() | 0o100);
+                if let Err(error) = fs::set_permissions(&partial_path, permissions) {
+                    return Err(format!("cannot set the output file permission: {error}"));
+                }
+            }
+            Err(error) => {
+                return Err(format!("cannot read the output file metadata: {error}"));
+            }
+        }
+    }
     if let Err(message) = check_replaceable(output_path) {
         return Err(format!(
             "cannot write output file `{}`: {message}",
@@ -135,24 +169,6 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
             "cannot write output file `{}`: {error}",
             crate::diag::escape_text(output)
         ));
-    }
-    // A restrictive umask can strip the owner execute bit cc gave the
-    // output; REQ-087 requires the executable bit, so set it explicitly.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        match fs::metadata(output_path) {
-            Ok(metadata) => {
-                let mut permissions = metadata.permissions();
-                permissions.set_mode(permissions.mode() | 0o100);
-                if let Err(error) = fs::set_permissions(output_path, permissions) {
-                    return Err(format!("cannot set the output file permission: {error}"));
-                }
-            }
-            Err(error) => {
-                return Err(format!("cannot read the output file metadata: {error}"));
-            }
-        }
     }
     Ok(())
 }
@@ -226,6 +242,25 @@ mod tests {
         let path = scratch.path.clone();
         drop(scratch);
         assert!(!path.exists(), "scratch directory was not removed");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn private_directory_keeps_an_inherited_setgid_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = test_base("setgid");
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o2777)).expect("set setgid on base");
+        let scratch = ScratchDir::create(&base).expect("create scratch directory");
+        let mode = fs::metadata(&scratch.path)
+            .expect("scratch metadata")
+            .permissions()
+            .mode();
+        assert_eq!(
+            mode & 0o7777,
+            0o2700,
+            "the inherited setgid bit was not kept: {mode:o}"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 

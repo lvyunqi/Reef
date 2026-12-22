@@ -231,6 +231,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Set the scratch directory's 0700 mode and the output's owner execute bit
   explicitly after creation, so a restrictive umask cannot break the build
   (REQ-087). Add a CLI test with umask 0100.
+- The output's owner execute bit is set on the partial file before the
+  rename (a failure then leaves the old output untouched), the scratch
+  directory keeps an inherited setgid bit, and a failed chmod removes the
+  directory again.
 - `docs/spec` grammar: REQ-010 now says a program is zero or more function
   definitions, matching the EBNF and the E1005 path for an empty source file.
 - Add a trap end-to-end test whose source path contains a line feed, so the
