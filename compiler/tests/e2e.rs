@@ -1878,3 +1878,32 @@ fn req_090_trap_message_escapes_the_source_path() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+// REQ-042: the 1024-parameter limit is the largest accepted declaration, and
+// a real call to it must pass arguments across the System V register and
+// stack boundaries: the first six in registers, the rest on the stack.
+
+#[test]
+fn req_042_max_parameters_call_and_run() {
+    require_linux!();
+    let count = reef::sema::MAX_FUNCTION_PARAMETERS as usize;
+    let mut source = String::from("fn big(");
+    for index in 0..count {
+        if index > 0 {
+            source.push_str(", ");
+        }
+        source.push_str(&format!("p{index}: Int"));
+    }
+    source.push_str(") {\n");
+    source.push_str("    print(p0, \" \", p5, \" \", p6, \" \", p1023);\n");
+    source.push_str("}\n\nfn main() {\n    big(");
+    for index in 0..count {
+        if index > 0 {
+            source.push_str(", ");
+        }
+        source.push_str(&(index + 1).to_string());
+    }
+    source.push_str(");\n}\n");
+    let run = run_source("req042-max-params", &source);
+    assert_ran(&run, 0, "1 6 7 1024\n");
+}

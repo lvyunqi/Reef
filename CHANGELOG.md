@@ -260,6 +260,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   to source errors; driver errors are described separately. Fix the sequence
   in which usage errors, same-file refusal, source checks, the host check,
   and code generation run.
+- Add an end-to-end test that declares and calls a 1024-parameter function,
+  checking the first, sixth, seventh, and last arguments cross the System V
+  register/stack boundary (REQ-042).
 - `docs/spec` grammar: REQ-010 now says a program is zero or more function
   definitions, matching the EBNF and the E1005 path for an empty source file.
 - Add a trap end-to-end test whose source path contains a line feed, so the

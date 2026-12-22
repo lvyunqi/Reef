@@ -62,7 +62,7 @@ that job is green.
 | `REQ-037` | `sema::tests::declaration_order_and_recursion`; `tests/e2e.rs::req_037_mutual_recursion` |
 | `REQ-038` | `sema::tests::local_inference` |
 | `REQ-039` | `sema::tests::predefined_names`; `tests/diagnostics.rs::declaration_errors` |
-| `REQ-042` | `sema::tests::parameter_count_limit`; `tests/diagnostics.rs::parameter_limit_reports_its_diagnostic` |
+| `REQ-042` | `sema::tests::parameter_count_limit`; `tests/diagnostics.rs::parameter_limit_reports_its_diagnostic`; `tests/e2e.rs::req_042_max_parameters_call_and_run` |
 
 ### Arithmetic and traps
 
