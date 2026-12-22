@@ -14,6 +14,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         tokens,
         position: 0,
         depth: 0,
+        block_depth: 0,
     };
     parser.program()
 }
@@ -32,6 +33,10 @@ struct Parser<'a> {
     position: usize,
     /// Current nesting depth of expressions and blocks.
     depth: u32,
+    /// How many of the open levels are blocks. Used to choose the E0204
+    /// help when the block depth alone has exhausted the bound and the next
+    /// level is a leaf that cannot be simplified (recheck7 A6).
+    block_depth: u32,
 }
 
 impl Parser<'_> {
@@ -170,7 +175,9 @@ impl Parser<'_> {
             return Err(too_deep_block(location));
         }
         self.enter_nesting_at(location)?;
+        self.block_depth += 1;
         let block = self.block_inner(location);
+        self.block_depth -= 1;
         self.depth -= 1;
         block
     }
@@ -398,6 +405,16 @@ impl Parser<'_> {
         // would not open a level (REQ-041).
         if !starts_expression(&self.peek().kind) {
             return Err(self.unexpected("an expression"));
+        }
+        if self.depth >= MAX_NESTING_DEPTH {
+            // When the open levels are blocks, their depth alone has
+            // exhausted the bound: the expression would be the 513th level
+            // but a literal has nothing to simplify or split, so the help
+            // names the outer blocks instead (recheck7 A6).
+            if self.block_depth >= MAX_NESTING_DEPTH {
+                return Err(too_deep_block(location));
+            }
+            return Err(too_deep(location));
         }
         self.enter_nesting_at(location)?;
         let result = self.binary(1);
@@ -699,9 +716,10 @@ fn too_deep(location: Location) -> Diagnostic {
     )
 }
 
-/// E0204 for a block that would nest past the bound. A run of nested blocks
+/// E0204 for a block that would nest past the bound, or for an expression
+/// whose open blocks alone already use every level. A run of nested blocks
 /// has no expression to split, so its help names fewer nested blocks
-/// (recheck6 A4).
+/// (recheck6 A4, recheck7 A6).
 fn too_deep_block(location: Location) -> Diagnostic {
     Diagnostic::new(
         codes::E0204,

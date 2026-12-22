@@ -274,6 +274,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck7 A6-A8: the parser tracks how many open levels are blocks, so an
+  expression that would be the 513th level after 512 blocks gets the
+  reduce-nested-blocks help instead of advice to simplify a literal; E0105
+  for an out-of-range number followed by an identifier suffix now names an
+  in-range number first (removing the suffix would still be E0104); an
+  operator with two unit operands says to replace both, and the E1008
+  equality-operand help is one sentence again. Add CLI, lexer, and sema
+  help tests for these cases.
 - recheck7 A4/A5: an argument error inside a call that is itself the tail
   of a non-unit function no longer borrows the outer tail's help (the
   argument's own E1105/E1111 position help is used, and the suggested fix

@@ -1148,7 +1148,7 @@ fn function_used_as_value(
                     )
                 } else if function_type == HType::Unit {
                     format!(
-                        "call the function as a statement `{name}(...);`; it returns no value and cannot be an operand of `==` or `!=`. Use a `{}` expression here.",
+                        "call the function as a statement `{name}(...);` and replace this operand with a `{}` expression, because the function returns no value and cannot be an operand of `==` or `!=`.",
                         ty.name()
                     )
                 } else {
@@ -1167,11 +1167,11 @@ fn function_used_as_value(
                 // A unit function can never be an operand (recheck6 A2).
                 if function_type == HType::Unit {
                     format!(
-                        "call the function as a statement `{name}(...);`; it returns no value and cannot be an operand of `==` or `!=`. Use an `Int` or `Bool` expression here."
+                        "call the function as a statement `{name}(...);` and compare an operand of the other side's type, because the function returns no value and cannot be an operand of `==` or `!=`."
                     )
                 } else {
                     format!(
-                        "both operands of `==` and `!=` must have the same type, either `Int` or `Bool`: call the function as `{name}(...)` and compare it with an `{}` operand, or use an expression of the other operand's type.",
+                        "call the function as `{name}(...)` and compare it with an `{}` operand, because both operands of `==` and `!=` must have the same type, either `Int` or `Bool`.",
                         function_type.name()
                     )
                 }
@@ -1417,6 +1417,7 @@ fn bad_unary_operand(location: Location, op: UnOp, operand: HType) -> Diagnostic
 fn bad_binary_operands(location: Location, op: BinOp, lhs: HType, rhs: HType) -> Diagnostic {
     let symbol = op.symbol();
     let unit_operand = lhs == HType::Unit || rhs == HType::Unit;
+    let both_unit = lhs == HType::Unit && rhs == HType::Unit;
     let mixed = !unit_operand && lhs != rhs;
     // For arithmetic, ordering, and logical operators the non-unit operand
     // may itself have the wrong type: `g() + true` has a unit operand and a
@@ -1425,7 +1426,9 @@ fn bad_binary_operands(location: Location, op: BinOp, lhs: HType, rhs: HType) ->
     let (reason, help) = match op {
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => (
             format!("the `{symbol}` operator requires two operands of type `Int`."),
-            if unit_operand
+            if both_unit {
+                "the operator needs two `Int` operands: replace both `()` operands with `Int` expressions, or call the functions as separate statements instead.".to_string()
+            } else if unit_operand
                 && (lhs != HType::Unit && lhs != HType::Int
                     || rhs != HType::Unit && rhs != HType::Int)
             {
@@ -1442,7 +1445,9 @@ fn bad_binary_operands(location: Location, op: BinOp, lhs: HType, rhs: HType) ->
         ),
         BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => (
             format!("the `{symbol}` operator compares two operands of type `Int`."),
-            if unit_operand
+            if both_unit {
+                "the comparison needs two `Int` operands: replace both `()` operands with `Int` expressions, or call the functions as separate statements instead.".to_string()
+            } else if unit_operand
                 && (lhs != HType::Unit && lhs != HType::Int
                     || rhs != HType::Unit && rhs != HType::Int)
             {
@@ -1458,7 +1463,9 @@ fn bad_binary_operands(location: Location, op: BinOp, lhs: HType, rhs: HType) ->
         ),
         BinOp::And | BinOp::Or => (
             format!("the `{symbol}` operator requires two operands of type `Bool`."),
-            if unit_operand
+            if both_unit {
+                "the operator needs two `Bool` operands: replace both `()` operands with `Bool` expressions, or call the functions as separate statements instead.".to_string()
+            } else if unit_operand
                 && (lhs != HType::Unit && lhs != HType::Bool
                     || rhs != HType::Unit && rhs != HType::Bool)
             {
@@ -1487,6 +1494,8 @@ fn bad_binary_operands(location: Location, op: BinOp, lhs: HType, rhs: HType) ->
                     "replace the `()` operand with an `{}` expression, or call the function as a separate statement instead.",
                     rhs.name()
                 )
+            } else if both_unit {
+                "replace both `()` operands with expressions of the same type, either `Int` or `Bool`, or call the functions as separate statements instead.".to_string()
             } else if unit_operand {
                 "replace the `()` operand with an `Int` or `Bool` expression, or call the function as a separate statement instead.".to_string()
             } else if mixed {
@@ -2544,11 +2553,24 @@ mod tests {
             d.help
         );
         assert!(!d.help.contains("to produce a `()` operand"), "{}", d.help);
-        assert!(checked("fn g() {} fn main() { g(); print(true); }").is_ok());
+        // recheck7 A8: the help is one sentence and keeps the comparison,
+        // naming the same-type requirement of the other side.
+        assert!(
+            !d.help.contains(". "),
+            "help is more than one sentence: {}",
+            d.help
+        );
+        assert!(d.help.contains("other side's type"), "{}", d.help);
+        assert!(checked("fn g() {} fn main() { g(); print(false == true); }").is_ok());
         let d = err("fn g() -> Int { 1 } fn main() { print(g != true); }");
         assert_eq!(d.code, codes::E1008);
         assert!(d.help.contains("Int"), "{}", d.help);
-        assert!(d.help.contains("other operand's type"), "{}", d.help);
+        assert!(d.help.contains("same type"), "{}", d.help);
+        assert!(
+            !d.help.contains(". "),
+            "help is more than one sentence: {}",
+            d.help
+        );
         assert!(checked("fn g() -> Int { 1 } fn main() { print(g() != 1); }").is_ok());
         let d = err("fn main() { let x = 1; print(x() == true); }");
         assert_eq!(d.code, codes::E1007);
@@ -2606,6 +2628,22 @@ mod tests {
         assert!(checked("fn f() -> Int { print(\"x\"); 0 }\nfn main() { }").is_ok());
         // A unit-returning function's tail keeps the ordinary unit rule.
         assert!(checked("fn f() { print(1) }\nfn main() { }").is_ok());
+        // recheck7 A8: both operands unit names both positions and says to
+        // replace both; the same-type wording is required for == / !=.
+        let d = err("fn g() { }\nfn main() { print(g() + g()); }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(d.help.contains("both `()` operands"), "{}", d.help);
+        assert!(d.help.contains("separate statements"), "{}", d.help);
+        assert!(checked("fn g() -> Int { 1 }\nfn main() { print(g() + g()); }").is_ok());
+        let d = err("fn g() { }\nfn main() { print(g() == g()); }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(d.help.contains("both `()` operands"), "{}", d.help);
+        assert!(d.help.contains("same type"), "{}", d.help);
+        assert!(checked("fn g() -> Int { 1 }\nfn main() { print(g() == g()); }").is_ok());
+        let d = err("fn g() { }\nfn main() { print(g() && g()); }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(d.help.contains("both `()` operands"), "{}", d.help);
+        assert!(checked("fn g() -> Bool { true }\nfn main() { print(g() && g()); }").is_ok());
         // recheck7 A4: an argument error inside a non-unit tail calls does
         // not borrow the outer tail's help: the argument's own position
         // (E1105 generic, E1111 print statement) is named, and the fix keeps

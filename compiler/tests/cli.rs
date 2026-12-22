@@ -2505,6 +2505,45 @@ fn nesting_bound_prefers_syntax_errors_over_the_depth_limit() {
         "a block nesting error should suggest reducing blocks: {:?}",
         run.err()
     );
+    // recheck7 A6: when the 512 open levels are blocks, a literal after
+    // them is the 513th level; the help names the outer blocks because a
+    // literal has nothing to simplify or split. Dropping one nested block
+    // makes the same statement fit.
+    let block_leaf = format!(
+        "fn main() {}{}{}",
+        "{".repeat(512),
+        "let x = 1;",
+        "}".repeat(512)
+    );
+    let leaf_input = write_source(&dir, "leaf.rf", &block_leaf);
+    let leaf_run = reef(&dir, &["build", &leaf_input, "-o", "leaf.out"]);
+    assert_eq!(leaf_run.status, 1, "stderr:\n{}", leaf_run.err());
+    assert!(
+        leaf_run.err().contains("error[E0204]"),
+        "unexpected diagnostic: {:?}",
+        leaf_run.err()
+    );
+    assert!(
+        leaf_run
+            .err()
+            .contains("reduce the number of nested blocks"),
+        "a leaf past a full block stack should name fewer blocks: {:?}",
+        leaf_run.err()
+    );
+    let fits = format!(
+        "fn main() {}{}{}",
+        "{".repeat(511),
+        "let x = 1;",
+        "}".repeat(511)
+    );
+    let fits_input = write_source(&dir, "leaffits.rf", &fits);
+    let fits_run = reef(&dir, &["build", &fits_input, "-o", "leaffits.out"]);
+    assert!(
+        !fits_run.err().contains("error[E0204]"),
+        "511 blocks with a let should be inside the bound: {:?}",
+        fits_run.err()
+    );
+
     // An expression-depth error keeps the expression help.
     let expr_source = format!("fn main() {{ let x = {}1; }}", "(".repeat(512));
     let expr_input = write_source(&dir, "parens.rf", &expr_source);

@@ -319,12 +319,23 @@ impl Lexer {
                     word.push(c);
                     self.bump();
                 }
+                // An out-of-range digit string followed by an identifier
+                // character fails both the range rule and the suffix rule.
+                // Removing the suffix or adding an operator would leave the
+                // oversized number and report E0104, so when the digits
+                // themselves are out of range the help names an in-range
+                // number first (recheck7 A7).
+                let help = if digits.parse::<i64>().is_err() {
+                    "the digits are also above 9223372036854775807; write an in-range number, then remove the suffix or put an operator before the name."
+                } else {
+                    "write the number on its own, or put an operator between the number and the following name."
+                };
                 return Err(Diagnostic::new(
                     codes::E0105,
                     start,
                     format!("invalid integer literal `{word}`"),
                     "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
-                    "write the number on its own, or put an operator between the number and the following name.",
+                    help,
                 ));
             }
         }
@@ -614,6 +625,19 @@ mod tests {
         assert_eq!(d.location, Location::new(1, 5));
         let d = error("0x10");
         assert_eq!(d.code, codes::E0105);
+        // recheck7 A7: an out-of-range digit string with an identifier
+        // suffix reports E0105 (the suffix rule is checked first) and its
+        // help names an in-range number, because removing the suffix or
+        // adding an operator would leave the oversized literal (E0104).
+        let d = error("9223372036854775808n");
+        assert_eq!(d.code, codes::E0105);
+        assert!(d.help.contains("in-range number"), "{}", d.help);
+        assert!(d.help.contains("9223372036854775807"), "{}", d.help);
+        // An in-range number with a suffix keeps the old help.
+        let d = error("12abc");
+        assert_eq!(d.code, codes::E0105);
+        assert!(!d.help.contains("in-range number"), "{}", d.help);
+        assert!(d.help.contains("put an operator"), "{}", d.help);
     }
 
     #[test]
