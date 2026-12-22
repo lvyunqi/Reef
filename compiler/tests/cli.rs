@@ -1797,6 +1797,66 @@ fn non_utf8_argument_is_a_usage_error() {
     assert_eq!(dir.entries(), Vec::<String>::new());
 }
 
+// REQ-001, REQ-077: a source file whose bytes are not valid UTF-8 is an
+// unreadable input, not a source diagnostic: the build fails with a one-line
+// driver error and status 1 for both text and JSON, leaves an existing output
+// alone, and never decodes the invalid byte with a replacement character.
+
+#[test]
+fn invalid_utf8_source_is_a_driver_error() {
+    let dir = TempDir::new("cli-invalid-utf8-source");
+    let mut lone = b"fn main() {\n    // ".to_vec();
+    lone.push(0xFF);
+    lone.extend_from_slice(b"\n    print(\"ok\");\n}\n");
+    // Truncated UTF-8 sequence: a two-byte lead without its continuation.
+    let truncated = b"fn main() {\n    // \xC3\n    print(\"ok\");\n}\n".to_vec();
+
+    for (name, bytes) in [("lone.rf", lone), ("truncated.rf", truncated)] {
+        fs::write(dir.join(name), &bytes).expect("write invalid UTF-8 source");
+        fs::write(dir.join("prog"), b"keep\n").expect("write sentinel output");
+
+        // Text format (the default): one driver-error line, no source
+        // diagnostic, the sentinel output unchanged.
+        let run = reef(&dir, &["build", name, "-o", "prog"]);
+        assert_driver_error(&run, &format!("cannot read `{name}`"));
+        assert!(
+            !run.err().contains("error[E"),
+            "an encoding failure produced a source diagnostic: {:?}",
+            run.err()
+        );
+        assert!(
+            !run.err().contains("\u{FFFD}"),
+            "the invalid byte leaked as a replacement character: {:?}",
+            run.err()
+        );
+        assert_eq!(
+            fs::read(dir.join("prog")).expect("read sentinel output"),
+            b"keep\n",
+            "a failed encoding build changed the existing output"
+        );
+
+        // JSON format selects diagnostics, not driver errors: still one text
+        // line starting with `error: `.
+        let json = reef(&dir, &["build", name, "-o", "prog", "--error-format=json"]);
+        assert_driver_error(&json, &format!("cannot read `{name}`"));
+        assert!(
+            !json.err().starts_with('{'),
+            "an encoding failure was rendered as JSON: {:?}",
+            json.err()
+        );
+        assert_eq!(
+            fs::read(dir.join("prog")).expect("read sentinel output"),
+            b"keep\n",
+            "a failed JSON encoding build changed the existing output"
+        );
+    }
+    assert_eq!(
+        dir.entries(),
+        vec!["lone.rf", "prog", "truncated.rf"],
+        "a failed encoding build left unexpected files"
+    );
+}
+
 // REQ-081: an output path that is the input file must not overwrite the source.
 
 #[test]

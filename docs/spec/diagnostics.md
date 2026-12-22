@@ -78,7 +78,8 @@ The order in which these categories are decided is fixed:
    the source is read.
 3. Reading the input file, then lexing, parsing, and checking it. A source
    error here is a diagnostic (REQ-070). An unreadable input file is a driver
-   error.
+   error; a file that can be opened but whose bytes are not valid UTF-8 counts
+   as unreadable (REQ-001).
 4. On a host without the supported backend, the unsupported-host driver
    error (REQ-083) is reported after a successful check and before code
    generation; a source error found in step 3 is therefore reported on every

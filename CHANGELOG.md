@@ -269,6 +269,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Set the temporary object file's mode to 0600 on the open handle before the
   linker runs, so a umask such as 0400 cannot strip the owner read bit; the
   umask CLI test covers 0100 and 0400.
+- A source file whose bytes are not valid UTF-8 (a lone `0xFF` byte or a
+  truncated sequence) is fixed as an unreadable-input driver error (status 1,
+  one `error:` line for both text and JSON, existing output untouched) and
+  never decoded with replacement characters; `REQ-001` and `REQ-077` state
+  this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
 - `docs/spec`: resolve three contradictions. REQ-019 now says a user
   function call may be a block tail, and only `print` is limited to a
   unit-typed tail (matching REQ-014); REQ-088 says the trap path is escaped

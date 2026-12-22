@@ -13,7 +13,7 @@ that job is green.
 
 | Requirement | Verified by |
 | --- | --- |
-| `REQ-001` | `lexer::tests::source_utf8_crlf` |
+| `REQ-001` | `lexer::tests::source_utf8_crlf`; `tests/cli.rs::invalid_utf8_source_is_a_driver_error` |
 | `REQ-002` | `lexer::tests::positions_are_one_based`; `tests/diagnostics.rs::locations_use_columns_in_scalar_values` |
 | `REQ-003` | `lexer::tests::whitespace_separates_tokens` |
 | `REQ-004` | `lexer::tests::line_comments` |
@@ -102,7 +102,7 @@ that job is green.
 | `REQ-074` | `tests/diagnostics.rs::type_mismatch_json_golden` and the other four JSON goldens |
 | `REQ-075` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases` |
 | `REQ-076` | `tests/cli.rs::req_080_help_and_version`; `tests/cli.rs::req_076_success_is_silent` |
-| `REQ-077` | `tests/cli.rs::req_077_driver_errors`; `tests/cli.rs::linker_that_writes_and_fails_is_a_clean_link_failure`; `tests/cli.rs::linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure` |
+| `REQ-077` | `tests/cli.rs::req_077_driver_errors`; `tests/cli.rs::linker_that_writes_and_fails_is_a_clean_link_failure`; `tests/cli.rs::linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure`; `tests/cli.rs::invalid_utf8_source_is_a_driver_error` |
 | `REQ-078` | `tests/cli.rs::req_077_driver_errors`; `tests/diagnostics.rs::every_diagnostic_has_three_parts`; `tests/cli.rs::internal_invariants_hold_for_unreachable_and_looping_code`; `driver::tests::guard_pipeline_turns_a_panic_into_the_internal_error_outcome` |
 | `REQ-079` | `tests/diagnostics.rs::every_registered_code_is_exercised` |
 | `REQ-090` | `tests/diagnostics.rs::text_path_escapes_line_breaks`; `tests/diagnostics.rs::text_path_escape_is_reversible_and_plain_paths_are_unchanged`; `tests/cli.rs::linker_failure_detail_escapes_paths`; `tests/e2e.rs::req_090_trap_message_escapes_the_source_path` |

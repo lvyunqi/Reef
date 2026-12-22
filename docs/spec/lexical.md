@@ -5,9 +5,13 @@ Normative requirements in this document use identifiers `REQ-001` to
 
 ## Source text
 
-**REQ-001.** A source file MUST be UTF-8. Lines are separated by a single line
-feed (U+000A). A carriage return (U+000D) immediately followed by a line feed
-MUST be ignored, so CRLF files are accepted.
+**REQ-001.** A source file MUST be UTF-8. A file whose bytes are not valid
+UTF-8 is not decoded with replacement characters: it is treated as an
+unreadable input file and the build fails with a driver error
+([diagnostics.md](diagnostics.md) `REQ-077`), not a source diagnostic.
+Lines are separated by a single line feed (U+000A). A carriage return
+(U+000D) immediately followed by a line feed MUST be ignored, so CRLF files
+are accepted.
 
 **REQ-002.** Source positions are one-based. The line number counts line feeds;
 the column number counts Unicode scalar values since the start of the line.
