@@ -432,10 +432,7 @@ impl Parser<'_> {
     /// the operand on its own side of the tree.
     fn binary(&mut self, min_precedence: u8) -> Result<(Expr, u32), Diagnostic> {
         let (mut lhs, mut lhs_height) = self.unary()?;
-        loop {
-            let Some((op, precedence)) = binary_operator(&self.peek().kind) else {
-                break;
-            };
+        while let Some((op, precedence)) = binary_operator(&self.peek().kind) {
             if precedence < min_precedence {
                 break;
             }

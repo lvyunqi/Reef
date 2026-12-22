@@ -389,12 +389,13 @@ impl Checker<'_> {
         // A parenthesised group is transparent to a unit tail: a group around
         // `print` is valid where a bare `print` is (REQ-014, REQ-060). Other
         // parenthesised expressions keep the ordinary type checking path.
-        if expected == HType::Unit && is_parenthesised_print(expr) {
-            if let ExprKind::Paren(inner) = &expr.kind {
-                let mut checked = self.expected(inner, expected)?;
-                checked.location = expr.location;
-                return Ok(checked);
-            }
+        if expected == HType::Unit
+            && is_parenthesised_print(expr)
+            && let ExprKind::Paren(inner) = &expr.kind
+        {
+            let mut checked = self.expected(inner, expected)?;
+            checked.location = expr.location;
+            return Ok(checked);
         }
         let checked = self.infer(expr)?;
         let found = checked.ty;
