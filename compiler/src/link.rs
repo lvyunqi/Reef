@@ -64,14 +64,48 @@ impl ScratchDir {
             .path
             .take()
             .expect("scratch directory is still present");
-        fs::remove_dir_all(path)
+        remove_scratch_dir(&path)
+    }
+}
+
+/// Removes a scratch directory this build created, restoring the owner's
+/// access bits first when a tool took them away.
+///
+/// A `cc` wrapper can chmod the scratch directory to a mode without write
+/// or search permission before failing. The directory belongs to this build
+/// (it sits in the output directory and was created exclusively by
+/// [`ScratchDir::create`]), so its owner bits are restored before the
+/// recursive removal is tried again (recheck8 A2). The returned error is the
+/// one from the final removal attempt.
+fn remove_scratch_dir(path: &Path) -> std::io::Result<()> {
+    match fs::remove_dir_all(path) {
+        Ok(()) => return Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => {
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                if let Ok(metadata) = fs::symlink_metadata(path)
+                    && metadata.file_type().is_dir()
+                {
+                    let mode = metadata.permissions().mode();
+                    if mode & 0o700 != 0o700 {
+                        // Restore the owner's read, write, and search bits
+                        // and clear nothing else; a second attempt follows.
+                        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o700));
+                        return fs::remove_dir_all(path);
+                    }
+                }
+            }
+            Err(error)
+        }
     }
 }
 
 impl Drop for ScratchDir {
     fn drop(&mut self) {
         if let Some(path) = self.path.take() {
-            let _ = fs::remove_dir_all(path);
+            let _ = remove_scratch_dir(&path);
         }
     }
 }
@@ -172,20 +206,19 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     match status {
         Ok(output) if output.status.success() => {}
         Ok(output) => {
-            // cc may quote the temporary output path or the object path in
-            // its stderr; escape those occurrences before the message is
-            // collapsed to one line (REQ-090).
+            // cc may quote the temporary output path, the object path, or
+            // their directory in its stderr; escape every known path once
+            // before the message is collapsed to one line (REQ-090,
+            // recheck8 A1).
             let stderr_text = String::from_utf8_lossy(&output.stderr);
-            // Escape every path the compiler handed to cc: the partial
-            // output, the object, and their scratch directory, so a tool that
-            // quotes only the directory (not the full file path) still cannot
-            // add lines to the driver error (REQ-090, recheck7 A3). Longer
-            // paths are replaced first so a file inside the directory is not
-            // half-replaced; the user's output path is not replaced because a
-            // short name like `prog` would corrupt unrelated words.
+            // The known paths are the ones this build created for cc: the
+            // partial output, the object file, their scratch directory, and
+            // the output directory itself (a tool may quote the directory
+            // that holds the scratch directory). A path without a backslash,
+            // line feed, or carriage return escapes to itself, so including
+            // the output directory cannot corrupt unrelated text.
             let scratch_dir = scratch.path();
-            let mut known: Vec<&Path> = vec![&partial_path, &object_path, scratch_dir];
-            known.sort_by_key(|path| std::cmp::Reverse(path.as_os_str().len()));
+            let known: [&Path; 4] = [&partial_path, &object_path, scratch_dir, &directory];
             let escaped = escape_paths(&stderr_text, &known);
             let detail = single_line(&escaped);
             let exit = output
@@ -193,15 +226,21 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
                 .code()
                 .map(|code| code.to_string())
                 .unwrap_or_else(|| "signal".to_string());
-            return Err(if detail.is_empty() {
+            let message = if detail.is_empty() {
                 format!("linker failed (cc exited with status {exit})")
             } else {
                 format!("linker failed: {detail}")
-            });
+            };
+            return Err(with_cleanup_failure(
+                message,
+                cleanup(&scratch, &object_path, &partial_path),
+            ));
         }
         Err(error) => {
-            return Err(format!(
-                "failed to run the system linker driver `cc`: {error}"
+            let message = format!("failed to run the system linker driver `cc`: {error}");
+            return Err(with_cleanup_failure(
+                message,
+                cleanup(&scratch, &object_path, &partial_path),
             ));
         }
     }
@@ -215,7 +254,10 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     if let Some(identity) = previous_identity
         && file_identity(&partial_path) == Some(identity)
     {
-        return Err("linker failed: the output file aliases the previous output file".to_string());
+        return Err(with_cleanup_failure(
+            "linker failed: the output file aliases the previous output file".to_string(),
+            cleanup(&scratch, &object_path, &partial_path),
+        ));
     }
     // The partial output must be a file this build created: a hard link made
     // by a cc wrapper has more than one name, and any chmod on it would
@@ -228,7 +270,10 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
             metadata.nlink() > 1
         }
     {
-        return Err("linker failed: the output file is a hard link to another file".to_string());
+        return Err(with_cleanup_failure(
+            "linker failed: the output file is a hard link to another file".to_string(),
+            cleanup(&scratch, &object_path, &partial_path),
+        ));
     }
     // A linker that exits 0 without leaving a usable executable must not
     // replace the previous output. Require a non-empty regular file with the
@@ -236,7 +281,10 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     // This only rules out an obviously wrong result; it cannot prove that
     // the file runs (REQ-084 keeps Reef from executing it).
     if let Err(message) = check_linked(&partial_path) {
-        return Err(format!("linker failed: {message}"));
+        return Err(with_cleanup_failure(
+            format!("linker failed: {message}"),
+            cleanup(&scratch, &object_path, &partial_path),
+        ));
     }
 
     // A restrictive umask can strip the owner execute bit cc gave the
@@ -251,18 +299,30 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
                 let mut permissions = metadata.permissions();
                 permissions.set_mode(permissions.mode() | 0o100);
                 if let Err(error) = fs::set_permissions(&partial_path, permissions) {
-                    return Err(format!("cannot set the output file permission: {error}"));
+                    let message = format!("cannot set the output file permission: {error}");
+                    return Err(with_cleanup_failure(
+                        message,
+                        cleanup(&scratch, &object_path, &partial_path),
+                    ));
                 }
             }
             Err(error) => {
-                return Err(format!("cannot read the output file metadata: {error}"));
+                let message = format!("cannot read the output file metadata: {error}");
+                return Err(with_cleanup_failure(
+                    message,
+                    cleanup(&scratch, &object_path, &partial_path),
+                ));
             }
         }
     }
     if let Err(message) = check_replaceable(output_path) {
-        return Err(format!(
+        let message = format!(
             "cannot write output file `{}`: {message}",
             crate::diag::escape_text(output)
+        );
+        return Err(with_cleanup_failure(
+            message,
+            cleanup(&scratch, &object_path, &partial_path),
         ));
     }
     // Remove the intermediate object file explicitly before the output is
@@ -271,7 +331,11 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     // left by this removal is removed again by the explicit directory
     // removal below.
     if let Err(error) = fs::remove_file(&object_path) {
-        return Err(format!("cannot remove temporary object file: {error}"));
+        let message = format!("cannot remove temporary object file: {error}");
+        return Err(with_cleanup_failure(
+            message,
+            cleanup(&scratch, &object_path, &partial_path),
+        ));
     }
     // From here on the rename is the final commit step. If the scratch
     // directory cannot be removed afterwards, the new output is already in
@@ -279,13 +343,94 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     // temporary directory, which REQ-087 reports as a best-effort cleanup
     // after a successful build.
     if let Err(error) = fs::rename(&partial_path, output_path) {
-        return Err(format!(
+        let message = format!(
             "cannot write output file `{}`: {error}",
             crate::diag::escape_text(output)
+        );
+        return Err(with_cleanup_failure(
+            message,
+            cleanup(&scratch, &object_path, &partial_path),
         ));
     }
     let _ = scratch.remove();
     Ok(())
+}
+
+/// Removes the scratch files of a failed link and returns the first error
+/// that prevented it, if any.
+///
+/// A failed link must not leave the intermediate object or a partial output
+/// behind (REQ-087). The directory is this build's own exclusive scratch
+/// directory, so its owner access bits are restored before the removal is
+/// tried again when a tool changed them (recheck8 A2). On success the
+/// directory is gone and `None` is returned; otherwise the error describes
+/// what remains.
+fn cleanup(scratch: &ScratchDir, object_path: &Path, partial_path: &Path) -> Option<String> {
+    // Restore the scratch directory's owner access bits first when a tool
+    // took them away: without write or search permission the files inside
+    // cannot be removed either, and a successful restore must not leave a
+    // stale error behind (recheck8 A2).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Ok(metadata) = fs::symlink_metadata(scratch.path())
+            && metadata.file_type().is_dir()
+        {
+            let mode = metadata.permissions().mode();
+            if mode & 0o700 != 0o700 {
+                let _ =
+                    fs::set_permissions(scratch.path(), fs::Permissions::from_mode(mode | 0o700));
+            }
+        }
+    }
+    // Remove the partial output and the object explicitly first, so the
+    // error names the file that could not be removed; then remove the
+    // directory itself, restoring its owner bits when needed.
+    let mut first_error: Option<String> = None;
+    for path in [partial_path, object_path] {
+        // A cc wrapper can leave a directory at the partial output path; a
+        // directory is removed recursively, while a symlink or a regular
+        // file is removed as a single directory entry so a link's target is
+        // never touched (recheck8 C6).
+        let is_directory = fs::symlink_metadata(path)
+            .map(|metadata| metadata.file_type().is_dir())
+            .unwrap_or(false);
+        let result = if is_directory {
+            fs::remove_dir_all(path)
+        } else {
+            fs::remove_file(path)
+        };
+        match result {
+            Ok(()) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(format!(
+                        "cannot remove temporary file `{}`: {error}",
+                        crate::diag::escape_text(&path.to_string_lossy())
+                    ));
+                }
+            }
+        }
+    }
+    if let Err(error) = remove_scratch_dir(scratch.path()) {
+        if first_error.is_none() {
+            first_error = Some(format!(
+                "cannot remove temporary directory `{}`: {error}",
+                crate::diag::escape_text(&scratch.path().to_string_lossy())
+            ));
+        }
+    }
+    first_error
+}
+
+/// Appends the cleanup failure, if any, to a link failure message so the
+/// driver error names the files that remain (recheck8 A2).
+fn with_cleanup_failure(message: String, cleanup_error: Option<String>) -> String {
+    match cleanup_error {
+        Some(error) => format!("{message}; {error}"),
+        None => message,
+    }
 }
 
 /// The identity of a file on Unix: its device and inode numbers, used to
@@ -314,6 +459,8 @@ const ET_DYN: u16 = 3;
 const PT_LOAD: u32 = 1;
 /// `PT_INTERP`: the dynamic loader path that Linux reads from the file.
 const PT_INTERP: u32 = 3;
+/// `PF_X`: the segment is executable.
+const PF_X: u32 = 1;
 
 /// Checks that the linker's output is a usable Linux x86-64 ELF64 executable
 /// before it replaces the previous output.
@@ -326,11 +473,12 @@ const PT_INTERP: u32 = 3;
 /// `PT_LOAD` segment whose file extent lies inside the file. Every segment
 /// that carries file content (any entry with a non-zero `p_filesz`, not
 /// only `PT_LOAD`) must lie inside the file and its offset plus size must
-/// not overflow; a `PT_LOAD` with `p_filesz > p_memsz` and an empty
-/// `PT_INTERP` are refused too. A 20-byte prefix, a truncated header, a
-/// relocatable `ET_REL` object, or a file whose segments point past its end
-/// is rejected and reported as a link failure. Returns a plain message on
-/// failure.
+/// not overflow; a `PT_LOAD` with `p_filesz > p_memsz`, a `PT_INTERP` whose
+/// path is empty or not NUL-terminated, and an `e_entry` that does not lie
+/// in an executable `PT_LOAD` segment are refused too. A 20-byte prefix, a
+/// truncated header, a relocatable `ET_REL` object, or a file whose segments
+/// point past its end is rejected and reported as a link failure. Returns a
+/// plain message on failure.
 fn check_linked(partial: &Path) -> Result<(), String> {
     let metadata = match fs::symlink_metadata(partial) {
         Ok(metadata) => metadata,
@@ -395,6 +543,7 @@ fn check_linked(partial: &Path) -> Result<(), String> {
     let e_type = u16::from_le_bytes([header[16], header[17]]);
     let e_machine = u16::from_le_bytes([header[18], header[19]]);
     let e_version = u32::from_le_bytes([header[20], header[21], header[22], header[23]]);
+    let e_entry = u64::from_le_bytes(header[24..32].try_into().expect("8 bytes"));
     let e_phoff = u64::from_le_bytes(header[32..40].try_into().expect("8 bytes"));
     let e_ehsize = u16::from_le_bytes([header[52], header[53]]);
     let e_phentsize = u16::from_le_bytes([header[54], header[55]]);
@@ -423,12 +572,16 @@ fn check_linked(partial: &Path) -> Result<(), String> {
     let table = read_at(&mut file, e_phoff, table_len as usize)
         .map_err(|error| format!("cannot read the linked output program headers: {error}"))?;
     let mut has_loadable_segment = false;
+    let mut entry_is_mapped = false;
     for index in 0..e_phnum as usize {
         let entry =
             &table[index * ELF64_PROGRAM_HEADER_SIZE..(index + 1) * ELF64_PROGRAM_HEADER_SIZE];
         let p_type = u32::from_le_bytes(entry[0..4].try_into().expect("4 bytes"));
+        let p_flags = u32::from_le_bytes(entry[4..8].try_into().expect("4 bytes"));
         let p_offset = u64::from_le_bytes(entry[8..16].try_into().expect("8 bytes"));
+        let p_vaddr = u64::from_le_bytes(entry[16..24].try_into().expect("8 bytes"));
         let p_filesz = u64::from_le_bytes(entry[32..40].try_into().expect("8 bytes"));
+        let p_memsz = u64::from_le_bytes(entry[40..48].try_into().expect("8 bytes"));
         // Every segment that has bytes in the file must have them inside the
         // file: the loader reads them, so a `PT_INTERP` path (or any other
         // content segment) that starts at or past the end of the file is a
@@ -444,20 +597,46 @@ fn check_linked(partial: &Path) -> Result<(), String> {
         }
         match p_type {
             PT_LOAD => {
-                let p_memsz = u64::from_le_bytes(entry[40..48].try_into().expect("8 bytes"));
                 if p_filesz > 0 && p_filesz > p_memsz {
                     return Err("the linker output has an invalid loadable segment".to_string());
                 }
                 if p_filesz > 0 {
                     has_loadable_segment = true;
                 }
+                // The entry point must lie inside an executable loadable
+                // segment that has file content (recheck8 B1). Without this,
+                // a file whose header has an entry of 0 (or one outside every
+                // mapped range) would be accepted even though the kernel
+                // cannot start it.
+                if p_filesz > 0 && p_flags & PF_X != 0 {
+                    let in_range = p_vaddr
+                        .checked_add(p_memsz)
+                        .is_some_and(|end| e_entry >= p_vaddr && e_entry < end);
+                    if in_range {
+                        entry_is_mapped = true;
+                    }
+                }
             }
             PT_INTERP => {
-                // A dynamic loader path must have at least one byte (the
-                // terminator) and it lies inside the file from the check
-                // above.
+                // A dynamic loader path must be non-empty and NUL-terminated
+                // (recheck8 B1). An empty segment or a path with no
+                // terminator cannot name a loader.
                 if p_filesz == 0 {
                     return Err("the linker output has an empty interpreter segment".to_string());
+                }
+                let path_len = p_filesz as usize;
+                let bytes = read_at(&mut file, p_offset, path_len)
+                    .map_err(|error| format!("cannot read the linked output: {error}"))?;
+                match bytes.iter().position(|byte| *byte == 0) {
+                    Some(0) => {
+                        return Err("the linker output has an empty interpreter path".to_string());
+                    }
+                    Some(_) => {}
+                    None => {
+                        return Err(
+                            "the linker output has an unterminated interpreter path".to_string()
+                        );
+                    }
                 }
             }
             _ => {}
@@ -465,6 +644,11 @@ fn check_linked(partial: &Path) -> Result<(), String> {
     }
     if !has_loadable_segment {
         return Err("the linker output has no loadable segment".to_string());
+    }
+    if !entry_is_mapped {
+        return Err(
+            "the linker output entry point is not in an executable loadable segment".to_string(),
+        );
     }
     Ok(())
 }
@@ -511,15 +695,39 @@ fn check_replaceable(output: &Path) -> Result<(), String> {
 
 /// Replaces every occurrence of a known path in `text` with its text-escaped
 /// form (REQ-090), so a path a tool quotes cannot add lines to a driver
-/// error. A path is replaced once and is not re-escaped by a later, shorter
-/// entry, because entries are applied longest first and the escaped form
-/// contains no raw path substring that a shorter entry would match.
+/// error.
+///
+/// The text is scanned once, left to right, and at each position the longest
+/// known path that starts there is consumed and written in its escaped form.
+/// An escaped path is never scanned again, so a path whose own name contains
+/// a backslash (or a shorter known path that is a suffix of a longer one)
+/// cannot be escaped twice (recheck8 A1). Characters that do not start a
+/// known path are copied unchanged.
 fn escape_paths(text: &str, paths: &[&Path]) -> String {
-    let mut out = text.to_string();
+    let mut entries: Vec<(String, String)> = Vec::new();
     for path in paths {
-        let raw = path.to_string_lossy();
-        if !raw.is_empty() {
-            out = out.replace(raw.as_ref(), &crate::diag::escape_text(&raw));
+        let raw = path.to_string_lossy().into_owned();
+        if raw.is_empty() {
+            continue;
+        }
+        let escaped = crate::diag::escape_text(&raw);
+        entries.push((raw, escaped));
+    }
+    // Longest first, so the match at a position is the longest known path.
+    entries.sort_by_key(|(raw, _)| std::cmp::Reverse(raw.len()));
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while !rest.is_empty() {
+        if let Some((raw, escaped)) = entries
+            .iter()
+            .find(|(raw, _)| rest.starts_with(raw.as_str()))
+        {
+            out.push_str(escaped);
+            rest = &rest[raw.len()..];
+        } else {
+            let ch = rest.chars().next().expect("non-empty rest has a char");
+            out.push(ch);
+            rest = &rest[ch.len_utf8()..];
         }
     }
     out
@@ -675,6 +883,8 @@ mod tests {
         bytes[16..18].copy_from_slice(&ET_DYN.to_le_bytes());
         bytes[18..20].copy_from_slice(&machine.to_le_bytes());
         bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+        // e_entry points inside the executable segment below.
+        bytes[24..32].copy_from_slice(&0x40_0000u64.to_le_bytes());
         // e_phoff = 64, e_ehsize = 64, e_phentsize = 56, e_phnum = 1.
         bytes[32..40].copy_from_slice(&(ELF64_HEADER_SIZE as u64).to_le_bytes());
         bytes[52..54].copy_from_slice(&(ELF64_HEADER_SIZE as u16).to_le_bytes());
@@ -935,6 +1145,7 @@ mod tests {
         good_interp[second + 8..second + 16].copy_from_slice(&200u64.to_le_bytes());
         good_interp[second + 32..second + 40].copy_from_slice(&20u64.to_le_bytes());
         good_interp[second + 40..second + 48].copy_from_slice(&20u64.to_le_bytes());
+        good_interp[200..220].copy_from_slice(b"/lib64/ld-linux.so  ");
         let good_interp = write_elf_raw(&base, "interp-inside", &good_interp);
         assert!(
             check_linked(&good_interp).is_ok(),
@@ -974,8 +1185,11 @@ mod tests {
         bytes[56..58].copy_from_slice(&2u16.to_le_bytes());
         let ph = ELF64_HEADER_SIZE;
         bytes[ph..ph + 4].copy_from_slice(&PT_LOAD.to_le_bytes());
+        bytes[ph + 4..ph + 8].copy_from_slice(&5u32.to_le_bytes()); // R|X
+        bytes[ph + 16..ph + 24].copy_from_slice(&0x40_0000u64.to_le_bytes()); // p_vaddr
         bytes[ph + 32..ph + 40].copy_from_slice(&64u64.to_le_bytes());
         bytes[ph + 40..ph + 48].copy_from_slice(&64u64.to_le_bytes());
+        bytes[24..32].copy_from_slice(&0x40_0000u64.to_le_bytes()); // e_entry
         bytes
     }
 
@@ -1053,6 +1267,180 @@ mod tests {
         assert!(
             check_replaceable(device).is_err(),
             "a device node was accepted"
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // escape_paths scans the text once and replaces each known path at its
+    // position with the longest match, so an escaped backslash is never
+    // scanned again and a directory that is a prefix of a file inside it is
+    // not escaped twice (REQ-090, recheck8 A1).
+    #[test]
+    fn escape_paths_escapes_each_known_path_once_by_longest_match() {
+        let scratch = Path::new("back\\slash/.reef-1-0");
+        let partial = Path::new("back\\slash/.reef-1-0/output");
+        let parent = Path::new("back\\slash");
+        let dir = Path::new("outdir");
+        let paths = [partial, scratch, parent, dir];
+
+        // A tool that echoes the partial path gets one escaped copy: the raw
+        // path has one backslash, which is written as two characters.
+        let echoed = format!("cannot open {}", partial.display());
+        let got = escape_paths(&echoed, &paths);
+        assert_eq!(
+            got, r"cannot open back\\slash/.reef-1-0/output",
+            "the backslash was escaped more than once: {got:?}"
+        );
+        assert!(!got.contains('\n'));
+
+        // The directory alone is escaped once too, even though the partial
+        // path inside it is longer and was listed first.
+        let dir_text = format!("cannot open {}", scratch.display());
+        assert_eq!(
+            escape_paths(&dir_text, &paths),
+            r"cannot open back\\slash/.reef-1-0"
+        );
+
+        // Text before and after the path is kept verbatim.
+        let mixed = format!("x {} y {}/plain", parent.display(), dir.display());
+        assert_eq!(
+            escape_paths(&mixed, &paths),
+            r"x back\\slash y outdir/plain"
+        );
+
+        // A parent directory with an embedded line feed is escaped as well,
+        // and its scratch child is matched first at the longer position.
+        let odd_parent = Path::new("a\nb");
+        let odd_scratch = Path::new("a\nb/.reef-1-0");
+        let odd_paths = [odd_scratch, odd_parent];
+        assert_eq!(
+            escape_paths("cannot open a\nb/.reef-1-0", &odd_paths),
+            r"cannot open a\nb/.reef-1-0"
+        );
+        assert_eq!(
+            escape_paths("cannot open a\nb", &odd_paths),
+            r"cannot open a\nb"
+        );
+    }
+    // remove_scratch_dir restores the owner access bits when a tool made the
+    // build's own scratch directory unreadable or unsearchable, and the
+    // ordinary removal still succeeds after the restore (recheck8 A2).
+    #[cfg(unix)]
+    #[test]
+    fn remove_scratch_dir_restores_owner_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = test_base("restore-owner");
+        let scratch = ScratchDir::create(&base, &base.join("prog")).expect("create scratch");
+        let path = scratch.path().to_path_buf();
+        fs::write(path.join("object.o"), b"x").expect("write object");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o500)).expect("chmod 0500");
+        // The directory is still there and its mode lacks write permission.
+        let mode = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o500, "set mode 0500 failed");
+        // ScratchDir::remove restores the owner bits and removes it.
+        let removed = remove_scratch_dir(&path);
+        assert!(
+            removed.is_ok(),
+            "removing a 0500 scratch directory failed: {removed:?}"
+        );
+        assert!(!path.exists(), "the scratch directory was left behind");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // The entry point of an ELF executable must lie inside an executable
+    // PT_LOAD segment that has file content: an entry of 0, one past all
+    // segments, or one in a non-executable segment is refused (recheck8 B1).
+    #[test]
+    fn check_linked_rejects_an_entry_point_outside_an_executable_segment() {
+        let base = test_base("entry");
+        let ph = ELF64_HEADER_SIZE;
+        let valid = elf_bytes(2, 1, 0x3e);
+
+        // Entry zero: the fixture's PT_LOAD starts at 0x400000.
+        let mut zero_entry = valid.clone();
+        zero_entry[24..32].copy_from_slice(&0u64.to_le_bytes());
+        let zero = write_elf_raw(&base, "entry-zero", &zero_entry);
+        let message = check_linked(&zero).expect_err("entry 0 was accepted");
+        assert!(
+            message.contains("entry point"),
+            "unexpected message: {message}"
+        );
+
+        // Entry one byte past the segment's memory range.
+        let mut past = valid.clone();
+        past[24..32].copy_from_slice(&(0x40_0000u64 + 128).to_le_bytes());
+        let past = write_elf_raw(&base, "entry-past", &past);
+        assert!(
+            check_linked(&past).is_err(),
+            "an entry past the segment was accepted"
+        );
+
+        // Entry exactly at the segment end.
+        let mut at_end = valid.clone();
+        at_end[24..32].copy_from_slice(&(0x40_0000u64 + 128).to_le_bytes());
+        let at_end = write_elf_raw(&base, "entry-end", &at_end);
+        assert!(
+            check_linked(&at_end).is_err(),
+            "an entry at the segment end was accepted"
+        );
+
+        // The segment is mapped but not executable (flags 4 = R only).
+        let mut ro = valid.clone();
+        ro[ph + 4..ph + 8].copy_from_slice(&4u32.to_le_bytes());
+        let ro = write_elf_raw(&base, "entry-ro", &ro);
+        let message = check_linked(&ro).expect_err("a non-executable segment was accepted");
+        assert!(
+            message.contains("entry point"),
+            "unexpected message: {message}"
+        );
+
+        // Entry inside the segment and the segment executable: accepted.
+        assert!(check_linked(&write_elf_raw(&base, "ok", &valid)).is_ok());
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // A PT_INTERP path must be non-empty and NUL-terminated: a zero first
+    // byte, or a path with no zero byte inside the segment, is refused
+    // (recheck8 B1).
+    #[test]
+    fn check_linked_requires_a_nul_terminated_interpreter_path() {
+        let base = test_base("interp-path");
+        let second = ELF64_HEADER_SIZE + ELF64_PROGRAM_HEADER_SIZE;
+        let build = |bytes: &[u8]| {
+            let mut elf = two_loads_bytes();
+            elf[second..second + 4].copy_from_slice(&PT_INTERP.to_le_bytes());
+            elf[second + 8..second + 16].copy_from_slice(&200u64.to_le_bytes());
+            elf[second + 32..second + 40].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+            elf[second + 40..second + 48].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+            elf[200..200 + bytes.len()].copy_from_slice(bytes);
+            elf
+        };
+
+        // A path beginning with NUL is empty.
+        let empty_path = write_elf_raw(&base, "interp-empty-path", &build(b" abc"));
+        let message =
+            check_linked(&empty_path).expect_err("an empty interpreter path was accepted");
+        assert!(
+            message.contains("empty interpreter path"),
+            "unexpected message: {message}"
+        );
+
+        // A path with no terminator.
+        let unterminated = write_elf_raw(&base, "interp-unterminated", &build(b"/lib/ld.so"));
+        let message =
+            check_linked(&unterminated).expect_err("an unterminated interpreter path was accepted");
+        assert!(
+            message.contains("unterminated interpreter path"),
+            "unexpected message: {message}"
+        );
+
+        // A path that is NUL-terminated inside the segment: accepted.
+        let good = write_elf_raw(&base, "interp-good", &build(b"/lib/ld.so "));
+        assert!(
+            check_linked(&good).is_ok(),
+            "a NUL-terminated interpreter path was refused"
         );
 
         let _ = fs::remove_dir_all(&base);

@@ -31,6 +31,7 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck8 A1/A2/B1: a linker failure detail now escapes every known path (partial output, object, scratch directory, and the output directory) in one left-to-right scan with the longest match, so a directory whose name contains a backslash is escaped exactly once and a parent directory the tool quotes is escaped too; on every link failure the temporary files and the scratch directory are removed explicitly, restoring the owner access bits of this build's own directory when a tool stripped them and naming any remaining file on the same error line; the static ELF check now also requires `e_entry` to lie in an executable `PT_LOAD` segment with file content and a `PT_INTERP` path to be non-empty and NUL-terminated. Add `link` unit tests and CLI tests for the escaped directory, the restored permissions, and symlink, dangling-symlink, and directory products. REQ-087 and REQ-090 state these rules.
 - recheck7 C1-C5: acceptance controls in the nesting CLI tests now require a
   zero exit status, silent streams, and a produced output on a supported
   host (or the unsupported-host driver error elsewhere), and a new CLI test

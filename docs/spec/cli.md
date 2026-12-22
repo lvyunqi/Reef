@@ -118,16 +118,26 @@ table of at least one 56-byte entry that lies inside the file. Every segment
 with a non-zero `p_filesz` (any program header, not only `PT_LOAD`) MUST
 lie inside the file: `p_offset + p_filesz` must not overflow and must not
 exceed the file size. At least one `PT_LOAD` MUST have a non-zero file size
-that does not exceed `p_memsz`, and a `PT_INTERP` MUST have a non-zero
-file size. A 20-byte prefix, a truncated header, a relocatable `ET_REL`
-object, a `PT_LOAD` whose file size exceeds its memory size, or any segment
-(including a `PT_INTERP` path) that points past its end therefore fails. A
-linker that reports success without such a file is a link failure (REQ-077):
-the build exits with status 1 and the previous output keeps its
-bytes and permissions, so an empty or obviously invalid product never
-replaces a working program. The intermediate object file is removed
+that does not exceed `p_memsz`. The entry point `e_entry` MUST lie inside an
+executable `PT_LOAD` segment that has non-zero file size: `p_vaddr` added to
+`p_memsz` must not overflow, and `e_entry` must be at least `p_vaddr` and
+less than that sum. A `PT_INTERP` MUST have a non-zero file size, and its
+bytes MUST contain a NUL terminator with at least one byte before it, so the
+loader path is a non-empty string. A 20-byte prefix, a truncated header, a
+relocatable `ET_REL` object, a `PT_LOAD` whose file size exceeds its memory
+size, an entry point outside every executable loadable segment, an empty or
+unterminated `PT_INTERP` path, or any segment that points past its end
+therefore fails. A linker that reports success without such a file is a link
+failure (REQ-077): the build exits with status 1 and the previous output
+keeps its bytes and permissions, so an empty or obviously invalid product
+never replaces a working program. The intermediate object file is removed
 explicitly before the rename; if removing it fails, the build fails with a
-driver error and the previous output is untouched. After the rename commits
+driver error and the previous output is untouched. On any earlier failure of
+the link stage, the temporary files and the scratch directory are removed
+explicitly; when a tool changed the scratch directory's own permissions so
+that removal first fails, the compiler restores the owner's access bits on
+that directory and tries again, and if a file still cannot be removed the
+driver error names what remains on the same line. After the rename commits
 the new output, a failure to remove the now-empty scratch directory is
 ignored, because the output is already in place.
 

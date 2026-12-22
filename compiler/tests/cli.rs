@@ -1893,6 +1893,235 @@ fn linker_failure_detail_escapes_paths() {
     );
 }
 
+// REQ-090: a linker failure detail that quotes the output directory (the
+// scratch directory's parent) or a directory whose name is a single backslash
+// escapes each path exactly once (recheck8 A1).
+
+#[cfg(unix)]
+#[test]
+fn linker_failure_detail_escapes_its_output_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-linker-escape-parent");
+    let odd_dir = "line\ncr\rback\\slash";
+    fs::create_dir(dir.join(odd_dir)).expect("create odd directory");
+    fs::copy(
+        fixtures().join("hello.rf"),
+        dir.join(odd_dir).join("hello.rf"),
+    )
+    .expect("copy hello");
+    let hello_odd = format!("{odd_dir}/hello.rf");
+    let out_odd = format!("{odd_dir}/prog");
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    // Echo the output directory: the parent of the scratch directory that
+    // holds $2.
+    fs::write(
+        &cc,
+        "#!/bin/sh\nparent=$(dirname \"$(dirname \"$2\")\")\nprintf 'cannot open %s\\n' \"$parent\" >&2\nexit 1\n",
+    )
+    .expect("write cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    let run = reef_env(
+        &dir,
+        &["build", &hello_odd, "-o", &out_odd],
+        &[("PATH", &path)],
+    );
+    assert_eq!(run.status, 1, "stderr: {:?}", run.err());
+    assert_eq!(
+        run.err().lines().count(),
+        1,
+        "a parent-directory detail must stay one line: {:?}",
+        run.err()
+    );
+    assert!(
+        run.err()
+            .starts_with("error: linker failed: cannot open line\\ncr\\rback\\\\slash\n"),
+        "the output directory path was not escaped: {:?}",
+        run.err()
+    );
+
+    // A directory whose name is a single backslash: a tool echoing the
+    // temporary output path must have that one backslash escaped exactly
+    // once. Escaping the scratch directory after the partial path would
+    // escape it a second time.
+    let slash_dir = dir.join("\\");
+    fs::create_dir(&slash_dir).expect("create backslash directory");
+    fs::copy(fixtures().join("hello.rf"), slash_dir.join("hello.rf")).expect("copy hello");
+    fs::write(
+        &cc,
+        "#!/bin/sh\nprintf 'cannot open %s\\n' \"$2\" >&2\nexit 1\n",
+    )
+    .expect("rewrite cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let run = reef_env(
+        &dir,
+        &["build", "\\/hello.rf", "-o", "\\/prog"],
+        &[("PATH", &path)],
+    );
+    assert_eq!(run.status, 1, "stderr: {:?}", run.err());
+    assert_eq!(run.err().lines().count(), 1, "{:?}", run.err());
+    assert!(
+        run.err()
+            .starts_with("error: linker failed: cannot open \\\\.reef-"),
+        "the single backslash was not escaped exactly once: {:?}",
+        run.err()
+    );
+    assert!(
+        !run.err()
+            .starts_with("error: linker failed: cannot open \\\\\\\\"),
+        "the single backslash was escaped more than once: {:?}",
+        run.err()
+    );
+}
+
+// REQ-087: a linker that leaves a partial output and takes the write
+// permission away from the scratch directory still exits with a clean link
+// failure: the compiler restores its own directory's owner bits, removes the
+// temporary files, and leaves the old output untouched (recheck8 A2).
+
+#[cfg(unix)]
+#[test]
+fn linker_failure_restores_scratch_permissions_and_cleans_up() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-linker-cleanup-mode");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let previous = dir.join("prog");
+    fs::write(&previous, b"old contents").expect("write old output");
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    // Write a partial output, make the scratch directory (the parent of $2)
+    // read-only, and fail.
+    fs::write(
+        &cc,
+        "#!/bin/sh\nprintf 'partial' > \"$2\"\nchmod 0500 \"$(dirname \"$2\")\"\nprintf 'cannot link\\n' >&2\nexit 1\n",
+    )
+    .expect("write cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert!(
+        run.err().starts_with("error: linker failed: cannot link\n"),
+        "unexpected message: {:?}",
+        run.err()
+    );
+    assert_eq!(run.err().lines().count(), 1, "{}", run.err());
+    assert_eq!(
+        fs::read(&previous).expect("read old output"),
+        b"old contents",
+        "a failed link changed the old output"
+    );
+    assert_eq!(
+        dir.entries(),
+        vec!["bin", "hello.rf", "prog"],
+        "a read-only scratch directory was left behind"
+    );
+}
+
+// REQ-084, REQ-087: a linker that exits 0 after leaving a symbolic link, a
+// dangling symbolic link, or a directory at the temporary output path is a
+// clean link failure: the old output and the link target keep their bytes
+// and permissions, and the scratch directory is removed (recheck8 C6).
+
+#[cfg(unix)]
+#[test]
+fn linker_symlink_and_directory_products_are_refused_and_cleaned_up() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-linker-products");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let previous = dir.join("prog");
+    fs::write(&previous, b"old contents").expect("write old output");
+    fs::set_permissions(&previous, fs::Permissions::from_mode(0o640)).expect("set old mode");
+
+    // A valid executable in the work directory: a stand-in can link the
+    // temporary output to it. A build of the fixture produces the real bytes.
+    let valid_dir = TempDir::new("cli-linker-products-valid");
+    let valid_in = copy_fixture(&valid_dir, "hello.rf");
+    let built = build(&valid_dir, &valid_in, "valid");
+    assert_eq!(built.status, 0, "stderr: {}", built.err());
+    let target = dir.join("target.elf");
+    fs::copy(valid_dir.join("valid"), &target).expect("copy valid ELF");
+    fs::set_permissions(&target, fs::Permissions::from_mode(0o640)).expect("set target mode");
+    let target_bytes = fs::read(&target).expect("read target");
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    for (name, script) in [
+        (
+            "symlink",
+            "#!/bin/sh\nln -s ../target.elf \"$2\" || exit 1\nexit 0\n",
+        ),
+        (
+            "dangling",
+            "#!/bin/sh\nln -s ../missing.elf \"$2\" || exit 1\nexit 0\n",
+        ),
+        ("directory", "#!/bin/sh\nmkdir \"$2\" || exit 1\nexit 0\n"),
+    ] {
+        fs::write(&cc, script).expect("write cc stand-in");
+        let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+        assert_eq!(run.status, 1, "{name}: stderr: {}", run.err());
+        assert_eq!(run.out(), "", "{name}");
+        assert!(
+            run.err()
+                .starts_with("error: linker failed: the linker reported success but the output is not a regular file"),
+            "{name}: unexpected message: {:?}",
+            run.err()
+        );
+        assert_eq!(run.err().lines().count(), 1, "{name}: {}", run.err());
+        assert_eq!(
+            fs::read(&previous).expect("read old output"),
+            b"old contents",
+            "{name}: the invalid output replaced the old one"
+        );
+        assert_eq!(
+            fs::metadata(&previous)
+                .expect("history")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o640,
+            "{name}: the old output mode changed"
+        );
+        assert_eq!(
+            fs::read(&target).expect("read target"),
+            target_bytes,
+            "{name}: the link target bytes changed"
+        );
+        assert_eq!(
+            fs::metadata(&target)
+                .expect("target metadata")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o640,
+            "{name}: the link target mode changed"
+        );
+        assert_eq!(
+            dir.entries(),
+            vec!["bin", "hello.rf", "prog", "target.elf"],
+            "{name}: the scratch directory was left behind"
+        );
+    }
+}
+
 // REQ-087: a restrictive umask must not make the private scratch directory
 // unusable. A umask of 0100 would strip the owner's search bit from a 0700
 // mkdir request; the build must still succeed and leave a working program.

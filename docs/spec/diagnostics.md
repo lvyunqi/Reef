@@ -139,9 +139,12 @@ unassigned in M1 and reserved for future errors.
 **REQ-090.** In text output, a path that contains a backslash, a line feed
 (U+000A), or a carriage return (U+000D) is written with those characters as
 the two-character escapes `\\`, `\n`, and `\r`, in every text message a path
-appears in: a diagnostic, a runtime trap, and a driver error. Any other path
-is written unchanged. JSON output is unchanged: the `file` field carries the
-path as a JSON string.
+appears in: a diagnostic, a runtime trap, and a driver error. Each path is
+escaped exactly once, even when one path is a prefix of another (a linker
+detail may quote a scratch directory and the file inside it); the compiler
+escapes the paths it knows before collapsing a tool's message and does not
+escape the result a second time. Any other path is written unchanged. JSON
+output is unchanged: the `file` field carries the path as a JSON string.
 
 ## How the compiler chooses a diagnostic
 
