@@ -1317,9 +1317,11 @@ fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
     relocatable[104..112].copy_from_slice(&128u64.to_le_bytes()); // p_memsz
     fs::write(bin.join("rel.o"), &relocatable).expect("write ET_REL sample");
 
-    // A structurally valid ET_DYN executable with a valid PT_LOAD whose
-    // PT_INTERP path starts past the end of the file (recheck5 06).
-    let mut interp_sample = vec![0u8; 128];
+    // A structurally valid ET_DYN executable with a valid PT_LOAD and a
+    // PT_INTERP path that starts near the end and runs past it (recheck5 06).
+    // File length 192: the two-entry program header table ends at 176, and
+    // the interpreter segment at offset 180 with 32 bytes ends at 212.
+    let mut interp_sample = vec![0u8; 192];
     interp_sample[0..4].copy_from_slice(b"\x7fELF");
     interp_sample[4] = 2;
     interp_sample[5] = 1;
@@ -1335,10 +1337,10 @@ fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
     interp_sample[64..68].copy_from_slice(&1u32.to_le_bytes());
     interp_sample[96..104].copy_from_slice(&128u64.to_le_bytes());
     interp_sample[104..112].copy_from_slice(&128u64.to_le_bytes());
-    // Second entry, PT_INTERP (3), path starts at 120 with 32 bytes: past 128.
+    // Second entry, PT_INTERP (3), path starts at 180 with 32 bytes: past 192.
     let second = 64 + 56;
     interp_sample[second..second + 4].copy_from_slice(&3u32.to_le_bytes());
-    interp_sample[second + 8..second + 16].copy_from_slice(&120u64.to_le_bytes());
+    interp_sample[second + 8..second + 16].copy_from_slice(&180u64.to_le_bytes());
     interp_sample[second + 32..second + 40].copy_from_slice(&32u64.to_le_bytes());
     interp_sample[second + 40..second + 48].copy_from_slice(&32u64.to_le_bytes());
     fs::write(bin.join("interp.elf"), &interp_sample).expect("write PT_INTERP sample");
