@@ -274,6 +274,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck5 03/04: diagnostic help now receives the operator's operand
+  requirement and the unit-return/unit-tail position. `-b()` no longer
+  says to drop the argument list (E1104), `1 + g` names the needed `Int`
+  operand instead of only calling g, `g() + true` names both operands,
+  and a unit function's `return "x";` / `return missing;` / unit tail
+  suggest `return;` or a print statement rather than a `let` value.
+  Extend `diagnostic_help_suggestions_check` with each recheck5 case and
+  update the two string-condition corpus helps.
 - recheck5 02: the linker detail collapsing no longer trims each line, so a
   path that begins with a space or tab keeps it (REQ-090 escapes only
   backslash, line feed, and carriage return); a trailing CR from CRLF

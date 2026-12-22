@@ -1007,7 +1007,7 @@ const CASES: &[Case] = &[
         column: 11,
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
-        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+        help: "a string is not a value; write a `Bool` condition such as `x < 0`, or print the text in a separate statement.",
     },
     Case {
         name: "string_in_condition",
@@ -1017,7 +1017,7 @@ const CASES: &[Case] = &[
         column: 8,
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
-        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+        help: "a string is not a value; write a `Bool` condition such as `x < 0`, or print the text in a separate statement.",
     },
     Case {
         name: "string_returned",
