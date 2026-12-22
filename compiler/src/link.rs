@@ -196,6 +196,30 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
         }
     }
 
+    // The partial output must not be the same file as the previous output:
+    // it is still in the scratch directory, so sharing its inode means the
+    // linker hard-linked it. Check this before anything reads or changes the
+    // partial output's metadata: check_linked adds the owner read bit to a
+    // 0200 file, and that chmod would alter the old output's mode even when
+    // the build then fails (recheck7 A1).
+    if let Some(identity) = previous_identity
+        && file_identity(&partial_path) == Some(identity)
+    {
+        return Err("linker failed: the output file aliases the previous output file".to_string());
+    }
+    // The partial output must be a file this build created: a hard link made
+    // by a cc wrapper has more than one name, and any chmod on it would
+    // change the other name too (recheck7 A1).
+    #[cfg(unix)]
+    if let Ok(metadata) = fs::symlink_metadata(&partial_path)
+        && metadata.file_type().is_file()
+        && {
+            use std::os::unix::fs::MetadataExt;
+            metadata.nlink() > 1
+        }
+    {
+        return Err("linker failed: the output file is a hard link to another file".to_string());
+    }
     // A linker that exits 0 without leaving a usable executable must not
     // replace the previous output. Require a non-empty regular file with the
     // Linux x86-64 ELF header before the permission change and the rename.
@@ -203,15 +227,6 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     // the file runs (REQ-084 keeps Reef from executing it).
     if let Err(message) = check_linked(&partial_path) {
         return Err(format!("linker failed: {message}"));
-    }
-    // The partial output must not be the same file as the previous output:
-    // it is still in the scratch directory, so sharing its inode means the
-    // linker hard-linked it, and the chmod below would alter the old file's
-    // mode even if the build fails before the rename.
-    if let Some(identity) = previous_identity
-        && file_identity(&partial_path) == Some(identity)
-    {
-        return Err("linker failed: the output file aliases the previous output file".to_string());
     }
 
     // A restrictive umask can strip the owner execute bit cc gave the

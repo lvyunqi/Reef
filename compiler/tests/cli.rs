@@ -1536,6 +1536,116 @@ fn linker_output_hard_link_to_old_output_keeps_old_mode() {
     assert_eq!(names(&bin), vec!["cc"]);
 }
 
+// REQ-070, REQ-081, REQ-087: a cc wrapper that hard-links the old output to
+// the partial path must be refused before anything adds a permission bit to
+// it, including the owner-read bit check_linked adds to a 0200 file
+// (recheck7 A1). The old output keeps its 0200 mode (asserted from metadata,
+// before restoring readability to compare bytes).
+
+#[cfg(unix)]
+#[test]
+fn linker_alias_with_unreadable_old_output_keeps_mode_before_chmod() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-linker-alias-0200");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let built = build(&dir, &hello, "prog");
+    assert_eq!(built.status, 0, "stderr: {}", built.err());
+    let previous = dir.join("prog");
+    let old_bytes = fs::read(&previous).expect("read old prog");
+    fs::set_permissions(&previous, fs::Permissions::from_mode(0o200)).expect("set old mode 0200");
+    // A process with CAP_DAC_OVERRIDE (root in a container) can still open a
+    // 0200 file for reading; the mode check below is valid either way, but
+    // the read-bit restore path only runs for an unprivileged process.
+    let readable_directly = fs::File::open(&previous).is_ok();
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    fs::write(&cc, "#!/bin/sh\nln ./prog \"$2\" || exit 1\nexit 0\n").expect("write cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert!(
+        run.err()
+            .starts_with("error: linker failed: the output file aliases"),
+        "unexpected message: {:?}",
+        run.err()
+    );
+    assert_eq!(run.err().lines().count(), 1, "{}", run.err());
+    let mode = fs::metadata(&previous)
+        .expect("metadata")
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(
+        mode, 0o200,
+        "the aliased build added a permission bit to the old output (readable directly: {readable_directly})"
+    );
+    fs::set_permissions(&previous, fs::Permissions::from_mode(0o600)).expect("restore read");
+    assert_eq!(
+        fs::read(&previous).expect("read old prog"),
+        old_bytes,
+        "the aliased build changed the old output bytes"
+    );
+    assert_eq!(dir.entries(), vec!["bin", "hello.rf", "prog"]);
+}
+
+// REQ-070, REQ-081, REQ-087: a hard-linked partial output that is not the old
+// output (another file with a second name) is refused before the chmod,
+// because changing its mode would change the other name's mode too. The
+// non-linked control builds normally.
+
+#[cfg(unix)]
+#[test]
+fn linker_output_with_multiple_hard_links_is_refused() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-linker-nlink");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let other = dir.join("other");
+    // The stand-in links the partial output to another path in the workdir,
+    // so the partial output has two names; it exits 0 with a valid ELF.
+    let valid = {
+        // Build the valid ELF first in a sub-directory and copy it as the
+        // linked result.
+        let sub = TempDir::new("cli-linker-nlink-src");
+        let in_sub = copy_fixture(&sub, "hello.rf");
+        let built = build(&sub, &in_sub, "valid");
+        assert_eq!(built.status, 0, "stderr: {}", built.err());
+        fs::read(sub.join("valid")).expect("read valid elf")
+    };
+    fs::write(&other, &valid).expect("write other");
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    fs::write(&cc, "#!/bin/sh\nln ./other \"$2\" || exit 1\nexit 0\n").expect("write cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+    let other_mode_before = fs::metadata(&other).expect("metadata").permissions().mode() & 0o777;
+
+    let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert!(
+        run.err().starts_with("error: linker failed:"),
+        "unexpected message: {:?}",
+        run.err()
+    );
+    assert_eq!(run.err().lines().count(), 1, "{}", run.err());
+    assert_eq!(
+        fs::metadata(&other).expect("metadata").permissions().mode() & 0o777,
+        other_mode_before,
+        "a hard-linked partial output changed the other link's mode"
+    );
+    assert!(!dir.join("prog").exists(), "a refused link wrote prog");
+    assert_eq!(dir.entries(), vec!["bin", "hello.rf", "other"]);
+}
+
 // REQ-090: a linker failure detail that quotes the output path must escape
 // that path: an output directory whose name has a line feed must not turn
 // the driver error into several lines.

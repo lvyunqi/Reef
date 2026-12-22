@@ -274,6 +274,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck7 A1: the partial output's inode is now compared with the previous
+  output's before check_linked can add the owner read bit, and a partial
+  output with more than one hard link is refused before any chmod, so a cc
+  wrapper that hard-links an unreadable 0200 old output or another file
+  can no longer alter its mode. Add CLI tests for the 0200 alias and a
+  multi-link partial output.
 - recheck6 C1-C3, D1-D5: REQ-033 says E1105 is at the start of the expression
   as written including outer parentheses (E1111 still at `print`), REQ-020/021
   note the direct string `print` argument as the one untyped expression, and
