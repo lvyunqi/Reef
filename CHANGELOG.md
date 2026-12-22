@@ -263,6 +263,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Add an end-to-end test that declares and calls a 1024-parameter function,
   checking the first, sixth, seventh, and last arguments cross the System V
   register/stack boundary (REQ-042).
+- `docs/spec/cli.md`: REQ-088 names the input path and target instruction set
+  as inputs of the deterministic build, and the conformance gap row states
+  the single-CPU/single-path scope of the object comparison.
 - `docs/spec` grammar: REQ-010 now says a program is zero or more function
   definitions, matching the EBNF and the E1005 path for an empty source file.
 - Add a trap end-to-end test whose source path contains a line feed, so the

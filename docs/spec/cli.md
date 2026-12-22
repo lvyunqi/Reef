@@ -73,9 +73,15 @@ removed before the build exits. On a failed link the partially written output
 is removed if the compiler created it. The compiler leaves no other files in
 the working directory.
 
-**REQ-088.** The build is deterministic for a given source, compiler version,
-and toolchain: the generated machine code depends only on the source and the
-compiler, not on the clock or the environment above the executable path. The
+**REQ-088.** The build is deterministic for a given source text, input path,
+compiler version, target instruction set, and toolchain: given the same
+inputs, the generated machine code and object-file bytes are identical, and
+do not depend on the clock, process ids, or the environment above the
+executable path. The input path is one of the inputs because a runtime trap
+message in the object contains the path exactly as given to `reef build`
+(REQ-056); two different spellings of one file may therefore produce
+different objects. The target instruction set is one of the inputs because
+the backend selects the CPU features of the host it runs on. The
 specification makes no requirement on the exact bytes of the ELF file, which
 the system linker may vary.
 
