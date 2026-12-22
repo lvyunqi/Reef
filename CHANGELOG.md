@@ -186,6 +186,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `req_087_artifacts_and_permissions`), trace the new linker partial-failure
   test and drop the linker-failure gap row it replaces, and require the
   test-name check to match a whole test name with a `#[test]` attribute.
+- `docs/spec/conformance.md`: qualify the REQ-083 gap row's test names so the
+  traceability check sees them.
 - Add a command-line test for a linker that starts, writes a partial output,
   writes a multi-line message, and exits non-zero: the message is one
   `error:` line, the old output is untouched, and no temporary file is left.
