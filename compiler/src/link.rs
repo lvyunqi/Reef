@@ -118,6 +118,17 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
         Ok(file) => file,
         Err(error) => return Err(format!("cannot write temporary object file: {error}")),
     };
+    // The file's initial mode is filtered by the umask: a umask such as 0400
+    // would leave the owner without read access, and `cc` (which reopens
+    // the object by path) could not read it. Set 0600 on the open handle
+    // (chmod is not subject to the umask) before handing it to the linker.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if let Err(error) = object_file.set_permissions(fs::Permissions::from_mode(0o600)) {
+            return Err(format!("cannot write temporary object file: {error}"));
+        }
+    }
     if let Err(error) = object_file.write_all(object) {
         return Err(format!("cannot write temporary object file: {error}"));
     }

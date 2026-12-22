@@ -1106,25 +1106,34 @@ fn build_succeeds_under_a_restrictive_umask() {
     let dir = TempDir::new("cli-umask");
     let input = copy_fixture(&dir, "hello.rf");
 
-    let output = Command::new("sh")
-        .arg("-c")
-        .arg("umask 0100; exec \"$1\" build \"$2\" -o prog")
-        .arg("sh")
-        .arg(env!("CARGO_BIN_EXE_reef"))
-        .arg(&input)
-        .current_dir(dir.path())
-        .output()
-        .expect("run reef under the umask");
-    assert_eq!(
-        output.status.code(),
-        Some(0),
-        "stderr: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(String::from_utf8_lossy(&output.stdout), "");
-    assert!(output.stderr.is_empty());
-    assert_prints_hello(&dir, "prog");
-    assert_eq!(dir.entries(), vec!["hello.rf", "prog"]);
+    // 0100 strips the scratch directory's owner search bit; 0400 strips the
+    // object file's owner read bit so cc could not reopen it.
+    for mask in ["0100", "0400"] {
+        let output_name = format!("prog-{mask}");
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg("umask $1; exec \"$2\" build \"$3\" -o \"$4\"")
+            .arg("sh")
+            .arg(mask)
+            .arg(env!("CARGO_BIN_EXE_reef"))
+            .arg(&input)
+            .arg(&output_name)
+            .current_dir(dir.path())
+            .output()
+            .expect("run reef under the umask");
+        assert_eq!(
+            output.status.code(),
+            Some(0),
+            "umask {mask}: stderr: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(String::from_utf8_lossy(&output.stdout), "");
+        assert!(output.stderr.is_empty());
+        assert_prints_hello(&dir, &output_name);
+    }
+    let mut entries = dir.entries();
+    entries.sort();
+    assert_eq!(entries, vec!["hello.rf", "prog-0100", "prog-0400"]);
 }
 
 // REQ-081, REQ-087: the scratch directory never claims the output name, so
