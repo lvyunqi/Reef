@@ -2372,7 +2372,8 @@ fn req_088_object_bytes_are_identical_across_processes() {
         "two compiler processes produced different objects for the same source and path"
     );
     // The failed links leave no output or temporary files behind.
-    assert_eq!(dir.entries(), vec!["bin", "first.o", "second.o", "same.rf"]);
+    // entries() is sorted: "same.rf" sorts before "second.o".
+    assert_eq!(dir.entries(), vec!["bin", "first.o", "same.rf", "second.o"]);
 }
 
 // REQ-002, REQ-056: runtime trap columns count Unicode scalar values, not
