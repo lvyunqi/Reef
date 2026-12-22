@@ -1559,7 +1559,7 @@ fn req_064_short_write_and_eintr_are_retried() {
             "ssize_t write(int fd, const void *buf, size_t count) {\n",
             "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
             "    if (fd == 1 && !interrupted) { interrupted = 1; errno = EINTR; note(\"eintr\\n\"); return -1; }\n",
-            "    if (fd == 1 && !shorted && count > 1) { shorted = 1; note(\"short\\n\"); return real_write(fd, buf, 1); }\n",
+            "    if (fd == 1 && count > 1) { shorted += 1; note(\"short\\n\"); return real_write(fd, buf, 1); }\n",
             "    return real_write(fd, buf, count);\n",
             "}\n",
         ),
@@ -1575,7 +1575,7 @@ fn req_064_short_write_and_eintr_are_retried() {
         .expect("run cc for the shim");
     assert!(status.success(), "cc could not build the write shim");
 
-    let output = std::process::Command::new(dir.join("prog"))
+    let output = std::process::Command::new("./prog")
         .current_dir(dir.path())
         .env("LD_PRELOAD", "./shim.so")
         .env("REEF_WRITE_SHIM_LOG", "shim.log")
@@ -1594,9 +1594,10 @@ fn req_064_short_write_and_eintr_are_retried() {
         log.contains("eintr"),
         "the shim did not inject EINTR: {log:?}"
     );
+    let shorts = log.matches("short").count();
     assert!(
-        log.contains("short"),
-        "the shim did not inject a short write: {log:?}"
+        shorts >= 2,
+        "the shim did not force repeated short writes ({shorts}): {log:?}"
     );
 }
 
@@ -1649,7 +1650,7 @@ fn req_064_zero_progress_write_ends_the_attempt() {
         .expect("run cc for the shim");
     assert!(status.success(), "cc could not build the write shim");
 
-    let output = std::process::Command::new(dir.join("prog"))
+    let output = std::process::Command::new("./prog")
         .current_dir(dir.path())
         .env("LD_PRELOAD", "./shim.so")
         .env("REEF_WRITE_SHIM_LOG", "shim.log")

@@ -215,6 +215,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   case.
 - README.md: the diagnostic corpus is 119 cases, not 117; docs/spec/io.md:
   its requirement range is REQ-060 to REQ-066, not REQ-069.
+- Test robustness: the short-write shim caps every multi-byte write (log
+  shows at least two short writes), the shim tests run ./prog from the
+  working directory, and the cc stand-in is in ./bin with a relative PATH.
 - The linker partial-failure test is gated to the supported host; the
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows

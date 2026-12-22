@@ -1017,9 +1017,10 @@ fn linker_that_writes_and_fails_is_a_clean_link_failure() {
     let previous = dir.join("prog");
     fs::write(&previous, b"old contents").expect("write old output");
 
-    // A `cc` stand-in: writes part of an output file, complains on two lines,
-    // and exits with status 1.
-    let bin = TempDir::new("cli-linker-partial-bin");
+    // A `cc` stand-in in a subdirectory of the working directory, reached by
+    // a relative PATH entry so a TMPDIR containing a colon cannot split it.
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
     let cc = bin.join("cc");
     fs::write(
         &cc,
@@ -1027,11 +1028,7 @@ fn linker_that_writes_and_fails_is_a_clean_link_failure() {
     )
     .expect("write cc stand-in");
     fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
-    let path = format!(
-        "{}:{}",
-        bin.path().to_str().expect("PATH is UTF-8"),
-        std::env::var("PATH").unwrap_or_default()
-    );
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
 
     let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
     assert_eq!(run.status, 1, "stderr: {}", run.err());
@@ -1048,8 +1045,8 @@ fn linker_that_writes_and_fails_is_a_clean_link_failure() {
         b"old contents",
         "a failed link changed the old output"
     );
-    assert_eq!(dir.entries(), vec!["hello.rf", "prog"]);
-    assert_eq!(bin.entries(), vec!["cc"]);
+    assert_eq!(dir.entries(), vec!["bin", "hello.rf", "prog"]);
+    assert_eq!(names(&bin), vec!["cc"]);
 }
 
 // REQ-078: a deeply nested expression is handled without crashing the compiler.
