@@ -274,6 +274,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck6 B2: after the linker exits 0, a partial output that names the same
+  file as the previous output (same device and inode, for example when a cc
+  wrapper hard-links the old output into the scratch directory) is refused
+  before any permission change, so a failed build cannot alter the old
+  output's mode. Add a CLI test with a cc stand-in that hard-links ./prog
+  to the partial path and exits 0.
 - recheck6 B1: the generated program now ignores SIGXFSZ (25) at its entry
   as well as SIGPIPE, so a write to a regular file past RLIMIT_FSIZE returns
   EFBIG instead of killing the process; the attempt ends and the program

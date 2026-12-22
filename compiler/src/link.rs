@@ -158,6 +158,12 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     }
     drop(object_file);
 
+    // A `cc` wrapper could make the partial output a hard link to the old
+    // output (or another existing file), so a later chmod would change that
+    // file's mode even when the build fails before the rename. Remember the
+    // old output's identity so a shared inode is refused before any
+    // permission change (recheck6 B2).
+    let previous_identity = file_identity(output_path);
     let status = Command::new("cc")
         .arg("-o")
         .arg(&partial_path)
@@ -197,6 +203,15 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     // the file runs (REQ-084 keeps Reef from executing it).
     if let Err(message) = check_linked(&partial_path) {
         return Err(format!("linker failed: {message}"));
+    }
+    // The partial output must not be the same file as the previous output:
+    // it is still in the scratch directory, so sharing its inode means the
+    // linker hard-linked it, and the chmod below would alter the old file's
+    // mode even if the build fails before the rename.
+    if let Some(identity) = previous_identity
+        && file_identity(&partial_path) == Some(identity)
+    {
+        return Err("linker failed: the output file aliases the previous output file".to_string());
     }
 
     // A restrictive umask can strip the owner execute bit cc gave the
@@ -246,6 +261,20 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     }
     let _ = scratch.remove();
     Ok(())
+}
+
+/// The identity of a file on Unix: its device and inode numbers, used to
+/// detect two paths that name the same file (REQ-081). `None` on other
+/// platforms or when the path does not exist.
+#[cfg(unix)]
+fn file_identity(path: &Path) -> Option<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(path).ok().map(|m| (m.dev(), m.ino()))
+}
+
+#[cfg(not(unix))]
+fn file_identity(_path: &Path) -> Option<(u64, u64)> {
+    None
 }
 
 /// The size of an `Elf64_Ehdr`, the ELF64 file header.

@@ -1455,6 +1455,62 @@ fn failed_object_removal_keeps_the_previous_output() {
     assert_eq!(names(&bin), vec!["cc"]);
 }
 
+// REQ-070, REQ-081, REQ-087: a linker that exits 0 after hard-linking the old
+// output to the partial output path must be refused before any permission
+// change, because chmod on the shared inode would alter the old output's
+// mode even though the build fails (recheck6 B2).
+
+#[cfg(unix)]
+#[test]
+fn linker_output_hard_link_to_old_output_keeps_old_mode() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-linker-alias");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let built = build(&dir, &hello, "prog");
+    assert_eq!(built.status, 0, "stderr: {}", built.err());
+    let previous = dir.join("prog");
+    let old_bytes = fs::read(&previous).expect("read old prog");
+    fs::set_permissions(&previous, fs::Permissions::from_mode(0o640)).expect("set old mode 0640");
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    // $2 is the partial output inside the scratch directory: hard-link the
+    // old output there and report success, so the partial output aliases it.
+    fs::write(&cc, "#!/bin/sh\nln ./prog \"$2\" || exit 1\nexit 0\n").expect("write cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert!(
+        run.err()
+            .starts_with("error: linker failed: the output file aliases the previous output file"),
+        "unexpected message: {:?}",
+        run.err()
+    );
+    assert_eq!(run.err().lines().count(), 1, "{}", run.err());
+    assert_eq!(
+        fs::read(&previous).expect("read old prog"),
+        old_bytes,
+        "the aliased build changed the old output bytes"
+    );
+    assert_eq!(
+        fs::metadata(&previous)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o640,
+        "the aliased build changed the old output mode"
+    );
+    assert_eq!(dir.entries(), vec!["bin", "hello.rf", "prog"]);
+    assert_eq!(names(&bin), vec!["cc"]);
+}
+
 // REQ-090: a linker failure detail that quotes the output path must escape
 // that path: an output directory whose name has a line feed must not turn
 // the driver error into several lines.
