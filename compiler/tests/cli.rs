@@ -727,6 +727,108 @@ fn req_086_exit_statuses() {
     }
 }
 
+// REQ-080, REQ-085, REQ-086: when the compiler cannot write its own output
+// to standard error, the original exit status is kept; when it cannot write
+// help or version output to standard output, the failure is a driver error
+// with status 1 instead of a panic (REQ-078).
+
+#[cfg(target_os = "linux")]
+#[test]
+fn compiler_stream_write_failures_keep_their_exit_statuses() {
+    use std::process::Stdio;
+
+    let dir = TempDir::new("cli-stream-failure");
+    let bad = copy_fixture(&dir, "err_type_mismatch.rf");
+    fs::write(dir.join("prog"), b"keep\n").expect("write sentinel output");
+
+    let full = || {
+        fs::File::options()
+            .write(true)
+            .open("/dev/full")
+            .expect("open /dev/full")
+    };
+
+    // A usage error still exits 2 when its message cannot be written.
+    let usage = Command::new(env!("CARGO_BIN_EXE_reef"))
+        .current_dir(dir.path())
+        .stderr(full())
+        .output()
+        .expect("run reef with a full standard error");
+    assert_eq!(usage.status.code(), Some(2), "usage error exit status");
+    assert!(usage.stdout.is_empty());
+
+    // A driver error still exits 1 when its message cannot be written; the
+    // input file is missing, so no source is read.
+    let missing = Command::new(env!("CARGO_BIN_EXE_reef"))
+        .current_dir(dir.path())
+        .args(["build", "absent.rf"])
+        .stderr(full())
+        .output()
+        .expect("run reef with a full standard error");
+    assert_eq!(missing.status.code(), Some(1), "driver error exit status");
+    assert!(missing.stdout.is_empty());
+
+    // A text or JSON diagnostic still exits 1 and leaves an existing output
+    // alone when standard error cannot take the diagnostic bytes.
+    for extra in [None, Some("--error-format=json")] {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_reef"));
+        command
+            .current_dir(dir.path())
+            .args(["build", bad.as_str(), "-o", "prog"])
+            .stderr(full());
+        if let Some(extra) = extra {
+            command.arg(extra);
+        }
+        let output = command
+            .output()
+            .expect("run reef with a full standard error");
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "diagnostic exit status ({extra:?})"
+        );
+        assert!(output.stdout.is_empty());
+        assert_eq!(
+            fs::read(dir.join("prog")).expect("read sentinel output"),
+            b"keep\n",
+            "a diagnostic write failure changed the output ({extra:?})"
+        );
+        assert_eq!(dir.entries(), vec!["err_type_mismatch.rf", "prog"]);
+    }
+
+    // Help and version output that cannot be written is a driver error with
+    // status 1: one line on standard error, no panic, no output file.
+    for args in [vec!["--help"], vec!["--version"], vec!["build", "--help"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_reef"))
+            .current_dir(dir.path())
+            .args(&args)
+            .stdout(full())
+            .stdin(Stdio::null())
+            .output()
+            .expect("run reef with a full standard output");
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "help/version write failure exit status for {args:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.starts_with("error: cannot write to standard output: "),
+            "unexpected driver error for {args:?}: {stderr:?}"
+        );
+        assert_eq!(
+            stderr.matches('\n').count(),
+            1,
+            "a driver error must be one line: {stderr:?}"
+        );
+        assert!(
+            !stderr.contains("panicked"),
+            "a write failure panicked: {stderr:?}"
+        );
+    }
+    assert_eq!(dir.entries(), vec!["err_type_mismatch.rf", "prog"]);
+}
+
 // REQ-087: artifacts, permissions, and cleanup.
 
 #[test]

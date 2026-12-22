@@ -20,8 +20,11 @@ reef --help
 the package version. `reef --help` prints a three-line usage summary: a
 first line `usage: reef build <file.rf> [-o <output>] [--error-format=text|json]`
 followed by `       reef --version` and `       reef --help`. Both exit with
-status 0. `--help` and `--version` take no further arguments: an argument
-after them (including a path or option) is a usage error. `reef build`
+status 0 when the text can be written; if standard output rejects the write,
+the failure is reported as a one-line driver error on standard error and
+exits with status 1 (REQ-077, REQ-086). `--help` and `--version` take no
+further arguments: an argument after them (including a path or option) is a
+usage error. `reef build`
 accepts `--help` after other build arguments (options or the input path), but
 no argument may follow it.
 With no arguments, `reef` is a usage error (REQ-085).
@@ -82,9 +85,13 @@ command line, and the single build usage line for an error inside `reef
 build`.
 
 **REQ-086.** Exit statuses: 0 for a successful build (or `--help` /
-`--version`); 1 for a failed build, including a diagnostic, an unreadable
-input file, or a link failure; 2 for a usage error; 70 for a compiled program
-that traps at run time. Any other status is outside this specification.
+`--version` when its text is written); 1 for a failed build, including a
+diagnostic, an unreadable input file, a link failure, or a failure to write
+`--help` / `--version` output to standard output; 2 for a usage error; 70
+for a compiled program that traps at run time. A failure to write a usage
+error, driver error, or diagnostic to standard error does not change the
+status that error would exit with (REQ-077). Any other status is outside
+this specification.
 
 **REQ-087.** A successful `reef build` writes no standard output and no
 standard error, and writes the executable at the output path with its

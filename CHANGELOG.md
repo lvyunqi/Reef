@@ -269,6 +269,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Set the temporary object file's mode to 0600 on the open handle before the
   linker runs, so a umask such as 0400 cannot strip the owner read bit; the
   umask CLI test covers 0100 and 0400.
+- The compiler writes help, version, usage-error, driver-error, and diagnostic
+  text through explicit `Write` calls instead of the panicking print macros, so
+  a failed standard stream keeps the error's exit status (2 or 1) and a failed
+  help or version write is a one-line driver error with status 1 (REQ-078,
+  REQ-080, REQ-086). Add a Linux CLI test over `/dev/full`.
+- docs/spec/cli.md: REQ-080 and REQ-086 state the exit status when help or
+  version output cannot be written and when an error message cannot reach
+  standard error.
 - A single function declared as `print` now gets its own E1003 message: the
   name is reserved for the builtin, so the old "declared more than once"
   wording and its duplicate-function help are no longer used for it.

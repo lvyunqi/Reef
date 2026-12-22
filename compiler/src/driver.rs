@@ -56,12 +56,15 @@ pub fn run(args: &[String]) -> i32 {
                     TOP_USAGE,
                 );
             }
-            if first == "--help" {
-                println!("{TOP_USAGE}");
+            let text = if first == "--help" {
+                format!("{TOP_USAGE}\n")
             } else {
-                println!("reef {}", env!("CARGO_PKG_VERSION"));
+                format!("reef {}\n", env!("CARGO_PKG_VERSION"))
+            };
+            match write_stdout(&text) {
+                Ok(()) => 0,
+                Err(error) => driver_error(&format!("cannot write to standard output: {error}")),
             }
-            0
         }
         "build" => build(&args[1..]),
         other if other.starts_with('-') => usage_error(
@@ -97,8 +100,10 @@ pub fn build(args: &[String]) -> i32 {
                     BUILD_USAGE,
                 );
             }
-            println!("{BUILD_USAGE}");
-            return 0;
+            return match write_stdout(&format!("{BUILD_USAGE}\n")) {
+                Ok(()) => 0,
+                Err(error) => driver_error(&format!("cannot write to standard output: {error}")),
+            };
         }
         if argument == "--" {
             let rest = &args[index + 1..];
@@ -180,16 +185,35 @@ pub fn build(args: &[String]) -> i32 {
     compile(input, output, json)
 }
 
+/// Writes `text` to standard output and flushes it.
+///
+/// A failed write is returned so the caller reports it as a driver error
+/// instead of a panic (REQ-078, REQ-080).
+fn write_stdout(text: &str) -> std::io::Result<()> {
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(text.as_bytes())?;
+    stdout.flush()
+}
+
+/// Writes `text` to standard error and ignores a failed write.
+///
+/// The original exit status is kept when the stream cannot take the bytes,
+/// and no further report is sent to the same failed stream (REQ-070, REQ-077).
+fn write_stderr(text: &str) {
+    let mut stderr = std::io::stderr().lock();
+    let _ = stderr.write_all(text.as_bytes());
+    let _ = stderr.flush();
+}
+
 /// Reports a usage error and returns the usage exit status.
 fn usage_error(message: &str, usage: &str) -> i32 {
-    eprintln!("error: {message}");
-    eprintln!("{usage}");
+    write_stderr(&format!("error: {message}\n{usage}\n"));
     2
 }
 
 /// Reports a driver error and returns the failed-build exit status.
 fn driver_error(message: &str) -> i32 {
-    eprintln!("error: {message}");
+    write_stderr(&format!("error: {message}\n"));
     1
 }
 
@@ -377,7 +401,7 @@ fn report(diagnostic: &Diagnostic, file: &str, json: bool) -> i32 {
     } else {
         diagnostic.render_text(file)
     };
-    eprint!("{rendered}");
+    write_stderr(&rendered);
     1
 }
 
