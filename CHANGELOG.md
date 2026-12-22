@@ -272,6 +272,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - A single function declared as `print` now gets its own E1003 message: the
   name is reserved for the builtin, so the old "declared more than once"
   wording and its duplicate-function help are no longer used for it.
+- `docs/spec/semantics.md`: REQ-029 says the while condition is re-evaluated
+  only at the end of the block or on `continue` (not after `break` or
+  `return`), and REQ-036 says a `loop` completes only when a reachable
+  `break` targets it. Add an e2e test with a side-effecting condition.
 - `docs/spec` grammar: REQ-010 now says a program is zero or more function
   definitions, matching the EBNF and the E1005 path for an empty source file.
 - Add a trap end-to-end test whose source path contains a line feed, so the

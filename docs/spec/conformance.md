@@ -51,7 +51,7 @@ that job is green.
 | `REQ-026` | `sema::tests::assignment_rules`; `tests/diagnostics.rs::assignment_errors`; `tests/e2e.rs::req_026_mutation`; `tests/e2e.rs::req_026_assignment_through_shadowing` |
 | `REQ-027` | `sema::tests::block_values_and_scopes`; `tests/e2e.rs::req_027_block_statements` |
 | `REQ-028` | `sema::tests::if_rules`; `tests/diagnostics.rs::non_bool_condition_golden`; `tests/e2e.rs::req_028_if_chains` |
-| `REQ-029` | `sema::tests::while_rules`; `tests/diagnostics.rs::while_condition_is_checked`; `tests/e2e.rs::req_029_while` |
+| `REQ-029` | `sema::tests::while_rules`; `tests/diagnostics.rs::while_condition_is_checked`; `tests/e2e.rs::req_029_while`; `tests/e2e.rs::req_029_while_condition_reevaluation` |
 | `REQ-030` | `sema::tests::loop_rules`; `tests/e2e.rs::req_030_loop` |
 | `REQ-031` | `sema::tests::return_rules`; `tests/diagnostics.rs::return_errors`; `tests/e2e.rs::req_031_returns` |
 | `REQ-032` | `sema::tests::function_declaration_rules`; `tests/diagnostics.rs::declaration_errors`; `tests/e2e.rs::req_032_functions` |

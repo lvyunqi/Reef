@@ -1907,3 +1907,27 @@ fn req_042_max_parameters_call_and_run() {
     let run = run_source("req042-max-params", &source);
     assert_ran(&run, 0, "1 6 7 1024\n");
 }
+
+// REQ-029: the while condition is re-evaluated only when an iteration reaches
+// the end of the block or continues; break and return leave without another
+// evaluation, and a false condition adds exactly one final check.
+
+#[test]
+fn req_029_while_condition_reevaluation() {
+    require_linux!();
+    let source = concat!(
+        "fn cond() -> Bool {\n",
+        "    print(\"check\");\n",
+        "    true\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    while cond() { break; }\n",
+        "    print(\"--\");\n",
+        "    while cond() { return; }\n",
+        "    print(\"unreachable\");\n",
+        "}\n",
+    );
+    let run = run_source("req029-recheck", source);
+    assert_ran(&run, 0, "check\n--\ncheck\n");
+}

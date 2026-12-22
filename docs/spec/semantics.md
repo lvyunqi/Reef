@@ -102,9 +102,12 @@ value is expected.
 
 **REQ-029.** `while expr block` evaluates the condition before each iteration.
 The condition MUST have type `Bool`, with the same errors as an `if`
-condition. If it is `true`, the block executes and the condition is evaluated
-again; otherwise the statement completes. The condition is evaluated one more
-time than the number of completed iterations.
+condition. If it is `true`, the block executes; otherwise the statement
+completes. The condition is evaluated again only when an iteration reaches
+the end of the block or executes `continue`. A `break` or `return` inside
+the block leaves the loop without re-evaluating the condition, so when a
+loop ends because the condition is false the condition was evaluated one
+more time than the number of iterations that ran.
 
 **REQ-030.** `loop block` executes its block repeatedly. It completes only
 through `break`, `return`, or a runtime trap; see [arithmetic.md](arithmetic.md)
@@ -195,9 +198,11 @@ whose evaluation never completes normally are unreachable; they are still
 subject to every static rule, including name resolution and typing, and M1
 reports no unreachable-code diagnostic. A statement never completes normally
 if it is `return`, `break`, or `continue`; an `if` with an `else` all of whose
-blocks never complete normally; a `loop` with no `break` targeting it; a
-block that never completes normally; or any statement after an earlier
-statement that never completes normally in the same block. M1 performs no
+blocks never complete normally; a `loop` with no reachable `break` targeting
+it (reachability is computed along the statement sequence, so a `break`
+after an earlier `return` in the same block does not count); a block that
+never completes normally; or any statement after an earlier statement that
+never completes normally in the same block. M1 performs no
 constant folding: `if true { return 1 } else { return 2 }` never completes
 normally, because both its branches never complete normally; the rule for
 `if` is purely syntactic and does not look at the condition. An `if` without
