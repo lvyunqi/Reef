@@ -87,7 +87,7 @@ that job is green.
 | `REQ-061` | `tests/e2e.rs::req_061_print_formatting` (`print_cases.rf`); `tests/e2e.rs::req_061_decimal_digit_boundaries` |
 | `REQ-062` | `tests/e2e.rs::req_062_print_bytes` (`print_bytes.rf`); `tests/e2e.rs::req_062_buffer_boundary_is_exact` |
 | `REQ-063` | `tests/e2e.rs::req_063_program_output_streams`; `tests/cli.rs::req_076_success_is_silent` |
-| `REQ-064` | `tests/e2e.rs::req_064_output_before_trap` (`div_zero.rf`); `tests/e2e.rs::req_062_buffer_boundary_is_exact`; `tests/e2e.rs::req_064_write_failure_ends_the_attempt_and_the_program_continues` |
+| `REQ-064` | `tests/e2e.rs::req_064_output_before_trap` (`div_zero.rf`); `tests/e2e.rs::req_062_buffer_boundary_is_exact`; `tests/e2e.rs::req_064_write_failure_ends_the_attempt_and_the_program_continues`; `tests/e2e.rs::req_064_short_write_and_eintr_are_retried` |
 | `REQ-065` | `tests/e2e.rs::req_034_main_exit_zero`; `tests/e2e.rs::req_056_trap_diagnostic` |
 | `REQ-066` | `tests/diagnostics.rs::string_outside_print`; `sema::tests::print_arguments` |
 
@@ -130,7 +130,6 @@ that job is green.
 | --- | --- | --- |
 | `REQ-083` other hosts | CI runs Linux x86-64 only, which is the only supported host | The driver selects its backend with `cfg(all(target_os = "linux", target_arch = "x86_64"))` and reports the unsupported-host driver error otherwise; `tests/cli.rs::req_086_exit_statuses`, `tests/cli.rs::req_077_driver_errors`, `tests/cli.rs::deeply_nested_expressions_report_the_nesting_limit`, and `tests/cli.rs::nesting_limit_counts_the_height_of_the_tree` assert that error on such a host, but CI never runs those branches because it builds on Linux. No test runs `reef build` on another host. |
 | `REQ-088` link-time determinism | The system linker decides the final ELF bytes | `codegen::tests::the_object_is_identical_for_identical_source` compiles one source twice and requires byte-identical objects, so every emitted order comes from the program rather than from a hash map. Two `reef build` runs are not compared, because the linker may embed timestamps. |
-| Partial `write` retry (`REQ-064`) | Linux regular files and pipes accept the small writes used by `print` in tests | The runtime loop retries short writes; the retry branch is not forced by a test. |
 | `E1108` unreachable in M1 | Every expression has type `Int`, `Bool`, or unit, and a unit `print` argument is reported as `E1105` before `E1108` can fire | The code stays in the registry for future types; `tests/diagnostics.rs::every_registered_code_is_exercised` asserts the covered set is the registry minus `E1108` |
 
 

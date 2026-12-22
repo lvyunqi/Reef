@@ -205,6 +205,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - The parameter-count limit is checked over every declaration before any body
   is checked, so a call from an earlier body no longer hides the E0205
   diagnostic.
+- Add an end-to-end test that forces the write retry loop with a preloaded
+  write shim returning EINTR once and one byte per call, closing the last
+  REQ-064 conformance gap.
 - The linker partial-failure test is gated to the supported host; the
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows
