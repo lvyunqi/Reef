@@ -208,6 +208,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Add an end-to-end test that forces the write retry loop with a preloaded
   write shim returning EINTR once and one byte per call, closing the last
   REQ-064 conformance gap.
+- Add an end-to-end test that a zero-byte write ends only that attempt and a
+  later print still writes.
 - The linker partial-failure test is gated to the supported host; the
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows

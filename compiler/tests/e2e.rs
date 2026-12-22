@@ -1577,3 +1577,57 @@ fn req_064_short_write_and_eintr_are_retried() {
     assert_eq!(String::from_utf8_lossy(&output.stdout), "abcdefghij\n");
     assert!(output.stderr.is_empty());
 }
+
+// REQ-064: a write that makes no progress (returns zero bytes) ends that
+// write attempt without a diagnostic, and the program continues: a later
+// print still writes normally.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_zero_progress_write_ends_the_attempt() {
+    require_linux!();
+    let dir = TempDir::new("req064-zero-write");
+    let source = "fn main() {\n    print(\"first\");\n    print(\"second\");\n}\n";
+    let input = write_source(&dir, "case.rf", source);
+    build_ok(&dir, &input, "prog");
+
+    let shim = dir.join("shim.c");
+    fs::write(
+        &shim,
+        concat!(
+            "#define _GNU_SOURCE\n",
+            "#include <dlfcn.h>\n",
+            "#include <unistd.h>\n",
+            "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
+            "static int zeroed = 0;\n",
+            "ssize_t write(int fd, const void *buf, size_t count) {\n",
+            "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
+            "    if (fd == 1 && !zeroed) { zeroed = 1; return 0; }\n",
+            "    return real_write(fd, buf, count);\n",
+            "}\n",
+        ),
+    )
+    .expect("write the write shim");
+    let shim_so = dir.join("shim.so");
+    let status = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&shim_so)
+        .arg(&shim)
+        .arg("-ldl")
+        .status()
+        .expect("run cc for the shim");
+    assert!(status.success(), "cc could not build the write shim");
+
+    let output = std::process::Command::new(dir.join("prog"))
+        .env("LD_PRELOAD", &shim_so)
+        .output()
+        .expect("run prog with the shim");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(String::from_utf8_lossy(&output.stdout), "second\n");
+    assert!(output.stderr.is_empty());
+}
