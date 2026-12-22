@@ -46,7 +46,7 @@ that job is green.
 | `REQ-021` | `sema::tests::operator_operand_types`; `tests/diagnostics.rs::bad_operator_types` |
 | `REQ-022` | `sema::tests::literal_types`; `tests/e2e.rs::req_050_int_representation` |
 | `REQ-023` | `sema::tests::let_rules`; `tests/diagnostics.rs::let_errors` |
-| `REQ-024` | `sema::tests::scopes_and_shadowing`; `tests/e2e.rs::req_024_scopes` |
+| `REQ-024` | `sema::tests::scopes_and_shadowing`; `tests/e2e.rs::req_024_scopes`; `tests/e2e.rs::req_024_function_call_wins_over_variable` |
 | `REQ-025` | `sema::tests::name_resolution_errors`; `tests/diagnostics.rs::name_errors`; `tests/diagnostics.rs::undefined_variable_golden` |
 | `REQ-026` | `sema::tests::assignment_rules`; `tests/diagnostics.rs::assignment_errors`; `tests/e2e.rs::req_026_mutation`; `tests/e2e.rs::req_026_assignment_through_shadowing` |
 | `REQ-027` | `sema::tests::block_values_and_scopes`; `tests/e2e.rs::req_027_block_statements` |

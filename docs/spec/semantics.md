@@ -65,11 +65,12 @@ a function.
 **REQ-025.** A variable name that has no visible binding is error `E1001`,
 reported at the name, except that a variable expression that names a declared
 function is error `E1008` at the name. A call whose callee is the name of a
-visible variable is error `E1007` at the callee name. A call whose callee is
-neither a visible variable nor a declared function is error `E1002` at the
-callee name. Variables MUST be bound before use; there are no forward
-references between locals. Functions MAY be called before their declaration
-(REQ-037).
+visible variable is error `E1007` at the callee name, but only when no
+function of that name is declared: a declared function wins over a variable
+of the same name (REQ-024). A call whose callee is neither a declared function
+nor a visible variable is error `E1002` at the callee name. Variables MUST be
+bound before use; there are no forward references between locals. Functions
+MAY be called before their declaration (REQ-037).
 
 **REQ-026.** Assignment has the form `NAME = expr;`. The target is the newest
 visible binding named `NAME`. If no binding is visible, the error is `E1001`

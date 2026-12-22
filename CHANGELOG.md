@@ -245,6 +245,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   and run on the supported host instead of accepting status 1 (an internal
   error would have passed it); REQ-078's panic-to-internal-error wrapper is
   unit-tested through guard_pipeline.
+- `docs/spec/semantics.md`: REQ-025 limits E1007 to the case where no
+  function of that name is declared, matching REQ-024's namespace rule and
+  the implementation; trace `req_024_function_call_wins_over_variable` to
+  REQ-024.
 - `docs/spec` grammar: REQ-010 now says a program is zero or more function
   definitions, matching the EBNF and the E1005 path for an empty source file.
 - Add a trap end-to-end test whose source path contains a line feed, so the
