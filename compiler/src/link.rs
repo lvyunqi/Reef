@@ -94,7 +94,12 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     match status {
         Ok(output) if output.status.success() => {}
         Ok(output) => {
-            let detail = single_line(&String::from_utf8_lossy(&output.stderr));
+            // cc may quote the temporary output path or the object path in
+            // its stderr; escape those occurrences before the message is
+            // collapsed to one line (REQ-090).
+            let stderr_text = String::from_utf8_lossy(&output.stderr);
+            let escaped = escape_paths(&stderr_text, &[&partial_path, &object_path]);
+            let detail = single_line(&escaped);
             let exit = output
                 .status
                 .code()
@@ -142,6 +147,20 @@ fn check_replaceable(output: &Path) -> Result<(), String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => Err(error.to_string()),
     }
+}
+
+/// Replaces every occurrence of a known path in `text` with its text-escaped
+/// form (REQ-090), so a path a tool quotes cannot add lines to a driver
+/// error.
+fn escape_paths(text: &str, paths: &[&Path]) -> String {
+    let mut out = text.to_string();
+    for path in paths {
+        let raw = path.to_string_lossy();
+        if !raw.is_empty() {
+            out = out.replace(raw.as_ref(), &crate::diag::escape_text(&raw));
+        }
+    }
+    out
 }
 
 /// Collapses a multi-line tool message into one driver-error line.

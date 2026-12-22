@@ -218,6 +218,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Test robustness: the short-write shim caps every multi-byte write (log
   shows at least two short writes), the shim tests run ./prog from the
   working directory, and the cc stand-in is in ./bin with a relative PATH.
+- Escape the output and object paths inside a `cc` failure detail before the
+  detail is collapsed to one driver-error line (REQ-090), with a CLI test for
+  a directory name containing a line feed.
 - The linker partial-failure test is gated to the supported host; the
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows

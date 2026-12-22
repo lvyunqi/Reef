@@ -1049,6 +1049,52 @@ fn linker_that_writes_and_fails_is_a_clean_link_failure() {
     assert_eq!(names(&bin), vec!["cc"]);
 }
 
+// REQ-090: a linker failure detail that quotes the output path must escape
+// that path: an output directory whose name has a line feed must not turn
+// the driver error into several lines.
+
+#[cfg(unix)]
+#[test]
+fn linker_failure_detail_escapes_paths() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-linker-escape");
+    let out_dir = dir.join("line\nbreak");
+    fs::create_dir(&out_dir).expect("create output directory");
+    fs::copy(fixtures().join("hello.rf"), out_dir.join("hello.rf")).expect("copy hello");
+    let hello = "line\nbreak/hello.rf";
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    fs::write(
+        &cc,
+        "#!/bin/sh\nprintf 'cannot open %s\n' \"$2\" >&2\nexit 1\n",
+    )
+    .expect("write cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    let run = reef_env(
+        &dir,
+        &["build", hello, "-o", "line\nbreak/prog"],
+        &[("PATH", &path)],
+    );
+    assert_eq!(run.status, 1, "stderr: {:?}", run.err());
+    assert_eq!(
+        run.err().lines().count(),
+        1,
+        "escaped detail must stay one line: {:?}",
+        run.err()
+    );
+    assert!(
+        run.err().contains("\\nbreak"),
+        "the path in the linker detail was not escaped: {:?}",
+        run.err()
+    );
+}
+
 // REQ-078: a deeply nested expression is handled without crashing the compiler.
 //
 // Parsing and type checking follow the expression tree recursively, so these
