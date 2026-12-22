@@ -862,30 +862,32 @@ fn compiler_stream_write_failures_keep_their_exit_statuses() {
             "a driver error must be one line: {stderr:?}"
         );
     }
-    // A closed standard output (fd 1 closed before exec) is the same EBADF
-    // case; the shell opens /dev/null read-only on fd 1 for the check.
-    for (args, status) in [
-        (vec!["--help"], 1),
-        (vec!["--version"], 1),
-        (vec!["build", "--help"], 1),
-    ] {
+    // A closed standard output (fd 1 closed before exec, `1>&-`): on Unix
+    // the Rust runtime opens /dev/null on a closed standard descriptor at
+    // process start, before main runs, so the compiler observes a writable
+    // descriptor and the text goes to /dev/null; the three information
+    // commands exit 0 and write nothing to standard error. REQ-080 states
+    // this observation point; a descriptor that stays unusable (read-only)
+    // is the driver error checked above.
+    for args in [vec!["--help"], vec!["--version"], vec!["build", "--help"]] {
         let output = Command::new("sh")
             .arg("-c")
-            .arg("exec \"$0\" \"$@\" 1</dev/null")
+            .arg("exec \"$0\" \"$@\" 1>&-")
             .arg(env!("CARGO_BIN_EXE_reef"))
             .args(&args)
             .current_dir(dir.path())
             .output()
-            .expect("run reef with fd 1 read-only");
+            .expect("run reef with fd 1 closed");
         assert_eq!(
             output.status.code(),
-            Some(status),
-            "fd 1 read-only exit status for {args:?}"
+            Some(0),
+            "fd 1 closed exit status for {args:?}: stderr {:?}",
+            String::from_utf8_lossy(&output.stderr)
         );
-        let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(
-            stderr.starts_with("error: cannot write to standard output: "),
-            "unexpected driver error for {args:?}: {stderr:?}"
+            output.stderr.is_empty(),
+            "fd 1 closed wrote to stderr for {args:?}: {:?}",
+            String::from_utf8_lossy(&output.stderr)
         );
     }
     assert_eq!(dir.entries(), vec!["err_type_mismatch.rf", "prog"]);
@@ -1348,11 +1350,34 @@ fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
     let permissions_before = fs::metadata(&previous)
         .expect("metadata before")
         .permissions();
+    // A structurally valid ET_DYN with a valid PT_LOAD and an empty PT_INTERP
+    // (p_filesz 0): no loader path, refused by its own rule (recheck6 D2).
+    let mut empty_interp = vec![0u8; 192];
+    empty_interp[0..4].copy_from_slice(b"\x7fELF");
+    empty_interp[4] = 2;
+    empty_interp[5] = 1;
+    empty_interp[6] = 1;
+    empty_interp[16..18].copy_from_slice(&3u16.to_le_bytes());
+    empty_interp[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+    empty_interp[20..24].copy_from_slice(&1u32.to_le_bytes());
+    empty_interp[32..40].copy_from_slice(&64u64.to_le_bytes());
+    empty_interp[52..54].copy_from_slice(&64u16.to_le_bytes());
+    empty_interp[54..56].copy_from_slice(&56u16.to_le_bytes());
+    empty_interp[56..58].copy_from_slice(&2u16.to_le_bytes());
+    empty_interp[64..68].copy_from_slice(&1u32.to_le_bytes());
+    empty_interp[96..104].copy_from_slice(&128u64.to_le_bytes());
+    empty_interp[104..112].copy_from_slice(&128u64.to_le_bytes());
+    let second = 64 + 56;
+    empty_interp[second..second + 4].copy_from_slice(&3u32.to_le_bytes());
+    empty_interp[second + 8..second + 16].copy_from_slice(&128u64.to_le_bytes());
+    fs::write(bin.join("emptyinterp.elf"), &empty_interp).expect("write empty PT_INTERP sample");
+
     for (sample, expected_fragment) in [
         ("sample.elf", "cannot read the linked output header"),
         ("sample63.elf", "cannot read the linked output header"),
         ("rel.o", "not an executable ELF file"),
         ("interp.elf", "outside the file"),
+        ("emptyinterp.elf", "empty interpreter"),
     ] {
         fs::write(
             &text_cc,

@@ -14,7 +14,7 @@ that job is green.
 | Requirement | Verified by |
 | --- | --- |
 | `REQ-001` | `lexer::tests::source_utf8_crlf`; `tests/cli.rs::invalid_utf8_source_is_a_driver_error` |
-| `REQ-002` | `lexer::tests::positions_are_one_based`; `tests/diagnostics.rs::locations_use_columns_in_scalar_values` |
+| `REQ-002` | `lexer::tests::positions_are_one_based`; `tests/diagnostics.rs::locations_use_columns_in_scalar_values`; `tests/e2e.rs::req_002_trap_column_counts_scalar_values` |
 | `REQ-003` | `lexer::tests::whitespace_separates_tokens` |
 | `REQ-004` | `lexer::tests::line_comments` |
 | `REQ-005` | `lexer::tests::identifiers_and_keywords` |
@@ -55,7 +55,7 @@ that job is green.
 | `REQ-030` | `sema::tests::loop_rules`; `tests/e2e.rs::req_030_loop` |
 | `REQ-031` | `sema::tests::return_rules`; `tests/diagnostics.rs::return_errors`; `tests/e2e.rs::req_031_returns` |
 | `REQ-032` | `sema::tests::function_declaration_rules`; `tests/diagnostics.rs::declaration_errors`; `tests/e2e.rs::req_032_functions` |
-| `REQ-033` | `sema::tests::call_rules`; `tests/diagnostics.rs::wrong_arg_count_golden`; `tests/diagnostics.rs::call_errors`; `tests/e2e.rs::req_033_calls` |
+| `REQ-033` | `sema::tests::call_rules`; `tests/diagnostics.rs::wrong_arg_count_golden`; `tests/diagnostics.rs::call_errors`; `tests/diagnostics.rs::parenthesised_unit_calls_report_the_outer_expression_start`; `tests/e2e.rs::req_033_calls` |
 | `REQ-034` | `sema::tests::main_rules`; `tests/diagnostics.rs::main_errors`; `tests/e2e.rs::req_034_main_exit_zero` |
 | `REQ-035` | `sema::tests::break_and_continue`; `tests/diagnostics.rs::loop_control_errors`; `tests/e2e.rs::req_035_break_continue` |
 | `REQ-036` | `sema::tests::flow_analysis`; `tests/e2e.rs::req_036_unreachable_code` |
@@ -69,9 +69,9 @@ that job is green.
 | Requirement | Verified by |
 | --- | --- |
 | `REQ-050` | `tests/e2e.rs::req_050_int_representation` (`int_bounds.rf`) |
-| `REQ-051` | `tests/e2e.rs::req_051_checked_arithmetic` (trap fixtures) |
+| `REQ-051` | `tests/e2e.rs::req_051_checked_arithmetic` (inline overflow sources for +, -, *); `tests/e2e.rs::req_052_unary_negation_traps_at_min` (`overflow_neg.rf`); `tests/e2e.rs::req_054_division_truncates_towards_zero` (`overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_055_remainder_sign` (`overflow_rem.rf`, `rem_zero.rf`) |
 | `REQ-052` | `tests/e2e.rs::req_052_unary_negation_traps_at_min` (`overflow_neg.rf`) |
-| `REQ-053` | `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`); `tests/e2e.rs::req_051_checked_arithmetic` (overflow fixtures) |
+| `REQ-053` | `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`); `tests/e2e.rs::req_051_checked_arithmetic` (inline overflow sources for +, -, *) |
 | `REQ-054` | `tests/e2e.rs::req_054_division_truncates_towards_zero` (`overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds`; `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`, which includes division and remainder) |
 | `REQ-055` | `tests/e2e.rs::req_055_remainder_sign` (`overflow_rem.rf`, `rem_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds`; `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`) |
 | `REQ-056` | `tests/e2e.rs::req_056_trap_diagnostic` (all trap fixtures); `tests/e2e.rs::req_056_trap_diagnostic_write_failure_keeps_status_70`; `tests/e2e.rs::req_056_trap_diagnostic_to_a_closed_pipe_still_exits_70`; `tests/e2e.rs::req_056_trap_diagnostic_short_write_on_stderr_is_retried` |
@@ -111,7 +111,7 @@ that job is green.
 
 | Requirement | Verified by |
 | --- | --- |
-| `REQ-080` | `tests/cli.rs::req_080_help_and_version`; `tests/cli.rs::help_flag_is_accepted_after_other_build_arguments` |
+| `REQ-080` | `tests/cli.rs::req_080_help_and_version`; `tests/cli.rs::help_flag_is_accepted_after_other_build_arguments`; `tests/cli.rs::compiler_stream_write_failures_keep_their_exit_statuses`; `tests/cli.rs::non_utf8_argument_is_a_usage_error` |
 | `REQ-081` | `tests/cli.rs::req_081_output_path`; `tests/cli.rs::failed_build_leaves_output_untouched`; `tests/cli.rs::output_path_must_not_be_the_input`; `tests/cli.rs::special_output_file_is_refused`; `tests/cli.rs::same_file_check_follows_links_and_symlink_output_is_replaced_as_a_link` |
 | `REQ-082` | `tests/cli.rs::req_082_error_format_option` |
 | `REQ-083` | `tests/e2e.rs::req_083_program_runs_after_the_source_is_gone`; see gaps for other hosts |
@@ -119,7 +119,7 @@ that job is green.
 | `REQ-085` | `tests/cli.rs::req_085_usage_errors`; `tests/cli.rs::help_flag_is_accepted_after_other_build_arguments`; `tests/cli.rs::non_utf8_argument_is_a_usage_error` |
 | `REQ-086` | `tests/cli.rs::req_086_exit_statuses`; `tests/cli.rs::compiler_stream_write_failures_keep_their_exit_statuses`; `tests/e2e.rs::req_056_trap_diagnostic` |
 | `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions`; `tests/cli.rs::build_succeeds_under_a_restrictive_umask`; `tests/cli.rs::output_named_like_a_scratch_directory_builds`; `tests/cli.rs::linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure`; `link::tests::check_linked_rejects_an_empty_file`; `link::tests::check_linked_accepts_a_valid_linux_x86_64_elf_executable`; `link::tests::check_linked_rejects_a_truncated_or_invalid_elf_header`; `link::tests::check_linked_reads_a_file_without_the_owner_read_bit`; `link::tests::scratch_directory_removal_is_explicit`; `tests/cli.rs::failed_object_removal_keeps_the_previous_output`; `tests/cli.rs::linker_output_hard_link_to_old_output_keeps_old_mode` |
-| `REQ-088` | `codegen::tests::the_object_is_identical_for_identical_source`; see gaps for the linker's share |
+| `REQ-088` | `codegen::tests::the_object_is_identical_for_identical_source`; `tests/e2e.rs::req_088_object_bytes_are_identical_across_processes`; see gaps for the linker's share |
 | `REQ-089` | `tests/cli.rs::req_089_no_extra_options` |
 
 ## Gaps
@@ -129,7 +129,7 @@ that job is green.
 | Item | Why | How it is handled |
 | --- | --- | --- |
 | `REQ-083` other hosts | CI runs Linux x86-64 only, which is the only supported host | The driver selects its backend with `cfg(all(target_os = "linux", target_arch = "x86_64"))` and reports the unsupported-host driver error otherwise; `tests/cli.rs::req_086_exit_statuses`, `tests/cli.rs::req_077_driver_errors`, `tests/cli.rs::deeply_nested_expressions_report_the_nesting_limit`, and `tests/cli.rs::nesting_limit_counts_the_height_of_the_tree` contain assertions for that error on such a host, but the current CI runs those tests only on Linux x86-64, so those branches are not executed. |
-| `REQ-088` link-time determinism, cross-CPU determinism | The system linker decides the final ELF bytes; the backend also selects the host CPU's features, and the object embeds the input path in trap messages | `codegen::tests::the_object_is_identical_for_identical_source` compiles one source twice in one process and requires byte-identical objects, so every emitted order comes from the program rather than from a hash map. Two `reef build` runs are not compared, because the linker may embed timestamps; the object is compared only on one CPU and with one input path, since the target ISA and the trap-message path are inputs of REQ-088. |
+| `REQ-088` link-time determinism, cross-CPU determinism | The system linker decides the final ELF bytes; the backend also selects the host CPU's features, and the object embeds the input path in trap messages | `codegen::tests::the_object_is_identical_for_identical_source` compiles one source twice in one process and requires byte-identical objects, so every emitted order comes from the program rather than from a hash map; `tests/e2e.rs::req_088_object_bytes_are_identical_across_processes` runs two separate `reef build` processes through a cc stand-in that saves the object and compares their bytes, so the PID cannot leak into the object. Final ELF files are not compared, because the linker may embed timestamps; the object is compared only on one CPU and with one input path, since the target ISA and the trap-message path are inputs of REQ-088. |
 | `E1108` unreachable in M1 | Every expression has type `Int`, `Bool`, or unit, and a unit `print` argument is reported as `E1105` before `E1108` can fire | The code stays in the registry for future types; `tests/diagnostics.rs::every_registered_code_is_exercised` asserts the covered set is the registry minus `E1108` |
 
 

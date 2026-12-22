@@ -274,7 +274,18 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
-- recheck6 B2: after the linker exits 0, a partial output that names the same
+- recheck6 C1-C3, D1-D5: REQ-033 says E1105 is at the start of the expression
+  as written including outer parentheses (E1111 still at `print`), REQ-020/021
+  note the direct string `print` argument as the one untyped expression, and
+  REQ-014 says an expression statement is an unwrapped call. REQ-080 states
+  the closed-fd observation point (the Unix runtime reopens /dev/null before
+  main, so such a write exits 0) and the CLI test uses `1>&-` for it; a new
+  diagnostics test pins the parenthesised unit-call columns; an empty
+  `PT_INTERP` has unit and CLI tests; a runtime trap column with a tab and a
+  multibyte argument is checked in e2e; REQ-051/053 trace rows no longer
+  claim trap fixtures and the fixture-ownership check now covers every
+  labeled fixture; a cross-process e2e test compares the object bytes from
+  two `reef build` runs (REQ-088).
   file as the previous output (same device and inode, for example when a cc
   wrapper hard-links the old output into the scratch directory) is refused
   before any permission change, so a failed build cannot alter the old

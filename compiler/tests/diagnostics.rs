@@ -2184,6 +2184,75 @@ fn text_path_escape_is_reversible_and_plain_paths_are_unchanged() {
     assert_eq!(reef::diag::escape_text("sub/bad.rf"), "sub/bad.rf");
 }
 
+// REQ-033, REQ-071: a unit-valued call in a value position is E1105 at the
+// start of the expression as written, including any parentheses around the
+// call; the E1111 of a parenthesised print still points at the print
+// keyword. Both text and JSON forms are checked (recheck6 C1).
+
+#[test]
+fn parenthesised_unit_calls_report_the_outer_expression_start() {
+    let dir = TempDir::new("diag-paren-unit");
+    let cases: &[(&str, &str, &str, usize)] = &[
+        (
+            "let",
+            "fn g() {} fn main() { let x = ((g())); }",
+            "E1105",
+            31,
+        ),
+        (
+            "argument",
+            "fn g() {} fn main() { print((g())); }",
+            "E1105",
+            29,
+        ),
+        (
+            "call-argument",
+            "fn g() {} fn f(x: Int) {} fn main() { f((g())); }",
+            "E1105",
+            41,
+        ),
+        (
+            "return",
+            "fn g() {} fn main() { return ((g())); }",
+            "E1105",
+            30,
+        ),
+        (
+            "parenthesised-print",
+            "fn main() { let x = ((print(1))); }",
+            "E1111",
+            23,
+        ),
+    ];
+    for (name, source, code, column) in cases {
+        let input = write_source(&dir, &format!("{name}.rf"), source);
+        let output = format!("{name}.out");
+        let text = reef(&dir, &["build", &input, "-o", &output]);
+        assert_eq!(text.status, 1, "{name}: stderr:\n{}", text.err());
+        let want = format!("{name}.rf:1:{column}: error[{code}]: ");
+        assert!(
+            text.err().starts_with(&want),
+            "{name}: expected prefix {want:?}, got {:?}",
+            text.err()
+        );
+        assert_eq!(text.err().lines().count(), 3, "{name}: {:?}", text.err());
+
+        let json = reef(
+            &dir,
+            &["build", "--error-format=json", &input, "-o", &output],
+        );
+        assert_eq!(json.status, 1, "{name}: stderr:\n{}", json.err());
+        let json_prefix = format!(
+            "{{\"diagnostics\":[{{\"severity\":\"error\",\"code\":\"{code}\",\"file\":\"{name}.rf\",\"line\":1,\"column\":{column},"
+        );
+        assert!(
+            json.err().starts_with(&json_prefix),
+            "{name}: unexpected JSON: {:?}",
+            json.err()
+        );
+    }
+}
+
 // REQ-072, REQ-079: every code in the registry is exercised by at least one
 // case, and no case reports a code outside the registry.
 //
@@ -2646,10 +2715,10 @@ fn the_conformance_table_matches_the_requirements_in_the_spec() {
     );
 }
 
-// Fixture ownership: a table cell that names `arith.rf` must sit on a row
-// whose tests include the one that actually loads that fixture
-// (req_053_add_sub_mul). A cell attributing a fixture to a test that does
-// not read it misleads a reader looking for the coverage.
+// Fixture ownership: a traceability cell that names a fixture file (such as
+// `arith.rf`) right after a test must name it only beside a test whose body
+// actually loads that fixture. A cell attributing a fixture to a test that
+// does not read it misleads a reader looking for the coverage.
 
 #[test]
 fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
@@ -2657,22 +2726,33 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
     let conformance =
         fs::read_to_string(root.join("docs/spec/conformance.md")).expect("read conformance.md");
     let e2e = fs::read_to_string(root.join("compiler/tests/e2e.rs")).expect("read e2e.rs");
-    // The tests whose body names arith.rf; the traceability row may only
-    // list arith.rf next to one of them.
-    let mut loaders = Vec::new();
+    // Split e2e.rs into test functions and record which fixture names each
+    // body mentions as a string literal.
+    let mut bodies: HashMap<String, String> = HashMap::new();
     let mut current = String::new();
+    let mut body = String::new();
     for line in e2e.lines() {
         if let Some(rest) = line.strip_prefix("fn ") {
+            if !current.is_empty() {
+                bodies.insert(current.clone(), body.clone());
+            }
             current = rest.split('(').next().unwrap_or("").to_string();
+            body.clear();
         }
-        if line.contains("\"arith.rf\"") && !current.is_empty() {
-            loaders.push(current.clone());
+        if !current.is_empty() {
+            body.push_str(line);
+            body.push('\n');
         }
     }
+    if !current.is_empty() {
+        bodies.insert(current, body);
+    }
     assert!(
-        loaders.iter().any(|name| name == "req_053_add_sub_mul"),
-        "the scan must find the arith.rf loader: {loaders:?}"
+        bodies.contains_key("req_053_add_sub_mul"),
+        "the scan must find req_053_add_sub_mul"
     );
+
+    let mut checked_rows = 0;
     for line in conformance.lines() {
         let Some(rest) = line.strip_prefix("| `REQ-") else {
             continue;
@@ -2684,22 +2764,81 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
         let id = format!("REQ-{digits}");
         let cells: Vec<&str> = line.split('|').collect();
         let verified = cells.get(2).copied().unwrap_or("");
-        if !verified.contains("arith.rf") {
-            continue;
+        // Walk each `name` or `name` (`a.rf`, `b.rf`) group: every fixture
+        // named in the parenthetical after a test must be loaded by it.
+        let mut tokens = verified.split(|c: char| {
+            !(c.is_ascii_alphanumeric()
+                || c == '_'
+                || c == ':'
+                || c == '/'
+                || c == '.'
+                || c == ','
+                || c == '('
+                || c == ')'
+                || c == ' ')
+        });
+        let mut pending: Option<String> = None;
+        let mut in_parens: Option<String> = None;
+        let mut chars = verified.chars().peekable();
+        let _ = &mut tokens;
+        // Simple state machine over the cell text.
+        let mut test_name: Option<String> = None;
+        let text = verified;
+        let mut index = 0;
+        let bytes = text.as_bytes();
+        let mut last_test: Option<String> = None;
+        while index < bytes.len() {
+            let c = bytes[index] as char;
+            if c == ':' && text[index..].starts_with("::") {
+                // Read an identifier after .rs:: or tests::
+                let mut start = index + 2;
+                while start < text.len() {
+                    let ch = bytes[start] as char;
+                    if ch.is_ascii_alphanumeric() || ch == '_' {
+                        start += 1;
+                    } else {
+                        break;
+                    }
+                }
+                if start > index + 2 {
+                    last_test = Some(text[index + 2..start].to_string());
+                    index = start;
+                    continue;
+                }
+            }
+            if c == '`' {
+                // Read a backtick token; if it is a .rf file and it follows a
+                // test inside parentheses, check the loader.
+                let mut start = index + 1;
+                while start < text.len() && (bytes[start] as char) != '`' {
+                    start += 1;
+                }
+                let token = &text[index + 1..start.min(text.len())];
+                if let Some((_, name)) = token.split_once("::") {
+                    last_test = Some(name.to_string());
+                } else if token.ends_with(".rf") {
+                    let owner = last_test.as_deref().unwrap_or("");
+                    let loads = bodies
+                        .get(owner)
+                        .map(|body| body.contains(&format!("\"{token}\"")))
+                        .unwrap_or(false);
+                    assert!(
+                        loads,
+                        "row {id} attributes `{token}` to `{owner}`, which does not load it"
+                    );
+                    checked_rows += 1;
+                }
+                index = start + 1;
+                continue;
+            }
+            index += 1;
         }
-        // Each `tests/e2e.rs::name` in the cell: if a row names arith.rf it
-        // must also name a loading test, not only tests that do not read it.
-        let names: Vec<&str> = verified
-            .split(|c: char| {
-                !(c.is_ascii_alphanumeric() || c == '_' || c == ':' || c == '/' || c == '.')
-            })
-            .filter_map(|token| token.split_once(".rs::").map(|(_, name)| name))
-            .collect();
-        assert!(
-            names.iter().any(|name| loaders.iter().any(|l| l == name)),
-            "row {id} attributes arith.rf to tests that do not load it: {names:?}"
-        );
+        let _ = (&mut pending, &mut in_parens, &mut test_name);
     }
+    assert!(
+        checked_rows >= 10,
+        "the check must see the labeled fixtures: {checked_rows}"
+    );
 }
 
 /// Returns whether `text` declares a test function named exactly `name`.

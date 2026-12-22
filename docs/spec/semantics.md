@@ -12,11 +12,15 @@ control flow, and functions.
 that produces no value and has no source-level name. In diagnostic messages
 the unit type is written `()`. There are no implicit conversions between
 types, no subtyping, and no user-defined types. String literals are not values
-and have no type.
+and have no type: a string literal that is a direct argument of `print` is
+accepted by the argument checker as text and never becomes a typed value,
+while a string literal anywhere else in an expression that reaches the type
+checker is error `E1109` (REQ-021).
 
-**REQ-021.** Every expression has exactly one type, determined from its
-operands and the declarations it names. Each operator requires its operands to
-have specific types:
+**REQ-021.** Every typed expression has exactly one type, determined from its
+operands and the declarations it names; a string literal is the one expression
+form that has no type, and it is valid only directly as a `print` argument
+(REQ-020). Each operator requires its operands to have specific types:
 
 | Form | Required operand types | Result type |
 | --- | --- | --- |
@@ -188,7 +192,10 @@ where a value is required is reported by the rule for that position: a
 condition is `E1102` (REQ-028, REQ-029), an operator operand is `E1104`
 (REQ-021), and any other value position — an argument, a `let` initializer,
 an assignment, a `return` operand, or a non-unit tail — is `E1105` at the
-start of the call. A `print` call in such a position is `E1111`.
+start of the expression as written: the position of the outermost token of
+the operand, including any parentheses around the call, as for every other
+expression-level diagnostic. A `print` call in such a position is `E1111`
+at the `print` keyword, even when it is parenthesised.
 
 **REQ-034.** Every program MUST declare exactly one function named `main`;
 if there is none the error is `E1005` reported at line 1, column 1. `main`

@@ -21,10 +21,13 @@ the package version. `reef --help` prints a three-line usage summary: a
 first line `usage: reef build <file.rf> [-o <output>] [--error-format=text|json]`
 followed by `       reef --version` and `       reef --help`. Both exit with
 status 0 when the text can be written; if standard output rejects the write or
-has no usable descriptor or handle (for example a closed descriptor, a
-descriptor opened read-only, or a missing Windows standard handle), the
-failure is reported as a one-line driver error on standard error and exits
-with status 1 (REQ-077, REQ-086). `--help` and `--version` take no
+has an unusable descriptor or handle at the point the process starts (for
+example a descriptor opened read-only, a Windows handle that is 0, or a
+descriptor the operating system or runtime did not make usable), the failure
+is reported as a one-line driver error on standard error and exits with
+status 1 (REQ-077, REQ-086). On Unix a descriptor closed before exec may have
+been reopened on `/dev/null` by the runtime before this program starts; such
+a write succeeds and the command exits 0. `--help` and `--version` take no
 further arguments: an argument after them (including a path or option) is a
 usage error. `reef build`
 accepts `--help` after other build arguments (options or the input path), but

@@ -913,6 +913,19 @@ mod tests {
             check_linked(&good_interp).is_ok(),
             "a PT_INTERP inside the file was refused"
         );
+        // An empty PT_INTERP (p_filesz 0) has no loader path and is refused
+        // by its own branch, independently of the range check (recheck6 D2).
+        let mut empty_interp = two_loads_bytes();
+        empty_interp[second..second + 4].copy_from_slice(&PT_INTERP.to_le_bytes());
+        empty_interp[second + 8..second + 16].copy_from_slice(&128u64.to_le_bytes());
+        empty_interp[second + 32..second + 40].copy_from_slice(&0u64.to_le_bytes());
+        empty_interp[second + 40..second + 48].copy_from_slice(&0u64.to_le_bytes());
+        let empty_interp = write_elf_raw(&base, "interp-empty", &empty_interp);
+        let message = check_linked(&empty_interp).expect_err("an empty PT_INTERP was accepted");
+        assert!(
+            message.contains("empty interpreter"),
+            "unexpected message for an empty PT_INTERP: {message}"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 

@@ -62,9 +62,10 @@ separator of a `let` binding's initializer (`let x: Int = 1;`, where the
 token before `=` may be the type name `Int` or `Bool`). In particular
 `(x) = 1;` and `1 = 2;` are `E0201`.
 
-**REQ-014.** An expression statement consists of an expression that is a call
-to a user function or to `print`, followed by a semicolon. Any other
-expression statement is a syntax error `E0202`; this includes a string
+**REQ-014.** An expression statement consists of a call to a user function
+or to `print` that is not wrapped in parentheses, followed by a semicolon.
+Any other expression statement is a syntax error `E0202`—including a
+parenthesised call such as `(print(1));` and a string
 literal statement like `"x";`, which is rejected by the parser before the
 string rule of REQ-018 is reached. In particular `1 + 2;` is not a statement
 in M1, and parentheses do not make a non-call expression a statement. A

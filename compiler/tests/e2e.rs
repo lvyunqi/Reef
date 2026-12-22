@@ -2306,6 +2306,100 @@ fn req_064_closed_stdout_pipe_does_not_kill_the_program() {
     );
 }
 
+// REQ-088: the object file is deterministic across compiler processes, not
+// only within one process: two separate `reef build` runs with the same
+// source, input path, and host must hand byte-identical objects to the
+// linker (recheck6 D5). A cc stand-in saves the object it receives and exits
+// 1, so the link fails and the scratch directory is cleaned.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_088_object_bytes_are_identical_across_processes() {
+    require_linux!();
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new("req088-cross-process");
+    let source = concat!(
+        "fn pick(n: Int) -> Int {\n",
+        "    if n < 0 {\n",
+        "        return 0 - n;\n",
+        "    }\n",
+        "    n\n",
+        "}\n",
+        "fn main() {\n",
+        "    let a = pick(3);\n",
+        "    let b = pick(0 - 4);\n",
+        "    print(\"a=\", a, \" b=\", b, \" sum=\", a + b);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "same.rf", source);
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    fs::write(
+        &cc,
+        "#!/bin/sh\ncp \"$3\" \"$REEF_SAVE_OBJECT\" || exit 1\nexit 1\n",
+    )
+    .expect("write cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    for name in ["first.o", "second.o"] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_reef"))
+            .current_dir(dir.path())
+            .args(["build", &input, "-o", "prog"])
+            .env("PATH", &path)
+            .env("REEF_SAVE_OBJECT", name)
+            .output()
+            .expect("run reef");
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "the stand-in link should fail: {:?}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            dir.join(name).is_file(),
+            "the cc stand-in did not see the object for {name}: {:?}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let first = fs::read(dir.join("first.o")).expect("read first object");
+    let second = fs::read(dir.join("second.o")).expect("read second object");
+    assert!(!first.is_empty(), "the object is empty");
+    assert_eq!(
+        first, second,
+        "two compiler processes produced different objects for the same source and path"
+    );
+    // The failed links leave no output or temporary files behind.
+    assert_eq!(dir.entries(), vec!["bin", "first.o", "second.o", "same.rf"]);
+}
+
+// REQ-002, REQ-056: runtime trap columns count Unicode scalar values, not
+// UTF-8 bytes, and a tab counts as one column; CRLF is one line break. The
+// division sits after a tab, a string argument with a multibyte character,
+// and a comma, at line 2 column 15 (byte-based counting would say 17).
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_002_trap_column_counts_scalar_values() {
+    require_linux!();
+    let dir = TempDir::new("req002-trap-column");
+    let source = "fn main() {\r\n\tprint(\"中\", 1 / 0);\r\n}\r\n";
+    fs::write(dir.join("case.rf"), source).expect("write source");
+    build_ok(&dir, "case.rf", "prog");
+    let output = std::process::Command::new("./prog")
+        .current_dir(dir.path())
+        .output()
+        .expect("run prog");
+    assert_eq!(output.status.code(), Some(70));
+    assert_eq!(output.stdout, b"", "nothing is printed before the trap");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: runtime trap: division by zero at case.rf:2:15\n"
+    );
+}
+
 // REQ-090: a runtime trap message also escapes a source path that contains
 // a line feed: the trap line must stay one line and show the escaped path.
 
