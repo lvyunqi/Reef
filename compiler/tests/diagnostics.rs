@@ -1868,6 +1868,37 @@ fn nesting_limit_reports_its_diagnostic() {
         !dir.join("prog").exists(),
         "a rejected build wrote an output"
     );
+
+    // REQ-075: the JSON form carries the same code, location, and three text
+    // parts, so a JSON-only regression is caught too.
+    let json_run = reef(
+        &dir,
+        &["build", "--error-format=json", &input, "-o", "prog"],
+    );
+    assert_eq!(json_run.status, 1, "stderr:\n{}", json_run.err());
+    assert_eq!(json_run.out(), "", "a diagnostic wrote to standard output");
+    let message = "expression or block nests too deeply";
+    let reason = format!(
+        "the compiler parses at most {bound} nested expressions and blocks, which keeps its own stack bounded.",
+        bound = reef::parser::MAX_NESTING_DEPTH,
+    );
+    let help = "simplify the expression, or split it into intermediate `let` bindings.";
+    assert_eq!(
+        json_run.err(),
+        format!(
+            concat!(
+                "{{\"diagnostics\":[{{\"severity\":\"error\",\"code\":\"E0204\",",
+                "\"file\":\"case.rf\",\"line\":2,\"column\":{column},",
+                "\"message\":{message},\"reason\":{reason},\"help\":{help}}}]}}\n",
+            ),
+            column = column,
+            message = json_string(message),
+            reason = json_string(&reason),
+            help = json_string(help),
+        ),
+        "unexpected JSON diagnostic: {:?}",
+        json_run.err()
+    );
 }
 
 // REQ-041: the specification states the nesting bound and registers the code
