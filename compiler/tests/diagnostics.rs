@@ -11,6 +11,8 @@
 mod support;
 
 use std::collections::HashSet;
+use std::fs;
+use std::path::Path;
 
 use reef::diag::codes;
 use support::*;
@@ -1852,6 +1854,37 @@ fn nesting_limit_reports_its_diagnostic() {
     assert!(
         !dir.join("prog").exists(),
         "a rejected build wrote an output"
+    );
+}
+
+// REQ-041: the specification states the nesting bound and registers the code
+// that reports it. The number and the code are frozen interface text, so they
+// must match the compiler's constants; this check fails as soon as one side
+// changes without the other.
+
+#[test]
+fn the_specification_states_the_nesting_bound() {
+    let spec = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("docs")
+        .join("spec");
+    let grammar = fs::read_to_string(spec.join("grammar.md")).expect("read grammar.md");
+    let diagnostics = fs::read_to_string(spec.join("diagnostics.md")).expect("read diagnostics.md");
+    let bound = reef::parser::MAX_NESTING_DEPTH;
+    assert!(
+        grammar.contains(&format!(
+            "reports `E0204` at the first token that would open the {bound}th"
+        )),
+        "grammar.md does not state the nesting bound {bound}"
+    );
+    assert!(
+        grammar.contains("**REQ-041.**"),
+        "grammar.md does not define REQ-041"
+    );
+    assert!(
+        diagnostics.contains(&format!("| `{}` |", codes::E0204)),
+        "diagnostics.md does not register {}",
+        codes::E0204
     );
 }
 

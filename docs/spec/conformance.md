@@ -36,6 +36,7 @@ that job is green.
 | `REQ-017` | `parser::tests::call_syntax` |
 | `REQ-018` | `parser::tests::literals`; `tests/diagnostics.rs::string_outside_print` |
 | `REQ-019` | `parser::tests::tail_expressions`; `tests/e2e.rs::req_019_tail_expressions` |
+| `REQ-041` | `tests/cli.rs::deeply_nested_expressions_report_the_nesting_limit`; `tests/diagnostics.rs::nesting_limit_reports_its_diagnostic`; `parser::tests::long_unary_chain_is_bounded` |
 
 ### Semantics
 
@@ -130,7 +131,7 @@ that job is green.
 | Partial `write` retry (`REQ-064`) | Linux regular files and pipes accept the small writes used by `print` in tests | The runtime loop retries short writes; the retry branch is not forced by a test. |
 | Linker failure path (`REQ-077`) | Hard to provoke reliably on the CI image | Exercised by pointing `-o` at an unwritable path, which fails the link step; other linker failures take the same code path. |
 | `E1108` unreachable in M1 | Every expression has type `Int`, `Bool`, or unit, and a unit `print` argument is reported as `E1105` before `E1108` can fire | The code stays in the registry for future types; `tests/diagnostics.rs::every_registered_code_is_exercised` asserts the covered set is the registry minus `E1108` |
-| Expression nesting depth | This slice defines no nesting limit, so `REQ-078` has nothing to report for a program nested too deeply for the compiler's stack | The compiler bounds nesting at an implementation limit of 512 open expressions and blocks and reports the unregistered code `E0204`; `tests/cli.rs::deeply_nested_expressions_report_the_nesting_limit` and `tests/diagnostics.rs::nesting_limit_reports_its_diagnostic` exercise it. The bound and the code are proposed for the specification by RFC 0001 and are not part of M1 until the owner accepts it. |
+
 
 ### Out of scope for M1 (non-goals)
 

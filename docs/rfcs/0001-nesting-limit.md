@@ -1,11 +1,11 @@
 # RFC 0001: Bound expression nesting with a diagnostic
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Author:** mryunqi (@lvyunqi)
 - **Created:** 2026-12-22
 - **Supersedes:** None
 - **Superseded by:** None
-- **Decision:** Pending
+- **Decision:** Accepted 2026-12-22 by the owner.
 
 ## Summary
 
@@ -138,4 +138,8 @@ artifacts.
 
 ## Decision
 
-Pending. The owner records Accepted or Rejected here after the comment period.
+Accepted 2026-12-22 by the owner, who decided to take the change in the early
+part of M1 rather than after a full comment period. The specification carries
+the bound as `REQ-041` in [grammar.md](../spec/grammar.md) and the code as
+`E0204` in [diagnostics.md](../spec/diagnostics.md); the implementation landed
+first and is recorded in [conformance.md](../spec/conformance.md).
