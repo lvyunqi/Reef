@@ -102,7 +102,7 @@ that job is green.
 | `REQ-074` | `tests/diagnostics.rs::type_mismatch_json_golden` and the other four JSON goldens |
 | `REQ-075` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases` |
 | `REQ-076` | `tests/cli.rs::req_080_help_and_version`; `tests/cli.rs::req_076_success_is_silent` |
-| `REQ-077` | `tests/cli.rs::req_077_driver_errors` |
+| `REQ-077` | `tests/cli.rs::req_077_driver_errors`; `tests/cli.rs::linker_that_writes_and_fails_is_a_clean_link_failure` |
 | `REQ-078` | `tests/cli.rs::req_077_driver_errors`; `tests/diagnostics.rs::every_diagnostic_has_three_parts`; `tests/cli.rs::internal_invariants_hold_for_unreachable_and_looping_code` |
 | `REQ-079` | `tests/diagnostics.rs::every_registered_code_is_exercised` |
 | `REQ-090` | `tests/diagnostics.rs::text_path_escapes_line_breaks`; `tests/diagnostics.rs::text_path_escape_is_reversible_and_plain_paths_are_unchanged` |
@@ -128,10 +128,9 @@ that job is green.
 
 | Item | Why | How it is handled |
 | --- | --- | --- |
-| `REQ-083` other hosts | CI runs Linux x86-64 only, which is the only supported host | The driver selects its backend with `cfg(all(target_os = "linux", target_arch = "x86_64"))` and reports the unsupported-host driver error otherwise; `tests/cli.rs` asserts that error on such a host in `req_077_driver_errors`, `req_087_artifacts_and_permissions`, and `deeply_nested_expressions_report_the_nesting_limit`, but CI never runs those branches because it builds on Linux. No test runs `reef build` on another host. |
+| `REQ-083` other hosts | CI runs Linux x86-64 only, which is the only supported host | The driver selects its backend with `cfg(all(target_os = "linux", target_arch = "x86_64"))` and reports the unsupported-host driver error otherwise; `tests/cli.rs` asserts that error on such a host in `req_086_exit_statuses`, `req_077_driver_errors`, `deeply_nested_expressions_report_the_nesting_limit`, and `nesting_limit_counts_the_height_of_the_tree`, but CI never runs those branches because it builds on Linux. No test runs `reef build` on another host. |
 | `REQ-088` link-time determinism | The system linker decides the final ELF bytes | `codegen::tests::the_object_is_identical_for_identical_source` compiles one source twice and requires byte-identical objects, so every emitted order comes from the program rather than from a hash map. Two `reef build` runs are not compared, because the linker may embed timestamps. |
 | Partial `write` retry (`REQ-064`) | Linux regular files and pipes accept the small writes used by `print` in tests | The runtime loop retries short writes; the retry branch is not forced by a test. |
-| Linker failure path (`REQ-077`) | Hard to provoke reliably on the CI image | Exercised by pointing `-o` at an unwritable path, which fails the link step; other linker failures take the same code path. |
 | `E1108` unreachable in M1 | Every expression has type `Int`, `Bool`, or unit, and a unit `print` argument is reported as `E1105` before `E1108` can fire | The code stays in the registry for future types; `tests/diagnostics.rs::every_registered_code_is_exercised` asserts the covered set is the registry minus `E1108` |
 
 

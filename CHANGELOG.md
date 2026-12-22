@@ -181,5 +181,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   although the text and the checker use `E1101`; `REQ-036` said an
   `if`/`else` whose branches both return completes normally; and `REQ-053`
   called subtraction commutative.
+- `docs/spec/conformance.md`: name the tests that really assert the
+  unsupported-host error (`req_086_exit_statuses`, not
+  `req_087_artifacts_and_permissions`), trace the new linker partial-failure
+  test and drop the linker-failure gap row it replaces, and require the
+  test-name check to match a whole test name with a `#[test]` attribute.
+- Add a command-line test for a linker that starts, writes a partial output,
+  writes a multi-line message, and exits non-zero: the message is one
+  `error:` line, the old output is untouched, and no temporary file is left.
 
 [Unreleased]: https://github.com/lvyunqi/Reef/compare/main...HEAD

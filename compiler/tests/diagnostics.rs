@@ -2417,7 +2417,7 @@ fn the_conformance_table_names_only_existing_tests() {
             checked += 1;
             let path = root.join("compiler").join(file);
             match fs::read_to_string(&path) {
-                Ok(text) if text.contains(&format!("fn {name}")) => {}
+                Ok(text) if declares_test(&text, name) => {}
                 _ => missing.push(token.to_string()),
             }
         } else if token.contains("::tests::") {
@@ -2430,7 +2430,7 @@ fn the_conformance_table_names_only_existing_tests() {
             checked += 1;
             let path = root.join("compiler/src").join(format!("{module}.rs"));
             match fs::read_to_string(&path) {
-                Ok(text) if text.contains(&format!("fn {name}")) => {}
+                Ok(text) if declares_test(&text, name) => {}
                 _ => missing.push(token.to_string()),
             }
         }
@@ -2443,4 +2443,33 @@ fn the_conformance_table_names_only_existing_tests() {
         missing.is_empty(),
         "conformance.md names tests that do not exist: {missing:?}"
     );
+}
+
+/// Returns whether `text` declares a test function named exactly `name`.
+///
+/// The name must be a whole function identifier, not a prefix of a longer
+/// one: `req_077_driver` must not match `req_077_driver_errors`. The
+/// function must also carry a `#[test]` attribute (possibly after
+/// `#[cfg(...)]` lines), so a helper of the same name does not count.
+fn declares_test(text: &str, name: &str) -> bool {
+    let needle = format!("fn {name}(");
+    for (at, _) in text.match_indices(&needle) {
+        if at > 0 {
+            let before = text[..at].chars().last().unwrap();
+            if before.is_ascii_alphanumeric() || before == '_' {
+                continue;
+            }
+        }
+        let line_start = text[..at].rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let attribute_area = &text[..line_start];
+        if attribute_area
+            .lines()
+            .rev()
+            .take(4)
+            .any(|line| line.trim() == "#[test]")
+        {
+            return true;
+        }
+    }
+    false
 }

@@ -1002,6 +1002,55 @@ fn req_077_driver_errors() {
     }
 }
 
+// REQ-077: a linker that starts, writes a partial output and exits non-zero
+// is a link failure too: its message is one driver-error line, the previous
+// output is untouched, and no temporary files remain.
+
+#[cfg(unix)]
+#[test]
+fn linker_that_writes_and_fails_is_a_clean_link_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = TempDir::new("cli-linker-partial");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let previous = dir.join("prog");
+    fs::write(&previous, b"old contents").expect("write old output");
+
+    // A `cc` stand-in: writes part of an output file, complains on two lines,
+    // and exits with status 1.
+    let bin = TempDir::new("cli-linker-partial-bin");
+    let cc = bin.join("cc");
+    fs::write(
+        &cc,
+        "#!/bin/sh\nprintf 'partial' > \"$2\"\nprintf 'first line\\nsecond line\\n' >&2\nexit 1\n",
+    )
+    .expect("write cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!(
+        "{}:{}",
+        bin.path().to_str().expect("PATH is UTF-8"),
+        std::env::var("PATH").unwrap_or_default()
+    );
+
+    let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert!(
+        run.err()
+            .starts_with("error: linker failed: first line; second line\n"),
+        "linker message was not collapsed: {:?}",
+        run.err()
+    );
+    assert_eq!(run.err().lines().count(), 1, "{}", run.err());
+    assert_eq!(
+        fs::read(&previous).expect("read previous output"),
+        b"old contents",
+        "a failed link changed the old output"
+    );
+    assert_eq!(dir.entries(), vec!["hello.rf", "prog"]);
+    assert_eq!(bin.entries(), vec!["cc"]);
+}
+
 // REQ-078: a deeply nested expression is handled without crashing the compiler.
 //
 // Parsing and type checking follow the expression tree recursively, so these
