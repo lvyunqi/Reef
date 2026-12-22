@@ -1377,6 +1377,29 @@ fn req_024_function_call_wins_over_variable() {
     assert_ran(&run, 0, "5\n42\n");
 }
 
+// REQ-023, REQ-024: a shadowing binding is not visible in its own
+// initializer; `let x = x + 1;` after an outer x reads the old binding and
+// binds a new one, so the second print shows the old value plus one.
+
+#[test]
+fn req_023_let_initializer_sees_the_outer_binding() {
+    require_linux!();
+    let source = concat!(
+        "fn main() {\n",
+        "    let x = 1;\n",
+        "    let x = x + 1;\n",
+        "    print(x);\n",
+        "    {\n",
+        "        let x = x + 10;\n",
+        "        print(x);\n",
+        "    }\n",
+        "    print(x);\n",
+        "}\n",
+    );
+    let run = run_source("req023-let-init-visibility", source);
+    assert_ran(&run, 0, "2\n12\n2\n");
+}
+
 // REQ-023: a single-assignment binding is a direct SSA value, and bindings in
 // nested blocks, branches, and loops still read the right definition.
 

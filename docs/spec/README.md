@@ -63,8 +63,10 @@ verified.
 These are part of the slice, not accidents:
 
 - One integer type, `Int`, with 64-bit two's-complement semantics.
-- Statements, not expressions: `if`, `while`, `loop`, and `print` are
-  statements. Only the final expression of a block can produce a value.
+- Statements, not expressions: `if`, `while`, and `loop` are statements;
+  `print` has a call form that is accepted only where a statement or a
+  discarded or unit-valued block tail is expected. Only the final expression
+  of a block can produce a value.
 - No module system, no imports, no packages. A program is one source file.
 - No overloading, no default arguments, no first-class functions.
 - No warnings in M1. Every diagnostic is an error and stops the build after the

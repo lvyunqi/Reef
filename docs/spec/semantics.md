@@ -41,7 +41,11 @@ at the `print` keyword, and a string literal in operand position is error
 [arithmetic.md](arithmetic.md) for the representation.
 
 **REQ-023.** A `let` statement has the form `let [mut] NAME [: TYPE] = expr;`.
-The initializer is type checked first. If it is a `print` expression the error
+The initializer is resolved and type checked in the scope as it exists before
+the statement: the new binding is not visible inside its own initializer, so
+`let x = x;` is `E1001` unless an outer `x` is already visible, in which
+case the initializer reads the old binding. The initializer is type checked
+first. If it is a `print` expression the error
 is `E1111` at the `print` keyword; if it has type unit the error is `E1105` at
 the start of the initializer; a string literal is `E1109` at the literal. If a
 type annotation is present, the initializer's type MUST equal it; otherwise
@@ -53,8 +57,9 @@ has no uninitialised or deferred form.
 
 **REQ-024.** Names are resolved through the lexical scopes that enclose their
 use. A function's parameter list and body form a scope; each block introduces
-a nested scope. A `let` binding is visible from the statement that declares it
-to the end of its block, including the tail expression. A `let` MAY shadow an
+a nested scope. A `let` binding is visible from the statement after its
+declaration to the end of its block, including the tail expression; its
+initializer is checked before the binding exists (REQ-023). A `let` MAY shadow an
 outer binding or an earlier binding in the same block; from that point the name
 denotes the newest binding, and assignment updates the newest binding. A
 parameter is an immutable binding; a `let` in the function body MAY shadow it.
@@ -88,6 +93,15 @@ produces no value.
 its tail expression if it has one; otherwise its value is unit. Bindings
 declared in a block cease to exist at its closing brace. A bare block used as
 a statement is simply a nested scope, and its value is discarded.
+
+A block whose value is discarded — the body of `if`, `while`, or `loop`, a
+bare block statement, or a function body that cannot complete normally
+(REQ-036) — accepts any tail expression, including `print(...)` and a value
+of type `Int` or `Bool`: the value is computed and dropped, and the
+expression is still checked for its own errors (name resolution, argument
+types, and so on). This is the "discarded" context and is distinct from an
+expected type of unit. A tail of a function body that can complete normally
+is checked against the declared return type instead (REQ-032).
 
 **REQ-028.** `if expr block [else if expr block ...] [else block]` evaluates
 its condition first. The condition MUST have type `Bool`; a condition of type

@@ -99,9 +99,10 @@ primary    = INT | "true" | "false" | STRING
 
 `print` is a keyword, not an `IDENT`, so its call form is written out in
 `primary`. The form parses anywhere an expression is expected, but the type
-checker accepts it only as a statement or as the tail of a block whose
-expected type is unit; in any other position it is error `E1111`
-([io.md](io.md) `REQ-060`).
+checker accepts it only as a statement, as the tail of a block whose expected
+type is unit, or as the tail of a block whose value is discarded; in any
+other position it is error `E1111` ([io.md](io.md) `REQ-060`,
+[semantics.md](semantics.md) `REQ-027`).
 
 **REQ-015.** Operator precedence from highest to lowest is: unary `-` and `!`;
 `*`, `/`, `%`; `+`, `-`; `==`, `!=`, `<`, `<=`, `>`, `>=`; `&&`; `||`.

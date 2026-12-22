@@ -274,6 +274,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- `docs/spec/semantics.md`: REQ-027 now defines the discarded context (the
+  tail of a block whose value is dropped accepts any expression, including
+  `print` and an `Int` or `Bool` value, and still checks it) separately from
+  an expected type of unit; REQ-023/024 say a `let` initializer is resolved
+  in the scope before its statement, so the new binding is not visible in its
+  own initializer. `io.md`, `grammar.md`, and the spec overview use the same
+  wording. Add a sema test and an e2e test (`let x = 1; let x = x + 1;`
+  prints 2).
 - Lexer and parser help now suggests edits that check: E0102 after a
   dangling backslash says to finish or remove the escape before closing the
   string (LF, CRLF, or end of file); E0105 no longer advises a bare space

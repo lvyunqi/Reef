@@ -28,9 +28,10 @@ concatenation of the contributions in argument order, followed by exactly one
 line feed (U+000A). The line is then written to standard output. `print` has
 type unit and returns after the line has been written.
 
-`print` is not a value: it may appear only as a statement, or as the tail of
-a block whose expected type is unit. It is not a function declaration and
-cannot be shadowed or redeclared (`E1003` if declared as a function name).
+`print` is not a value: it may appear only as a statement, as the tail of
+a block whose expected type is unit, or as the tail of a block whose value is
+discarded (REQ-027). It is not a function declaration and cannot be shadowed
+or redeclared (`E1003` if declared as a function name).
 
 ## Standard output details
 

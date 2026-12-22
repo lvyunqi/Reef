@@ -1516,6 +1516,27 @@ mod tests {
         assert_eq!(d.code, codes::E1106);
         // The tail expression sees the bindings of its block.
         assert!(checked("fn f() -> Int { let a = 1; a }\nfn main() { }").is_ok());
+        // REQ-023, REQ-024: a new binding is not visible in its own
+        // initializer; the initializer is resolved in the scope before the
+        // statement, so `let x = x;` without an outer x is E1001, and
+        // `let x = x + 1;` after an outer x reads the old binding (the new
+        // binding gets a fresh slot).
+        let d = err("fn main() { let x = x; }");
+        assert_eq!(d.code, codes::E1001);
+        let program = ok("fn main() { let x = 1; let x = x + 1; }");
+        let statements = &program.functions[0].body.statements;
+        let hir::Stmt::Let { slot: first, .. } = &statements[0] else {
+            panic!("expected let");
+        };
+        let hir::Stmt::Let { init, slot: second } = &statements[1] else {
+            panic!("expected let");
+        };
+        assert_ne!(first, second, "a shadowing let gets its own slot");
+        assert!(
+            matches!(init.kind, hir::ExprKind::Binary { ref lhs, .. }
+                if matches!(lhs.kind, hir::ExprKind::Var(slot) if slot == *first)),
+            "the initializer must read the old binding: {init:?}"
+        );
     }
 
     #[test]
