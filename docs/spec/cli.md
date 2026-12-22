@@ -36,8 +36,10 @@ input path, and applies to every diagnostic of the build.
 **REQ-083.** The only supported host and target is Linux x86-64 with a
 System V ABI and a system C compiler available as `cc` (the GNU toolchain on
 GitHub Actions `ubuntu-latest`). On any other host the compiler reports a
-driver error and exits with status 1. The produced program is a native
-executable and does not need the `reef` binary or the source file at run time.
+driver error and exits with status 1. The host is checked after the source
+has been read, parsed, and checked, so a source error is reported on every
+host (REQ-077). The produced program is a native executable and does not need
+the `reef` binary or the source file at run time.
 
 ## Pipeline
 
@@ -45,8 +47,10 @@ executable and does not need the `reef` binary or the source file at run time.
 lex it into tokens; parse the tokens into an abstract syntax tree; check
 declarations and types while lowering to a typed intermediate form; generate
 machine code and an object file with Cranelift; and link the object file into
-an executable with the system linker driver `cc`. Any failure in a stage ends
-the build with the diagnostic defined for that stage. The compiler MUST NOT
+an executable with the system linker driver `cc`. The host and backend are
+checked after checking and before generation (REQ-083). Any failure in a
+stage ends the build with the diagnostic or driver error defined for that
+stage ([diagnostics.md](diagnostics.md) `REQ-077`). The compiler MUST NOT
 execute the compiled program during a build.
 
 **REQ-085.** Usage errors are reported before any stage runs. A usage error

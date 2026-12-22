@@ -256,6 +256,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   form (print is a keyword), REQ-012 notes the semicolon omission the EBNF
   does not write, and REQ-019 says `print` may be a unit-tail expression;
   io.md replaces the unreachable parenthesised-block example.
+- `docs/spec/diagnostics.md`, `cli.md`: REQ-070 limits the single diagnostic
+  to source errors; driver errors are described separately. Fix the sequence
+  in which usage errors, same-file refusal, source checks, the host check,
+  and code generation run.
 - `docs/spec` grammar: REQ-010 now says a program is zero or more function
   definitions, matching the EBNF and the E1005 path for an empty source file.
 - Add a trap end-to-end test whose source path contains a line feed, so the

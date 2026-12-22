@@ -6,8 +6,10 @@ Normative requirements in this document use identifiers `REQ-070` to
 ## What is reported
 
 **REQ-070.** Compilation stops at the first error. A failed build MUST report
-exactly one diagnostic on standard error and exit with status 1. A failed
-build MUST NOT create or modify the output file.
+exactly one diagnostic on standard error and exit with status 1 when the
+failure is an error in the source file (lexing, parsing, or checking); a
+driver error (REQ-077) is reported instead in the other cases and also exits
+with status 1. No failed build may create or modify the output file.
 
 **REQ-071.** A diagnostic is located at a source position. In text form the
 location is `<file>:<line>:<column>`; `<file>` is the path string given to
@@ -66,6 +68,21 @@ a line feed, regardless of `--error-format`, and the build exits with status
 1. Usage errors (unknown option, missing input file, unknown value for
 `--error-format`) are also written as `error: <message>` followed by a usage
 line, and the process exits with status 2 ([cli.md](cli.md) `REQ-085`).
+
+The order in which these categories are decided is fixed:
+
+1. Usage errors (REQ-085) are decided first, before any file is touched.
+2. An output path that names the same file as the input is refused before
+   the source is read.
+3. Reading the input file, then lexing, parsing, and checking it. A source
+   error here is a diagnostic (REQ-070). An unreadable input file is a driver
+   error.
+4. On a host without the supported backend, the unsupported-host driver
+   error (REQ-083) is reported after a successful check and before code
+   generation; a source error found in step 3 is therefore reported on every
+   host.
+5. Code generation, then linking, then replacing the output. A failure in
+   this step is a driver error and leaves the previous output untouched.
 
 **REQ-078.** A diagnostic MUST NOT contain internal compiler details,
 backtraces, or panic output. An unexpected internal failure is reported as a
