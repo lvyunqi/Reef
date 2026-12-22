@@ -826,6 +826,68 @@ fn compiler_stream_write_failures_keep_their_exit_statuses() {
             "a write failure panicked: {stderr:?}"
         );
     }
+
+    // A standard output opened read-only makes every write fail with EBADF.
+    // Rust's buffered Stdout treats EBADF as success, so without the owned
+    // descriptor path the three information commands would exit 0 with no
+    // output; they must report a one-line driver error and exit 1 instead
+    // (recheck5 01).
+    let readonly = || {
+        fs::File::options()
+            .read(true)
+            .open("/dev/null")
+            .expect("open /dev/null read-only")
+    };
+    for args in [vec!["--help"], vec!["--version"], vec!["build", "--help"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_reef"))
+            .current_dir(dir.path())
+            .args(&args)
+            .stdout(readonly())
+            .stdin(Stdio::null())
+            .output()
+            .expect("run reef with a read-only standard output");
+        assert_eq!(
+            output.status.code(),
+            Some(1),
+            "read-only stdout exit status for {args:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.starts_with("error: cannot write to standard output: "),
+            "unexpected driver error for {args:?}: {stderr:?}"
+        );
+        assert_eq!(
+            stderr.matches('\n').count(),
+            1,
+            "a driver error must be one line: {stderr:?}"
+        );
+    }
+    // A closed standard output (fd 1 closed before exec) is the same EBADF
+    // case; the shell opens /dev/null read-only on fd 1 for the check.
+    for (args, status) in [
+        (vec!["--help"], 1),
+        (vec!["--version"], 1),
+        (vec!["build", "--help"], 1),
+    ] {
+        let output = Command::new("sh")
+            .arg("-c")
+            .arg("exec \"$0\" \"$@\" 1</dev/null")
+            .arg(env!("CARGO_BIN_EXE_reef"))
+            .args(&args)
+            .current_dir(dir.path())
+            .output()
+            .expect("run reef with fd 1 read-only");
+        assert_eq!(
+            output.status.code(),
+            Some(status),
+            "fd 1 read-only exit status for {args:?}"
+        );
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(
+            stderr.starts_with("error: cannot write to standard output: "),
+            "unexpected driver error for {args:?}: {stderr:?}"
+        );
+    }
     assert_eq!(dir.entries(), vec!["err_type_mismatch.rf", "prog"]);
 }
 

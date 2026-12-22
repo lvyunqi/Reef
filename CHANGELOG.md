@@ -274,6 +274,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck5 01: `write_stdout` now writes through an owned duplicate of
+  the standard output descriptor or handle instead of Rust's buffered
+  `Stdout`, which treats EBADF as success; a read-only or closed standard
+  output (and a missing Windows handle) is therefore the REQ-080 one-line
+  driver error with status 1 for `--help`, `--version`, and
+  `reef build --help`. Add Linux CLI checks that open fd 1 read-only on
+  `/dev/null` and via `1</dev/null`. REQ-080 names the missing-descriptor
+  case.
 - T4: `docs/spec/conformance.md`'s REQ-053 row now trace to
   `tests/e2e.rs::req_051_checked_arithmetic` (overflow fixtures) instead of
   a nonexistent file; new tests check that every `**REQ-NNN.**` definition in

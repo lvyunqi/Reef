@@ -199,10 +199,36 @@ pub fn build(args: &[String]) -> i32 {
 ///
 /// A failed write is returned so the caller reports it as a driver error
 /// instead of a panic (REQ-078, REQ-080).
+///
+/// The write does not go through Rust's buffered `Stdout`, whose write
+/// treats an EBADF (a closed descriptor, a missing Windows console handle,
+/// or a descriptor opened read-only) as success. A duplicate of the standard
+/// output descriptor or handle is wrapped in a `File` so the operating
+/// system's real error is reported: a missing or unwritable standard output
+/// is a driver error, never a silent success (recheck5 01).
 fn write_stdout(text: &str) -> std::io::Result<()> {
-    let mut stdout = std::io::stdout().lock();
-    stdout.write_all(text.as_bytes())?;
-    stdout.flush()
+    #[cfg(unix)]
+    let owned = {
+        use std::os::fd::AsFd;
+        std::io::stdout().as_fd().try_clone_to_owned()?
+    };
+    #[cfg(windows)]
+    let owned = {
+        use std::os::windows::io::AsHandle;
+        std::io::stdout().as_handle().try_clone_to_owned()?
+    };
+    #[cfg(not(any(unix, windows)))]
+    let owned = {
+        let mut stdout = std::io::stdout().lock();
+        stdout.write_all(text.as_bytes())?;
+        return stdout.flush();
+    };
+    #[cfg(any(unix, windows))]
+    {
+        let mut file = std::fs::File::from(owned);
+        file.write_all(text.as_bytes())?;
+        file.flush()
+    }
 }
 
 /// Writes `text` to standard error and ignores a failed write.
