@@ -237,7 +237,13 @@ impl Checker<'_> {
                 let (init, binding_type) = match ty {
                     Some(annotation) => {
                         let annotation = ast_type(*annotation);
-                        let init = self.expected(init, annotation)?;
+                        let init = match self.expected(init, annotation) {
+                            Ok(checked) => checked,
+                            Err(diagnostic) if diagnostic.code == codes::E1105 => {
+                                return Err(unit_where_value_for_init(diagnostic.location, init));
+                            }
+                            Err(diagnostic) => return Err(diagnostic),
+                        };
                         (init, annotation)
                     }
                     None => {
@@ -437,7 +443,7 @@ impl Checker<'_> {
             // checked before its result against the expected type.
             let args = self.print_arguments(args)?;
             if expected != HType::Unit {
-                return Err(print_where_value_in(*kw_loc, self.context));
+                return Err(print_where_value_in(*kw_loc, Context::Expected(expected)));
             }
             return Ok(hir::Expr {
                 kind: hir::ExprKind::Print { args },
@@ -462,7 +468,10 @@ impl Checker<'_> {
             return Ok(checked);
         }
         if found == HType::Unit {
-            return Err(unit_where_value_in(checked.location, self.context));
+            return Err(unit_where_value_in(
+                checked.location,
+                Context::Expected(expected),
+            ));
         }
         if self.is_main && expected == HType::Unit {
             return Err(type_mismatch_in_main(checked.location, found));
@@ -2597,6 +2606,61 @@ mod tests {
         assert!(checked("fn f() -> Int { print(\"x\"); 0 }\nfn main() { }").is_ok());
         // A unit-returning function's tail keeps the ordinary unit rule.
         assert!(checked("fn f() { print(1) }\nfn main() { }").is_ok());
+        // recheck7 A4: an argument error inside a non-unit tail calls does
+        // not borrow the outer tail's help: the argument's own position
+        // (E1105 generic, E1111 print statement) is named, and the fix keeps
+        // the call `id(...)` intact.
+        let d = err(
+            "fn g() { }\nfn id(x: Int) -> Bool { true }\nfn f() -> Bool { id(g()) }\nfn main() { }",
+        );
+        assert_eq!(d.code, codes::E1105);
+        assert!(
+            d.help.contains("call a function that returns a value"),
+            "{}",
+            d.help
+        );
+        assert!(!d.help.contains("tail"), "{}", d.help);
+        assert!(
+            checked(
+                "fn g() { }\nfn id(x: Int) -> Bool { true }\nfn f() -> Bool { g(); id(0) }\nfn main() { }"
+            )
+            .is_ok()
+        );
+        let d = err(
+            "fn g() { }\nfn id(x: Int) -> Bool { true }\nfn f() -> Bool { id(print(1)) }\nfn main() { }",
+        );
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help.contains("move the `print` to statement position"),
+            "{}",
+            d.help
+        );
+        assert!(!d.help.contains("tail"), "{}", d.help);
+        assert!(
+            checked(
+                "fn g() { }\nfn id(x: Int) -> Bool { true }\nfn f() -> Bool { print(1); id(0) }\nfn main() { }"
+            )
+            .is_ok()
+        );
+        // A parenthesised print argument gets the same generic help.
+        let d = err(
+            "fn g() { }\nfn id(x: Int) -> Bool { true }\nfn f() -> Bool { id((print(1))) }\nfn main() { }",
+        );
+        assert_eq!(d.code, codes::E1111);
+        assert!(!d.help.contains("tail"), "{}", d.help);
+        // recheck7 A5: a typed annotation on a parenthesised unit
+        // initializer keeps the remove-parentheses help.
+        let d = err("fn g() { }\nfn main() { let x: Int = ((g())); }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(d.help.contains("remove the parentheses"), "{}", d.help);
+        let d = err("fn g() { }\nfn main() { let x: Bool = (g()); }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(d.help.contains("remove the parentheses"), "{}", d.help);
+        assert!(checked("fn g() { }\nfn main() { g(); let x: Int = 1; }").is_ok());
+        // An annotated plain unit initializer keeps the generic help.
+        let d = err("fn g() { }\nfn main() { let x: Int = g(); }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(!d.help.contains("remove the parentheses"), "{}", d.help);
         // recheck6 A3: a parenthesised unit initializer tells the reader to
         // drop the parentheses before using the call as a statement, because
         // moving `((g()));` verbatim would be E0202.
