@@ -1249,9 +1249,13 @@ fn req_061_print_argument_order_with_long_line() {
 #[test]
 fn req_062_buffer_boundary_is_exact() {
     require_linux!();
-    // The buffer is 1 KiB. A literal of 1,022 bytes plus the line feed is
-    // exactly 1,024 bytes and fits; 1,023 plus the line feed is one over.
-    for length in [1_022usize, 1_023, 2_046, 2_047] {
+    // The buffer is sized to the widest line and capped at 1 KiB. With the
+    // line feed included the printed line is one byte longer than the
+    // literal: 1,023 and 1,024 bytes fit (the widest line and the cap), and
+    // 1,025 is the first length whose line does not fit the capped buffer
+    // and is streamed. 2,047 and 2,048 continue the same boundary at twice
+    // the cap.
+    for length in [1_022usize, 1_023, 1_024, 2_046, 2_047, 2_048] {
         let text = "x".repeat(length);
         let source = format!("fn main() {{\n    print(\"{text}\");\n}}\n");
         let run = run_source("req062-boundary", &source);
@@ -1451,4 +1455,40 @@ fn req_060_parenthesised_print_tail() {
     );
     let run = run_source("req060-paren-tail", source);
     assert_ran(&run, 0, "tail\nnested\nbranch\n");
+}
+
+// REQ-064: a write that cannot make progress ends the write attempt and the
+// program continues. A write to a full device (ENOSPC) is such a failure:
+// the program must not trap, abort, or report a diagnostic.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_write_failure_ends_the_attempt_and_the_program_continues() {
+    require_linux!();
+    let dir = TempDir::new("req064-full");
+    let source = concat!(
+        "fn main() {\n",
+        "    print(\"before\");\n",
+        "    print(\"after\");\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "case.rf", source);
+    build_ok(&dir, &input, "prog");
+    let full = fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("open /dev/full");
+    let output = std::process::Command::new(dir.join("prog"))
+        .stdout(full)
+        .output()
+        .expect("run program");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "a failed write must not change the exit status"
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "a failed write must not write a diagnostic"
+    );
 }

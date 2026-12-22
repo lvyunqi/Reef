@@ -44,12 +44,18 @@ standard output. `reef build` itself writes nothing to standard output in
 successful builds; its diagnostics go to standard error.
 
 **REQ-064.** M1 does not require output from a trapped program to be flushed
-by a buffering layer: `print` writes its line with a single write operation to
-file descriptor 1, so bytes already written before a trap are visible on a
-terminal or in a pipe in the usual way. If the operating system accepts only
-part of a write, the compiler's runtime may retry the remaining bytes; the
-logical output MUST still be the complete line. M1 makes no guarantee about
-interleaving with other processes that share the same file descriptor.
+by a buffering layer: `print` writes its line to file descriptor 1 before it
+returns, so bytes already written before a trap are visible on a terminal or
+in a pipe in the usual way. The contract is the bytes and their order, not a
+single system call: a line MAY be written with more than one write operation,
+and a line longer than the print buffer is written in chunks. If the
+operating system accepts only part of a write, the compiler's runtime MAY
+retry the remaining bytes; the logical output MUST still be the complete
+line. If a write cannot make progress (it returns zero bytes, or an error
+other than interruption or a retryable condition) the write attempt ends and
+the rest of that line is not written; the program continues. M1 makes no
+guarantee about interleaving with other processes that share the same file
+descriptor.
 
 ## Exit status
 

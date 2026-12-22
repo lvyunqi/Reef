@@ -189,5 +189,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Add a command-line test for a linker that starts, writes a partial output,
   writes a multi-line message, and exits non-zero: the message is one
   `error:` line, the old output is untouched, and no temporary file is left.
+- `docs/spec`: restate REQ-064 as the bytes-and-order contract: a line may be
+  written in several write operations (a line over the 1 KiB print buffer is),
+  a write that cannot make progress ends the attempt, and the program
+  continues (RFC 0004).
+- Add an end-to-end test that a write to a full device does not trap or
+  report a diagnostic, and extend the print-buffer boundary to 1,024/1,025
+  bytes (REQ-064).
 
 [Unreleased]: https://github.com/lvyunqi/Reef/compare/main...HEAD
