@@ -48,22 +48,31 @@ impl Drop for ScratchDir {
 ///
 /// A directory's mode is filtered by the process umask: a umask such as 0100
 /// would strip the owner's search bit from the 0700 request and make the
-/// directory unusable. Set the mode explicitly after creation (chmod is not
-/// subject to the umask), keeping the setgid bit a setgid parent directory
-/// made the kernel copy: clearing it would make files the linker creates
-/// belong to the wrong group. If setting the mode fails, remove the
-/// directory again so a failed build leaves nothing behind.
+/// directory unusable. Read the mode after creation and chmod to 0700 only
+/// when the umask has stripped an owner bit: a chmod clears the setgid bit
+/// the kernel copied from a setgid parent directory for a caller outside
+/// its group, so an already-correct mode is left alone. If reading or
+/// setting the mode fails, remove the directory again so a failed build
+/// leaves nothing behind.
 #[cfg(unix)]
 fn make_private_dir(path: &Path) -> std::io::Result<()> {
     use std::fs::DirBuilder;
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     DirBuilder::new().mode(0o700).create(path)?;
-    let inherited_setgid = fs::symlink_metadata(path)
-        .map(|metadata| metadata.permissions().mode() & 0o2000)
-        .unwrap_or(0);
+    let metadata = match fs::symlink_metadata(path) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            let _ = fs::remove_dir(path);
+            return Err(error);
+        }
+    };
+    let mode = metadata.permissions().mode() & 0o7777;
+    if mode & 0o700 == 0o700 {
+        return Ok(());
+    }
     let result = fs::set_permissions(
         path,
-        std::fs::Permissions::from_mode(0o700 | inherited_setgid),
+        std::fs::Permissions::from_mode(0o700 | (mode & 0o2000)),
     );
     if let Err(error) = result {
         let _ = fs::remove_dir(path);
@@ -251,6 +260,20 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let base = test_base("setgid");
         fs::set_permissions(&base, fs::Permissions::from_mode(0o2777)).expect("set setgid on base");
+        // Verify the filesystem really propagates setgid through a plain
+        // child directory first; some mount options and ACL setups do not.
+        let probe = base.join("probe");
+        fs::create_dir(&probe).expect("create probe directory");
+        let probe_mode = fs::metadata(&probe)
+            .expect("probe metadata")
+            .permissions()
+            .mode();
+        let _ = fs::remove_dir_all(&probe);
+        if probe_mode & 0o2000 == 0 {
+            eprintln!("skipping: this filesystem does not propagate setgid");
+            let _ = fs::remove_dir_all(&base);
+            return;
+        }
         let scratch = ScratchDir::create(&base).expect("create scratch directory");
         let mode = fs::metadata(&scratch.path)
             .expect("scratch metadata")

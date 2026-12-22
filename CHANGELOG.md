@@ -235,6 +235,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   rename (a failure then leaves the old output untouched), the scratch
   directory keeps an inherited setgid bit, and a failed chmod removes the
   directory again.
+- Skip the scratch-directory chmod when the mode is already correct (a
+  chmod clears an inherited setgid bit for a caller outside the group),
+  propagate metadata errors, and check the setgid precondition in the test.
 - `docs/spec` grammar: REQ-010 now says a program is zero or more function
   definitions, matching the EBNF and the E1005 path for an empty source file.
 - Add a trap end-to-end test whose source path contains a line feed, so the
