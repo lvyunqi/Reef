@@ -447,10 +447,15 @@ fn escape_paths(text: &str, paths: &[&Path]) -> String {
 }
 
 /// Collapses a multi-line tool message into one driver-error line.
+///
+/// Line content is kept as the tool wrote it, apart from a trailing carriage
+/// return from CRLF output: a path at the start of a line may legitimately
+/// begin with a space or tab (REQ-090 escapes only backslash, line feed, and
+/// carriage return), and trimming would change it. Blank lines are dropped.
 fn single_line(text: &str) -> String {
     text.lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
+        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+        .filter(|line| !line.trim().is_empty())
         .collect::<Vec<_>>()
         .join("; ")
 }
@@ -552,6 +557,17 @@ mod tests {
             .expect("create another scratch directory");
         assert_ne!(first.path(), second.path());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn single_line_keeps_leading_whitespace_in_a_path() {
+        // A path at the start of a line may begin with a space or tab; the
+        // collapsed detail must not trim it, while blank lines still go and
+        // a CRLF carriage return is stripped.
+        assert_eq!(single_line(" dir/out: failed\n"), " dir/out: failed");
+        assert_eq!(single_line("\tdir/out: failed\n"), "\tdir/out: failed");
+        assert_eq!(single_line("a\r\n\r\nb\r\n"), "a; b");
+        assert_eq!(single_line("first line\nsecond\n"), "first line; second");
     }
 
     #[test]

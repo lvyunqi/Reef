@@ -1470,6 +1470,54 @@ fn linker_failure_detail_escapes_paths() {
         "the path in the linker detail was not escaped: {:?}",
         run.err()
     );
+
+    // A path that starts with a space must keep that space when a linker
+    // quotes it at the start of its line (REQ-090 escapes only backslash, LF,
+    // and CR). The leading whitespace of the path is preserved, not trimmed.
+    let space_dir = dir.join(" dir");
+    fs::create_dir(&space_dir).expect("create leading-space directory");
+    fs::copy(fixtures().join("hello.rf"), space_dir.join("hello.rf")).expect("copy hello");
+    let space_cc = bin.join("cc");
+    fs::write(
+        &space_cc,
+        "#!/bin/sh\nprintf '%s: failed\\n' \"$2\" >&2\nexit 1\n",
+    )
+    .expect("rewrite cc stand-in");
+    fs::set_permissions(&space_cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let run = reef_env(
+        &dir,
+        &["build", " dir/hello.rf", "-o", " dir/prog"],
+        &[("PATH", &path)],
+    );
+    assert_eq!(run.status, 1, "stderr: {:?}", run.err());
+    assert_eq!(run.err().lines().count(), 1, "{:?}", run.err());
+    assert!(
+        run.err().contains("error: linker failed:  dir/.reef-"),
+        "the leading space of the quoted path was trimmed: {:?}",
+        run.err()
+    );
+    assert!(
+        run.err().contains("/output: failed"),
+        "the quoted path was not shown: {:?}",
+        run.err()
+    );
+
+    // A tab at the start of a path is preserved the same way.
+    let tab_dir = dir.join("\tdir");
+    fs::create_dir(&tab_dir).expect("create leading-tab directory");
+    fs::copy(fixtures().join("hello.rf"), tab_dir.join("hello.rf")).expect("copy hello");
+    let run = reef_env(
+        &dir,
+        &["build", "\tdir/hello.rf", "-o", "\tdir/prog"],
+        &[("PATH", &path)],
+    );
+    assert_eq!(run.status, 1, "stderr: {:?}", run.err());
+    assert_eq!(run.err().lines().count(), 1, "{:?}", run.err());
+    assert!(
+        run.err().contains("error: linker failed: \tdir/.reef-"),
+        "the leading tab of the quoted path was trimmed: {:?}",
+        run.err()
+    );
 }
 
 // REQ-087: a restrictive umask must not make the private scratch directory

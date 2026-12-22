@@ -274,6 +274,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck5 02: the linker detail collapsing no longer trims each line, so a
+  path that begins with a space or tab keeps it (REQ-090 escapes only
+  backslash, line feed, and carriage return); a trailing CR from CRLF
+  output is still stripped and blank lines dropped. Add a link unit test and
+  CLI cases with a leading-space and a leading-tab output directory.
 - recheck5 01: `write_stdout` now writes through an owned duplicate of
   the standard output descriptor or handle instead of Rust's buffered
   `Stdout`, which treats EBADF as success; a read-only or closed standard
