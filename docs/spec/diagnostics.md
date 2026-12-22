@@ -19,10 +19,12 @@ the start of the token or construct identified in the registry below.
 
 **REQ-072.** Every diagnostic carries a stable code (`E` followed by four
 digits), a short message saying what is wrong, a one-sentence reason saying
-why, and one sentence suggesting a fix. The registry below fixes the codes,
-their meanings, and where they are reported. Wording of messages and sentences
-may change without notice; the code and the location are the stable interface
-that tests and tools may rely on.
+why, and one sentence suggesting a fix that is valid in the context where the
+error is reported: following the help must not lead to another error that
+the language rules force. The registry below fixes the codes, their meanings,
+and where they are reported. Wording of messages and sentences may change
+without notice; the code and the location are the stable interface that tests
+and tools may rely on.
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a

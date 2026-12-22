@@ -269,6 +269,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Set the temporary object file's mode to 0600 on the open handle before the
   linker runs, so a umask such as 0400 cannot strip the owner read bit; the
   umask CLI test covers 0100 and 0400.
+- Several diagnostics now give help that leads to valid code instead of the
+  next error: `return 1;` in a unit function says to write `return;` or
+  declare `-> Int` (not "produce `()`", which is E1105); an undefined
+  assignment target mentions `let mut`; a call statement on a variable says
+  to remove the statement instead of the argument list (which is E0202); an
+  assignment to a function name names a mutable variable; and a unit operand
+  of an operator no longer suggests an operator that accepts `()`. Add a
+  sema unit test that checks every suggested replacement, and state the rule
+  in `REQ-072`.
 - After the linker exits 0, the compiler requires the linked file to be a
   non-empty 64-bit little-endian x86-64 ELF executable before it sets the
   permission and renames it over the output, so an empty or non-ELF product

@@ -231,9 +231,9 @@ impl Checker<'_> {
             } => {
                 let Some(binding) = self.lookup(name) else {
                     return Err(if self.names.contains_key(name) {
-                        function_used_as_value(name_loc, name)
+                        function_as_assignment_target(name_loc, name)
                     } else {
-                        undefined_variable(name_loc, name)
+                        undefined_assignment_target(name_loc, name)
                     });
                 };
                 if !binding.mutable {
@@ -301,7 +301,7 @@ impl Checker<'_> {
                 }
                 Ok(hir::Stmt::Continue)
             }
-            Stmt::Expr { expr } => Ok(hir::Stmt::Expr(self.discarded(expr)?)),
+            Stmt::Expr { expr } => Ok(hir::Stmt::Expr(self.discarded_statement(expr)?)),
             Stmt::Block(block) => Ok(hir::Stmt::Block(self.discard_block(block)?)),
         }
     }
@@ -373,6 +373,25 @@ impl Checker<'_> {
         }
     }
 
+    /// Checks an expression written as a statement: a call to a visible
+    /// variable is reported where removing the argument list would leave a
+    /// non-call statement, so its help names that difference; other
+    /// expressions follow the ordinary discarded path.
+    ///
+    /// A parenthesised group is still an expression statement or block tail
+    /// and is not a call, so it keeps the discarded path.
+    fn discarded_statement(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
+        if let ExprKind::Call {
+            name, callee_loc, ..
+        } = &expr.kind
+            && !self.names.contains_key(name)
+            && self.lookup(name).is_some()
+        {
+            return Err(variable_called_as_statement(callee_loc, name));
+        }
+        self.discarded(expr)
+    }
+
     /// Checks an expression against an expected type. The expression's own
     /// subexpressions are checked first, then its result against `expected`.
     fn expected(&mut self, expr: &ast::Expr, expected: HType) -> Result<hir::Expr, Diagnostic> {
@@ -430,6 +449,9 @@ impl Checker<'_> {
         }
         if self.is_main {
             return Err(type_mismatch_in_main_return(checked.location, checked.ty));
+        }
+        if self.return_type == HType::Unit {
+            return Err(type_mismatch_in_unit_return(checked.location, checked.ty));
         }
         Err(type_mismatch(
             checked.location,
@@ -792,13 +814,45 @@ fn undefined_variable(location: &Location, name: &str) -> Diagnostic {
     )
 }
 
+/// E1001 at the target of an assignment statement. The generic help suggests
+/// adding an immutable `let`, which would still fail with E1106 on the
+/// assignment that remains, so this help names `let mut` as well.
+fn undefined_assignment_target(location: &Location, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1001,
+        *location,
+        format!("undefined variable `{name}`"),
+        "no visible `let` binding or parameter has this name at this point in the program.",
+        format!(
+            "declare `{name}` first with `let mut {name} = ...;` if it changes, or write `let {name} = ...;` here to bind it once."
+        ),
+    )
+}
+
 fn function_used_as_value(location: &Location, name: &str) -> Diagnostic {
     Diagnostic::new(
         codes::E1008,
         *location,
         format!("function `{name}` cannot be used as a value"),
         "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
-        "call the function as `name(...)`, or use a variable of type `Int` or `Bool` here.",
+        format!(
+            "call the function as `{name}(...)`, or use a variable of type `Int` or `Bool` here."
+        ),
+    )
+}
+
+/// E1008 at the left side of an assignment statement. Calling the function,
+/// the value-position help, cannot make `f() = 1;` valid, so this help
+/// points at a mutable variable instead.
+fn function_as_assignment_target(location: &Location, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1008,
+        *location,
+        format!("function `{name}` cannot be assigned to"),
+        "a function name may appear only as the callee of a call, and the target of an assignment must be a mutable variable.",
+        format!(
+            "assign to a mutable variable instead, or call the function as `{name}(...)` without assigning to it."
+        ),
     )
 }
 
@@ -811,6 +865,19 @@ fn variable_called_as_function(location: &Location, name: &str) -> Diagnostic {
         format!(
             "remove the argument list after `{name}`, or rename the call to the function you meant."
         ),
+    )
+}
+
+/// E1007 for a call written as a statement: removing the argument list would
+/// leave `a;`, which is E0202 (only a call may be a statement), so the help
+/// does not suggest that edit.
+fn variable_called_as_statement(location: &Location, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1007,
+        *location,
+        format!("variable `{name}` cannot be called"),
+        "a variable holds a value of type `Int` or `Bool`, and only declared functions can be called.",
+        "remove this statement, or call a declared function instead; a variable cannot be called.",
     )
 }
 
@@ -851,6 +918,19 @@ fn bad_unary_operand(location: Location, op: UnOp, operand: HType) -> Diagnostic
         UnOp::Neg => ("-", "Int"),
         UnOp::Not => ("!", "Bool"),
     };
+    // No operator in M1 accepts a unit operand, so the generic "use an
+    // operator that accepts ()" advice would always fail again; a unit
+    // operand comes from a call or print that belongs in its own statement.
+    let help = if operand == HType::Unit {
+        format!(
+            "use an expression that produces `{wanted}`, or call the function as a separate statement instead."
+        )
+    } else {
+        format!(
+            "change the operand to `{wanted}`, or use an operator that accepts `{}`.",
+            operand.name()
+        )
+    };
     Diagnostic::new(
         codes::E1104,
         location,
@@ -859,34 +939,52 @@ fn bad_unary_operand(location: Location, op: UnOp, operand: HType) -> Diagnostic
             operand.name()
         ),
         format!("the `{symbol}` operator requires an operand of type `{wanted}`."),
-        format!(
-            "change the operand to `{wanted}`, or use an operator that accepts `{}`.",
-            operand.name()
-        ),
+        help,
     )
 }
 
 fn bad_binary_operands(location: Location, op: BinOp, lhs: HType, rhs: HType) -> Diagnostic {
     let symbol = op.symbol();
+    // A unit operand comes from a call or print, and no operator accepts it;
+    // suggest producing the required type or moving the call out instead of
+    // "a different operator", which would fail the same way.
+    let unit_operand = lhs == HType::Unit || rhs == HType::Unit;
     let (reason, help) = match op {
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => (
             format!("the `{symbol}` operator requires two operands of type `Int`."),
-            "change both operands to `Int`, or use a different operator.".to_string(),
+            if unit_operand {
+                "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.".to_string()
+            } else {
+                "change both operands to `Int`, or use a different operator.".to_string()
+            },
         ),
         BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => (
             format!("the `{symbol}` operator compares two operands of type `Int`."),
-            "change both operands to `Int`, or compare `Bool` values with `==` and `!=`."
-                .to_string(),
+            if unit_operand {
+                "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.".to_string()
+            } else {
+                "change both operands to `Int`, or compare `Bool` values with `==` and `!=`."
+                    .to_string()
+            },
         ),
         BinOp::And | BinOp::Or => (
             format!("the `{symbol}` operator requires two operands of type `Bool`."),
-            "change both operands to `Bool`, or use a comparison to produce a `Bool`.".to_string(),
+            if unit_operand {
+                "replace the `()` operand with a `Bool` expression, or call the function as a separate statement instead.".to_string()
+            } else {
+                "change both operands to `Bool`, or use a comparison to produce a `Bool`."
+                    .to_string()
+            },
         ),
         BinOp::Eq | BinOp::Ne => (
             format!(
                 "the `{symbol}` operator requires both operands to have the same type, either `Int` or `Bool`."
             ),
-            "change both operands to the same type, either `Int` or `Bool`.".to_string(),
+            if unit_operand {
+                "replace the `()` operand with an `Int` or `Bool` expression, or call the function as a separate statement instead.".to_string()
+            } else {
+                "change both operands to the same type, either `Int` or `Bool`.".to_string()
+            },
         ),
     };
     Diagnostic::new(
@@ -919,6 +1017,26 @@ fn type_mismatch(location: Location, expected: HType, found: HType) -> Diagnosti
         format!(
             "change the expression to produce `{}`, or change the expected type to `{}`.",
             expected.name(),
+            found.name()
+        ),
+    )
+}
+
+/// The type-mismatch diagnostic for `return expr;` in a function that
+/// returns unit. No expression of type `()` can be a return operand
+/// (`return g();` is E1105), so suggesting "produce ()" would lead to
+/// another error; the help says to drop the value or declare a return type.
+fn type_mismatch_in_unit_return(location: Location, found: HType) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1101,
+        location,
+        format!("type mismatch: expected `()`, found `{}`", found.name()),
+        format!(
+            "a value of type `{}` cannot be used where `()` is required; Reef has no implicit conversions.",
+            found.name()
+        ),
+        format!(
+            "write `return;` without a value, or declare the function with `-> {}` to return a value.",
             found.name()
         ),
     )
@@ -1584,5 +1702,73 @@ mod tests {
         // Keywords are not identifiers.
         let d = err("fn main() { let fn = 1; }");
         assert_eq!(d.code, codes::E0201);
+    }
+
+    // The help sentence of a context-specific diagnostic must name an edit
+    // that actually checks: each positive program below is the fix that the
+    // corresponding help suggests.
+    #[test]
+    fn diagnostic_help_suggestions_check() {
+        // "return;" without a value, or declaring "-> Int", replaces a value
+        // returned from a unit function.
+        assert!(checked("fn f() { return; }\nfn main() { }").is_ok());
+        assert!(checked("fn f() -> Int { return 1; }\nfn main() { }").is_ok());
+        let d = err("fn f() { return 1; }\nfn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        assert!(d.help.contains("return;"), "{}", d.help);
+        assert!(d.help.contains("-> Int"), "{}", d.help);
+        assert!(!d.help.contains("produce `()`"), "{}", d.help);
+
+        // "let mut x = ...;" before an assignment makes the assignment legal.
+        assert!(checked("fn main() { let mut x = 1; x = 1; }").is_ok());
+        assert!(checked("fn main() { let x = 1; }").is_ok());
+        let d = err("fn main() { x = 1; }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(d.help.contains("let mut x = ...;"), "{}", d.help);
+        assert!(d.help.contains("let x = ...;"), "{}", d.help);
+
+        // A call statement naming a variable: the help no longer says to drop
+        // the argument list (which would be E0202); the statement edit that
+        // does check is removing it.
+        let d = err("fn main() { let a = 1; a(); }");
+        assert_eq!(d.code, codes::E1007);
+        assert!(d.help.contains("remove this statement"), "{}", d.help);
+        assert!(!d.help.contains("remove the argument list"), "{}", d.help);
+        assert!(checked("fn main() { let a = 1; }").is_ok());
+        // In a value position, removing the argument list is still right.
+        let d = err("fn main() { let a = 1; let b = a(); }");
+        assert_eq!(d.code, codes::E1007);
+        assert!(d.help.contains("remove the argument list"), "{}", d.help);
+        assert!(checked("fn main() { let a = 1; let b = a; }").is_ok());
+
+        // Assigning to a function name: the help names a mutable variable; a
+        // call is a valid statement, so "call the function ... without
+        // assigning to it" checks.
+        let d = err("fn f() { }\nfn main() { f = 1; }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(d.help.contains("mutable variable"), "{}", d.help);
+        assert!(checked("fn f() { }\nfn main() { f(); }").is_ok());
+        // A function used as a value names that function in its help.
+        let d = err("fn f() -> Int { 1 }\nfn main() { let a = f; }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(d.help.contains("`f(...)`"), "{}", d.help);
+        assert!(checked("fn f() -> Int { 1 }\nfn main() { let a = f(); }").is_ok());
+
+        // A unit operand of an operator: the help names a value expression
+        // and a separate statement, both of which check.
+        let d = err("fn g() { }\nfn main() { let x = 1 + g(); }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(d.help.contains("separate statement"), "{}", d.help);
+        assert!(!d.help.contains("use a different operator"), "{}", d.help);
+        assert!(checked("fn g() { }\nfn main() { g(); let x = 1 + 1; }").is_ok());
+        let d = err("fn g() { }\nfn main() { let x = -g(); }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(d.help.contains("separate statement"), "{}", d.help);
+        assert!(
+            !d.help.contains("an operator that accepts `()`"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn g() { }\nfn main() { g(); let x = -1; }").is_ok());
     }
 }

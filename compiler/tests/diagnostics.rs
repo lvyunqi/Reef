@@ -57,7 +57,7 @@ const CASES: &[Case] = &[
         column: 15,
         message: "operator `+` cannot be applied to `Int` and `()`",
         reason: "the `+` operator requires two operands of type `Int`.",
-        help: "change both operands to `Int`, or use a different operator.",
+        help: "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.",
     },
     Case {
         name: "and_bool_int",
@@ -157,7 +157,7 @@ const CASES: &[Case] = &[
         column: 5,
         message: "undefined variable `x`",
         reason: "no visible `let` binding or parameter has this name at this point in the program.",
-        help: "declare the variable with `let x = ...;` before this use, or fix the spelling.",
+        help: "declare `x` first with `let mut x = ...;` if it changes, or write `let x = ...;` here to bind it once.",
     },
     Case {
         name: "bare_return_in_int_fn",
@@ -207,7 +207,7 @@ const CASES: &[Case] = &[
         column: 5,
         message: "variable `a` cannot be called",
         reason: "a variable holds a value of type `Int` or `Bool`, and only declared functions can be called.",
-        help: "remove the argument list after `a`, or rename the call to the function you meant.",
+        help: "remove this statement, or call a declared function instead; a variable cannot be called.",
     },
     Case {
         name: "compare_int_bool",
@@ -357,7 +357,7 @@ const CASES: &[Case] = &[
         column: 7,
         message: "function `g` cannot be used as a value",
         reason: "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
-        help: "call the function as `name(...)`, or use a variable of type `Int` or `Bool` here.",
+        help: "call the function as `g(...)`, or use a variable of type `Int` or `Bool` here.",
     },
     Case {
         name: "function_as_assignment_target",
@@ -365,9 +365,9 @@ const CASES: &[Case] = &[
         code: "E1008",
         line: 3,
         column: 5,
-        message: "function `f` cannot be used as a value",
-        reason: "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
-        help: "call the function as `name(...)`, or use a variable of type `Int` or `Bool` here.",
+        message: "function `f` cannot be assigned to",
+        reason: "a function name may appear only as the callee of a call, and the target of an assignment must be a mutable variable.",
+        help: "assign to a mutable variable instead, or call the function as `f(...)` without assigning to it.",
     },
     Case {
         name: "function_as_value",
@@ -377,7 +377,7 @@ const CASES: &[Case] = &[
         column: 13,
         message: "function `f` cannot be used as a value",
         reason: "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
-        help: "call the function as `name(...)`, or use a variable of type `Int` or `Bool` here.",
+        help: "call the function as `f(...)`, or use a variable of type `Int` or `Bool` here.",
     },
     Case {
         name: "if_int_call_condition",
@@ -917,7 +917,7 @@ const CASES: &[Case] = &[
         column: 12,
         message: "type mismatch: expected `()`, found `Int`",
         reason: "a value of type `Int` cannot be used where `()` is required; Reef has no implicit conversions.",
-        help: "change the expression to produce `()`, or change the expected type to `Int`.",
+        help: "write `return;` without a value, or declare the function with `-> Int` to return a value.",
     },
     Case {
         name: "return_wrong_type",
