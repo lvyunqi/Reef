@@ -269,6 +269,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Set the temporary object file's mode to 0600 on the open handle before the
   linker runs, so a umask such as 0400 cannot strip the owner read bit; the
   umask CLI test covers 0100 and 0400.
+- The chunked short-write end-to-end test now uses 2500 bytes of distinct
+  four-digit blocks (so a repeated or dropped byte at a chunk or retry
+  boundary changes the output) and makes the preload shim log each
+  requested/returned write length, asserting that at least one positive
+  short write really happened (REQ-064).
 - A non-UTF-8 argument under `reef build` now prints the one-line build usage
   instead of the top-level three-line summary, and the CLI test checks the
   exact stderr of the top-level, build input, build `-o` value, and build
