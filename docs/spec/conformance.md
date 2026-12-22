@@ -97,7 +97,7 @@ that job is green.
 | --- | --- |
 | `REQ-070` | `tests/diagnostics.rs::single_error_stops_build`; `tests/cli.rs::failed_build_leaves_output_untouched` |
 | `REQ-071` | `tests/diagnostics.rs` (all cases); golden files |
-| `REQ-072` | `tests/diagnostics.rs::every_registered_code_is_exercised`; `tests/diagnostics.rs::every_diagnostic_has_three_parts`; `sema::tests::diagnostic_help_suggestions_check` |
+| `REQ-072` | `tests/diagnostics.rs::every_registered_code_is_exercised`; `tests/diagnostics.rs::every_diagnostic_has_three_parts`; `sema::tests::diagnostic_help_suggestions_check`; `parser::tests::expression_statement_help_suggests_a_call_form` |
 | `REQ-073` | `tests/diagnostics.rs::type_mismatch_golden` and the other four golden cases |
 | `REQ-074` | `tests/diagnostics.rs::type_mismatch_json_golden` and the other four JSON goldens |
 | `REQ-075` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases` |

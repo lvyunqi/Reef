@@ -260,6 +260,16 @@ const CASES: &[Case] = &[
         help: "change the expression to produce `Bool`, or change the expected type to `Int`.",
     },
     Case {
+        name: "dangling_escape_string",
+        source: "fn main() {\n    print(\"abc\\\n); }\n",
+        code: "E0102",
+        line: 2,
+        column: 11,
+        message: "unterminated string literal",
+        reason: "a string literal must end with a closing double quote on the same line it starts on.",
+        help: "finish the escape after the backslash, or remove that backslash, then add the closing `\"`.",
+    },
+    Case {
         name: "duplicate_after_main",
         source: "fn main() { }\nfn f() { }\nfn f() { }\n",
         code: "E1003",
@@ -467,7 +477,7 @@ const CASES: &[Case] = &[
         column: 13,
         message: "invalid integer literal `0x10`",
         reason: "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
-        help: "write the number on its own, or separate it from the following name with a space or an operator.",
+        help: "write the number on its own, or put an operator between the number and the following name.",
     },
     Case {
         name: "invalid_integer_suffix",
@@ -477,7 +487,7 @@ const CASES: &[Case] = &[
         column: 13,
         message: "invalid integer literal `12abc`",
         reason: "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
-        help: "write the number on its own, or separate it from the following name with a space or an operator.",
+        help: "write the number on its own, or put an operator between the number and the following name.",
     },
     Case {
         name: "let_bool_from_int",
@@ -680,6 +690,16 @@ const CASES: &[Case] = &[
         help: "assign the value to a variable, use it as the block's tail expression, or remove the statement.",
     },
     Case {
+        name: "non_call_statement_string",
+        source: "fn main() {\n    \"a\";\n}\n",
+        code: "E0202",
+        line: 2,
+        column: 5,
+        message: "only a call may be used as an expression statement",
+        reason: "in Reef an expression statement must be a call to a function or to `print`; a string literal is only valid as a `print` argument.",
+        help: "print the string with `print(...);`, or remove the statement.",
+    },
+    Case {
         name: "not_int",
         source: "fn main() {\n    let x = !1;\n}\n",
         code: "E1104",
@@ -698,6 +718,16 @@ const CASES: &[Case] = &[
         message: "operator `||` cannot be applied to `Int` and `Bool`",
         reason: "the `||` operator requires two operands of type `Bool`.",
         help: "make both operands `Bool`; a comparison such as `x < 0` produces a `Bool` from an `Int`.",
+    },
+    Case {
+        name: "parenthesised_print_statement",
+        source: "fn main() {\n    (print(1));\n}\n",
+        code: "E0202",
+        line: 2,
+        column: 5,
+        message: "only a call may be used as an expression statement",
+        reason: "in Reef an expression statement must be a call to a function or to `print`; parentheses around it are not a statement.",
+        help: "remove the parentheses around the `print(...)` call.",
     },
     Case {
         name: "parenthesised_string",
@@ -1233,6 +1263,7 @@ const CASES: &[Case] = &[
 
 /// Case names exercised by one grouped diagnostic test.
 const LEXICAL_ERRORS: &[&str] = &[
+    "dangling_escape_string",
     "invalid_escape",
     "unexpected_char",
     "unicode_in_string",
@@ -1266,6 +1297,8 @@ const SYNTAX_ERRORS: &[&str] = &[
     "missing_closing_paren",
     "missing_expression",
     "non_call_statement",
+    "non_call_statement_string",
+    "parenthesised_print_statement",
 ];
 
 /// Case names exercised by one grouped diagnostic test.
@@ -2212,8 +2245,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 119, "the diagnostic corpus has 119 cases");
-    assert_eq!(CASES.len(), 119, "the case table has 119 rows");
+    assert_eq!(names.len(), 122, "the diagnostic corpus has 122 cases");
+    assert_eq!(CASES.len(), 122, "the case table has 122 rows");
 }
 
 // REQ-072, REQ-078: each reported diagnostic is one header line and two

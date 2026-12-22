@@ -324,7 +324,7 @@ impl Lexer {
                     start,
                     format!("invalid integer literal `{word}`"),
                     "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
-                    "write the number on its own, or separate it from the following name with a space or an operator.",
+                    "write the number on its own, or put an operator between the number and the following name.",
                 ));
             }
         }
@@ -343,12 +343,26 @@ impl Lexer {
     fn string(&mut self, start: Location) -> Result<TokenKind, Diagnostic> {
         self.bump(); // opening quote
         let mut bytes: Vec<u8> = Vec::new();
+        // Set when the last character consumed was a backslash that started
+        // an escape and the string ended right after it (at a line feed or
+        // the end of the file). Adding a closing quote there would turn the
+        // backslash and the quote into an escape, so the help must say to
+        // finish the escape first or drop the dangling backslash (REQ-072).
+        let mut dangling_escape = false;
         loop {
             let Some(ch) = self.peek(0) else {
-                return Err(unterminated_string(start));
+                return Err(if dangling_escape {
+                    dangling_escape_string(start)
+                } else {
+                    unterminated_string(start)
+                });
             };
             if ch == '\n' || (ch == '\r' && self.peek(1) == Some('\n')) {
-                return Err(unterminated_string(start));
+                return Err(if dangling_escape {
+                    dangling_escape_string(start)
+                } else {
+                    unterminated_string(start)
+                });
             }
             if ch == '"' {
                 self.bump();
@@ -358,10 +372,10 @@ impl Lexer {
                 let escape_start = self.location();
                 self.bump();
                 let Some(escaped) = self.peek(0) else {
-                    return Err(unterminated_string(start));
+                    return Err(dangling_escape_string(start));
                 };
                 if escaped == '\n' || (escaped == '\r' && self.peek(1) == Some('\n')) {
-                    return Err(unterminated_string(start));
+                    return Err(dangling_escape_string(start));
                 }
                 let decoded = match escaped {
                     '\\' => Some(b'\\'),
@@ -387,8 +401,10 @@ impl Lexer {
                         ));
                     }
                 }
+                dangling_escape = false;
                 continue;
             }
+            dangling_escape = false;
             // Copy the character's UTF-8 encoding.
             let mut buf = [0u8; 4];
             bytes.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
@@ -404,6 +420,20 @@ fn unterminated_string(start: Location) -> Diagnostic {
         "unterminated string literal",
         "a string literal must end with a closing double quote on the same line it starts on.",
         "add the closing `\"` before the end of the line.",
+    )
+}
+
+/// E0102 for a string literal whose last character before the line feed or
+/// end of the file is a backslash starting an escape. Adding the closing
+/// quote as the ordinary help says would make `\"` an escaped quote and
+/// leave the string open, so this names the escape first.
+fn dangling_escape_string(start: Location) -> Diagnostic {
+    Diagnostic::new(
+        codes::E0102,
+        start,
+        "unterminated string literal",
+        "a string literal must end with a closing double quote on the same line it starts on.",
+        "finish the escape after the backslash, or remove that backslash, then add the closing `\"`.",
     )
 }
 
@@ -608,6 +638,32 @@ mod tests {
         let d = error("\"a\\\nb\"");
         assert_eq!(d.code, codes::E0102);
         assert_eq!(d.location, Location::new(1, 1));
+        // The ordinary help says to add a closing quote; after a dangling
+        // backslash that would escape it and leave the string open again,
+        // so the help says to finish the escape or drop the backslash first
+        // (REQ-072). This holds before a line feed, a CRLF line break, and
+        // the end of the file.
+        for (source, expected_help) in [
+            ("\"a\\", "finish the escape"),
+            ("\"a\\\r\nb\"", "finish the escape"),
+            ("\"a\\\nb\"", "finish the escape"),
+        ] {
+            let d = error(source);
+            assert_eq!(d.code, codes::E0102, "{source:?}");
+            assert!(
+                d.help.contains(expected_help),
+                "help for {source:?}: {}",
+                d.help
+            );
+            assert!(
+                !d.help.contains("before the end of the line"),
+                "the ordinary help was given after a dangling escape: {}",
+                d.help
+            );
+        }
+        // Without a dangling backslash the ordinary help stays.
+        let d = error("\"oops");
+        assert!(d.help.contains("add the closing"), "{}", d.help);
     }
 
     #[test]

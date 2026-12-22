@@ -274,6 +274,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- Lexer and parser help now suggests edits that check: E0102 after a
+  dangling backslash says to finish or remove the escape before closing the
+  string (LF, CRLF, or end of file); E0105 no longer advises a bare space
+  between the digits and the identifier (which is E0201); E0202 for a string
+  literal statement names `print(...)`, and for a parenthesised `print`
+  names dropping the parentheses. Add corpus cases and lexer/parser tests
+  for the suggested rewrites.
 - Diagnostic help for E1007 (variable called), E1008 (function used as a
   value), E1105 (unit return operand in a unit function) and E1104 (mixed
   or unit operator operands) now depends on the expression's position:

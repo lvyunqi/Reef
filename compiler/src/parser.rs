@@ -212,6 +212,26 @@ impl Parser<'_> {
                             ExprKind::Call { .. } | ExprKind::Print { .. } => {
                                 statements.push(Stmt::Expr { expr });
                             }
+                            ExprKind::Str(_) => {
+                                return Err(Diagnostic::new(
+                                    codes::E0202,
+                                    expr.location,
+                                    "only a call may be used as an expression statement",
+                                    "in Reef an expression statement must be a call to a function or to `print`; a string literal is only valid as a `print` argument.",
+                                    "print the string with `print(...);`, or remove the statement.",
+                                ));
+                            }
+                            ExprKind::Paren(inner)
+                                if matches!(&inner.kind, ExprKind::Print { .. }) =>
+                            {
+                                return Err(Diagnostic::new(
+                                    codes::E0202,
+                                    expr.location,
+                                    "only a call may be used as an expression statement",
+                                    "in Reef an expression statement must be a call to a function or to `print`; parentheses around it are not a statement.",
+                                    "remove the parentheses around the `print(...)` call.",
+                                ));
+                            }
                             _ => {
                                 return Err(Diagnostic::new(
                                     codes::E0202,
@@ -1046,5 +1066,29 @@ mod tests {
         };
         assert_eq!(branches.len(), 2);
         assert!(else_block.is_none());
+    }
+
+    // REQ-072: E0202 help names an edit that parses: a string literal
+    // statement is told to move into print(...), and a parenthesised print
+    // statement to drop its parentheses; the suggested programs parse.
+    #[test]
+    fn expression_statement_help_suggests_a_call_form() {
+        let d = parse_err("fn main() { \"a\"; }");
+        assert_eq!(d.code, codes::E0202);
+        assert!(d.help.contains("print(...)"), "{}", d.help);
+        assert!(parse(&lex("fn main() { print(\"a\"); }").unwrap()).is_ok());
+
+        let d = parse_err("fn main() { (print(1)); }");
+        assert_eq!(d.code, codes::E0202);
+        assert!(d.help.contains("remove the parentheses"), "{}", d.help);
+        assert!(parse(&lex("fn main() { print(1); }").unwrap()).is_ok());
+
+        // Other expressions keep the generic help.
+        let d = parse_err("fn main() { 1 + 2; }");
+        assert!(
+            d.help.contains("use it as the block's tail expression"),
+            "{}",
+            d.help
+        );
     }
 }
