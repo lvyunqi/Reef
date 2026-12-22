@@ -36,7 +36,7 @@ that job is green.
 | `REQ-017` | `parser::tests::call_syntax` |
 | `REQ-018` | `parser::tests::literals`; `tests/diagnostics.rs::string_outside_print` |
 | `REQ-019` | `parser::tests::tail_expressions`; `tests/e2e.rs::req_019_tail_expressions` |
-| `REQ-041` | `tests/cli.rs::deeply_nested_expressions_report_the_nesting_limit`; `tests/cli.rs::nesting_limit_counts_the_height_of_the_tree`; `tests/cli.rs::nesting_limit_reports_the_exact_offending_token`; `tests/diagnostics.rs::nesting_limit_reports_its_diagnostic`; `parser::tests::long_unary_chain_is_bounded` |
+| `REQ-041` | `tests/cli.rs::deeply_nested_expressions_report_the_nesting_limit`; `tests/cli.rs::nesting_limit_counts_the_height_of_the_tree`; `tests/cli.rs::nesting_limit_reports_the_exact_offending_token`; `tests/cli.rs::nesting_bound_prefers_syntax_errors_over_the_depth_limit`; `tests/diagnostics.rs::nesting_limit_reports_its_diagnostic`; `parser::tests::long_unary_chain_is_bounded` |
 
 ### Semantics
 

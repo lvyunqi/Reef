@@ -161,16 +161,19 @@ impl Parser<'_> {
         }
     }
 
+    /// Parses a block. The opening brace is checked before the level is
+    /// charged: at the nesting bound a token that is not a brace is an
+    /// ordinary syntax error (E0201), because it does not open a level.
     fn block(&mut self) -> Result<Block, Diagnostic> {
-        self.enter_nesting()?;
-        let block = self.block_inner();
+        let location = self.expect(&TokenKind::LBrace, "`{` to start a block")?;
+        self.enter_nesting_at(location)?;
+        let block = self.block_inner(location);
         self.depth -= 1;
         block
     }
 
-    /// Parses a block after its nesting level has been counted.
-    fn block_inner(&mut self) -> Result<Block, Diagnostic> {
-        let location = self.expect(&TokenKind::LBrace, "`{` to start a block")?;
+    /// Parses a block body after its opening brace and nesting level.
+    fn block_inner(&mut self, location: Location) -> Result<Block, Diagnostic> {
         let mut statements = Vec::new();
         let mut tail = None;
         loop {
@@ -386,16 +389,17 @@ impl Parser<'_> {
     /// so the group that would open the level past the bound is reported at
     /// that parenthesis rather than at the first token inside it.
     fn expression_at(&mut self, location: Location) -> Result<(Expr, u32), Diagnostic> {
+        // The token must be able to begin an expression before the level is
+        // charged: at the nesting bound an illegal token such as `=` or `;`
+        // is a syntax error (E0201) at that token, not E0204, because it
+        // would not open a level (REQ-041).
+        if !starts_expression(&self.peek().kind) {
+            return Err(self.unexpected("an expression"));
+        }
         self.enter_nesting_at(location)?;
         let result = self.binary(1);
         self.depth -= 1;
         result
-    }
-
-    /// Counts one more level of nesting at the current token, or reports
-    /// `E0204` when the limit is reached.
-    fn enter_nesting(&mut self) -> Result<(), Diagnostic> {
-        self.enter_nesting_at(self.peek().location)
     }
 
     /// Counts one more level of nesting, reported at `location`.
@@ -689,6 +693,23 @@ fn too_deep(location: Location) -> Diagnostic {
             "the compiler parses at most {MAX_NESTING_DEPTH} nested expressions and blocks, which keeps its own stack bounded."
         ),
         "simplify the expression, or split it into intermediate `let` bindings.".to_string(),
+    )
+}
+
+/// Returns whether `kind` can begin an expression: the tokens that may
+/// start `primary`, plus the prefix operators.
+fn starts_expression(kind: &TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::IntLit(_)
+            | TokenKind::True
+            | TokenKind::False
+            | TokenKind::StrLit(_)
+            | TokenKind::Print
+            | TokenKind::Ident(_)
+            | TokenKind::LParen
+            | TokenKind::Minus
+            | TokenKind::Bang
     )
 }
 

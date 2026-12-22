@@ -2105,6 +2105,92 @@ fn nesting_limit_reports_the_exact_offending_token() {
     );
 }
 
+// REQ-013, REQ-041: at the nesting bound, a token that cannot open a level
+// is an ordinary syntax error (E0201) at that token, not E0204. Only a
+// construct that would actually open the 513th level (a block's `{`, an
+// expression's first token, a prefix operator, a binary fold) is E0204.
+// The last row is a block that does open the level and is refused as E0204.
+
+#[test]
+fn nesting_bound_prefers_syntax_errors_over_the_depth_limit() {
+    let cases: &[(&str, &str, &str, usize)] = &[
+        ("equals", "= 1;", "expected an expression, found `=`", 523),
+        (
+            "let-semicolon",
+            "let x = ;",
+            "expected an expression, found `;`",
+            531,
+        ),
+        (
+            "loop-semicolon",
+            "loop ;",
+            "expected `{` to start a block, found `;`",
+            528,
+        ),
+    ];
+    let dir = TempDir::new("cli-nesting-syntax");
+    for (name, body, message, column) in cases {
+        // One line so the column is the token's one-based position.
+        let source = format!("fn main() {}{}{}", "{".repeat(512), body, "}".repeat(512));
+        let input = write_source(&dir, &format!("{name}.rf"), &source);
+        let output = format!("{name}.out");
+        let text = reef(&dir, &["build", &input, "-o", &output]);
+        assert_eq!(text.status, 1, "{name}: stderr:\n{}", text.err());
+        let want = format!("{name}.rf:1:{column}: error[E0201]: {message}\n");
+        assert!(
+            text.err().starts_with(&want),
+            "{name}: expected {want:?}, got {:?}",
+            text.err()
+        );
+        assert_eq!(text.err().lines().count(), 3, "{name}: {:?}", text.err());
+
+        let json = reef(
+            &dir,
+            &["build", "--error-format=json", &input, "-o", &output],
+        );
+        assert_eq!(json.status, 1, "{name}: stderr:\n{}", json.err());
+        let json_line = format!(
+            "{{\"diagnostics\":[{{\"severity\":\"error\",\"code\":\"E0201\",\"file\":\"{name}.rf\",\"line\":1,\"column\":{column},\"message\":"
+        );
+        assert!(
+            json.err().starts_with(&json_line),
+            "{name}: unexpected JSON: {:?}",
+            json.err()
+        );
+        assert!(
+            !dir.join(&output).exists(),
+            "{name}: a rejected build wrote an output"
+        );
+    }
+
+    // `loop {}` at the bound does open one more block, so it is E0204 at the
+    // inner `{` (column 528).
+    let source = format!("fn main() {}loop {{}}{}", "{".repeat(512), "}".repeat(512));
+    let input = write_source(&dir, "loop-block.rf", &source);
+    let run = reef(&dir, &["build", &input, "-o", "loop-block.out"]);
+    assert_eq!(run.status, 1, "stderr:\n{}", run.err());
+    assert!(
+        run.err().starts_with(
+            "loop-block.rf:1:528: error[E0204]: expression or block nests too deeply\n"
+        ),
+        "unexpected diagnostic: {:?}",
+        run.err()
+    );
+
+    // An empty body and a bare `return;` inside 512 blocks open no new level
+    // and stay inside the bound.
+    for (name, body) in [("empty", ""), ("return", "return;")] {
+        let source = format!("fn main() {}{}{}", "{".repeat(512), body, "}".repeat(512));
+        let input = write_source(&dir, &format!("{name}.rf"), &source);
+        let run = reef(&dir, &["build", &input, "-o", &format!("{name}.out")]);
+        assert!(
+            !run.err().contains("error[E0204]") && !run.err().contains("error[E0201]"),
+            "{name}: a program inside the bound was rejected: {:?}",
+            run.err()
+        );
+    }
+}
+
 // REQ-085: an argument that is not valid UTF-8 is a usage error, not a panic.
 // The usage text is the one for the command line being parsed: the three-line
 // top-level summary for a top-level argument, and the single build usage line

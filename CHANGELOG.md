@@ -274,6 +274,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck6 A1: at the nesting bound the parser now checks that a block
+  starts with `{` and an expression starts with a valid starter token
+  before charging a level, so an illegal token like `=` or `;` at depth
+  512 is an ordinary E0201 syntax error at that token, not E0204; a block
+  that really opens level 513 is still E0204. Add a CLI test over the
+  E0201/E0204 boundary in text and JSON.
 - recheck5 07-09, 12: REQ-013 exempts the `=` that separates a `let`
   binding's initializer from the general `E0201` rule; REQ-014/018/019 and
   REQ-023 state the `print` tail in discarded blocks, the parser-before-
