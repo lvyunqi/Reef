@@ -1622,3 +1622,84 @@ fn special_output_file_is_refused() {
     let metadata = fs::symlink_metadata(&fifo).expect("fifo metadata");
     assert!(!metadata.file_type().is_file());
 }
+
+// REQ-080, REQ-085: --help inside `reef build` is accepted after the input
+// path or an option when nothing follows it; anything after it is a usage
+// error (the existing checks cover the trailing-argument side).
+
+#[test]
+fn help_flag_is_accepted_after_other_build_arguments() {
+    let dir = TempDir::new("cli-help-order");
+    let input = copy_fixture(&dir, "hello.rf");
+
+    let after_input = reef(&dir, &["build", &input, "--help"]);
+    assert_eq!(after_input.status, 0, "stderr: {}", after_input.err());
+    assert_eq!(after_input.err(), "");
+    assert_eq!(after_input.out(), format!("{BUILD_USAGE}\n"));
+
+    let after_option = reef(&dir, &["build", "-o", "prog", "--help"]);
+    assert_eq!(after_option.status, 0, "stderr: {}", after_option.err());
+    assert_eq!(after_option.out(), format!("{BUILD_USAGE}\n"));
+    assert!(!dir.join("prog").exists(), "a help run wrote an output");
+
+    // A usage error on the top-level command line prints the top-level
+    // three-line summary; an error inside `reef build` prints the one-line
+    // build usage.
+    let top = reef(&dir, &["--bogus"]);
+    assert_eq!(top.status, 2);
+    assert_eq!(
+        top.err(),
+        format!("error: unknown option `--bogus`\n{TOP_USAGE}\n")
+    );
+    assert_eq!(top.err().lines().count(), 4);
+    assert_eq!(top.out(), "");
+
+    let inner = reef(&dir, &["build", "--bogus"]);
+    assert_eq!(inner.status, 2);
+    assert_eq!(
+        inner.err(),
+        format!("error: unknown option `--bogus`\n{BUILD_USAGE}\n")
+    );
+    assert_eq!(inner.err().lines().count(), 2);
+    assert_eq!(inner.out(), "");
+}
+
+// REQ-081: the same-file refusal follows inodes, so a hard link or a
+// symbolic link to the input is refused too; a symbolic link output that
+// points elsewhere is replaced as a link without writing its target.
+
+#[cfg(unix)]
+#[test]
+fn same_file_check_follows_links_and_symlink_output_is_replaced_as_a_link() {
+    require_linux!();
+    let dir = TempDir::new("cli-links");
+    let input = copy_fixture(&dir, "hello.rf");
+    let before = fs::read(dir.join(&input)).expect("read source");
+
+    fs::hard_link(dir.join(&input), dir.join("hard.rf")).expect("create hard link");
+    let run = reef(&dir, &["build", &input, "-o", "hard.rf"]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert!(run.err().starts_with("error: output path"), "{}", run.err());
+    assert_eq!(fs::read(dir.join(&input)).expect("read source"), before);
+    fs::remove_file(dir.join("hard.rf")).expect("remove hard link");
+
+    std::os::unix::fs::symlink("hello.rf", dir.join("alias.rf")).expect("create symlink");
+    let run = reef(&dir, &["build", &input, "-o", "alias.rf"]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert!(run.err().starts_with("error: output path"), "{}", run.err());
+    assert_eq!(fs::read(dir.join(&input)).expect("read source"), before);
+    fs::remove_file(dir.join("alias.rf")).expect("remove symlink");
+
+    let target = dir.join("target.txt");
+    fs::write(&target, b"keep").expect("write target");
+    std::os::unix::fs::symlink("target.txt", dir.join("link.out")).expect("create link");
+    let run = reef(&dir, &["build", &input, "-o", "link.out"]);
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    let metadata = fs::symlink_metadata(dir.join("link.out")).expect("metadata");
+    assert!(
+        metadata.file_type().is_file(),
+        "the link was not replaced by a file"
+    );
+    assert_eq!(fs::read(&target).expect("read target"), b"keep");
+    assert_prints_hello(&dir, "link.out");
+}

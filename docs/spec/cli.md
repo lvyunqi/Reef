@@ -14,10 +14,17 @@ reef --version
 reef --help
 ```
 
-`reef build --help` prints the build usage. `reef --version` prints a single
-line `reef <version>` where `<version>` is the package version. `reef --help`
-prints a short usage summary. Both exit with status 0. With no arguments,
-`reef` is a usage error (REQ-085).
+`reef build --help` prints the one-line build usage
+`usage: reef build <file.rf> [-o <output>] [--error-format=text|json]`.
+`reef --version` prints a single line `reef <version>` where `<version>` is
+the package version. `reef --help` prints a three-line usage summary: a
+first line `usage: reef build <file.rf> [-o <output>] [--error-format=text|json]`
+followed by `       reef --version` and `       reef --help`. Both exit with
+status 0. `--help` and `--version` take no further arguments: an argument
+after them (including a path or option) is a usage error. `reef build`
+accepts `--help` after other build arguments (options or the input path), but
+no argument may follow it.
+With no arguments, `reef` is a usage error (REQ-085).
 
 **REQ-081.** `reef build` takes exactly one input path. The path is used in
 diagnostics and trap messages, escaped in text output as
@@ -27,6 +34,15 @@ written to `<output>`; an existing file at that path is replaced only after a
 successful link and failed builds leave it untouched. Both `-o <path>` and
 `-o<path>` are accepted, and the option may appear before or after the input
 path. Options and the input path may be interleaved.
+
+The output path MUST NOT name the same file as the input path — compared by
+device and inode on Unix, so relative spellings, hard links, and symbolic
+links to one file are caught. Such a build is refused with a driver error
+before the source is read (REQ-077), leaving the input untouched. On Unix an
+existing output that is a directory, FIFO, socket, or device node is refused
+with a driver error instead of replaced; an existing regular file is
+replaced, and a symbolic link is replaced as the link itself, so its target
+is not written.
 
 **REQ-082.** `--error-format=text` is the default. `--error-format=json`
 selects the JSON diagnostic form ([diagnostics.md](diagnostics.md) `REQ-074`).
@@ -58,8 +74,12 @@ writes `error: <message>` and a usage line to standard error and exits with
 status 2. Usage errors are: no subcommand or arguments; an unknown subcommand;
 an unknown option; a missing value for `-o`; an unknown value for
 `--error-format`; zero or more than one input path; a second `-o` or
-`--error-format`; and `--` followed by anything other than one path. A path
-beginning with `-` is not accepted in M1.
+`--error-format`; `--` followed by anything other than one path; an argument
+that is not valid UTF-8; and an argument after `--help` or `--version`. A path
+beginning with `-` is not accepted in M1. An error line is `error: <message>`
+followed by the usage text: three lines for an error in the top-level
+command line, and the single build usage line for an error inside `reef
+build`.
 
 **REQ-086.** Exit statuses: 0 for a successful build (or `--help` /
 `--version`); 1 for a failed build, including a diagnostic, an unreadable

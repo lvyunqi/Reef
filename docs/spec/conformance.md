@@ -111,12 +111,12 @@ that job is green.
 
 | Requirement | Verified by |
 | --- | --- |
-| `REQ-080` | `tests/cli.rs::req_080_help_and_version` |
-| `REQ-081` | `tests/cli.rs::req_081_output_path`; `tests/cli.rs::failed_build_leaves_output_untouched` |
+| `REQ-080` | `tests/cli.rs::req_080_help_and_version`; `tests/cli.rs::help_flag_is_accepted_after_other_build_arguments` |
+| `REQ-081` | `tests/cli.rs::req_081_output_path`; `tests/cli.rs::failed_build_leaves_output_untouched`; `tests/cli.rs::output_path_must_not_be_the_input`; `tests/cli.rs::special_output_file_is_refused`; `tests/cli.rs::same_file_check_follows_links_and_symlink_output_is_replaced_as_a_link` |
 | `REQ-082` | `tests/cli.rs::req_082_error_format_option` |
 | `REQ-083` | `tests/e2e.rs::req_083_program_runs_after_the_source_is_gone`; see gaps for other hosts |
 | `REQ-084` | `tests/cli.rs::req_084_build_does_not_execute_program`; `tests/e2e.rs::req_084_built_program_runs_without_reef` |
-| `REQ-085` | `tests/cli.rs::req_085_usage_errors` |
+| `REQ-085` | `tests/cli.rs::req_085_usage_errors`; `tests/cli.rs::help_flag_is_accepted_after_other_build_arguments` |
 | `REQ-086` | `tests/cli.rs::req_086_exit_statuses`; `tests/e2e.rs::req_056_trap_diagnostic` |
 | `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions`; `tests/cli.rs::build_succeeds_under_a_restrictive_umask`; `tests/cli.rs::output_named_like_a_scratch_directory_builds` |
 | `REQ-088` | `codegen::tests::the_object_is_identical_for_identical_source`; see gaps for the linker's share |
