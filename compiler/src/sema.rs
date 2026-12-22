@@ -1395,8 +1395,8 @@ mod tests {
 
     #[test]
     fn flow_analysis() {
-        // Purely syntactic: `if true { return 1 } else { return 2 }` as a
-        // statement still completes normally.
+        // Purely syntactic: `if true { return 1 } else { return 2 }` never
+        // completes normally, because both branches never complete normally.
         let program =
             ok("fn f() -> Int { if true { return 1; } else { return 2; } }\nfn main() { }");
         assert!(!program.functions[0].completes_normally);

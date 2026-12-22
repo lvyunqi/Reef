@@ -171,5 +171,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `E0204` in `diagnostics.md`, trace both in `conformance.md`, and record
   RFC 0001 as accepted. Correct `grammar.md` `REQ-011`, which cited a
   `semantics.md` requirement that does not exist.
+- `docs/spec`: correct four contradictions in the normative text: `REQ-010`
+  named `E0201` for a nested function where the registry and the checker use
+  `E0203`; `REQ-031` described a type mismatch on `return expr;` as `E1107`
+  although the text and the checker use `E1101`; `REQ-036` said an
+  `if`/`else` whose branches both return completes normally; and `REQ-053`
+  called subtraction commutative.
 
 [Unreleased]: https://github.com/lvyunqi/Reef/compare/main...HEAD

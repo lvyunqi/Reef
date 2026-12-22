@@ -19,7 +19,7 @@ block      = "{" { statement } [ tail ] "}" ;
 
 **REQ-010.** A program is one or more function definitions. Functions are
 declared at top level only; nested functions are not part of M1 and are
-rejected with `E0201` (a function definition was not expected here).
+rejected with `E0203` at the `fn` keyword.
 
 **REQ-011.** The names `Reef`, `REEF`, `reef` are not special. The entry point
 is the function named `main`. Every program MUST define exactly one `main`

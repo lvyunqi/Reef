@@ -112,9 +112,8 @@ for traps. There is no `loop` condition.
 **REQ-031.** `return;` exits the enclosing function with unit. `return expr;`
 evaluates `expr` and exits the enclosing function with its value. The value
 MUST match the function's declared return type, and `return;` is valid only in
-a function whose return type is unit; any mismatch is error `E1107`. It is
-reported at the expression for `return expr;`, and at the `return` keyword for
-a bare `return;` in a function with a non-unit return type. For `return expr;`
+a function whose return type is unit; a bare `return;` in a function with a
+non-unit return type is error `E1107` at the `return` keyword. For `return expr;`
 the expression is checked against the declared return type: a `print`
 expression is `E1111` at the `print` keyword, a unit expression is `E1105` at
 the start of the expression, a string literal is `E1109` at the literal, and
@@ -194,10 +193,10 @@ if it is `return`, `break`, or `continue`; an `if` with an `else` all of whose
 blocks never complete normally; a `loop` with no `break` targeting it; a
 block that never completes normally; or any statement after an earlier
 statement that never completes normally in the same block. M1 performs no
-constant folding: `if true { return 1 } else { return 2 }` completes normally
-as a statement because it has both branches returning only syntactically and
-has no tail; the rule for `if` is purely syntactic. An `if` without `else`
-always completes normally.
+constant folding: `if true { return 1 } else { return 2 }` never completes
+normally, because both its branches never complete normally; the rule for
+`if` is purely syntactic and does not look at the condition. An `if` without
+`else` always completes normally.
 
 **REQ-037.** Top-level function declarations are mutually visible in any
 order; a function may be called before its declaration and may call itself.

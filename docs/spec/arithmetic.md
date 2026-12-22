@@ -22,9 +22,9 @@ REQ-056.
 **REQ-053.** `a + b` yields the sum of `a` and `b`, and traps if the sum is
 outside the `Int` range. `a - b` yields the difference, and traps if the
 difference is outside the `Int` range. `a * b` yields the product, and traps
-if the product is outside the `Int` range. All three operations are
-commutative in their result, and each is evaluated as described in
-[grammar.md](grammar.md) `REQ-016`.
+if the product is outside the `Int` range. Addition and multiplication are
+commutative in their result; subtraction is not (its operands are ordered).
+Each is evaluated as described in [grammar.md](grammar.md) `REQ-016`.
 
 **REQ-054.** `a / b` is truncating division towards zero: the quotient `q`
 satisfies `a = q * b + r` where `r` has the sign of `a` and `|r| < |b|`.
