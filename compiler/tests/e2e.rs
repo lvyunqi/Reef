@@ -1974,6 +1974,120 @@ fn req_064_short_write_recovers_across_chunked_print() {
     );
 }
 
+// REQ-064, REQ-056: a write to a regular file past RLIMIT_FSIZE raises
+// SIGXFSZ, whose default action would kill the process before the write's
+// EFBIG error is handled. The generated program ignores SIGXFSZ like
+// SIGPIPE, so the failed write ends that attempt and execution continues:
+// a print that hits the limit leaves the status 0 with no diagnostic, a
+// trap after it still reports and exits 70 (its stderr is a pipe), and a
+// trap whose own diagnostic hits the limit still exits 70.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_file_size_limit_write_failure_does_not_kill_the_program() {
+    require_linux!();
+    let dir = TempDir::new("req064-fsize");
+
+    // Row 1: stdout is a regular file under RLIMIT_FSIZE 0; the write fails
+    // with EFBIG and the program continues to exit 0 with no diagnostic.
+    let source = "fn main() {\n    print(1);\n}\n";
+    let input = write_source(&dir, "case.rf", source);
+    build_ok(&dir, &input, "prog");
+    let out_file = fs::File::create(dir.join("out")).expect("create out");
+    let output = std::process::Command::new("bash")
+        .arg("-c")
+        .arg("ulimit -c 0; ulimit -f 0; exec ./prog")
+        .current_dir(dir.path())
+        .stdout(out_file)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("run prog under a file size limit");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "a write past RLIMIT_FSIZE must not kill the program: {:?}, stderr: {:?}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.stderr.is_empty(),
+        "a failed write must not write a diagnostic: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        fs::read(dir.join("out")).expect("read out").len(),
+        0,
+        "no byte of the line fits the limit"
+    );
+
+    // Row 2: the print fails with EFBIG, then a division trap is reported on
+    // the stderr pipe with status 70.
+    let source = concat!(
+        "fn main() {\n",
+        "    print(1);\n",
+        "    print(1 / 0);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "trap.rf", source);
+    build_ok(&dir, &input, "trapprog");
+    let out_file = fs::File::create(dir.join("trapout")).expect("create trapout");
+    let output = std::process::Command::new("bash")
+        .arg("-c")
+        .arg("ulimit -c 0; ulimit -f 0; exec ./trapprog")
+        .current_dir(dir.path())
+        .stdout(out_file)
+        .stderr(std::process::Stdio::piped())
+        .output()
+        .expect("run trapprog under a file size limit");
+    assert_eq!(
+        output.status.code(),
+        Some(70),
+        "a trap after a failed write must still exit 70: {:?}, stderr: {:?}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: runtime trap: division by zero at trap.rf:3:13\n"
+    );
+
+    // Row 3: the trap's own diagnostic goes to a regular file under
+    // RLIMIT_FSIZE 0; the write fails, yet the process still exits 70.
+    let source = concat!(
+        "fn main() {\n",
+        "    let zero: Int = 0;\n",
+        "    print(1 / zero);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "stderrtrap.rf", source);
+    build_ok(&dir, &input, "stderrtrapprog");
+    let err_file = fs::File::create(dir.join("errout")).expect("create errout");
+    let output = std::process::Command::new("bash")
+        .arg("-c")
+        .arg("ulimit -c 0; ulimit -f 0; exec ./stderrtrapprog")
+        .current_dir(dir.path())
+        .stdout(std::process::Stdio::piped())
+        .stderr(err_file)
+        .output()
+        .expect("run stderrtrapprog under a file size limit");
+    assert_eq!(
+        output.status.code(),
+        Some(70),
+        "a trap whose diagnostic cannot be written must still exit 70: {:?}",
+        output.status
+    );
+    assert!(
+        output.stdout.is_empty(),
+        "stdout: {:?}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    assert_eq!(
+        fs::read(dir.join("errout")).expect("read errout").len(),
+        0,
+        "no byte of the diagnostic fits the limit"
+    );
+}
+
 // REQ-056: the trap diagnostic is written to standard error with the same
 // bytes-and-order contract as print output (REQ-064). When standard error
 // cannot take the bytes (a full device), the attempt ends, the exit status

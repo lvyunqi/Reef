@@ -139,10 +139,13 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())?;
 
     // The generated program writes with `write` and handles its errors, but
-    // a write to a pipe whose reader has closed raises SIGPIPE first, whose
+    // a write to a pipe whose reader has closed raises SIGPIPE first, and a
+    // write to a regular file past RLIMIT_FSIZE raises SIGXFSZ first; either
     // default action would kill the process before the error path runs.
-    // Ignore SIGPIPE (13) so `write` returns EPIPE and the program follows
-    // REQ-064 (the write attempt ends, the program continues).
+    // Ignore SIGPIPE (13) and SIGXFSZ (25 on Linux x86-64) so `write`
+    // returns EPIPE or EFBIG and the program follows REQ-064 (the write
+    // attempt ends, the program continues) and REQ-056 (a trap still exits
+    // 70 even when its message cannot be written).
     let mut signal_sig = Signature::new(CallConv::SystemV);
     signal_sig.params.push(AbiParam::new(types::I32));
     signal_sig.params.push(AbiParam::new(types::I64));
@@ -244,10 +247,14 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
         builder.switch_to_block(entry);
         builder.seal_block(entry);
         // Ignore SIGPIPE so a write to a closed pipe returns EPIPE instead of
-        // killing the process (REQ-064).
+        // killing the process (REQ-064), and SIGXFSZ so a write to a regular
+        // file past RLIMIT_FSIZE returns EFBIG instead of killing the process
+        // (REQ-064, REQ-056).
         let sigpipe = builder.ins().iconst(types::I32, 13i64);
+        let sigxfsz = builder.ins().iconst(types::I32, 25i64);
         let sig_ign = builder.ins().iconst(types::I64, 1i64);
         builder.ins().call(signal_ref, &[sigpipe, sig_ign]);
+        builder.ins().call(signal_ref, &[sigxfsz, sig_ign]);
         builder.ins().call(main_ref, &[]);
         let zero = builder.ins().iconst(types::I32, 0i64);
         builder.ins().return_(&[zero]);
