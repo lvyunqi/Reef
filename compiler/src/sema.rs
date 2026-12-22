@@ -67,6 +67,24 @@ struct Binding {
     mutable: bool,
 }
 
+/// Where the expression being checked is used, so diagnostic help can name
+/// an edit that is valid at that position (REQ-072).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Context {
+    /// A statement expression or a block tail whose value is discarded.
+    Discarded,
+    /// The condition of `if` or `while`, which must be `Bool`.
+    Condition,
+    /// The operand of `return expr;`, whose type is the function's return
+    /// type.
+    Return,
+    /// An expression checked against an explicit expected type.
+    Expected(HType),
+    /// An expression with no type expectation of its own: an unannotated
+    /// `let` initializer, a `print` argument, or an untyped operand.
+    Value,
+}
+
 /// A checker for one function body.
 struct Checker<'a> {
     program: &'a ast::Program,
@@ -78,6 +96,8 @@ struct Checker<'a> {
     /// Whether this is the entry function. `main` cannot declare a return
     /// type, so a tail type mismatch needs a different help sentence.
     is_main: bool,
+    /// The context of the expression currently being checked.
+    context: Context,
 }
 
 fn check_function(
@@ -117,6 +137,7 @@ fn check_function(
         loop_depth: 0,
         return_type,
         is_main: function.name == "main",
+        context: Context::Value,
     };
 
     // The function body's own block scope.
@@ -301,7 +322,7 @@ impl Checker<'_> {
                 }
                 Ok(hir::Stmt::Continue)
             }
-            Stmt::Expr { expr } => Ok(hir::Stmt::Expr(self.discarded_statement(expr)?)),
+            Stmt::Expr { expr } => Ok(hir::Stmt::Expr(self.discarded(expr)?)),
             Stmt::Block(block) => Ok(hir::Stmt::Block(self.discard_block(block)?)),
         }
     }
@@ -328,7 +349,7 @@ impl Checker<'_> {
             self.print_arguments(args)?;
             return Err(print_where_value(*kw_loc));
         }
-        let checked = self.value(expr)?;
+        let checked = self.value_in(expr, Context::Condition)?;
         if checked.ty != HType::Bool {
             return Err(non_bool_condition(checked.location, keyword, checked.ty));
         }
@@ -338,14 +359,34 @@ impl Checker<'_> {
     /// Checks an expression in a position where a value is required, with no
     /// expectation about which type it has.
     fn value(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
-        match &expr.kind {
+        self.value_in(expr, Context::Value)
+    }
+
+    /// Checks a value expression in `context` and restores the previous
+    /// context afterwards.
+    fn value_in(&mut self, expr: &ast::Expr, context: Context) -> Result<hir::Expr, Diagnostic> {
+        let previous = self.context;
+        self.context = context;
+        let result = match &expr.kind {
             ExprKind::Print { kw_loc, args } => {
                 // Check the arguments before rejecting the result type.
-                self.print_arguments(args)?;
-                Err(print_where_value(*kw_loc))
+                self.print_arguments(args)
+                    .and_then(|_| Err(print_where_value(*kw_loc)))
             }
             _ => self.infer(expr),
-        }
+        };
+        self.context = previous;
+        result
+    }
+
+    /// Checks `expr` by inference in `context` and restores the previous
+    /// context afterwards.
+    fn infer_in(&mut self, expr: &ast::Expr, context: Context) -> Result<hir::Expr, Diagnostic> {
+        let previous = self.context;
+        self.context = context;
+        let result = self.infer(expr);
+        self.context = previous;
+        result
     }
 
     /// Checks an expression whose value is discarded: an expression statement,
@@ -369,27 +410,8 @@ impl Checker<'_> {
                 checked.location = expr.location;
                 Ok(checked)
             }
-            _ => self.infer(expr),
+            _ => self.infer_in(expr, Context::Discarded),
         }
-    }
-
-    /// Checks an expression written as a statement: a call to a visible
-    /// variable is reported where removing the argument list would leave a
-    /// non-call statement, so its help names that difference; other
-    /// expressions follow the ordinary discarded path.
-    ///
-    /// A parenthesised group is still an expression statement or block tail
-    /// and is not a call, so it keeps the discarded path.
-    fn discarded_statement(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
-        if let ExprKind::Call {
-            name, callee_loc, ..
-        } = &expr.kind
-            && !self.names.contains_key(name)
-            && self.lookup(name).is_some()
-        {
-            return Err(variable_called_as_statement(callee_loc, name));
-        }
-        self.discarded(expr)
     }
 
     /// Checks an expression against an expected type. The expression's own
@@ -419,7 +441,7 @@ impl Checker<'_> {
             checked.location = expr.location;
             return Ok(checked);
         }
-        let checked = self.infer(expr)?;
+        let checked = self.infer_in(expr, Context::Expected(expected))?;
         let found = checked.ty;
         if found == expected {
             return Ok(checked);
@@ -440,8 +462,15 @@ impl Checker<'_> {
     /// function including one that returns unit: a return operand is never a
     /// unit-block tail (REQ-031).
     fn return_value(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
-        let checked = self.value(expr)?;
+        let checked = self.value_in(expr, Context::Return)?;
         if checked.ty == HType::Unit {
+            // No expression of type unit can be a return operand: in a
+            // function that returns unit, "call a function that returns a
+            // value" would produce E1101, so the help names the statement
+            // form and the bare `return;` instead (REQ-072).
+            if self.is_main || self.return_type == HType::Unit {
+                return Err(unit_in_unit_return(checked.location));
+            }
             return Err(unit_where_value(checked.location));
         }
         if checked.ty == self.return_type {
@@ -510,8 +539,15 @@ impl Checker<'_> {
                         location,
                     });
                 }
-                if self.names.contains_key(name) {
-                    return Err(function_used_as_value(name_loc, name));
+                if let Some(&index) = self.names.get(name) {
+                    let function_type = function_return_type(&self.program.functions[index]);
+                    return Err(function_used_as_value(
+                        name_loc,
+                        name,
+                        function_type,
+                        self.context,
+                        self.return_type,
+                    ));
                 }
                 Err(undefined_variable(name_loc, name))
             }
@@ -523,8 +559,14 @@ impl Checker<'_> {
                 // REQ-024: a name followed by `(` denotes a function, so a
                 // declared function wins over a visible variable of that name.
                 let Some(&index) = self.names.get(name) else {
-                    return Err(if self.lookup(name).is_some() {
-                        variable_called_as_function(callee_loc, name)
+                    return Err(if let Some(binding) = self.lookup(name) {
+                        variable_called_as_function(
+                            callee_loc,
+                            name,
+                            binding.ty,
+                            self.context,
+                            self.return_type,
+                        )
                     } else {
                         unknown_callee(callee_loc, name)
                     });
@@ -829,15 +871,108 @@ fn undefined_assignment_target(location: &Location, name: &str) -> Diagnostic {
     )
 }
 
-fn function_used_as_value(location: &Location, name: &str) -> Diagnostic {
+/// Returns the type a call to `function` produces.
+fn function_return_type(function: &ast::Function) -> HType {
+    match function.return_type {
+        Some(Type::Int) => HType::Int,
+        Some(Type::Bool) => HType::Bool,
+        None => HType::Unit,
+    }
+}
+
+fn function_used_as_value(
+    location: &Location,
+    name: &str,
+    function_type: HType,
+    context: Context,
+    enclosing_return: HType,
+) -> Diagnostic {
+    let reason = "a function name may appear only as the callee of a call, and Reef has no first-class functions.";
+    let help = match context {
+        Context::Discarded => format!(
+            "call the function as `{name}(...)`, or use a variable of type `Int` or `Bool` here."
+        ),
+        Context::Condition => match function_type {
+            HType::Bool => {
+                format!("call the function as `{name}(...)` to use its `Bool` result.")
+            }
+            HType::Int => format!(
+                "call the function as `{name}(...)` and compare the result, as in `{name}(...) > 0`."
+            ),
+            HType::Unit => format!(
+                "call the function as a statement, `{name}(...);`, before the condition; it returns no value."
+            ),
+        },
+        Context::Return => {
+            if enclosing_return == HType::Unit {
+                format!(
+                    "write `return;` without a value, or call the function as a statement `{name}(...);` before returning."
+                )
+            } else if function_type == enclosing_return {
+                format!(
+                    "call the function as `{name}(...)` to return its `{}` value.",
+                    function_type.name()
+                )
+            } else if function_type == HType::Unit {
+                format!(
+                    "call the function as a statement `{name}(...);` before returning a value of type `{}`; it returns no value.",
+                    enclosing_return.name()
+                )
+            } else {
+                format!(
+                    "call the function as `{name}(...)` where its `{}` result is used, or return a value of type `{}`.",
+                    function_type.name(),
+                    enclosing_return.name()
+                )
+            }
+        }
+        Context::Expected(expected) => {
+            if expected == HType::Unit {
+                if function_type == HType::Unit {
+                    format!(
+                        "call the function as `{name}(...)` to run it, or remove the expression."
+                    )
+                } else {
+                    format!(
+                        "call the function as `print({name}(...))` to show its `{}` result, or remove the expression.",
+                        function_type.name()
+                    )
+                }
+            } else if function_type == expected {
+                format!(
+                    "call the function as `{name}(...)` to produce `{}`.",
+                    expected.name()
+                )
+            } else if function_type == HType::Unit {
+                format!(
+                    "call the function as a statement `{name}(...);`; it returns no value and cannot produce `{}`.",
+                    expected.name()
+                )
+            } else {
+                format!(
+                    "call the function as `{name}(...)` in an expression of type `{}`; its result is `{}`.",
+                    expected.name(),
+                    function_type.name()
+                )
+            }
+        }
+        Context::Value => {
+            if function_type == HType::Unit {
+                format!("call the function as a statement `{name}(...);`; it returns no value.")
+            } else {
+                format!(
+                    "call the function as `{name}(...)` to use its `{}` result.",
+                    function_type.name()
+                )
+            }
+        }
+    };
     Diagnostic::new(
         codes::E1008,
         *location,
         format!("function `{name}` cannot be used as a value"),
-        "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
-        format!(
-            "call the function as `{name}(...)`, or use a variable of type `Int` or `Bool` here."
-        ),
+        reason,
+        help,
     )
 }
 
@@ -856,28 +991,74 @@ fn function_as_assignment_target(location: &Location, name: &str) -> Diagnostic 
     )
 }
 
-fn variable_called_as_function(location: &Location, name: &str) -> Diagnostic {
-    Diagnostic::new(
-        codes::E1007,
-        *location,
-        format!("variable `{name}` cannot be called"),
-        "a variable holds a value of type `Int` or `Bool`, and only declared functions can be called.",
-        format!(
+fn variable_called_as_function(
+    location: &Location,
+    name: &str,
+    variable_type: HType,
+    context: Context,
+    enclosing_return: HType,
+) -> Diagnostic {
+    let reason = "a variable holds a value of type `Int` or `Bool`, and only declared functions can be called.";
+    let help = match context {
+        Context::Discarded => {
+            "remove this expression, or call a declared function instead; a variable cannot be called."
+                .to_string()
+        }
+        Context::Condition => {
+            if variable_type == HType::Bool {
+                format!(
+                    "remove the argument list after `{name}` to test `{name}` directly, or rename the call to the function you meant."
+                )
+            } else {
+                format!(
+                    "remove the argument list after `{name}` and compare it, as in `{name} != 0`, or call a declared function instead."
+                )
+            }
+        }
+        Context::Return => {
+            if enclosing_return == HType::Unit {
+                format!(
+                    "write `return;` without a value, or print `{name}` before returning; a variable cannot be called."
+                )
+            } else if variable_type == enclosing_return {
+                format!(
+                    "remove the argument list after `{name}` to return its value, or rename the call to the function you meant."
+                )
+            } else {
+                format!(
+                    "return an expression of type `{}`; `{name}` has type `{}`.",
+                    enclosing_return.name(),
+                    variable_type.name()
+                )
+            }
+        }
+        Context::Expected(expected) => {
+            if expected == HType::Unit {
+                format!(
+                    "write `print({name})` to show its value, or remove the expression; a variable cannot be called."
+                )
+            } else if variable_type == expected {
+                format!(
+                    "remove the argument list after `{name}`, or rename the call to the function you meant."
+                )
+            } else {
+                format!(
+                    "use an expression of type `{}`; `{name}` has type `{}`.",
+                    expected.name(),
+                    variable_type.name()
+                )
+            }
+        }
+        Context::Value => format!(
             "remove the argument list after `{name}`, or rename the call to the function you meant."
         ),
-    )
-}
-
-/// E1007 for a call written as a statement: removing the argument list would
-/// leave `a;`, which is E0202 (only a call may be a statement), so the help
-/// does not suggest that edit.
-fn variable_called_as_statement(location: &Location, name: &str) -> Diagnostic {
+    };
     Diagnostic::new(
         codes::E1007,
         *location,
         format!("variable `{name}` cannot be called"),
-        "a variable holds a value of type `Int` or `Bool`, and only declared functions can be called.",
-        "remove this statement, or call a declared function instead; a variable cannot be called.",
+        reason,
+        help,
     )
 }
 
@@ -949,19 +1130,29 @@ fn bad_binary_operands(location: Location, op: BinOp, lhs: HType, rhs: HType) ->
     // suggest producing the required type or moving the call out instead of
     // "a different operator", which would fail the same way.
     let unit_operand = lhs == HType::Unit || rhs == HType::Unit;
+    // Two different non-unit types: no operator in M1 accepts an Int and a
+    // Bool together, so "use a different operator" would fail again. The
+    // help must say to make the operands the required type.
+    let mixed = !unit_operand && lhs != rhs;
     let (reason, help) = match op {
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => (
             format!("the `{symbol}` operator requires two operands of type `Int`."),
             if unit_operand {
                 "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.".to_string()
+            } else if mixed {
+                format!(
+                    "make both operands `Int`; no operator in M1 accepts an `Int` and a `Bool` together."
+                )
             } else {
-                "change both operands to `Int`, or use a different operator.".to_string()
+                "change both operands to `Int`; arithmetic is defined on `Int` only.".to_string()
             },
         ),
         BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => (
             format!("the `{symbol}` operator compares two operands of type `Int`."),
             if unit_operand {
                 "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.".to_string()
+            } else if mixed {
+                "make both operands `Int`; no operator in M1 accepts an `Int` and a `Bool` together.".to_string()
             } else {
                 "change both operands to `Int`, or compare `Bool` values with `==` and `!=`."
                     .to_string()
@@ -971,6 +1162,9 @@ fn bad_binary_operands(location: Location, op: BinOp, lhs: HType, rhs: HType) ->
             format!("the `{symbol}` operator requires two operands of type `Bool`."),
             if unit_operand {
                 "replace the `()` operand with a `Bool` expression, or call the function as a separate statement instead.".to_string()
+            } else if mixed {
+                "make both operands `Bool`; a comparison such as `x < 0` produces a `Bool` from an `Int`."
+                    .to_string()
             } else {
                 "change both operands to `Bool`, or use a comparison to produce a `Bool`."
                     .to_string()
@@ -982,6 +1176,8 @@ fn bad_binary_operands(location: Location, op: BinOp, lhs: HType, rhs: HType) ->
             ),
             if unit_operand {
                 "replace the `()` operand with an `Int` or `Bool` expression, or call the function as a separate statement instead.".to_string()
+            } else if mixed {
+                "make both operands the same type, either `Int` or `Bool`; no operator in M1 accepts an `Int` and a `Bool` together.".to_string()
             } else {
                 "change both operands to the same type, either `Int` or `Bool`.".to_string()
             },
@@ -1071,6 +1267,21 @@ fn type_mismatch_in_main(location: Location, found: HType) -> Diagnostic {
             found.name()
         ),
         "remove the value from the end of `main`, or print it with `print(...)`.",
+    )
+}
+
+/// E1105 for a unit-valued expression written as the operand of `return`
+/// in a function that returns unit (or in `main`). No expression of type
+/// `()` can be a return operand, so "call a function that returns a value"
+/// would lead to E1101 or E1107; the help names the statement form, `return;`,
+/// and the option of declaring a return type instead.
+fn unit_in_unit_return(location: Location) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1105,
+        location,
+        "expression produces no value",
+        "the expression has type `()`, so it cannot be used as the operand of `return`.",
+        "write `return;` without a value, or call the function as a statement before returning.",
     )
 }
 
@@ -1732,7 +1943,7 @@ mod tests {
         // does check is removing it.
         let d = err("fn main() { let a = 1; a(); }");
         assert_eq!(d.code, codes::E1007);
-        assert!(d.help.contains("remove this statement"), "{}", d.help);
+        assert!(d.help.contains("remove this expression"), "{}", d.help);
         assert!(!d.help.contains("remove the argument list"), "{}", d.help);
         assert!(checked("fn main() { let a = 1; }").is_ok());
         // In a value position, removing the argument list is still right.
@@ -1770,5 +1981,53 @@ mod tests {
             d.help
         );
         assert!(checked("fn g() { }\nfn main() { g(); let x = -1; }").is_ok());
+
+        // The recheck4 table: a function name in a return operand of a unit
+        // function no longer suggests "call it" alone (E1105) or a variable
+        // of another type (E1101); the help names bare "return;" and the
+        // statement form.
+        let d = err("fn main() { let n = 1; return main; }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(d.help.contains("return;"), "{}", d.help);
+        assert!(!d.help.contains("Int` or `Bool"), "{}", d.help);
+        assert!(checked("fn main() { return; }").is_ok());
+        // A unit function used as a value: the help says statement form.
+        let d = err("fn f() { }\nfn main() { let x = f; }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(d.help.contains("statement"), "{}", d.help);
+        assert!(checked("fn f() { }\nfn main() { f(); }").is_ok());
+        // A variable call as a main tail: the help names print(a), which
+        // checks, instead of dropping the parentheses (an Int tail is E1101).
+        let d = err("fn main() { let a = 1; a() }");
+        assert_eq!(d.code, codes::E1007);
+        assert!(d.help.contains("print(a)"), "{}", d.help);
+        assert!(checked("fn main() { let a = 1; print(a) }").is_ok());
+        // A variable call as an if condition: removing the parentheses is
+        // not enough for an Int; the help names a comparison instead.
+        let d = err("fn main() { let a = 1; if a() {} }");
+        assert_eq!(d.code, codes::E1007);
+        assert!(d.help.contains("a != 0"), "{}", d.help);
+        assert!(checked("fn main() { let a = 1; if a != 0 {} }").is_ok());
+        // A unit call returned from main: the help names bare "return;" and
+        // the statement form, both of which check.
+        let d = err("fn main() { return g(); }\nfn g() { }\nfn f() -> Int { 1 }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(d.help.contains("return;"), "{}", d.help);
+        assert!(checked("fn main() { g(); return; }\nfn g() { }\nfn f() -> Int { 1 }").is_ok());
+        // Mixed Int and Bool operands: no operator accepts both, so the help
+        // says to make them the required type instead of "a different
+        // operator".
+        let d = err("fn main() { let x = 1 + true; }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(d.help.contains("make both operands `Int`"), "{}", d.help);
+        assert!(!d.help.contains("different operator"), "{}", d.help);
+        assert!(checked("fn main() { let x = 1 + 2; }").is_ok());
+        // A function used as a value in a non-unit return of matching type.
+        let d = err("fn f() -> Int { return g; }\nfn g() -> Int { 1 }\nfn main() { }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(d.help.contains("g(...)"), "{}", d.help);
+        assert!(
+            checked("fn f() -> Int { return g(); }\nfn g() -> Int { 1 }\nfn main() { }").is_ok()
+        );
     }
 }

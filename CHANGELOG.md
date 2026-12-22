@@ -274,6 +274,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- Diagnostic help for E1007 (variable called), E1008 (function used as a
+  value), E1105 (unit return operand in a unit function) and E1104 (mixed
+  or unit operator operands) now depends on the expression's position:
+  conditions suggest a comparison or the value form, return operands name
+  `return;` and the statement form, explicit expected types suggest an
+  edit of the right type, and mixed `Int`/`Bool` operands say to make
+  both operands the required type instead of "use a different operator"
+  (REQ-072). Extend `sema::tests::diagnostic_help_suggestions_check` with
+  every recheck4 context example.
 - The post-link check now validates the complete 64-byte Elf64_Ehdr
   (magic, 64-bit little-endian, ident and header version 1, e_version,
   e_ehsize 64, x86-64, ET_EXEC or ET_DYN), the program header table bounds,

@@ -47,7 +47,7 @@ const CASES: &[Case] = &[
         column: 15,
         message: "operator `+` cannot be applied to `Int` and `Bool`",
         reason: "the `+` operator requires two operands of type `Int`.",
-        help: "change both operands to `Int`, or use a different operator.",
+        help: "make both operands `Int`; no operator in M1 accepts an `Int` and a `Bool` together.",
     },
     Case {
         name: "add_unit_call",
@@ -67,7 +67,7 @@ const CASES: &[Case] = &[
         column: 18,
         message: "operator `&&` cannot be applied to `Bool` and `Int`",
         reason: "the `&&` operator requires two operands of type `Bool`.",
-        help: "change both operands to `Bool`, or use a comparison to produce a `Bool`.",
+        help: "make both operands `Bool`; a comparison such as `x < 0` produces a `Bool` from an `Int`.",
     },
     Case {
         name: "argument_too_many_and_wrong_type",
@@ -207,7 +207,7 @@ const CASES: &[Case] = &[
         column: 5,
         message: "variable `a` cannot be called",
         reason: "a variable holds a value of type `Int` or `Bool`, and only declared functions can be called.",
-        help: "remove this statement, or call a declared function instead; a variable cannot be called.",
+        help: "remove this expression, or call a declared function instead; a variable cannot be called.",
     },
     Case {
         name: "compare_int_bool",
@@ -217,7 +217,7 @@ const CASES: &[Case] = &[
         column: 15,
         message: "operator `<` cannot be applied to `Int` and `Bool`",
         reason: "the `<` operator compares two operands of type `Int`.",
-        help: "change both operands to `Int`, or compare `Bool` values with `==` and `!=`.",
+        help: "make both operands `Int`; no operator in M1 accepts an `Int` and a `Bool` together.",
     },
     Case {
         name: "condition_while_unit_call",
@@ -317,7 +317,7 @@ const CASES: &[Case] = &[
         column: 15,
         message: "operator `==` cannot be applied to `Int` and `Bool`",
         reason: "the `==` operator requires both operands to have the same type, either `Int` or `Bool`.",
-        help: "change both operands to the same type, either `Int` or `Bool`.",
+        help: "make both operands the same type, either `Int` or `Bool`; no operator in M1 accepts an `Int` and a `Bool` together.",
     },
     Case {
         name: "expression_statement_in_block",
@@ -357,7 +357,7 @@ const CASES: &[Case] = &[
         column: 7,
         message: "function `g` cannot be used as a value",
         reason: "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
-        help: "call the function as `g(...)`, or use a variable of type `Int` or `Bool` here.",
+        help: "call the function as `g(...)` to produce `Int`.",
     },
     Case {
         name: "function_as_assignment_target",
@@ -377,7 +377,7 @@ const CASES: &[Case] = &[
         column: 13,
         message: "function `f` cannot be used as a value",
         reason: "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
-        help: "call the function as `f(...)`, or use a variable of type `Int` or `Bool` here.",
+        help: "call the function as `f(...)` to use its `Int` result.",
     },
     Case {
         name: "if_int_call_condition",
@@ -697,7 +697,7 @@ const CASES: &[Case] = &[
         column: 15,
         message: "operator `||` cannot be applied to `Int` and `Bool`",
         reason: "the `||` operator requires two operands of type `Bool`.",
-        help: "change both operands to `Bool`, or use a comparison to produce a `Bool`.",
+        help: "make both operands `Bool`; a comparison such as `x < 0` produces a `Bool` from an `Int`.",
     },
     Case {
         name: "parenthesised_string",
@@ -827,7 +827,7 @@ const CASES: &[Case] = &[
         column: 13,
         message: "operator `+` cannot be applied to `Int` and `Bool`",
         reason: "the `+` operator requires two operands of type `Int`.",
-        help: "change both operands to `Int`, or use a different operator.",
+        help: "make both operands `Int`; no operator in M1 accepts an `Int` and a `Bool` together.",
     },
     Case {
         name: "print_inside_print",
@@ -906,8 +906,8 @@ const CASES: &[Case] = &[
         line: 3,
         column: 12,
         message: "expression produces no value",
-        reason: "the expression has type `()`, so it cannot be used where a value is required.",
-        help: "call a function that returns a value here, or use this expression as a statement instead.",
+        reason: "the expression has type `()`, so it cannot be used as the operand of `return`.",
+        help: "write `return;` without a value, or call the function as a statement before returning.",
     },
     Case {
         name: "return_value_in_unit_function",
@@ -1007,7 +1007,7 @@ const CASES: &[Case] = &[
         column: 18,
         message: "operator `-` cannot be applied to `Bool` and `Bool`",
         reason: "the `-` operator requires two operands of type `Int`.",
-        help: "change both operands to `Int`, or use a different operator.",
+        help: "change both operands to `Int`; arithmetic is defined on `Int` only.",
     },
     Case {
         name: "tab_in_string_error",
