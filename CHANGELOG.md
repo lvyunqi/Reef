@@ -31,6 +31,23 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck7 C1-C5: acceptance controls in the nesting CLI tests now require a
+  zero exit status, silent streams, and a produced output on a supported
+  host (or the unsupported-host driver error elsewhere), and a new CLI test
+  pins the call-argument boundary in both argument orders with text and JSON
+  locations; end-to-end tests check that a discarded bare-block tail is
+  evaluated and that an `else if` condition after a taken branch is not
+  evaluated; the phase-order diagnostics test checks the verified lexer and
+  parser columns and adds an invalid UTF-8 source hard-linked to the output
+  (the same-file refusal wins before reading); the special-output CLI test
+  checks the FIFO, Unix socket, and directory types and identities are kept,
+  and a `link` unit test covers `check_replaceable` for those kinds and a
+  device node; the diagnostics registry is enumerated from one macro-generated
+  `codes::ALL` list, the E0204/E0205 coverage comes from running the real
+  binary on the generated programs, and every traceability row must name a
+  well-formed test reference (with a synthetic regression test for a
+  malformed one).
+
 - `print` formatting of `Bool` values and decimal `Int` digits in generated
   code.
 - `print` output and trap messages retry a partial `write` instead of losing

@@ -7,74 +7,91 @@
 
 use std::fmt::Write as _;
 
-/// Stable diagnostic codes. The string values are part of the public
-/// interface of the compiler; do not renumber or reuse them.
-pub mod codes {
+/// Declares the stable diagnostic codes and the enumerable [`codes::ALL`]
+/// registry from one table, so a code cannot be added to the constants without
+/// joining the list the tests enumerate.
+macro_rules! diagnostic_codes {
+    ($( $(#[$doc:meta])* $name:ident, )+) => {
+        /// Stable diagnostic codes. The string values are part of the public
+        /// interface of the compiler; do not renumber or reuse them.
+        pub mod codes {
+            $(
+                $(#[$doc])*
+                pub const $name: &str = stringify!($name);
+            )+
+
+            /// Every registered code, in the order declared.
+            pub const ALL: &[&str] = &[$($name),+];
+        }
+    };
+}
+
+diagnostic_codes! {
     /// Unexpected character outside a string or comment.
-    pub const E0101: &str = "E0101";
+    E0101,
     /// Unterminated string literal.
-    pub const E0102: &str = "E0102";
+    E0102,
     /// Invalid escape sequence in a string literal.
-    pub const E0103: &str = "E0103";
+    E0103,
     /// Integer literal above `9223372036854775807`.
-    pub const E0104: &str = "E0104";
+    E0104,
     /// Invalid integer literal (identifier character directly after digits).
-    pub const E0105: &str = "E0105";
+    E0105,
     /// Unexpected token or end of file where a specific token or construct was
     /// expected.
-    pub const E0201: &str = "E0201";
+    E0201,
     /// An expression that is not a call is used as a statement.
-    pub const E0202: &str = "E0202";
+    E0202,
     /// A `fn` definition appears inside a block.
-    pub const E0203: &str = "E0203";
+    E0203,
     /// An expression or block is nested too deeply for the compiler to parse.
-    pub const E0204: &str = "E0204";
+    E0204,
     /// A function declares more parameters than the implementation limit.
-    pub const E0205: &str = "E0205";
+    E0205,
     /// Use of a variable name with no visible binding.
-    pub const E1001: &str = "E1001";
+    E1001,
     /// Call of a name that is neither a declared function nor a visible
     /// variable.
-    pub const E1002: &str = "E1002";
+    E1002,
     /// Duplicate function name.
-    pub const E1003: &str = "E1003";
+    E1003,
     /// Duplicate parameter name in one function.
-    pub const E1004: &str = "E1004";
+    E1004,
     /// The program has no `main` function.
-    pub const E1005: &str = "E1005";
+    E1005,
     /// `main` declares parameters or a return type.
-    pub const E1006: &str = "E1006";
+    E1006,
     /// A variable is called as if it were a function.
-    pub const E1007: &str = "E1007";
+    E1007,
     /// A function name is used as a value or assignment target.
-    pub const E1008: &str = "E1008";
+    E1008,
     /// Type mismatch where a value of a specific type is expected.
-    pub const E1101: &str = "E1101";
+    E1101,
     /// `if` or `while` condition is not `Bool`.
-    pub const E1102: &str = "E1102";
+    E1102,
     /// Call passes a different number of arguments than the declaration has
     /// parameters.
-    pub const E1103: &str = "E1103";
+    E1103,
     /// Operator is applied to operands of the wrong type.
-    pub const E1104: &str = "E1104";
+    E1104,
     /// An expression that produces no value (unit) is used where a value is
     /// required.
-    pub const E1105: &str = "E1105";
+    E1105,
     /// Assignment to an immutable binding or to a parameter.
-    pub const E1106: &str = "E1106";
+    E1106,
     /// A value is missing: bare `return;` in a non-unit function, or a non-unit
     /// body with no tail that can complete normally.
-    pub const E1107: &str = "E1107";
+    E1107,
     /// An argument of `print` is neither a string literal, an `Int`, nor a
     /// `Bool`.
-    pub const E1108: &str = "E1108";
+    E1108,
     /// A string literal appears anywhere other than directly as a `print`
     /// argument.
-    pub const E1109: &str = "E1109";
+    E1109,
     /// `break` or `continue` outside any loop.
-    pub const E1110: &str = "E1110";
+    E1110,
     /// `print` is used where a value is required.
-    pub const E1111: &str = "E1111";
+    E1111,
 }
 
 /// A one-based source location. Line and column count Unicode scalar values.

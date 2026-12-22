@@ -651,6 +651,67 @@ fn req_035_break_continue() {
     assert_ran(&run, 0, "16\nloop 1\nloop 3\nloop 4\na=0 b=1\na=1 b=1\n");
 }
 
+// REQ-027, REQ-028: a block whose value is discarded still evaluates its
+// tail, so a trap in the tail of a bare block fires; and an else-if
+// condition after a taken branch is never evaluated (recheck7 C2). The
+// two tests use side effects that are observable only if evaluation is
+// wrong.
+
+#[test]
+fn req_027_discarded_block_tail_is_evaluated() {
+    require_linux!();
+    // The bare block's tail is `1 / 0` (a non-unit value that is discarded):
+    // evaluating it traps at the division and the print never runs.
+    let source = concat!(
+        "fn main() {\n",
+        "    { 1 / 0 }\n",
+        "    print(\"never\");\n",
+        "}\n",
+    );
+    let run = run_source("req027-discard-tail", source);
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: division by zero at case.rf:2:9\n",
+    );
+}
+
+#[test]
+fn req_028_skipped_else_if_condition_is_not_evaluated() {
+    require_linux!();
+    // The first condition is true, so the else-if condition (which would
+    // trap) must not be evaluated.
+    let source = concat!(
+        "fn main() {\n",
+        "    if true {\n",
+        "        print(\"hit\");\n",
+        "    } else if 1 / 0 == 0 {\n",
+        "        print(\"miss\");\n",
+        "    }\n",
+        "}\n",
+    );
+    let run = run_source("req028-elseif-skip", source);
+    assert_ran(&run, 0, "hit\n");
+
+    // With the first condition false, the else-if condition is evaluated
+    // and traps at the division.
+    let source = concat!(
+        "fn main() {\n",
+        "    if false {\n",
+        "        print(\"hit\");\n",
+        "    } else if 1 / 0 == 0 {\n",
+        "        print(\"miss\");\n",
+        "    }\n",
+        "}\n",
+    );
+    let run = run_source("req028-elseif-eval", source);
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: division by zero at case.rf:4:17\n",
+    );
+}
+
 // REQ-056, REQ-061, REQ-064: print evaluates all of its arguments, left to
 // right, before it writes any of the line, including a line longer than the
 // print buffer. When a later argument traps, earlier arguments' own output

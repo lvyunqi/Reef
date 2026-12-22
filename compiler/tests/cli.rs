@@ -121,6 +121,26 @@ fn assert_driver_error(run: &Run, fragment: &str) {
     );
 }
 
+/// Asserts that `run` built `output` successfully: on the supported host the
+/// build exits 0 with silent streams and leaves the executable, and on any
+/// other host the only acceptable outcome is the unsupported-host driver
+/// error. A negative assertion that only excludes E0204 could also pass on a
+/// crash or a failed backend, so every accepted nesting control goes through
+/// this check (recheck7 C1).
+fn assert_build_accepted(dir: &TempDir, label: &str, output: &str, run: &Run) {
+    if supported() {
+        assert_eq!(run.status, 0, "{label}: stderr:\n{}", run.err());
+        assert_eq!(run.out(), "", "{label}: a successful build wrote to stdout");
+        assert_eq!(run.err(), "", "{label}: a successful build wrote to stderr");
+        assert!(
+            dir.join(output).is_file(),
+            "{label}: a successful build wrote no output {output}"
+        );
+    } else {
+        assert_driver_error(run, "unsupported host");
+    }
+}
+
 /// Builds and runs `path`, requiring status 0 and `hello` output.
 fn assert_prints_hello(dir: &TempDir, path: &str) {
     let run = run_program(&dir.join(path));
@@ -2108,17 +2128,7 @@ fn deeply_nested_expressions_report_the_nesting_limit() {
     // On a supported host the accepted program must really build and be
     // executable; on any other host the only acceptable outcome is the
     // unsupported-host driver error, since the backend is Linux-only.
-    if supported() {
-        assert_eq!(run.status, 0, "an accepted program failed:\n{stderr}");
-        assert_eq!(run.out(), "", "a successful build wrote to standard output");
-        assert_eq!(stderr, "", "a successful build wrote to standard error");
-        assert!(
-            dir.join("accepted.out").is_file(),
-            "an accepted build wrote no executable"
-        );
-    } else {
-        assert_driver_error(&run, "unsupported host");
-    }
+    assert_build_accepted(&dir, "accepted", "accepted.out", &run);
 
     // One parenthesis more than the accepted depth opens the level past the
     // bound, so the boundary is pinned on both sides by the real binary.
@@ -2155,9 +2165,7 @@ fn deeply_nested_expressions_report_the_nesting_limit() {
         "a shallow program was rejected:\n{}",
         run.err()
     );
-    if supported() {
-        assert_eq!(run.status, 0, "a shallow program failed:\n{}", run.err());
-    }
+    assert_build_accepted(&dir, "under", "under.out", &run);
 }
 
 // REQ-041: the bound counts the height of the syntax tree, not the parser
@@ -2314,12 +2322,7 @@ fn nesting_limit_counts_the_height_of_the_tree() {
                 !stderr.contains("error[E0204]"),
                 "{name}: a program inside the bound was rejected:\n{stderr}"
             );
-            if supported() {
-                assert_eq!(run.status, 0, "{name}: stderr:\n{stderr}");
-                assert_eq!(stderr, "", "{name}: a build wrote to standard error");
-            } else {
-                assert_driver_error(&run, "unsupported host");
-            }
+            assert_build_accepted(&dir, name, &output, &run);
         } else {
             assert_eq!(run.status, 1, "{name}: stderr:\n{stderr}");
             assert!(
@@ -2427,6 +2430,7 @@ fn nesting_limit_reports_the_exact_offending_token() {
         "a program inside the bound was rejected: {:?}",
         run.err()
     );
+    assert_build_accepted(&dir, "control", "control.out", &run);
 }
 
 // REQ-013, REQ-041: at the nesting bound, a token that cannot open a level
@@ -2543,6 +2547,7 @@ fn nesting_bound_prefers_syntax_errors_over_the_depth_limit() {
         "511 blocks with a let should be inside the bound: {:?}",
         fits_run.err()
     );
+    assert_build_accepted(&dir, "leaffits", "leaffits.out", &fits_run);
 
     // An expression-depth error keeps the expression help.
     let expr_source = format!("fn main() {{ let x = {}1; }}", "(".repeat(512));
@@ -2555,17 +2560,161 @@ fn nesting_bound_prefers_syntax_errors_over_the_depth_limit() {
     );
 
     // An empty body and a bare `return;` inside 512 blocks open no new level
-    // and stay inside the bound.
+    // and stay inside the bound: on the supported host the build must exit 0
+    // with silent streams and produce the output (recheck7 C1).
     for (name, body) in [("empty", ""), ("return", "return;")] {
         let source = format!("fn main() {}{}{}", "{".repeat(512), body, "}".repeat(512));
         let input = write_source(&dir, &format!("{name}.rf"), &source);
-        let run = reef(&dir, &["build", &input, "-o", &format!("{name}.out")]);
+        let output = format!("{name}.out");
+        let run = reef(&dir, &["build", &input, "-o", &output]);
         assert!(
             !run.err().contains("error[E0204]") && !run.err().contains("error[E0201]"),
             "{name}: a program inside the bound was rejected: {:?}",
             run.err()
         );
+        assert_build_accepted(&dir, name, &output, &run);
     }
+}
+
+// REQ-041: a call counts one level above its tallest argument, and an
+// enclosing fold adds its own level above the taller operand. The 510/511
+// nested-call boundary and both argument orders of `pick` are checked with
+// the exact text and JSON location of the refused token, and each accepted
+// side must really build on a supported host (recheck7 C1).
+
+#[test]
+fn nesting_limit_counts_call_arguments_by_the_tallest() {
+    let dir = TempDir::new("cli-nesting-calls");
+
+    // `let x = id(id(...(1)...));`: block + initializer + 510 calls = 512
+    // levels. With 511 calls the 511th `id(` would be the 513th level; the
+    // refused token is the argument's first token, the literal `1`, at line 2
+    // column 1554 (`fn main() { let x = ` is 20 characters and each `id(` is
+    // 3, so 20 + 3 * 510 + 4 = 1554).
+    let nested_id = |n: usize| {
+        format!(
+            "fn id(x: Int) -> Int {{ x }}\nfn main() {{ let x = {}1{}; }}",
+            "id(".repeat(n),
+            ")".repeat(n)
+        )
+    };
+    for (name, n, accepted, column) in [
+        ("call-510", 510, true, 0usize),
+        ("call-511", 511, false, 1554usize),
+    ] {
+        let source = nested_id(n);
+        let input = write_source(&dir, &format!("{name}.rf"), &source);
+        let output = format!("{name}.out");
+        let run = reef(&dir, &["build", &input, "-o", &output]);
+        if accepted {
+            assert!(
+                !run.err().contains("error[E0204]"),
+                "{name}: a program inside the bound was rejected:\n{}",
+                run.err()
+            );
+            assert_build_accepted(&dir, name, &output, &run);
+        } else {
+            assert_nesting_refusal(&dir, name, 2, column, &output, &run);
+        }
+    }
+
+    // `let x = pick(id(...(1)...), 0) + 1;` and the swapped order: block +
+    // initializer + 508 `id` calls + `pick` call (one level above its tallest
+    // argument) = 512, accepted. With 509 `id` calls the `pick` call reaches
+    // level 512 and the `+` fold would be the 513th level, so E0204 is
+    // reported at the `+` (line 3, column 2068) whichever argument is tall:
+    // the check must use the tallest argument, not the last one.
+    let pick = |n: usize, deep_first: bool| {
+        let ids = format!("{}1{}", "id(".repeat(n), ")".repeat(n));
+        let args = if deep_first {
+            format!("{ids}, 0")
+        } else {
+            format!("0, {ids}")
+        };
+        format!(
+            "fn id(x: Int) -> Int {{ x }}\nfn pick(a: Int, b: Int) -> Int {{ a }}\nfn main() {{ let x = pick({args}) + 1; }}"
+        )
+    };
+    for (name, n, deep_first, accepted, column) in [
+        ("pick-first-508", 508, true, true, 0usize),
+        ("pick-first-509", 509, true, false, 2068usize),
+        ("pick-second-508", 508, false, true, 0usize),
+        ("pick-second-509", 509, false, false, 2068usize),
+    ] {
+        let source = pick(n, deep_first);
+        let input = write_source(&dir, &format!("{name}.rf"), &source);
+        let output = format!("{name}.out");
+        let run = reef(&dir, &["build", &input, "-o", &output]);
+        if accepted {
+            assert!(
+                !run.err().contains("error[E0204]"),
+                "{name}: a program inside the bound was rejected:\n{}",
+                run.err()
+            );
+            assert_build_accepted(&dir, name, &output, &run);
+        } else {
+            assert_nesting_refusal(&dir, name, 3, column, &output, &run);
+        }
+    }
+}
+
+/// Asserts that a build and its JSON twin both refuse `output` with E0204 at
+/// the exact line and column, each leaving no output behind (REQ-041,
+/// REQ-071, REQ-075).
+fn assert_nesting_refusal(
+    dir: &TempDir,
+    name: &str,
+    line: usize,
+    column: usize,
+    output: &str,
+    run: &Run,
+) {
+    assert_eq!(run.status, 1, "{name}: stderr:\n{}", run.err());
+    assert_eq!(run.out(), "", "{name}: a rejected build wrote to stdout");
+    let want =
+        format!("{name}.rf:{line}:{column}: error[E0204]: expression or block nests too deeply\n");
+    assert!(
+        run.err().starts_with(&want),
+        "{name}: expected {want:?}, got {:?}",
+        run.err()
+    );
+    assert_eq!(
+        run.err().lines().count(),
+        3,
+        "{name}: text diagnostic must be three lines: {:?}",
+        run.err()
+    );
+    assert!(
+        !dir.join(output).exists(),
+        "{name}: a rejected build wrote an output"
+    );
+
+    let input = format!("{name}.rf");
+    let json = reef(dir, &["build", "--error-format=json", &input, "-o", output]);
+    assert_eq!(json.status, 1, "{name}: JSON stderr:\n{}", json.err());
+    assert_eq!(
+        json.out(),
+        "",
+        "{name}: a rejected JSON build wrote to stdout"
+    );
+    let json_want = format!(
+        "{{\"diagnostics\":[{{\"severity\":\"error\",\"code\":\"E0204\",\"file\":\"{name}.rf\",\"line\":{line},\"column\":{column},\"message\":\"expression or block nests too deeply\","
+    );
+    assert!(
+        json.err().starts_with(&json_want),
+        "{name}: unexpected JSON: {:?}",
+        json.err()
+    );
+    assert_eq!(
+        json.err().matches('\n').count(),
+        1,
+        "{name}: JSON diagnostic must be one line: {:?}",
+        json.err()
+    );
+    assert!(
+        !dir.join(output).exists(),
+        "{name}: a rejected JSON build wrote an output"
+    );
 }
 
 // REQ-085: an argument that is not valid UTF-8 is a usage error, not a panic.
@@ -2719,10 +2868,16 @@ fn output_path_must_not_be_the_input() {
 }
 
 // REQ-081: an existing output that is not a regular file is never replaced.
+// A FIFO, a Unix socket, and a directory are each refused; each keeps its
+// type and its device/inode identity, and the build leaves no scratch file
+// behind (recheck7 C4).
 
 #[cfg(unix)]
 #[test]
 fn special_output_file_is_refused() {
+    use std::os::unix::fs::{FileTypeExt, MetadataExt};
+    use std::os::unix::net::UnixListener;
+
     require_linux!();
     let dir = TempDir::new("cli-special-output");
     let input = copy_fixture(&dir, "hello.rf");
@@ -2732,12 +2887,53 @@ fn special_output_file_is_refused() {
         .status()
         .expect("run mkfifo");
     assert!(status.success());
-    let run = reef(&dir, &["build", &input, "-o", "pipe"]);
-    assert_eq!(run.status, 1, "stderr: {}", run.err());
-    assert!(run.err().starts_with("error: cannot write output file"));
-    // The FIFO is still a FIFO.
-    let metadata = fs::symlink_metadata(&fifo).expect("fifo metadata");
-    assert!(!metadata.file_type().is_file());
+    let socket = dir.join("sock");
+    // The listener stays open for the whole test so the socket keeps its
+    // type and identity while the build tries to replace it.
+    let listener = UnixListener::bind(&socket).expect("bind Unix socket");
+    let folder = dir.join("folder");
+    fs::create_dir(&folder).expect("create output directory");
+
+    for (name, kind) in [
+        ("pipe", "fifo"),
+        ("sock", "socket"),
+        ("folder", "directory"),
+    ] {
+        let path = dir.join(name);
+        let before = fs::symlink_metadata(&path).expect("output metadata");
+        let run = reef(&dir, &["build", &input, "-o", name]);
+        assert_eq!(run.status, 1, "{name}: stderr: {}", run.err());
+        assert_eq!(run.out(), "", "{name}: a refused build wrote to stdout");
+        assert!(
+            run.err().starts_with("error: cannot write output file"),
+            "{name}: unexpected error: {:?}",
+            run.err()
+        );
+        assert_eq!(
+            run.err().lines().count(),
+            1,
+            "{name}: the refusal must be one line: {:?}",
+            run.err()
+        );
+        let after = fs::symlink_metadata(&path).expect("output metadata after");
+        let file_type = after.file_type();
+        match kind {
+            "fifo" => assert!(file_type.is_fifo(), "{name}: the FIFO changed type"),
+            "socket" => assert!(file_type.is_socket(), "{name}: the socket changed type"),
+            _ => assert!(file_type.is_dir(), "{name}: the directory changed type"),
+        }
+        assert_eq!(
+            (after.dev(), after.ino()),
+            (before.dev(), before.ino()),
+            "{name}: the existing file was replaced"
+        );
+    }
+    assert_eq!(
+        dir.entries(),
+        vec!["folder", "hello.rf", "pipe", "sock"],
+        "a refused special-output build left unexpected files"
+    );
+    drop(listener);
 }
 
 // REQ-080, REQ-085: --help inside `reef build` is accepted after the input

@@ -36,7 +36,7 @@ that job is green.
 | `REQ-017` | `parser::tests::call_syntax` |
 | `REQ-018` | `parser::tests::literals`; `tests/diagnostics.rs::string_outside_print` |
 | `REQ-019` | `parser::tests::tail_expressions`; `tests/e2e.rs::req_019_tail_expressions` |
-| `REQ-041` | `tests/cli.rs::deeply_nested_expressions_report_the_nesting_limit`; `tests/cli.rs::nesting_limit_counts_the_height_of_the_tree`; `tests/cli.rs::nesting_limit_reports_the_exact_offending_token`; `tests/cli.rs::nesting_bound_prefers_syntax_errors_over_the_depth_limit`; `tests/diagnostics.rs::nesting_limit_reports_its_diagnostic`; `parser::tests::long_unary_chain_is_bounded` |
+| `REQ-041` | `tests/cli.rs::deeply_nested_expressions_report_the_nesting_limit`; `tests/cli.rs::nesting_limit_counts_the_height_of_the_tree`; `tests/cli.rs::nesting_limit_counts_call_arguments_by_the_tallest`; `tests/cli.rs::nesting_limit_reports_the_exact_offending_token`; `tests/cli.rs::nesting_bound_prefers_syntax_errors_over_the_depth_limit`; `tests/diagnostics.rs::nesting_limit_reports_its_diagnostic`; `parser::tests::long_unary_chain_is_bounded` |
 
 ### Semantics
 
@@ -49,8 +49,8 @@ that job is green.
 | `REQ-024` | `sema::tests::scopes_and_shadowing`; `tests/e2e.rs::req_024_scopes`; `tests/e2e.rs::req_024_function_call_wins_over_variable`; `tests/e2e.rs::req_023_let_initializer_sees_the_outer_binding` |
 | `REQ-025` | `sema::tests::name_resolution_errors`; `tests/diagnostics.rs::name_errors`; `tests/diagnostics.rs::undefined_variable_golden` |
 | `REQ-026` | `sema::tests::assignment_rules`; `tests/diagnostics.rs::assignment_errors`; `tests/e2e.rs::req_026_mutation`; `tests/e2e.rs::req_026_assignment_through_shadowing` |
-| `REQ-027` | `sema::tests::block_values_and_scopes`; `tests/e2e.rs::req_027_block_statements` |
-| `REQ-028` | `sema::tests::if_rules`; `tests/diagnostics.rs::non_bool_condition_golden`; `tests/e2e.rs::req_028_if_chains` |
+| `REQ-027` | `sema::tests::block_values_and_scopes`; `tests/e2e.rs::req_027_block_statements`; `tests/e2e.rs::req_027_discarded_block_tail_is_evaluated` |
+| `REQ-028` | `sema::tests::if_rules`; `tests/diagnostics.rs::non_bool_condition_golden`; `tests/e2e.rs::req_028_if_chains`; `tests/e2e.rs::req_028_skipped_else_if_condition_is_not_evaluated` |
 | `REQ-029` | `sema::tests::while_rules`; `tests/diagnostics.rs::while_condition_is_checked`; `tests/e2e.rs::req_029_while`; `tests/e2e.rs::req_029_while_condition_reevaluation` |
 | `REQ-030` | `sema::tests::loop_rules`; `tests/e2e.rs::req_030_loop` |
 | `REQ-031` | `sema::tests::return_rules`; `tests/diagnostics.rs::return_errors`; `tests/e2e.rs::req_031_returns` |
@@ -95,14 +95,14 @@ that job is green.
 
 | Requirement | Verified by |
 | --- | --- |
-| `REQ-070` | `tests/diagnostics.rs::single_error_stops_build`; `tests/cli.rs::failed_build_leaves_output_untouched` |
-| `REQ-071` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases`; `tests/diagnostics.rs::locations_use_columns_in_scalar_values`; `tests/diagnostics.rs::nesting_limit_reports_its_diagnostic`; `tests/diagnostics.rs::type_mismatch_golden` |
+| `REQ-070` | `tests/diagnostics.rs::single_error_stops_build`; `tests/diagnostics.rs::phase_order_decides_the_first_error`; `tests/cli.rs::failed_build_leaves_output_untouched` |
+| `REQ-071` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases`; `tests/diagnostics.rs::locations_use_columns_in_scalar_values`; `tests/diagnostics.rs::nesting_limit_reports_its_diagnostic`; `tests/diagnostics.rs::type_mismatch_golden`; `tests/diagnostics.rs::phase_order_decides_the_first_error` |
 | `REQ-072` | `tests/diagnostics.rs::every_registered_code_is_exercised`; `tests/diagnostics.rs::every_diagnostic_has_three_parts`; `sema::tests::diagnostic_help_suggestions_check`; `parser::tests::expression_statement_help_suggests_a_call_form` |
 | `REQ-073` | `tests/diagnostics.rs::type_mismatch_golden` and the other four golden cases |
 | `REQ-074` | `tests/diagnostics.rs::type_mismatch_json_golden` and the other four JSON goldens |
 | `REQ-075` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases` |
 | `REQ-076` | `tests/cli.rs::req_080_help_and_version`; `tests/cli.rs::req_076_success_is_silent` |
-| `REQ-077` | `tests/cli.rs::req_077_driver_errors`; `tests/cli.rs::linker_that_writes_and_fails_is_a_clean_link_failure`; `tests/cli.rs::linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure`; `tests/cli.rs::invalid_utf8_source_is_a_driver_error` |
+| `REQ-077` | `tests/cli.rs::req_077_driver_errors`; `tests/cli.rs::linker_that_writes_and_fails_is_a_clean_link_failure`; `tests/cli.rs::linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure`; `tests/cli.rs::invalid_utf8_source_is_a_driver_error`; `tests/diagnostics.rs::phase_order_decides_the_first_error` |
 | `REQ-078` | `tests/cli.rs::req_077_driver_errors`; `tests/diagnostics.rs::every_diagnostic_has_three_parts`; `tests/cli.rs::internal_invariants_hold_for_unreachable_and_looping_code`; `driver::tests::guard_pipeline_turns_a_panic_into_the_internal_error_outcome` |
 | `REQ-079` | `tests/diagnostics.rs::every_registered_code_is_exercised` |
 | `REQ-090` | `tests/diagnostics.rs::text_path_escapes_line_breaks`; `tests/diagnostics.rs::text_path_escape_is_reversible_and_plain_paths_are_unchanged`; `tests/cli.rs::linker_failure_detail_escapes_paths`; `link::tests::single_line_keeps_leading_whitespace_in_a_path`; `tests/e2e.rs::req_090_trap_message_escapes_the_source_path` |
@@ -112,7 +112,7 @@ that job is green.
 | Requirement | Verified by |
 | --- | --- |
 | `REQ-080` | `tests/cli.rs::req_080_help_and_version`; `tests/cli.rs::help_flag_is_accepted_after_other_build_arguments`; `tests/cli.rs::compiler_stream_write_failures_keep_their_exit_statuses`; `tests/cli.rs::non_utf8_argument_is_a_usage_error` |
-| `REQ-081` | `tests/cli.rs::req_081_output_path`; `tests/cli.rs::failed_build_leaves_output_untouched`; `tests/cli.rs::output_path_must_not_be_the_input`; `tests/cli.rs::special_output_file_is_refused`; `tests/cli.rs::same_file_check_follows_links_and_symlink_output_is_replaced_as_a_link` |
+| `REQ-081` | `tests/cli.rs::req_081_output_path`; `tests/cli.rs::failed_build_leaves_output_untouched`; `tests/cli.rs::output_path_must_not_be_the_input`; `tests/cli.rs::special_output_file_is_refused`; `tests/cli.rs::same_file_check_follows_links_and_symlink_output_is_replaced_as_a_link`; `link::tests::check_replaceable_refuses_special_outputs` |
 | `REQ-082` | `tests/cli.rs::req_082_error_format_option` |
 | `REQ-083` | `tests/e2e.rs::req_083_program_runs_after_the_source_is_gone`; see gaps for other hosts |
 | `REQ-084` | `tests/cli.rs::req_084_build_does_not_execute_program`; `tests/e2e.rs::req_084_built_program_runs_without_reef` |

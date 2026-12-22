@@ -979,6 +979,85 @@ mod tests {
         bytes
     }
 
+    // check_replaceable refuses an existing output that is not a regular
+    // file or a symbolic link, without opening or building to it: a
+    // directory, a FIFO, a Unix socket, and a character device path that is
+    // only inspected through its metadata are all rejected (REQ-081,
+    // recheck7 C4). The CLI test covers the same kinds through `reef build`.
+    #[cfg(unix)]
+    #[test]
+    fn check_replaceable_refuses_special_outputs() {
+        use std::os::unix::fs::FileTypeExt;
+        use std::os::unix::net::UnixListener;
+
+        let base = test_base("replaceable");
+        let regular = base.join("prog");
+        fs::write(&regular, b"old\n").expect("write regular file");
+        assert!(
+            check_replaceable(&regular).is_ok(),
+            "a regular file is replaceable"
+        );
+        assert!(
+            check_replaceable(&base.join("missing")).is_ok(),
+            "a new path is free"
+        );
+
+        std::os::unix::fs::symlink("prog", base.join("link")).expect("create symlink");
+        assert!(
+            check_replaceable(&base.join("link")).is_ok(),
+            "a symbolic link is replaced as the link itself"
+        );
+
+        let folder = base.join("folder");
+        fs::create_dir(&folder).expect("create directory");
+        assert!(
+            check_replaceable(&folder).is_err(),
+            "a directory was accepted"
+        );
+
+        let fifo = base.join("pipe");
+        let status = std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .expect("run mkfifo");
+        assert!(status.success(), "mkfifo failed");
+        assert!(
+            fs::symlink_metadata(&fifo)
+                .expect("fifo metadata")
+                .file_type()
+                .is_fifo()
+        );
+        assert!(check_replaceable(&fifo).is_err(), "a FIFO was accepted");
+
+        let socket = base.join("sock");
+        let listener = UnixListener::bind(&socket).expect("bind Unix socket");
+        assert!(
+            fs::symlink_metadata(&socket)
+                .expect("socket metadata")
+                .file_type()
+                .is_socket()
+        );
+        assert!(check_replaceable(&socket).is_err(), "a socket was accepted");
+        drop(listener);
+
+        // A device node is refused from its metadata alone; no program is
+        // built to the device path.
+        let device = Path::new("/dev/null");
+        assert!(
+            fs::symlink_metadata(device)
+                .expect("device metadata")
+                .file_type()
+                .is_char_device(),
+            "/dev/null should be a character device"
+        );
+        assert!(
+            check_replaceable(device).is_err(),
+            "a device node was accepted"
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
     // A umask such as 0400 strips the owner read bit from the file cc
     // created; check_linked must add it back on our own scratch file instead
     // of refusing a working link.

@@ -2253,6 +2253,194 @@ fn parenthesised_unit_calls_report_the_outer_expression_start() {
     }
 }
 
+// REQ-070, REQ-071, REQ-077: the first error is chosen by phase before source
+// order: lexing runs over the whole file before parsing, parsing over the
+// whole file before checking, and the same-file refusal before the source is
+// read at all (recheck7 C3). Each case checks the status, the single error,
+// and that an existing output keeps its content and mode.
+
+#[test]
+fn phase_order_decides_the_first_error() {
+    let dir = TempDir::new("diag-phase-order");
+    let sentinel = dir.join("prog");
+    fs::write(&sentinel, b"keep\n").expect("write sentinel output");
+    #[cfg(unix)]
+    let sentinel_mode = {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&sentinel, fs::Permissions::from_mode(0o640))
+            .expect("set sentinel mode");
+        fs::metadata(&sentinel)
+            .expect("sentinel metadata")
+            .permissions()
+            .mode()
+            & 0o777
+    };
+
+    // A lexer error at the end of the file beats an earlier parse error. The
+    // `@` is the 25th character of line 1.
+    let lex_after_parse = "fn main() { let x = ; } @\n";
+    write_source(&dir, "lex-after-parse.rf", lex_after_parse);
+    for (json, extra) in [(false, None), (true, Some("--error-format=json"))] {
+        let mut args = vec!["build", "lex-after-parse.rf", "-o", "prog"];
+        if let Some(extra) = extra {
+            args.push(extra);
+        }
+        let run = reef(&dir, &args);
+        assert_eq!(run.status, 1, "{args:?}: {:?}", run.err());
+        assert_eq!(run.out(), "", "{args:?}");
+        if json {
+            assert!(
+                run.err().starts_with(
+                    "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E0101\",\"file\":\"lex-after-parse.rf\",\"line\":1,\"column\":25,"
+                ),
+                "unexpected JSON: {:?}",
+                run.err()
+            );
+            assert_eq!(run.err().matches('\n').count(), 1, "{:?}", run.err());
+        } else {
+            assert!(
+                run.err().starts_with(
+                    "lex-after-parse.rf:1:25: error[E0101]: unexpected character `@`\n"
+                ),
+                "unexpected text: {:?}",
+                run.err()
+            );
+            assert_eq!(run.err().lines().count(), 3, "{:?}", run.err());
+        }
+        assert_eq!(
+            fs::read(&sentinel).expect("read prog"),
+            b"keep\n",
+            "a failed build changed the existing output"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&sentinel)
+                .expect("sentinel metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(
+                mode, sentinel_mode,
+                "a failed build changed the output mode"
+            );
+        }
+    }
+
+    // A parse error in a later function beats a type error in an earlier one.
+    // The `;` is the 48th character of line 1.
+    let parse_before_check = "fn main() { print(missing); } fn f() { let y = ; }\n";
+    write_source(&dir, "parse-before-check.rf", parse_before_check);
+    for (json, extra) in [(false, None), (true, Some("--error-format=json"))] {
+        let mut args = vec!["build", "parse-before-check.rf", "-o", "prog"];
+        if let Some(extra) = extra {
+            args.push(extra);
+        }
+        let run = reef(&dir, &args);
+        assert_eq!(run.status, 1, "{args:?}: {:?}", run.err());
+        assert_eq!(run.out(), "", "{args:?}");
+        if json {
+            assert!(
+                run.err().starts_with(
+                    "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E0201\",\"file\":\"parse-before-check.rf\",\"line\":1,\"column\":48,"
+                ),
+                "unexpected JSON: {:?}",
+                run.err()
+            );
+            assert_eq!(run.err().matches('\n').count(), 1, "{:?}", run.err());
+        } else {
+            assert!(
+                run.err().starts_with(
+                    "parse-before-check.rf:1:48: error[E0201]: expected an expression, found `;`\n"
+                ),
+                "unexpected text: {:?}",
+                run.err()
+            );
+            assert_eq!(run.err().lines().count(), 3, "{:?}", run.err());
+        }
+        assert_eq!(
+            fs::read(&sentinel).expect("read prog"),
+            b"keep\n",
+            "a failed build changed the existing output"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&sentinel)
+                .expect("sentinel metadata")
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(
+                mode, sentinel_mode,
+                "a failed build changed the output mode"
+            );
+        }
+    }
+
+    // The same-file refusal is decided before the source is read, so an
+    // output that is a hard link to an invalid UTF-8 source reports the
+    // same-file driver error, not the unreadable-input one, in both formats;
+    // the source bytes and the link stay as they were.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let invalid = {
+            let mut bytes = b"fn main() {\n    // ".to_vec();
+            bytes.push(0xFF);
+            bytes.extend_from_slice(b"\n}\n");
+            bytes
+        };
+        let source = dir.join("invalid.rf");
+        fs::write(&source, &invalid).expect("write invalid UTF-8 source");
+        let alias = dir.join("alias.rf");
+        fs::hard_link(&source, &alias).expect("hard link the source");
+        let before = fs::metadata(&source).expect("source metadata");
+        assert_eq!(
+            before.nlink(),
+            2,
+            "the output is not a hard link to the source"
+        );
+        for extra in [None, Some("--error-format=json")] {
+            let mut args = vec!["build", "invalid.rf", "-o", "alias.rf"];
+            if let Some(extra) = extra {
+                args.push(extra);
+            }
+            let run = reef(&dir, &args);
+            assert_eq!(run.status, 1, "{args:?}: {:?}", run.err());
+            assert_eq!(run.out(), "", "{args:?}");
+            assert_eq!(
+                run.err(),
+                "error: output path `alias.rf` is the same file as the input `invalid.rf`\n",
+                "{args:?}: the same-file refusal must win over the unreadable source"
+            );
+            assert_eq!(
+                fs::read(&source).expect("read source"),
+                invalid,
+                "the build changed the source bytes"
+            );
+            let after = fs::metadata(&alias).expect("alias metadata");
+            assert_eq!(
+                (after.dev(), after.ino()),
+                (before.dev(), before.ino()),
+                "the alias no longer names the source"
+            );
+            assert_eq!(after.nlink(), 2, "the hard link was replaced");
+        }
+        assert_eq!(
+            dir.entries(),
+            vec![
+                "alias.rf",
+                "invalid.rf",
+                "lex-after-parse.rf",
+                "parse-before-check.rf",
+                "prog"
+            ],
+            "the refused build left unexpected files"
+        );
+    }
+}
+
 // REQ-072, REQ-079: every code in the registry is exercised by at least one
 // case, and no case reports a code outside the registry.
 //
@@ -2267,37 +2455,7 @@ fn parenthesised_unit_calls_report_the_outer_expression_start() {
 
 #[test]
 fn every_registered_code_is_exercised() {
-    let registry: &[&str] = &[
-        codes::E0101,
-        codes::E0102,
-        codes::E0103,
-        codes::E0104,
-        codes::E0105,
-        codes::E0201,
-        codes::E0202,
-        codes::E0203,
-        codes::E0204,
-        codes::E0205,
-        codes::E1001,
-        codes::E1002,
-        codes::E1003,
-        codes::E1004,
-        codes::E1005,
-        codes::E1006,
-        codes::E1007,
-        codes::E1008,
-        codes::E1101,
-        codes::E1102,
-        codes::E1103,
-        codes::E1104,
-        codes::E1105,
-        codes::E1106,
-        codes::E1107,
-        codes::E1108,
-        codes::E1109,
-        codes::E1110,
-        codes::E1111,
-    ];
+    let registry: &[&str] = codes::ALL;
     assert_eq!(registry.len(), 29, "the M1 registry has 29 codes");
     let unique: HashSet<&str> = registry.iter().copied().collect();
     assert_eq!(unique.len(), registry.len(), "registry codes are unique");
@@ -2330,16 +2488,38 @@ fn every_registered_code_is_exercised() {
         documented, defined,
         "the diagnostics.md registry and the compiler codes differ"
     );
-    // `E0204` is exercised by `nesting_limit_reports_its_diagnostic` below
-    // instead of the corpus table: its source is generated from the parser's
-    // own limit, which is not `const` data the table can hold.
-    let mut covered: HashSet<&str> = CASES.iter().map(|case| case.code).collect();
-    covered.insert(codes::E0204);
-    covered.insert(codes::E0205);
-    let expected: HashSet<&str> = registry
+    // `E0204` and `E0205` are exercised by their own diagnostic tests
+    // instead of the corpus table: their sources are generated from the
+    // compiler's limits, which are not `const` data the table can hold. Build
+    // those generated programs with the real binary and record the code each
+    // reported, so deleting either test fails this coverage check instead of
+    // passing on a hand-inserted constant (recheck7 C5).
+    let mut covered: HashSet<String> = CASES.iter().map(|case| case.code.to_string()).collect();
+    let dynamic_dir = TempDir::new("diag-dynamic-codes");
+    let limit = reef::sema::MAX_FUNCTION_PARAMETERS as usize;
+    let params: Vec<String> = (0..=limit).map(|i| format!("p{i}: Int")).collect();
+    let over_params = format!("fn f({}) {{ }}\nfn main() {{ }}\n", params.join(", "));
+    for (name, source) in [
+        ("nesting.rf", nesting_limit_source()),
+        ("params.rf", over_params),
+    ] {
+        write_source(&dynamic_dir, name, &source);
+        let run = reef(&dynamic_dir, &["build", name, "-o", "prog"]);
+        assert_eq!(run.status, 1, "{name} should be rejected:\n{}", run.err());
+        let code = reported_code(&run);
+        assert!(
+            registry.contains(&code.as_str()),
+            "{name} reported an unregistered code {code}"
+        );
+        assert!(
+            covered.insert(code.clone()),
+            "{name} reported {code}, already covered by a corpus case"
+        );
+    }
+    let expected: HashSet<String> = registry
         .iter()
-        .copied()
-        .filter(|code| *code != codes::E1108)
+        .map(|code| code.to_string())
+        .filter(|code| code != codes::E1108)
         .collect();
     assert_eq!(
         covered, expected,
@@ -2368,6 +2548,21 @@ fn every_registered_code_is_exercised() {
     }
     assert_eq!(names.len(), 124, "the diagnostic corpus has 124 cases");
     assert_eq!(CASES.len(), 124, "the case table has 124 rows");
+}
+
+/// Returns the diagnostic code shown on the first standard error line, such
+/// as `E0204`, from a line shaped `file:line:column: error[CODE]: message`.
+fn reported_code(run: &Run) -> String {
+    let stderr = run.err();
+    let first = stderr.lines().next().unwrap_or("");
+    let rest = first
+        .split_once("error[")
+        .unwrap_or_else(|| panic!("no diagnostic code in {first:?}"))
+        .1;
+    let (code, _) = rest
+        .split_once(']')
+        .unwrap_or_else(|| panic!("unclosed diagnostic code in {first:?}"));
+    code.to_string()
 }
 
 // REQ-072, REQ-078: each reported diagnostic is one header line and two
@@ -2688,11 +2883,64 @@ fn the_conformance_table_matches_the_requirements_in_the_spec() {
         defined.len()
     );
 
-    // Every traceability row must name at least one concrete verification: a
-    // test function (`::name`, `::tests::name`, or a module test reference).
-    // A row whose verified-by cell is empty, or only a gap note, loses its
-    // traceability silently.
-    let mut bare = Vec::new();
+    // Every traceability row must name at least one well-formed test
+    // reference in its verified-by cell, and every backticked token with `::`
+    // in that cell must be one. A row whose only reference is malformed (such
+    // as `bogus::missing`) still satisfies a non-empty check but resolves to
+    // nothing; report it with its requirement id (recheck7 C5).
+    let problems = row_reference_problems(&conformance);
+    assert!(
+        problems.is_empty(),
+        "traceability rows with unusable test references: {problems:?}"
+    );
+}
+
+/// Splits a traceability cell into the text of its backticked tokens.
+fn backticked(cell: &str) -> Vec<&str> {
+    let mut tokens = Vec::new();
+    let mut rest = cell;
+    while let Some(start) = rest.find('`') {
+        let after = &rest[start + 1..];
+        let Some(end) = after.find('`') else {
+            break;
+        };
+        tokens.push(&after[..end]);
+        rest = &after[end + 1..];
+    }
+    tokens
+}
+
+/// Returns whether `token` is a well-formed test reference: either
+/// `tests/<file>.rs::<function>` or `<module>::tests::<function>`.
+fn is_test_reference(token: &str) -> bool {
+    let identifier = |text: &str| {
+        !text.is_empty() && text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    };
+    let lower = |text: &str| {
+        !text.is_empty()
+            && text
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
+    };
+    if let Some((module, name)) = token.split_once("::tests::") {
+        return lower(module) && identifier(name);
+    }
+    if let Some((file, name)) = token.split_once("::") {
+        if let Some(stem) = file
+            .strip_prefix("tests/")
+            .and_then(|rest| rest.strip_suffix(".rs"))
+        {
+            return lower(stem) && identifier(name);
+        }
+    }
+    false
+}
+
+/// Checks the verified-by cell of every traceability row. Each row must name
+/// at least one well-formed test reference, and every backticked token that
+/// contains `::` must be one; returns a description of each problem.
+fn row_reference_problems(conformance: &str) -> Vec<String> {
+    let mut problems = Vec::new();
     for line in conformance.lines() {
         let Some(rest) = line.strip_prefix("| `REQ-") else {
             continue;
@@ -2703,16 +2951,51 @@ fn the_conformance_table_matches_the_requirements_in_the_spec() {
         }
         let id = format!("REQ-{digits}");
         let cells: Vec<&str> = line.split('|').collect();
-        let verified = cells.get(2).copied().unwrap_or("").trim();
-        let has_test = verified.contains("::") || verified.contains(".rf");
-        if !has_test {
-            bare.push(id);
+        let verified = cells.get(2).copied().unwrap_or("");
+        let mut valid = 0usize;
+        for token in backticked(verified) {
+            if !token.contains("::") {
+                continue;
+            }
+            if is_test_reference(token) {
+                valid += 1;
+            } else {
+                problems.push(format!("{id} names malformed test reference `{token}`"));
+            }
+        }
+        if valid == 0 {
+            problems.push(format!("{id} names no well-formed test reference"));
         }
     }
-    assert!(
-        bare.is_empty(),
-        "traceability rows without a concrete test reference: {bare:?}"
-    );
+    problems
+}
+
+// The per-row reference check must accept well-formed references, reject a
+// row whose only reference is malformed, reject a malformed token even next
+// to a valid one, and require at least one test reference (a fixture name
+// alone does not resolve to a test).
+
+#[test]
+fn row_reference_check_rejects_malformed_entries() {
+    let good =
+        "| `REQ-003` | `lexer::tests::whitespace_separates_tokens`; `tests/e2e.rs::req_003` |";
+    assert!(row_reference_problems(good).is_empty());
+
+    let only_malformed = "| `REQ-003` | `bogus::missing` |";
+    let problems = row_reference_problems(only_malformed);
+    assert_eq!(problems.len(), 2, "{problems:?}");
+    assert!(problems[0].contains("REQ-003") && problems[0].contains("bogus::missing"));
+    assert!(problems[1].contains("REQ-003") && problems[1].contains("no well-formed"));
+
+    let mixed = "| `REQ-003` | `lexer::tests::whitespace_separates_tokens`; `bogus::missing` |";
+    let problems = row_reference_problems(mixed);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("bogus::missing"));
+
+    let fixture_only = "| `REQ-003` | `arith.rf` |";
+    let problems = row_reference_problems(fixture_only);
+    assert_eq!(problems.len(), 1, "{problems:?}");
+    assert!(problems[0].contains("no well-formed"));
 }
 
 // Fixture ownership: a traceability cell that names a fixture file (such as
@@ -2764,76 +3047,27 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
         let id = format!("REQ-{digits}");
         let cells: Vec<&str> = line.split('|').collect();
         let verified = cells.get(2).copied().unwrap_or("");
-        // Walk each `name` or `name` (`a.rf`, `b.rf`) group: every fixture
-        // named in the parenthetical after a test must be loaded by it.
-        let mut tokens = verified.split(|c: char| {
-            !(c.is_ascii_alphanumeric()
-                || c == '_'
-                || c == ':'
-                || c == '/'
-                || c == '.'
-                || c == ','
-                || c == '('
-                || c == ')'
-                || c == ' ')
-        });
-        let mut pending: Option<String> = None;
-        let mut in_parens: Option<String> = None;
-        let mut chars = verified.chars().peekable();
-        let _ = &mut tokens;
-        // Simple state machine over the cell text.
-        let mut test_name: Option<String> = None;
-        let text = verified;
-        let mut index = 0;
-        let bytes = text.as_bytes();
+        // Walk the backticked tokens of the verified-by cell in order: a test
+        // reference sets the current owner, and a fixture that follows it
+        // must be loaded by that test's body.
         let mut last_test: Option<String> = None;
-        while index < bytes.len() {
-            let c = bytes[index] as char;
-            if c == ':' && text[index..].starts_with("::") {
-                // Read an identifier after .rs:: or tests::
-                let mut start = index + 2;
-                while start < text.len() {
-                    let ch = bytes[start] as char;
-                    if ch.is_ascii_alphanumeric() || ch == '_' {
-                        start += 1;
-                    } else {
-                        break;
-                    }
-                }
-                if start > index + 2 {
-                    last_test = Some(text[index + 2..start].to_string());
-                    index = start;
-                    continue;
-                }
+        for token in backticked(verified) {
+            if token.contains("::") {
+                let name = token.rsplit("::").next().unwrap_or_default();
+                last_test = Some(name.to_string());
+            } else if token.ends_with(".rf") {
+                let owner = last_test.as_deref().unwrap_or("");
+                let loads = bodies
+                    .get(owner)
+                    .map(|body| body.contains(&format!("\"{token}\"")))
+                    .unwrap_or(false);
+                assert!(
+                    loads,
+                    "row {id} attributes `{token}` to `{owner}`, which does not load it"
+                );
+                checked_rows += 1;
             }
-            if c == '`' {
-                // Read a backtick token; if it is a .rf file and it follows a
-                // test inside parentheses, check the loader.
-                let mut start = index + 1;
-                while start < text.len() && (bytes[start] as char) != '`' {
-                    start += 1;
-                }
-                let token = &text[index + 1..start.min(text.len())];
-                if let Some((_, name)) = token.split_once("::") {
-                    last_test = Some(name.to_string());
-                } else if token.ends_with(".rf") {
-                    let owner = last_test.as_deref().unwrap_or("");
-                    let loads = bodies
-                        .get(owner)
-                        .map(|body| body.contains(&format!("\"{token}\"")))
-                        .unwrap_or(false);
-                    assert!(
-                        loads,
-                        "row {id} attributes `{token}` to `{owner}`, which does not load it"
-                    );
-                    checked_rows += 1;
-                }
-                index = start + 1;
-                continue;
-            }
-            index += 1;
         }
-        let _ = (&mut pending, &mut in_parens, &mut test_name);
     }
     assert!(
         checked_rows >= 10,
