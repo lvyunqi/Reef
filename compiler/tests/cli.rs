@@ -1162,9 +1162,13 @@ fn output_named_like_a_scratch_directory_builds() {
         .collect();
     names.sort();
     assert_eq!(names.len(), 2, "extra files left: {names:?}");
-    assert_eq!(names[0], "hello.rf");
-    assert!(names[1].starts_with(".reef-"), "{names:?}");
-    let built = run_program(&dir.join(&names[1]));
+    assert!(names.contains(&"hello.rf".to_string()), "{names:?}");
+    let output_name = names
+        .iter()
+        .find(|name| name.starts_with(".reef-"))
+        .expect("the output named like a scratch candidate is present")
+        .clone();
+    let built = run_program(&dir.join(&output_name));
     assert_eq!(built.status, 0);
     assert_eq!(built.out(), "hello\n");
 }
