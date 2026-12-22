@@ -74,7 +74,7 @@ that job is green.
 | `REQ-053` | `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`); trap fixtures |
 | `REQ-054` | `tests/e2e.rs::req_054_division_truncates_towards_zero` (`arith.rf`, `overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds` |
 | `REQ-055` | `tests/e2e.rs::req_055_remainder_sign` (`arith.rf`, `overflow_rem.rf`, `rem_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds` |
-| `REQ-056` | `tests/e2e.rs::req_056_trap_diagnostic` (all trap fixtures) |
+| `REQ-056` | `tests/e2e.rs::req_056_trap_diagnostic` (all trap fixtures); `tests/e2e.rs::req_056_trap_diagnostic_write_failure_keeps_status_70`; `tests/e2e.rs::req_056_trap_diagnostic_to_a_closed_pipe_still_exits_70`; `tests/e2e.rs::req_056_trap_diagnostic_short_write_on_stderr_is_retried` |
 | `REQ-057` | `tests/e2e.rs::req_057_evaluation_order` (`order.rf`) |
 | `REQ-058` | `tests/e2e.rs::req_058_traps_are_unrecoverable` |
 | `REQ-059` | `tests/e2e.rs::req_059_comparisons_never_trap` (`bools.rf`, `int_bounds.rf`) |

@@ -274,6 +274,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- `docs/spec`: REQ-076 now states that help and version output exits 0 only
+  when the text is written (a rejected write is the REQ-086 driver error);
+  REQ-056 states the trap diagnostic follows the REQ-064 bytes-and-order
+  contract on standard error and exits 70 even when the line cannot be
+  written. Add three Linux e2e tests: a trap with `/dev/full` stderr, one
+  with a closed stderr pipe (no SIGPIPE kill), and one with a stderr shim
+  that forces repeated short writes and logs them.
 - `docs/spec/semantics.md`: REQ-027 now defines the discarded context (the
   tail of a block whose value is dropped accepts any expression, including
   `print` and an `Int` or `Bool` value, and still checks it) separately from

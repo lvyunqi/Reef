@@ -1893,6 +1893,182 @@ fn req_064_short_write_recovers_across_chunked_print() {
     );
 }
 
+// REQ-056: the trap diagnostic is written to standard error with the same
+// bytes-and-order contract as print output (REQ-064). When standard error
+// cannot take the bytes (a full device), the attempt ends, the exit status
+// is still 70, and nothing else is written. A trap whose standard error is a
+// full device must keep any earlier stdout output.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_056_trap_diagnostic_write_failure_keeps_status_70() {
+    require_linux!();
+    let dir = TempDir::new("req056-stderr-full");
+    let source = concat!(
+        "fn main() {\n",
+        "    print(\"before\");\n",
+        "    let zero: Int = 0;\n",
+        "    print(1 / zero);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "case.rf", source);
+    build_ok(&dir, &input, "prog");
+    let full = fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("open /dev/full");
+    let output = std::process::Command::new("./prog")
+        .current_dir(dir.path())
+        .stderr(full)
+        .output()
+        .expect("run prog with a full standard error");
+    assert_eq!(
+        output.status.code(),
+        Some(70),
+        "a trap with an unwritable standard error must still exit 70: {:?}",
+        output.status
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "before\n",
+        "earlier stdout output must be kept"
+    );
+}
+
+// REQ-056: a trap diagnostic written to a closed pipe on standard error must
+// not be killed by SIGPIPE before the exit: SIGPIPE is ignored at the
+// program's entry, so the write returns EPIPE, the attempt ends, and the
+// process still exits with status 70.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_056_trap_diagnostic_to_a_closed_pipe_still_exits_70() {
+    require_linux!();
+    let dir = TempDir::new("req056-stderr-pipe");
+    let source = concat!(
+        "fn main() {\n",
+        "    print(\"before\");\n",
+        "    let zero: Int = 0;\n",
+        "    print(1 / zero);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "case.rf", source);
+    build_ok(&dir, &input, "prog");
+    let (reader, writer) = std::io::pipe().expect("create a pipe");
+    drop(reader);
+    let output = std::process::Command::new("./prog")
+        .current_dir(dir.path())
+        .stderr(std::process::Stdio::from(writer))
+        .stdout(std::process::Stdio::piped())
+        .output()
+        .expect("run prog with a closed standard-error pipe");
+    assert_eq!(
+        output.status.code(),
+        Some(70),
+        "SIGPIPE must not kill the trap path: {:?}",
+        output.status
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        "before\n",
+        "earlier stdout output must be kept"
+    );
+}
+
+// REQ-056: a short write on standard error is retried until the whole trap
+// line is written. The shim accepts at most four bytes per write and logs
+// each requested/returned length, so the test proves the short writes
+// happened; the stderr captured by the parent must carry the complete line.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_056_trap_diagnostic_short_write_on_stderr_is_retried() {
+    require_linux!();
+    let dir = TempDir::new("req056-stderr-short");
+    let source = concat!(
+        "fn main() {\n",
+        "    let zero: Int = 0;\n",
+        "    print(1 / zero);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "case.rf", source);
+    build_ok(&dir, &input, "prog");
+
+    let shim = dir.join("shim.c");
+    fs::write(
+        &shim,
+        concat!(
+            "#define _GNU_SOURCE\n",
+            "#include <dlfcn.h>\n",
+            "#include <unistd.h>\n",
+            "#include <fcntl.h>\n",
+            "#include <stdlib.h>\n",
+            "#include <string.h>\n",
+            "#include <stdio.h>\n",
+            "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
+            "static void note(int fd, size_t req, size_t ret) {\n",
+            "    const char *path = getenv(\"REEF_WRITE_SHIM_LOG\");\n",
+            "    if (!path) return;\n",
+            "    int log = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);\n",
+            "    if (log >= 0) {\n",
+            "        char line[128];\n",
+            "        int len = snprintf(line, sizeof(line), \"short %d %zu %zu\\n\", fd, req, ret);\n",
+            "        if (len > 0) { real_write(log, line, (size_t)len); }\n",
+            "        close(log);\n",
+            "    }\n",
+            "}\n",
+            "ssize_t write(int fd, const void *buf, size_t count) {\n",
+            "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
+            "    if (fd == 2 && count > 4) {\n",
+            "        size_t quarter = count / 4;\n",
+            "        ssize_t done = real_write(fd, buf, quarter);\n",
+            "        if (done > 0) note(fd, count, (size_t)done);\n",
+            "        return done;\n",
+            "    }\n",
+            "    return real_write(fd, buf, count);\n",
+            "}\n",
+        ),
+    )
+    .expect("write the write shim");
+    let shim_so = dir.join("shim.so");
+    let status = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&shim_so)
+        .arg(&shim)
+        .arg("-ldl")
+        .status()
+        .expect("run cc for the shim");
+    assert!(status.success(), "cc could not build the write shim");
+
+    let output = std::process::Command::new("./prog")
+        .current_dir(dir.path())
+        .env("LD_PRELOAD", "./shim.so")
+        .env("REEF_WRITE_SHIM_LOG", "shim.log")
+        .output()
+        .expect("run prog with the shim");
+    assert_eq!(output.status.code(), Some(70), "trap exit status");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: runtime trap: division by zero at case.rf:3:13\n"
+    );
+    let log = fs::read_to_string(dir.join("shim.log")).expect("read the shim log");
+    let mut entries = 0;
+    for line in log.lines() {
+        let fields: Vec<&str> = line.split_whitespace().collect();
+        assert_eq!(fields.first().copied(), Some("short"), "{line:?}");
+        let fd: i32 = fields[1].parse().expect("fd");
+        let requested: usize = fields[2].parse().expect("requested");
+        let returned: usize = fields[3].parse().expect("returned");
+        assert_eq!(fd, 2, "only standard error was shortened: {line:?}");
+        assert!(returned > 0 && returned < requested, "{line:?}");
+        entries += 1;
+    }
+    assert!(
+        entries >= 2,
+        "the shim did not force repeated short writes on stderr: {log:?}"
+    );
+}
+
 // REQ-064: a write to a pipe whose reader has closed must not kill the
 // program by SIGPIPE. The read end is closed before the child starts, so
 // write returns EPIPE and the program continues to its next statement: a

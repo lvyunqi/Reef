@@ -58,7 +58,9 @@ same code, file, line, column, message, reason, and help text.
 
 **REQ-076.** A successful build writes nothing to standard output or standard
 error. `reef --help`, `reef --version`, and `reef build --help` write to
-standard output and exit 0.
+standard output and exit 0 when the text is written; if standard output
+rejects the write, the failure is a driver error on standard error with
+status 1 ([cli.md](cli.md) `REQ-080`, `REQ-086`).
 
 ## Driver errors
 

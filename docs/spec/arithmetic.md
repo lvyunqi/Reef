@@ -39,8 +39,8 @@ zero: a zero divisor traps with cause `division by zero`. `-9223372036854775808 
 traps with cause `integer overflow`. A successful remainder never overflows.
 
 **REQ-056.** A trap is a defined failure of the program at run time. When a
-trap occurs, the program MUST write exactly one diagnostic line to standard
-error and MUST exit with status 70. The line has the form
+trap occurs, the program MUST attempt to write exactly one diagnostic line to
+standard error and MUST exit with status 70. The line has the form
 
 ```text
 error: runtime trap: <cause> at <file>:<line>:<column>
@@ -51,6 +51,13 @@ where `<cause>` is `integer overflow` or `division by zero`, and
 (the operator token for binary operators, the `-` token for unary minus), with
 `<file>` the path string given to `reef build`, escaped as [diagnostics.md](diagnostics.md)
 `REQ-090` describes. The line ends with a single line feed. Nothing else is written to standard error by the trap.
+The write follows the bytes-and-order contract of [io.md](io.md) `REQ-064`:
+when standard error accepts the bytes, the line appears in full; a partial
+write is retried, and a write that cannot make progress (a closed pipe, a
+full device, or an error other than interruption or a retryable condition)
+ends the attempt, after which the prefix already accepted remains and any
+bytes not accepted are not written. The exit status is 70 in every case,
+including when the line cannot be written at all.
 Output already written by earlier `print` statements is not removed. The
 process MUST NOT return from the trap.
 
