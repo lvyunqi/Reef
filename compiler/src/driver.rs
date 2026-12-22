@@ -48,7 +48,13 @@ pub fn run(args: &[String]) -> i32 {
     match first.as_str() {
         "--help" | "--version" => {
             if args.len() > 1 {
-                return usage_error(&format!("unexpected argument `{}`", args[1]), TOP_USAGE);
+                return usage_error(
+                    &format!(
+                        "unexpected argument `{}`",
+                        crate::diag::escape_text(&args[1])
+                    ),
+                    TOP_USAGE,
+                );
             }
             if first == "--help" {
                 println!("{TOP_USAGE}");
@@ -58,10 +64,14 @@ pub fn run(args: &[String]) -> i32 {
             0
         }
         "build" => build(&args[1..]),
-        other if other.starts_with('-') => {
-            usage_error(&format!("unknown option `{other}`"), TOP_USAGE)
-        }
-        other => usage_error(&format!("unknown subcommand `{other}`"), TOP_USAGE),
+        other if other.starts_with('-') => usage_error(
+            &format!("unknown option `{}`", crate::diag::escape_text(other)),
+            TOP_USAGE,
+        ),
+        other => usage_error(
+            &format!("unknown subcommand `{}`", crate::diag::escape_text(other)),
+            TOP_USAGE,
+        ),
     }
 }
 
@@ -80,7 +90,10 @@ pub fn build(args: &[String]) -> i32 {
         if argument == "--help" {
             if args.len() > index + 1 {
                 return usage_error(
-                    &format!("unexpected argument `{}`", args[index + 1]),
+                    &format!(
+                        "unexpected argument `{}`",
+                        crate::diag::escape_text(&args[index + 1])
+                    ),
                     BUILD_USAGE,
                 );
             }
@@ -130,7 +143,10 @@ pub fn build(args: &[String]) -> i32 {
             }
             if value != "text" && value != "json" {
                 return usage_error(
-                    &format!("unknown error format `{value}` (expected `text` or `json`)"),
+                    &format!(
+                        "unknown error format `{}` (expected `text` or `json`)",
+                        crate::diag::escape_text(value)
+                    ),
                     BUILD_USAGE,
                 );
             }
@@ -145,7 +161,10 @@ pub fn build(args: &[String]) -> i32 {
             );
         }
         if argument.starts_with('-') {
-            return usage_error(&format!("unknown option `{argument}`"), BUILD_USAGE);
+            return usage_error(
+                &format!("unknown option `{}`", crate::diag::escape_text(argument)),
+                BUILD_USAGE,
+            );
         }
         if input.is_some() {
             return usage_error("more than one input path", BUILD_USAGE);
@@ -260,7 +279,9 @@ enum Outcome {
 fn compile(input: &str, output: &str, json: bool) -> i32 {
     if same_file(input, output) {
         return driver_error(&format!(
-            "output path `{output}` is the same file as the input `{input}`"
+            "output path `{}` is the same file as the input `{}`",
+            crate::diag::escape_text(output),
+            crate::diag::escape_text(input)
         ));
     }
     let source_path = input.to_string();
@@ -294,7 +315,10 @@ fn pipeline(input: &str, output: &str) -> Outcome {
         let source = match fs::read_to_string(input) {
             Ok(source) => source,
             Err(error) => {
-                return Outcome::Error(format!("cannot read `{input}`: {error}"));
+                return Outcome::Error(format!(
+                    "cannot read `{}`: {error}",
+                    crate::diag::escape_text(input)
+                ));
             }
         };
         let tokens = match lexer::lex(&source) {

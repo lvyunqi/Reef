@@ -146,6 +146,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - A parenthesised group is transparent to the block-tail position: `(print(1))`
   is now a valid tail expression where `print(1)` is, instead of `E1111`
   (REQ-014, REQ-060).
+- A source path that contains a line feed, carriage return, or backslash is
+  escaped as `\\`, `\n`, `\r` in text diagnostics, trap messages, and
+  driver errors, so their line formats hold for any path (REQ-090); JSON
+  output keeps the raw path.
 - A function declaration may have at most 1024 parameters: a longer parameter
   list is rejected with the new diagnostic `E0205` at the name of the first
   parameter past the limit, instead of reaching a Cranelift assertion through

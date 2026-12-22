@@ -2051,6 +2051,63 @@ fn the_specification_states_the_parameter_limit() {
     );
 }
 
+// REQ-090: a text path escapes backslash, line feed, and carriage return so
+// the three-line diagnostic and one-line driver error formats hold for any
+// path; JSON keeps the raw path. A file name may contain a line feed only on
+// Unix.
+
+#[cfg(unix)]
+#[test]
+fn text_path_escapes_line_breaks() {
+    let dir = TempDir::new("diag-path-escape");
+    let name = "line\nbreak.rf";
+    let source = "fn main() {\n    let x: Int = true;\n}\n";
+    fs::write(dir.join(name), source).expect("write source");
+    let run = reef(&dir, &["build", name, "-o", "prog"]);
+    let stderr = run.err();
+    assert_eq!(run.status, 1, "stderr: {stderr:?}");
+    assert_eq!(
+        stderr.lines().count(),
+        3,
+        "expected three lines: {stderr:?}"
+    );
+    assert!(
+        stderr.starts_with("line\\nbreak.rf:2:18: error[E1101]: "),
+        "text path was not escaped: {stderr:?}"
+    );
+    assert!(!dir.join("prog").exists());
+
+    let json_run = reef(&dir, &["build", "--error-format=json", name, "-o", "prog"]);
+    assert_eq!(json_run.status, 1, "stderr: {}", json_run.err());
+    assert!(
+        json_run.err().contains("\"file\":\"line\\nbreak.rf\""),
+        "JSON keeps the raw path: {}",
+        json_run.err()
+    );
+    assert_eq!(json_run.err().lines().count(), 1);
+
+    // A driver error about a path with a line feed is still one line.
+    let missing = reef(&dir, &["build", "no\nsuch.rf"]);
+    assert_eq!(missing.status, 1);
+    assert_eq!(missing.err().lines().count(), 1, "{}", missing.err());
+    assert!(
+        missing
+            .err()
+            .starts_with("error: cannot read `no\\nsuch.rf`: "),
+        "driver error path was not escaped: {:?}",
+        missing.err()
+    );
+}
+
+#[test]
+fn text_path_escape_is_reversible_and_plain_paths_are_unchanged() {
+    assert_eq!(reef::diag::escape_text("a\\b"), "a\\\\b");
+    assert_eq!(reef::diag::escape_text("a\nb"), "a\\nb");
+    assert_eq!(reef::diag::escape_text("a\rb"), "a\\rb");
+    assert_eq!(reef::diag::escape_text("plain.rf"), "plain.rf");
+    assert_eq!(reef::diag::escape_text("sub/bad.rf"), "sub/bad.rf");
+}
+
 // REQ-072, REQ-079: every code in the registry is exercised by at least one
 // case, and no case reports a code outside the registry.
 //

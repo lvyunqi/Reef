@@ -98,6 +98,26 @@ impl Location {
     }
 }
 
+/// Escapes user text for a single-line text message.
+///
+/// A path may contain a line feed, a carriage return, or a backslash. Written
+/// raw, a line feed would break a diagnostic's fixed three-line form or turn
+/// a one-line driver error into two lines. In text output those three
+/// characters are written as the two-character escapes \\, \n, and \r, so the
+/// text can be read back unambiguously. JSON output needs no such escape.
+pub fn escape_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
 /// A single error found while compiling a source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -139,7 +159,11 @@ impl Diagnostic {
         let _ = writeln!(
             out,
             "{}:{}:{}: error[{}]: {}",
-            file, self.location.line, self.location.column, self.code, self.message
+            escape_text(file),
+            self.location.line,
+            self.location.column,
+            self.code,
+            self.message
         );
         let _ = writeln!(out, "  = reason: {}", self.reason);
         let _ = writeln!(out, "  = help: {}", self.help);

@@ -1,7 +1,7 @@
 # Diagnostics
 
 Normative requirements in this document use identifiers `REQ-070` to
-`REQ-079`.
+`REQ-079`, and `REQ-090`.
 
 ## What is reported
 
@@ -10,10 +10,10 @@ exactly one diagnostic on standard error and exit with status 1. A failed
 build MUST NOT create or modify the output file.
 
 **REQ-071.** A diagnostic is located at a source position. In text form the
-location is `<file>:<line>:<column>`; `<file>` is exactly the path string given
-to `reef build`, and `<line>` and `<column>` are one-based as defined in
-[lexical.md](lexical.md) `REQ-002`. The position is the start of the token or
-construct identified in the registry below.
+location is `<file>:<line>:<column>`; `<file>` is the path string given to
+`reef build` (escaped as REQ-090 describes), and `<line>` and `<column>` are
+one-based as defined in [lexical.md](lexical.md) `REQ-002`. The position is
+the start of the token or construct identified in the registry below.
 
 **REQ-072.** Every diagnostic carries a stable code (`E` followed by four
 digits), a short message saying what is wrong, a one-sentence reason saying
@@ -113,6 +113,13 @@ Codes in use in M1:
 
 Codes `E0106` to `E0199`, `E0206` to `E0999`, `E1112` to `E9999` are
 unassigned in M1 and reserved for future errors.
+
+**REQ-090.** In text output, a path that contains a backslash, a line feed
+(U+000A), or a carriage return (U+000D) is written with those characters as
+the two-character escapes `\\`, `\n`, and `\r`, in every text message a path
+appears in: a diagnostic, a runtime trap, and a driver error. Any other path
+is written unchanged. JSON output is unchanged: the `file` field carries the
+path as a JSON string.
 
 ## How the compiler chooses a diagnostic
 

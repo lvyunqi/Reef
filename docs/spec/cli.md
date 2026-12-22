@@ -19,8 +19,9 @@ line `reef <version>` where `<version>` is the package version. `reef --help`
 prints a short usage summary. Both exit with status 0. With no arguments,
 `reef` is a usage error (REQ-085).
 
-**REQ-081.** `reef build` takes exactly one input path. The path is used
-verbatim in diagnostics and trap messages. If `-o` is omitted the output path
+**REQ-081.** `reef build` takes exactly one input path. The path is used in
+diagnostics and trap messages, escaped in text output as
+[diagnostics.md](diagnostics.md) `REQ-090` describes. If `-o` is omitted the output path
 is `a.out` in the current directory. If `-o <output>` is given, the program is
 written to `<output>`; an existing file at that path is replaced only after a
 successful link and failed builds leave it untouched. Both `-o <path>` and

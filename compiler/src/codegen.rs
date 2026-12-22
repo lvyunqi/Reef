@@ -431,8 +431,10 @@ fn function_literals(function: &hir::Function, literals: &[Vec<u8>]) -> Vec<usiz
 /// Formats the trap message for `cause` at `location`.
 fn trap_message(file: &str, cause: &str, location: &Location) -> String {
     format!(
-        "error: runtime trap: {cause} at {file}:{}:{}\n",
-        location.line, location.column
+        "error: runtime trap: {cause} at {}:{}:{}\n",
+        crate::diag::escape_text(file),
+        location.line,
+        location.column
     )
 }
 

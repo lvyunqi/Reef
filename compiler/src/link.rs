@@ -114,10 +114,16 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     }
 
     if let Err(message) = check_replaceable(output_path) {
-        return Err(format!("cannot write output file `{output}`: {message}"));
+        return Err(format!(
+            "cannot write output file `{}`: {message}",
+            crate::diag::escape_text(output)
+        ));
     }
     if let Err(error) = fs::rename(&partial_path, output_path) {
-        return Err(format!("cannot write output file `{output}`: {error}"));
+        return Err(format!(
+            "cannot write output file `{}`: {error}",
+            crate::diag::escape_text(output)
+        ));
     }
     Ok(())
 }

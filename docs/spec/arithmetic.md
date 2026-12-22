@@ -49,8 +49,8 @@ error: runtime trap: <cause> at <file>:<line>:<column>
 where `<cause>` is `integer overflow` or `division by zero`, and
 `<file>:<line>:<column>` is the source location of the operator that trapped
 (the operator token for binary operators, the `-` token for unary minus), with
-`<file>` exactly the path string given to `reef build`. The line ends with a
-single line feed. Nothing else is written to standard error by the trap.
+`<file>` the path string given to `reef build`, escaped as [diagnostics.md](diagnostics.md)
+`REQ-090` describes. The line ends with a single line feed. Nothing else is written to standard error by the trap.
 Output already written by earlier `print` statements is not removed. The
 process MUST NOT return from the trap.
 
