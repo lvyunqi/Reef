@@ -274,6 +274,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck6 A2: at the left side of `==` / `!=` the other operand's type
+  is unknown, so a unit function is no longer told to be called as an
+  operand (E1104) and a value-returning function or variable-call now
+  names the matching operand type instead of suggesting an edit that
+  still fails; a known right operand's type is named in the E1104 unit
+  help too. Extend `diagnostic_help_suggestions_check` with both orders.
 - recheck6 A1: at the nesting bound the parser now checks that a block
   starts with `{` and an expression starts with a valid starter token
   before charging a level, so an illegal token like `=` or `;` at depth

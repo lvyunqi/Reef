@@ -1061,25 +1061,44 @@ fn function_used_as_value(
                 )
             }
         }
-        Context::OperandSame(other) => {
-            let wanted = other.unwrap_or(function_type);
-            if function_type == wanted {
-                format!(
-                    "call the function as `{name}(...)` to produce a `{}` operand.",
-                    function_type.name()
-                )
-            } else if function_type == HType::Unit {
-                format!(
-                    "call the function as a statement `{name}(...);`; it returns no value and cannot be an operand of `==` or `!=`."
-                )
-            } else {
-                format!(
-                    "both operands must have the same type; `{name}(...)` returns `{}`. Use an expression of type `{}` or change the other operand.",
-                    function_type.name(),
-                    wanted.name()
-                )
+        Context::OperandSame(other) => match other {
+            Some(ty) => {
+                if function_type == ty {
+                    format!(
+                        "call the function as `{name}(...)` to produce a `{}` operand.",
+                        ty.name()
+                    )
+                } else if function_type == HType::Unit {
+                    format!(
+                        "call the function as a statement `{name}(...);`; it returns no value and cannot be an operand of `==` or `!=`. Use a `{}` expression here.",
+                        ty.name()
+                    )
+                } else {
+                    format!(
+                        "both operands must have the same type; `{name}(...)` returns `{}`. Use an expression of type `{}` or change the other operand.",
+                        function_type.name(),
+                        ty.name()
+                    )
+                }
             }
-        }
+            None => {
+                // Left side of `==` / `!=`: the other operand's type is not
+                // known yet, so the help names an edit that does check: call
+                // the function and make the other operand its type, or
+                // replace the name with a value of the other operand's type.
+                // A unit function can never be an operand (recheck6 A2).
+                if function_type == HType::Unit {
+                    format!(
+                        "call the function as a statement `{name}(...);`; it returns no value and cannot be an operand of `==` or `!=`. Use an `Int` or `Bool` expression here."
+                    )
+                } else {
+                    format!(
+                        "both operands of `==` and `!=` must have the same type, either `Int` or `Bool`: call the function as `{name}(...)` and compare it with an `{}` operand, or use an expression of the other operand's type.",
+                        function_type.name()
+                    )
+                }
+            }
+        },
         Context::Value => {
             if function_type == HType::Unit {
                 format!("call the function as a statement `{name}(...);`; it returns no value.")
@@ -1188,8 +1207,8 @@ fn variable_called_as_function(
                 )
             }
         }
-        Context::OperandSame(other) => {
-            if let Some(ty) = other {
+        Context::OperandSame(other) => match other {
+            Some(ty) => {
                 if variable_type == ty {
                     format!(
                         "remove the argument list after `{name}` to compare its `{}` value.",
@@ -1202,12 +1221,12 @@ fn variable_called_as_function(
                         ty.name()
                     )
                 }
-            } else {
-                format!(
-                    "remove the argument list after `{name}`, or rename the call to the function you meant."
-                )
             }
-        }
+            None => format!(
+                "remove the argument list after `{name}` to use its `{}` value, and compare it with an operand of the same type; both operands of `==` and `!=` must have the same type, either `Int` or `Bool`.",
+                variable_type.name()
+            ),
+        },
         Context::Value => format!(
             "remove the argument list after `{name}`, or rename the call to the function you meant."
         ),
@@ -1346,7 +1365,17 @@ fn bad_binary_operands(location: Location, op: BinOp, lhs: HType, rhs: HType) ->
             format!(
                 "the `{symbol}` operator requires both operands to have the same type, either `Int` or `Bool`."
             ),
-            if unit_operand {
+            if unit_operand && (lhs == HType::Int || lhs == HType::Bool) {
+                format!(
+                    "replace the `()` operand with an `{}` expression, or call the function as a separate statement instead.",
+                    lhs.name()
+                )
+            } else if unit_operand && (rhs == HType::Int || rhs == HType::Bool) {
+                format!(
+                    "replace the `()` operand with an `{}` expression, or call the function as a separate statement instead.",
+                    rhs.name()
+                )
+            } else if unit_operand {
                 "replace the `()` operand with an `Int` or `Bool` expression, or call the function as a separate statement instead.".to_string()
             } else if mixed {
                 "make both operands the same type, either `Int` or `Bool`; no operator in M1 accepts an `Int` and a `Bool` together.".to_string()
@@ -2320,5 +2349,43 @@ mod tests {
         assert_eq!(d.code, codes::E1109);
         assert!(d.help.contains("Bool"), "{}", d.help);
         assert!(checked("fn main() { if 1 < 2 { } }").is_ok());
+
+        // recheck6 A2: the left side of == / != gets help that checks with
+        // the original declarations and the other operand unchanged in type:
+        // a unit function is never told to be called as an operand, a Bool
+        // function is told to match the other side's type, and a variable
+        // call is told its type before suggesting to drop the parentheses.
+        let d = err("fn g() {} fn main() { print(g == true); }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(
+            d.help.contains("statement") && d.help.contains("cannot be an operand"),
+            "{}",
+            d.help
+        );
+        assert!(!d.help.contains("to produce a `()` operand"), "{}", d.help);
+        assert!(checked("fn g() {} fn main() { g(); print(true); }").is_ok());
+        let d = err("fn g() -> Int { 1 } fn main() { print(g != true); }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(d.help.contains("Int"), "{}", d.help);
+        assert!(d.help.contains("other operand's type"), "{}", d.help);
+        assert!(checked("fn g() -> Int { 1 } fn main() { print(g() != 1); }").is_ok());
+        let d = err("fn main() { let x = 1; print(x() == true); }");
+        assert_eq!(d.code, codes::E1007);
+        assert!(d.help.contains("Int"), "{}", d.help);
+        assert!(d.help.contains("both operands"), "{}", d.help);
+        assert!(checked("fn main() { let x = 1; print(x == 1); }").is_ok());
+        // Right side with a known type still names that type.
+        let d = err("fn g() {} fn main() { print(1 == g()); }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(d.help.contains("an `Int` expression"), "{}", d.help);
+        assert!(checked("fn g() -> Int { 1 } fn main() { print(1 == g()); }").is_ok());
+        let d = err("fn main() { let x = 1; print(true == x()); }");
+        assert_eq!(d.code, codes::E1007);
+        assert!(
+            d.help.contains("Int") && d.help.contains("Bool"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { let x = 1; print(true == true); }").is_ok());
     }
 }
