@@ -270,6 +270,32 @@ fn check_linked(partial: &Path) -> Result<(), String> {
     let mut header = [0u8; 20];
     let mut file = match fs::File::open(partial) {
         Ok(file) => file,
+        Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
+            // A restrictive umask (for example 0400) strips the owner read
+            // bit from the file cc created, so the header cannot be read
+            // here even though the file exists. The file is our own scratch
+            // output, so add the owner read bit and try again; it is
+            // removed when the build fails validation.
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                let mut permissions = metadata.permissions();
+                permissions.set_mode(permissions.mode() | 0o400);
+                if let Err(error) = fs::set_permissions(partial, permissions) {
+                    return Err(format!("cannot read the linked output: {error}"));
+                }
+                match fs::File::open(partial) {
+                    Ok(file) => file,
+                    Err(error) => {
+                        return Err(format!("cannot read the linked output: {error}"));
+                    }
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                return Err(format!("cannot read the linked output: {error}"));
+            }
+        }
         Err(error) => return Err(format!("cannot read the linked output: {error}")),
     };
     let mut filled = 0;
@@ -516,6 +542,27 @@ mod tests {
             check_linked(&dir).is_err(),
             "a directory was accepted as a linked output"
         );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // A umask such as 0400 strips the owner read bit from the file cc
+    // created; check_linked must add it back on our own scratch file instead
+    // of refusing a working link.
+    #[cfg(unix)]
+    #[test]
+    fn check_linked_reads_a_file_without_the_owner_read_bit() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = test_base("linked-mode");
+        let path = write_elf(&base, "prog", 2, 1, 0x3e);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).expect("set mode 0200");
+        let before = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
+        assert_eq!(before & 0o400, 0, "the owner read bit was not cleared");
+        assert!(
+            check_linked(&path).is_ok(),
+            "a linked file without the owner read bit was refused"
+        );
+        let after = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
+        assert_ne!(after & 0o400, 0, "the owner read bit was not restored");
         let _ = fs::remove_dir_all(&base);
     }
 }
