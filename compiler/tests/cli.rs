@@ -1294,6 +1294,76 @@ fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
     }
 }
 
+// REQ-087: removing the intermediate object file happens before the output
+// is committed. If the removal fails, the build fails with a driver error
+// and the previous output keeps its bytes and permissions; a linker that
+// creates a valid executable and then removes its own object file (or a
+// second process removes it) triggers exactly that path.
+
+#[cfg(unix)]
+#[test]
+fn failed_object_removal_keeps_the_previous_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-linker-rm-obj");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let previous = dir.join("prog");
+    fs::write(&previous, b"old contents").expect("write old output");
+    fs::set_permissions(&previous, fs::Permissions::from_mode(0o750)).expect("set old mode");
+
+    // Find the real system cc, so the stand-in can produce a genuine
+    // executable before deleting the temporary object file.
+    let real_cc = Command::new("sh")
+        .arg("-c")
+        .arg("command -v cc")
+        .output()
+        .expect("locate cc");
+    let real_cc = String::from_utf8_lossy(&real_cc.stdout).trim().to_string();
+    assert!(!real_cc.is_empty(), "no system cc found");
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    // $1 = -o, $2 = partial output, $3 = object file. Link with the system
+    // cc, then remove $3 before exiting 0 so the compiler's own explicit
+    // removal fails.
+    fs::write(
+        &cc,
+        format!("#!/bin/sh\n\"{real_cc}\" \"$@\" || exit 1\nrm -f \"$3\"\nexit 0\n"),
+    )
+    .expect("write cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert!(
+        run.err()
+            .starts_with("error: cannot remove temporary object file: "),
+        "unexpected message: {:?}",
+        run.err()
+    );
+    assert_eq!(run.err().lines().count(), 1, "{}", run.err());
+    assert_eq!(
+        fs::read(&previous).expect("read previous output"),
+        b"old contents",
+        "a failed object cleanup replaced the old output"
+    );
+    assert_eq!(
+        fs::metadata(&previous)
+            .expect("metadata")
+            .permissions()
+            .mode()
+            & 0o777,
+        0o750,
+        "a failed object cleanup changed the old output permissions"
+    );
+    assert_eq!(dir.entries(), vec!["bin", "hello.rf", "prog"]);
+    assert_eq!(names(&bin), vec!["cc"]);
+}
+
 // REQ-090: a linker failure detail that quotes the output path must escape
 // that path: an output directory whose name has a line feed must not turn
 // the driver error into several lines.

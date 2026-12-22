@@ -32,7 +32,7 @@ that job is green.
 | `REQ-013` | `parser::tests::assignment_is_a_statement` |
 | `REQ-014` | `parser::tests::expression_statements`; `tests/e2e.rs::req_060_parenthesised_print_tail` |
 | `REQ-015` | `parser::tests::precedence_and_associativity`; `tests/e2e.rs::req_015_precedence` |
-| `REQ-016` | `tests/e2e.rs::req_016_short_circuit`; `tests/e2e.rs::req_057_evaluation_order` |
+| `REQ-016` | `tests/e2e.rs::req_016_short_circuit`; `tests/e2e.rs::req_016_short_circuit_skips_a_trapping_operand`; `tests/e2e.rs::req_057_evaluation_order` |
 | `REQ-017` | `parser::tests::call_syntax` |
 | `REQ-018` | `parser::tests::literals`; `tests/diagnostics.rs::string_outside_print` |
 | `REQ-019` | `parser::tests::tail_expressions`; `tests/e2e.rs::req_019_tail_expressions` |
@@ -43,7 +43,7 @@ that job is green.
 | Requirement | Verified by |
 | --- | --- |
 | `REQ-020` | `sema::tests::three_types`; `tests/diagnostics.rs::type_mismatch_golden` |
-| `REQ-021` | `sema::tests::operator_operand_types`; `tests/diagnostics.rs::bad_operator_types` |
+| `REQ-021` | `sema::tests::operator_operand_types`; `tests/diagnostics.rs::bad_operator_types`; `tests/e2e.rs::req_016_short_circuit_skips_a_trapping_operand` |
 | `REQ-022` | `sema::tests::literal_types`; `tests/e2e.rs::req_050_int_representation` |
 | `REQ-023` | `sema::tests::let_rules`; `sema::tests::scopes_and_shadowing`; `tests/diagnostics.rs::let_errors`; `tests/e2e.rs::req_023_let_initializer_sees_the_outer_binding` |
 | `REQ-024` | `sema::tests::scopes_and_shadowing`; `tests/e2e.rs::req_024_scopes`; `tests/e2e.rs::req_024_function_call_wins_over_variable`; `tests/e2e.rs::req_023_let_initializer_sees_the_outer_binding` |
@@ -87,7 +87,7 @@ that job is green.
 | `REQ-061` | `tests/e2e.rs::req_061_print_formatting` (`print_cases.rf`); `tests/e2e.rs::req_061_decimal_digit_boundaries` |
 | `REQ-062` | `tests/e2e.rs::req_062_print_bytes` (`print_bytes.rf`); `tests/e2e.rs::req_062_buffer_boundary_is_exact` |
 | `REQ-063` | `tests/e2e.rs::req_063_program_output_streams`; `tests/cli.rs::req_076_success_is_silent` |
-| `REQ-064` | `tests/e2e.rs::req_064_output_before_trap` (`div_zero.rf`); `tests/e2e.rs::req_062_buffer_boundary_is_exact`; `tests/e2e.rs::req_064_write_failure_ends_the_attempt_and_the_program_continues`; `tests/e2e.rs::req_064_short_write_and_eintr_are_retried`; `tests/e2e.rs::req_064_zero_progress_write_ends_the_attempt`; `tests/e2e.rs::req_064_eagain_write_waits_for_poll_and_retries`; `tests/e2e.rs::req_064_short_write_recovers_across_chunked_print`; `tests/e2e.rs::req_064_closed_stdout_pipe_does_not_kill_the_program` |
+| `REQ-064` | `tests/e2e.rs::req_064_output_before_trap` (`div_zero.rf`); `tests/e2e.rs::req_062_buffer_boundary_is_exact`; `tests/e2e.rs::req_064_write_failure_ends_the_attempt_and_the_program_continues`; `tests/e2e.rs::req_064_short_write_and_eintr_are_retried`; `tests/e2e.rs::req_064_zero_progress_write_ends_the_attempt`; `tests/e2e.rs::req_064_eagain_write_waits_for_poll_and_retries`; `tests/e2e.rs::req_064_short_write_recovers_across_chunked_print`; `tests/e2e.rs::req_064_closed_stdout_pipe_does_not_kill_the_program`; `tests/e2e.rs::req_064_failing_later_argument_writes_nothing_of_the_outer_line` |
 | `REQ-065` | `tests/e2e.rs::req_034_main_exit_zero`; `tests/e2e.rs::req_056_trap_diagnostic` |
 | `REQ-066` | `tests/diagnostics.rs::string_outside_print`; `sema::tests::print_arguments` |
 
@@ -118,7 +118,7 @@ that job is green.
 | `REQ-084` | `tests/cli.rs::req_084_build_does_not_execute_program`; `tests/e2e.rs::req_084_built_program_runs_without_reef` |
 | `REQ-085` | `tests/cli.rs::req_085_usage_errors`; `tests/cli.rs::help_flag_is_accepted_after_other_build_arguments`; `tests/cli.rs::non_utf8_argument_is_a_usage_error` |
 | `REQ-086` | `tests/cli.rs::req_086_exit_statuses`; `tests/cli.rs::compiler_stream_write_failures_keep_their_exit_statuses`; `tests/e2e.rs::req_056_trap_diagnostic` |
-| `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions`; `tests/cli.rs::build_succeeds_under_a_restrictive_umask`; `tests/cli.rs::output_named_like_a_scratch_directory_builds`; `tests/cli.rs::linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure`; `link::tests::check_linked_rejects_an_empty_file`; `link::tests::check_linked_accepts_a_valid_linux_x86_64_elf_executable`; `link::tests::check_linked_rejects_a_truncated_or_invalid_elf_header`; `link::tests::check_linked_reads_a_file_without_the_owner_read_bit`; `link::tests::scratch_directory_removal_is_explicit` |
+| `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions`; `tests/cli.rs::build_succeeds_under_a_restrictive_umask`; `tests/cli.rs::output_named_like_a_scratch_directory_builds`; `tests/cli.rs::linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure`; `link::tests::check_linked_rejects_an_empty_file`; `link::tests::check_linked_accepts_a_valid_linux_x86_64_elf_executable`; `link::tests::check_linked_rejects_a_truncated_or_invalid_elf_header`; `link::tests::check_linked_reads_a_file_without_the_owner_read_bit`; `link::tests::scratch_directory_removal_is_explicit`; `tests/cli.rs::failed_object_removal_keeps_the_previous_output` |
 | `REQ-088` | `codegen::tests::the_object_is_identical_for_identical_source`; see gaps for the linker's share |
 | `REQ-089` | `tests/cli.rs::req_089_no_extra_options` |
 

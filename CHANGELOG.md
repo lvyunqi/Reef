@@ -274,6 +274,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- Add a CLI test for the commit order in the linker: a cc stand-in links a
+  real executable and then removes the temporary object file, so the
+  compiler's explicit object removal fails; the build exits 1 with the
+  object-removal driver error and the old output keeps its bytes and mode
+  (REQ-087). Add e2e tests for a short-circuited trapping operand
+  (`false && (1 / 0 == 0)`, `true || (1 / 0 == 0)`, and the trapping
+  flips), for a long chunked print whose later argument traps (nothing of
+  the outer line is written; only the nested print is), and Bool `!=`
+  comparisons.
 - `docs/spec`: REQ-076 now states that help and version output exits 0 only
   when the text is written (a rejected write is the REQ-086 driver error);
   REQ-056 states the trap diagnostic follows the REQ-064 bytes-and-order

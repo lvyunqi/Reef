@@ -144,6 +144,54 @@ fn req_016_short_circuit() {
     assert_ran(&run, 0, "false\ntrue\nloud\ntrue\nloud\ntrue\n");
 }
 
+// REQ-016, REQ-057: the skipped right operand is not evaluated at all, so a
+// trap inside it does not fire: `false && (1 / 0 == 0)` and
+// `true || (1 / 0 == 0)` print a value and exit 0. Flipping the left operand
+// makes the right side run and trap at the division. The Bool values are
+// also compared with `!=` (REQ-021, REQ-059).
+
+#[test]
+fn req_016_short_circuit_skips_a_trapping_operand() {
+    require_linux!();
+    let source = concat!(
+        "fn main() {\n",
+        "    print(false && (1 / 0 == 0));\n",
+        "    print(true || (1 / 0 == 0));\n",
+        "    print(true != false);\n",
+        "    print(false != false);\n",
+        "}\n",
+    );
+    let run = run_source("req016-short-trap", source);
+    assert_ran(&run, 0, "false\ntrue\ntrue\nfalse\n");
+
+    // The right operand is evaluated when the left does not decide.
+    let source = concat!(
+        "fn main() {\n",
+        "    let zero: Int = 0;\n",
+        "    print(true && (1 / zero == 0));\n",
+        "}\n",
+    );
+    let run = run_source("req016-short-trap-and", source);
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: division by zero at case.rf:3:22\n",
+    );
+
+    let source = concat!(
+        "fn main() {\n",
+        "    let zero: Int = 0;\n",
+        "    print(false || (1 / zero == 0));\n",
+        "}\n",
+    );
+    let run = run_source("req016-short-trap-or", source);
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: division by zero at case.rf:3:23\n",
+    );
+}
+
 // REQ-019: tail expressions are the value of a block.
 
 #[test]
@@ -601,6 +649,38 @@ fn req_035_break_continue() {
     );
     let run = run_source("req035", source);
     assert_ran(&run, 0, "16\nloop 1\nloop 3\nloop 4\na=0 b=1\na=1 b=1\n");
+}
+
+// REQ-056, REQ-061, REQ-064: print evaluates all of its arguments, left to
+// right, before it writes any of the line, including a line longer than the
+// print buffer. When a later argument traps, earlier arguments' own output
+// (a nested call's print) is visible, but nothing of the outer line is: the
+// long prefix, the evaluated value, and the newline are never written.
+
+#[test]
+fn req_064_failing_later_argument_writes_nothing_of_the_outer_line() {
+    require_linux!();
+    let long = "x".repeat(2_500);
+    let source = format!(
+        concat!(
+            "fn step() -> Int {{\n",
+            "    print(\"inner\");\n",
+            "    return 7;\n",
+            "}}\n",
+            "fn main() {{\n",
+            "    print(\"{}\", step(), 1 / 0);\n",
+            "}}\n",
+        ),
+        long
+    );
+    // The division is the 2525th character of its line: "    print(" (10),
+    // the quoted 2500-byte string (2502), ", step(), 1 " (13) before the "/".
+    let run = run_source("req064-failing-arg", &source);
+    assert_trapped(
+        &run,
+        "inner\n",
+        "error: runtime trap: division by zero at case.rf:7:2525\n",
+    );
 }
 
 // REQ-036: code after return, break, or continue is unreachable but checked.
