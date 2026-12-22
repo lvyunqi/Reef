@@ -209,5 +209,7 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows
   that execution continues to a later trap.
+- `main`'s `return expr;` type mismatch also gets the main-specific E1101
+  help (the ordinary one advised a return type `main` cannot declare).
 
 [Unreleased]: https://github.com/lvyunqi/Reef/compare/main...HEAD

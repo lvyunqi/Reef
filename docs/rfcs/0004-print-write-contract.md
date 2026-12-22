@@ -25,7 +25,7 @@ write is accepted whole. The text of REQ-064 is therefore false for any line
 over the cap. The requirement also leaves a permanent write failure (a
 zero-byte write or an error other than interruption or transient
 unwritability) undefined: the write loop stops and the program continues, so
-the rest of the line is lost without a diagnostic.
+the bytes the failed write did not accept are lost without a diagnostic.
 
 ## Scope and non-goals
 

@@ -424,6 +424,9 @@ impl Checker<'_> {
         if checked.ty == self.return_type {
             return Ok(checked);
         }
+        if self.is_main {
+            return Err(type_mismatch_in_main_return(checked.location, checked.ty));
+        }
         Err(type_mismatch(
             checked.location,
             self.return_type,
@@ -902,6 +905,22 @@ fn type_mismatch(location: Location, expected: HType, found: HType) -> Diagnosti
             expected.name(),
             found.name()
         ),
+    )
+}
+
+/// The type-mismatch diagnostic for a value in `return expr;` in `main`:
+/// `main` has no return type to change, so the ordinary help would lead to
+/// E1006. It says to remove the value or print it instead.
+fn type_mismatch_in_main_return(location: Location, found: HType) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1101,
+        location,
+        format!("type mismatch: expected `()`, found `{}`", found.name()),
+        format!(
+            "a value of type `{}` cannot be used where `()` is required; Reef has no implicit conversions.",
+            found.name()
+        ),
+        "remove the value from `return`, or print it with `print(...)` instead.",
     )
 }
 

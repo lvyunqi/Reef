@@ -530,6 +530,16 @@ const CASES: &[Case] = &[
         help: "write `=` after the variable name at this position, or remove the unexpected token.",
     },
     Case {
+        name: "main_return_value",
+        source: "fn main() {\n    return 1;\n}\n",
+        code: "E1101",
+        line: 2,
+        column: 12,
+        message: "type mismatch: expected `()`, found `Int`",
+        reason: "a value of type `Int` cannot be used where `()` is required; Reef has no implicit conversions.",
+        help: "remove the value from `return`, or print it with `print(...)` instead.",
+    },
+    Case {
         name: "main_tail_value",
         source: "fn main() {\n    1\n}\n",
         code: "E1101",
@@ -2202,8 +2212,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 118, "the diagnostic corpus has 118 cases");
-    assert_eq!(CASES.len(), 118, "the case table has 118 rows");
+    assert_eq!(names.len(), 119, "the diagnostic corpus has 119 cases");
+    assert_eq!(CASES.len(), 119, "the case table has 119 rows");
 }
 
 // REQ-072, REQ-078: each reported diagnostic is one header line and two
@@ -2495,6 +2505,9 @@ fn declares_test_rejects_literals_and_plain_functions() {
         "fn req_060_parenthesised_print_tail() {\n    let source = concat!(\"fn say() {\");\n}\n";
     assert!(!declares_test(literal, "say"));
     assert!(!declares_test("fn helper() {}\n", "helper"));
+    // The real e2e source contains a string literal `fn say() {` but no
+    // test named `say`.
+    assert!(!declares_test(include_str!("e2e.rs"), "say"));
     assert!(declares_test("#[test]\nfn real_one() {}\n", "real_one"));
     assert!(declares_test(
         "#[cfg(unix)]\n#[test]\nfn real_two() {}\n",
