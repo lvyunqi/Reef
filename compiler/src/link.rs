@@ -176,7 +176,17 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
             // its stderr; escape those occurrences before the message is
             // collapsed to one line (REQ-090).
             let stderr_text = String::from_utf8_lossy(&output.stderr);
-            let escaped = escape_paths(&stderr_text, &[&partial_path, &object_path]);
+            // Escape every path the compiler handed to cc: the partial
+            // output, the object, and their scratch directory, so a tool that
+            // quotes only the directory (not the full file path) still cannot
+            // add lines to the driver error (REQ-090, recheck7 A3). Longer
+            // paths are replaced first so a file inside the directory is not
+            // half-replaced; the user's output path is not replaced because a
+            // short name like `prog` would corrupt unrelated words.
+            let scratch_dir = scratch.path();
+            let mut known: Vec<&Path> = vec![&partial_path, &object_path, scratch_dir];
+            known.sort_by_key(|path| std::cmp::Reverse(path.as_os_str().len()));
+            let escaped = escape_paths(&stderr_text, &known);
             let detail = single_line(&escaped);
             let exit = output
                 .status
@@ -501,7 +511,9 @@ fn check_replaceable(output: &Path) -> Result<(), String> {
 
 /// Replaces every occurrence of a known path in `text` with its text-escaped
 /// form (REQ-090), so a path a tool quotes cannot add lines to a driver
-/// error.
+/// error. A path is replaced once and is not re-escaped by a later, shorter
+/// entry, because entries are applied longest first and the escaped form
+/// contains no raw path substring that a shorter entry would match.
 fn escape_paths(text: &str, paths: &[&Path]) -> String {
     let mut out = text.to_string();
     for path in paths {

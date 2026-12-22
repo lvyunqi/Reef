@@ -1832,6 +1832,45 @@ fn linker_failure_detail_escapes_paths() {
         "the leading tab of the quoted path was trimmed: {:?}",
         run.err()
     );
+
+    // A tool that quotes only the scratch directory (not the full file path)
+    // must still have the directory's LF/CR escaped, because the directory is
+    // one of the paths handed to cc (recheck7 A3). Here the directory name
+    // also carries a backslash and a carriage return.
+    let odd_dir = "line\ncr\rback\\slash";
+    fs::create_dir(dir.join(odd_dir)).expect("create odd directory");
+    fs::copy(
+        fixtures().join("hello.rf"),
+        dir.join(odd_dir).join("hello.rf"),
+    )
+    .expect("copy hello");
+    let dir_cc = bin.join("cc");
+    fs::write(
+        &dir_cc,
+        "#!/bin/sh\ndir=\"${2%/*}\"\nprintf 'cannot open %s\\n' \"$dir\" >&2\nexit 1\n",
+    )
+    .expect("rewrite cc stand-in");
+    fs::set_permissions(&dir_cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let hello_odd = format!("{odd_dir}/hello.rf");
+    let out_odd = format!("{odd_dir}/prog");
+    let run = reef_env(
+        &dir,
+        &["build", &hello_odd, "-o", &out_odd],
+        &[("PATH", &path)],
+    );
+    assert_eq!(run.status, 1, "stderr: {:?}", run.err());
+    assert_eq!(
+        run.err().lines().count(),
+        1,
+        "a directory-only detail must stay one line: {:?}",
+        run.err()
+    );
+    assert!(
+        run.err()
+            .starts_with("error: linker failed: cannot open line\\ncr\\rback\\\\slash/.reef-"),
+        "the scratch directory path was not escaped: {:?}",
+        run.err()
+    );
 }
 
 // REQ-087: a restrictive umask must not make the private scratch directory
