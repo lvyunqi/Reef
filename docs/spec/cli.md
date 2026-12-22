@@ -104,15 +104,23 @@ is removed if the compiler created it. The compiler leaves no other files in
 the working directory.
 
 After the linker exits with status 0, the compiler checks the linked file
-before it is committed: it MUST be a non-empty regular file whose first bytes
-are a 64-bit little-endian ELF header for x86-64. A linker that reports
-success without such a file is a link failure (REQ-077): the build exits with
-status 1 and the previous output is left untouched, so an empty or obviously
-invalid product never replaces a working program. The intermediate object
-file is removed explicitly before the rename; if removing it fails, the build
-fails with a driver error and the previous output is untouched. After the
-rename commits the new output, a failure to remove the now-empty scratch
-directory is ignored, because the output is already in place.
+statically, without executing it (REQ-084), before it is committed. It MUST
+be a regular file of at least 64 bytes that starts with a complete 64-byte
+Elf64_Ehdr for Linux x86-64: the ELF magic, 64-bit little-endian class,
+ident version 1, `e_version` 1, `e_ehsize` 64, `e_machine` x86-64, and
+`e_type` `ET_EXEC` or `ET_DYN`. The file MUST have a program header
+table of at least one 56-byte entry that lies inside the file, and at least
+one `PT_LOAD` segment whose file extent lies inside the file and does not
+exceed its memory size. A 20-byte prefix, a truncated header, a relocatable
+`ET_REL` object, or a file whose segments point past its end therefore
+fails. A linker that reports success without such a file is a link failure
+(REQ-077): the build exits with status 1 and the previous output keeps its
+bytes and permissions, so an empty or obviously invalid product never
+replaces a working program. The intermediate object file is removed
+explicitly before the rename; if removing it fails, the build fails with a
+driver error and the previous output is untouched. After the rename commits
+the new output, a failure to remove the now-empty scratch directory is
+ignored, because the output is already in place.
 
 **REQ-088.** The build is deterministic for a given source text, input path,
 compiler version, target instruction set, and toolchain: given the same

@@ -274,6 +274,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- The post-link check now validates the complete 64-byte Elf64_Ehdr
+  (magic, 64-bit little-endian, ident and header version 1, e_version,
+  e_ehsize 64, x86-64, ET_EXEC or ET_DYN), the program header table bounds,
+  and at least one PT_LOAD segment inside the file, instead of only a
+  20-byte prefix; a 20-byte prefix, truncated header, or ET_REL object no
+  longer replaces a working program (REQ-087). The owner-read-bit unit test
+  tolerates a process that can read a 0200 file directly (T3).
 - `docs/spec`: resolve three contradictions. REQ-019 now says a user
   function call may be a block tail, and only `print` is limited to a
   unit-typed tail (matching REQ-014); REQ-088 says the trap path is escaped

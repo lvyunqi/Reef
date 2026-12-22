@@ -248,10 +248,29 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Checks that the linker's output is a non-empty regular file with the
-/// Linux x86-64 ELF header (`\x7fELF`, 64-bit, little-endian, `e_machine`
-/// x86-64), so an obviously failed or empty product never replaces the old
-/// output. Returns a plain message on failure.
+/// The size of an `Elf64_Ehdr`, the ELF64 file header.
+const ELF64_HEADER_SIZE: usize = 64;
+/// The size of an `Elf64_Phdr`, one ELF64 program header.
+const ELF64_PROGRAM_HEADER_SIZE: usize = 56;
+/// `ET_EXEC`: a non-PIE executable.
+const ET_EXEC: u16 = 2;
+/// `ET_DYN`: a position-independent executable (PIE) or shared object.
+const ET_DYN: u16 = 3;
+/// `PT_LOAD`: a loadable segment.
+const PT_LOAD: u32 = 1;
+
+/// Checks that the linker's output is a usable Linux x86-64 ELF64 executable
+/// before it replaces the previous output.
+///
+/// The check is static and never executes the file (REQ-084). It requires a
+/// regular file of at least one `Elf64_Ehdr` plus its program header table,
+/// with the ELF magic, 64-bit little-endian class, ident and header version 1,
+/// `e_machine` x86-64, `e_ehsize` 64, `e_type` `ET_EXEC` or `ET_DYN`, at
+/// least one 56-byte program header inside the file, and at least one
+/// `PT_LOAD` segment whose file extent lies inside the file. A 20-byte
+/// prefix, a truncated header, a relocatable `ET_REL` object, or a file
+/// whose segments point past its end is rejected and reported as a link
+/// failure. Returns a plain message on failure.
 fn check_linked(partial: &Path) -> Result<(), String> {
     let metadata = match fs::symlink_metadata(partial) {
         Ok(metadata) => metadata,
@@ -267,7 +286,7 @@ fn check_linked(partial: &Path) -> Result<(), String> {
     if metadata.len() == 0 {
         return Err("the linker reported success but produced an empty file".to_string());
     }
-    let mut header = [0u8; 20];
+    let file_len = metadata.len();
     let mut file = match fs::File::open(partial) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::PermissionDenied => {
@@ -298,31 +317,103 @@ fn check_linked(partial: &Path) -> Result<(), String> {
         }
         Err(error) => return Err(format!("cannot read the linked output: {error}")),
     };
-    let mut filled = 0;
-    while filled < header.len() {
-        match file.read(&mut header[filled..]) {
-            Ok(0) => break,
-            Ok(count) => filled += count,
-            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(error) => return Err(format!("cannot read the linked output header: {error}")),
-        }
-    }
-    // ELF identification: 0x7f 'E' 'L' 'F', class 2 (64-bit), data 1
-    // (little-endian), version 1. `e_machine` sits at offset 18 and is
-    // 0x3e for x86-64.
-    if filled < 4 || &header[0..4] != b"\x7fELF" {
+
+    // Check the four magic bytes first, so a short file that is not an ELF
+    // file at all is reported as such rather than as a truncated header.
+    let magic = read_at(&mut file, 0, 4)
+        .map_err(|error| format!("cannot read the linked output header: {error}"))?;
+    if &magic[..] != b"\x7fELF" {
         return Err("the linker output is not an ELF file".to_string());
     }
-    if filled < header.len() {
-        return Err("the linker output is too short to be an ELF header".to_string());
-    }
-    if header[4] != 2 || header[5] != 1 {
+    let header = read_at(&mut file, 0, ELF64_HEADER_SIZE)
+        .map_err(|error| format!("cannot read the linked output header: {error}"))?;
+    // ELF identification: 0x7f 'E' 'L' 'F', class 2 (64-bit), data 1
+    // (little-endian), ident version 1.
+    if header[4] != 2 || header[5] != 1 || header[6] != 1 {
         return Err("the linker output is not a 64-bit little-endian ELF file".to_string());
     }
-    if u16::from_le_bytes([header[18], header[19]]) != 0x3e {
+    let e_type = u16::from_le_bytes([header[16], header[17]]);
+    let e_machine = u16::from_le_bytes([header[18], header[19]]);
+    let e_version = u32::from_le_bytes([header[20], header[21], header[22], header[23]]);
+    let e_phoff = u64::from_le_bytes(header[32..40].try_into().expect("8 bytes"));
+    let e_ehsize = u16::from_le_bytes([header[52], header[53]]);
+    let e_phentsize = u16::from_le_bytes([header[54], header[55]]);
+    let e_phnum = u16::from_le_bytes([header[56], header[57]]);
+    if e_machine != 0x3e {
         return Err("the linker output is not an x86-64 ELF file".to_string());
     }
+    if e_version != 1 || e_ehsize as usize != ELF64_HEADER_SIZE {
+        return Err("the linker output has an invalid ELF header".to_string());
+    }
+    if e_type != ET_EXEC && e_type != ET_DYN {
+        return Err("the linker output is not an executable ELF file".to_string());
+    }
+    if e_phentsize as usize != ELF64_PROGRAM_HEADER_SIZE || e_phnum == 0 {
+        return Err("the linker output has no program header table".to_string());
+    }
+    let table_len = (e_phnum as u64)
+        .checked_mul(e_phentsize as u64)
+        .ok_or_else(|| "the linker output has an invalid program header table".to_string())?;
+    let table_end = e_phoff
+        .checked_add(table_len)
+        .ok_or_else(|| "the linker output has an invalid program header table".to_string())?;
+    if e_phoff < ELF64_HEADER_SIZE as u64 || table_end > file_len {
+        return Err("the linker output has an invalid program header table".to_string());
+    }
+    let table = read_at(&mut file, e_phoff, table_len as usize)
+        .map_err(|error| format!("cannot read the linked output program headers: {error}"))?;
+    let mut has_loadable_segment = false;
+    for index in 0..e_phnum as usize {
+        let entry =
+            &table[index * ELF64_PROGRAM_HEADER_SIZE..(index + 1) * ELF64_PROGRAM_HEADER_SIZE];
+        let p_type = u32::from_le_bytes(entry[0..4].try_into().expect("4 bytes"));
+        if p_type != PT_LOAD {
+            continue;
+        }
+        let p_offset = u64::from_le_bytes(entry[8..16].try_into().expect("8 bytes"));
+        let p_filesz = u64::from_le_bytes(entry[32..40].try_into().expect("8 bytes"));
+        let p_memsz = u64::from_le_bytes(entry[40..48].try_into().expect("8 bytes"));
+        if p_filesz > 0 && p_filesz > p_memsz {
+            return Err("the linker output has an invalid loadable segment".to_string());
+        }
+        let Some(segment_end) = p_offset.checked_add(p_filesz) else {
+            return Err("the linker output has an invalid loadable segment".to_string());
+        };
+        if segment_end > file_len {
+            return Err("the linker output has an invalid loadable segment".to_string());
+        }
+        if p_filesz > 0 {
+            has_loadable_segment = true;
+        }
+    }
+    if !has_loadable_segment {
+        return Err("the linker output has no loadable segment".to_string());
+    }
     Ok(())
+}
+
+/// Reads exactly `len` bytes at `offset`, returning the buffer or the error
+/// that prevented the read (including a short file). Interrupted reads are
+/// retried.
+fn read_at(file: &mut fs::File, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
+    use std::io::{Seek, SeekFrom};
+    file.seek(SeekFrom::Start(offset))?;
+    let mut buffer = vec![0u8; len];
+    let mut filled = 0;
+    while filled < len {
+        match file.read(&mut buffer[filled..]) {
+            Ok(0) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::UnexpectedEof,
+                    "file is shorter than its ELF header claims",
+                ));
+            }
+            Ok(count) => filled += count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(buffer)
 }
 
 /// Refuses to replace an existing file that is not a regular file or a
@@ -474,33 +565,73 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    /// Writes a file holding a 20-byte ELF header with the given class,
-    /// endianness, and machine fields.
-    fn write_elf(dir: &Path, name: &str, class: u8, data: u8, machine: u16) -> PathBuf {
-        let mut header = [0u8; 20];
-        header[0..4].copy_from_slice(b"\x7fELF");
-        header[4] = class;
-        header[5] = data;
-        header[6] = 1;
-        header[18..20].copy_from_slice(&machine.to_le_bytes());
+    /// Builds a minimal, structurally valid Linux x86-64 ELF64 executable
+    /// for the given class, endianness, and machine fields: a 64-byte Ehdr,
+    /// one 56-byte PT_LOAD program header covering the whole file, and some
+    /// bytes after it. Returns the file bytes so callers can mutate them.
+    fn elf_bytes(class: u8, data: u8, machine: u16) -> Vec<u8> {
+        let total = 128usize;
+        let mut bytes = vec![0u8; total];
+        bytes[0..4].copy_from_slice(b"\x7fELF");
+        bytes[4] = class;
+        bytes[5] = data;
+        bytes[6] = 1; // EI_VERSION
+        // e_type = ET_DYN (PIE), e_machine, e_version = 1.
+        bytes[16..18].copy_from_slice(&ET_DYN.to_le_bytes());
+        bytes[18..20].copy_from_slice(&machine.to_le_bytes());
+        bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+        // e_phoff = 64, e_ehsize = 64, e_phentsize = 56, e_phnum = 1.
+        bytes[32..40].copy_from_slice(&(ELF64_HEADER_SIZE as u64).to_le_bytes());
+        bytes[52..54].copy_from_slice(&(ELF64_HEADER_SIZE as u16).to_le_bytes());
+        bytes[54..56].copy_from_slice(&(ELF64_PROGRAM_HEADER_SIZE as u16).to_le_bytes());
+        bytes[56..58].copy_from_slice(&1u16.to_le_bytes());
+        // One PT_LOAD program header at offset 64 covering the whole file.
+        let ph = ELF64_HEADER_SIZE;
+        bytes[ph..ph + 4].copy_from_slice(&PT_LOAD.to_le_bytes());
+        bytes[ph + 4..ph + 8].copy_from_slice(&5u32.to_le_bytes()); // R|X
+        bytes[ph + 8..ph + 16].copy_from_slice(&0u64.to_le_bytes()); // p_offset
+        bytes[ph + 16..ph + 24].copy_from_slice(&0x40_0000u64.to_le_bytes()); // p_vaddr
+        bytes[ph + 32..ph + 40].copy_from_slice(&(total as u64).to_le_bytes()); // p_filesz
+        bytes[ph + 40..ph + 48].copy_from_slice(&(total as u64).to_le_bytes()); // p_memsz
+        bytes[ph + 48..ph + 56].copy_from_slice(&0x1000u64.to_le_bytes()); // p_align
+        bytes
+    }
+
+    /// Writes `bytes` to `name` in `dir` and returns the path.
+    fn write_elf_raw(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
         let path = dir.join(name);
-        fs::write(&path, header).expect("write ELF header");
+        fs::write(&path, bytes).expect("write ELF fixture");
         path
     }
 
+    /// Builds the valid fixture and changes the bytes at `offset` to `value`.
+    fn write_elf_mutated(dir: &Path, name: &str, offset: usize, value: &[u8]) -> PathBuf {
+        let mut bytes = elf_bytes(2, 1, 0x3e);
+        bytes[offset..offset + value.len()].copy_from_slice(value);
+        write_elf_raw(dir, name, &bytes)
+    }
+
     #[test]
-    fn check_linked_accepts_a_nonempty_linux_x86_64_elf_file() {
+    fn check_linked_accepts_a_valid_linux_x86_64_elf_executable() {
         let base = test_base("linked-ok");
-        let path = write_elf(&base, "prog", 2, 1, 0x3e);
-        assert!(check_linked(&path).is_ok(), "a valid header was refused");
+        let path = write_elf_raw(&base, "prog", &elf_bytes(2, 1, 0x3e));
+        assert!(
+            check_linked(&path).is_ok(),
+            "a valid executable was refused"
+        );
+        // A non-PIE ET_EXEC is accepted as well.
+        let exec_path = write_elf_mutated(&base, "exec", 16, &ET_EXEC.to_le_bytes());
+        assert!(
+            check_linked(&exec_path).is_ok(),
+            "an ET_EXEC executable was refused"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
     fn check_linked_rejects_an_empty_file() {
         let base = test_base("linked-empty");
-        let path = base.join("empty");
-        fs::write(&path, b"").expect("write empty file");
+        let path = write_elf_raw(&base, "empty", b"");
         let message = check_linked(&path).expect_err("an empty file was accepted");
         assert!(message.contains("empty"), "{message}");
         let _ = fs::remove_dir_all(&base);
@@ -517,30 +648,127 @@ mod tests {
     #[test]
     fn check_linked_rejects_a_non_elf_or_wrong_architecture_file() {
         let base = test_base("linked-bad");
-        let text = base.join("text");
-        fs::write(&text, b"not an executable at all").expect("write text file");
+        let text = write_elf_raw(&base, "text", b"not an executable at all");
         assert!(
             check_linked(&text)
                 .expect_err("a text file was accepted")
                 .contains("not an ELF")
         );
-        let short = base.join("short");
-        fs::write(&short, b"\x7fEL").expect("write short file");
+        let short = write_elf_raw(&base, "short", b"\x7fEL");
         assert!(check_linked(&short).is_err(), "a short file was accepted");
-        let elf32 = write_elf(&base, "elf32", 1, 1, 0x3e);
+        let elf32 = write_elf_raw(&base, "elf32", &elf_bytes(1, 1, 0x3e));
         assert!(check_linked(&elf32).is_err(), "a 32-bit ELF was accepted");
-        let big_endian = write_elf(&base, "be", 2, 2, 0x3e);
+        let big_endian = write_elf_raw(&base, "be", &elf_bytes(2, 2, 0x3e));
         assert!(
             check_linked(&big_endian).is_err(),
             "a big-endian ELF was accepted"
         );
-        let arm = write_elf(&base, "arm", 2, 1, 0xb7);
+        let arm = write_elf_raw(&base, "arm", &elf_bytes(2, 1, 0xb7));
         assert!(check_linked(&arm).is_err(), "a non-x86-64 ELF was accepted");
         let dir = base.join("dir");
         fs::create_dir(&dir).expect("create directory");
         assert!(
             check_linked(&dir).is_err(),
             "a directory was accepted as a linked output"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // A truncated or structurally invalid executable must be refused even
+    // though its first bytes look like an ELF header: only a complete
+    // Elf64_Ehdr with valid versions, sizes, an executable type, a program
+    // header table inside the file, and a non-empty PT_LOAD segment is
+    // accepted.
+    #[test]
+    fn check_linked_rejects_a_truncated_or_invalid_elf_header() {
+        let base = test_base("linked-structure");
+        let valid = elf_bytes(2, 1, 0x3e);
+
+        // The 20-byte prefix the old check accepted.
+        let prefix = write_elf_raw(&base, "prefix20", &valid[..20]);
+        let message = check_linked(&prefix).expect_err("a 20-byte prefix was accepted");
+        assert!(message.contains("cannot read"), "{message}");
+
+        // A header one byte short of the 64-byte Elf64_Ehdr.
+        let short = write_elf_raw(&base, "short63", &valid[..63]);
+        assert!(
+            check_linked(&short).is_err(),
+            "a 63-byte header was accepted"
+        );
+
+        // EI_VERSION not 1.
+        let ident_version = write_elf_mutated(&base, "ident-version", 6, &[0]);
+        assert!(
+            check_linked(&ident_version).is_err(),
+            "EI_VERSION 0 was accepted"
+        );
+        // e_version not 1.
+        let file_version = write_elf_mutated(&base, "file-version", 20, &2u32.to_le_bytes());
+        assert!(
+            check_linked(&file_version).is_err(),
+            "e_version 2 was accepted"
+        );
+        // e_ehsize not 64.
+        let ehsize = write_elf_mutated(&base, "ehsize", 52, &60u16.to_le_bytes());
+        assert!(check_linked(&ehsize).is_err(), "e_ehsize 60 was accepted");
+        // e_type ET_REL (a relocatable object).
+        let relocatable = write_elf_mutated(&base, "et-rel", 16, &1u16.to_le_bytes());
+        assert!(
+            check_linked(&relocatable).is_err(),
+            "an ET_REL object was accepted"
+        );
+        // e_type ET_NONE.
+        let none = write_elf_mutated(&base, "et-none", 16, &0u16.to_le_bytes());
+        assert!(check_linked(&none).is_err(), "an ET_NONE file was accepted");
+        // e_type ET_CORE.
+        let core = write_elf_mutated(&base, "et-core", 16, &4u16.to_le_bytes());
+        assert!(check_linked(&core).is_err(), "an ET_CORE file was accepted");
+        // No program header table.
+        let no_phdrs = write_elf_mutated(&base, "no-phdrs", 56, &0u16.to_le_bytes());
+        assert!(
+            check_linked(&no_phdrs).is_err(),
+            "a file without program headers was accepted"
+        );
+        // Wrong program header entry size.
+        let bad_phentsize = write_elf_mutated(&base, "phentsize", 54, &32u16.to_le_bytes());
+        assert!(
+            check_linked(&bad_phentsize).is_err(),
+            "a wrong e_phentsize was accepted"
+        );
+        // Program header table past the end of the file.
+        let table_past_end =
+            write_elf_mutated(&base, "table-end", 32, &(valid.len() as u64).to_le_bytes());
+        assert!(
+            check_linked(&table_past_end).is_err(),
+            "a program header table past the end was accepted"
+        );
+        // A loadable segment whose file extent is past the end.
+        let segment_past_end = write_elf_mutated(
+            &base,
+            "segment-end",
+            ELF64_HEADER_SIZE + 32,
+            &(valid.len() as u64 + 1).to_le_bytes(),
+        );
+        assert!(
+            check_linked(&segment_past_end).is_err(),
+            "a PT_LOAD segment past the end was accepted"
+        );
+        // A program header that is not PT_LOAD (PT_NULL).
+        let no_load = write_elf_mutated(&base, "no-load", ELF64_HEADER_SIZE, &0u32.to_le_bytes());
+        assert!(
+            check_linked(&no_load).is_err(),
+            "a file without a PT_LOAD segment was accepted"
+        );
+        // A PT_LOAD segment with p_filesz larger than p_memsz.
+        let bad_sizes = write_elf_mutated(
+            &base,
+            "bad-sizes",
+            ELF64_HEADER_SIZE + 40,
+            &8u64.to_le_bytes(),
+        );
+        assert!(
+            check_linked(&bad_sizes).is_err(),
+            "a PT_LOAD with p_filesz > p_memsz was accepted"
         );
         let _ = fs::remove_dir_all(&base);
     }
@@ -553,16 +781,23 @@ mod tests {
     fn check_linked_reads_a_file_without_the_owner_read_bit() {
         use std::os::unix::fs::PermissionsExt;
         let base = test_base("linked-mode");
-        let path = write_elf(&base, "prog", 2, 1, 0x3e);
+        let path = write_elf_raw(&base, "prog", &elf_bytes(2, 1, 0x3e));
         fs::set_permissions(&path, fs::Permissions::from_mode(0o200)).expect("set mode 0200");
-        let before = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
-        assert_eq!(before & 0o400, 0, "the owner read bit was not cleared");
+        // A process with CAP_DAC_OVERRIDE (for example root in a container)
+        // can open the file without the owner read bit, so the permission
+        // restore path is not taken and the bit stays cleared. Probe whether
+        // the file is readable first; only then require the restore.
+        let readable = fs::File::open(&path).is_ok();
         assert!(
             check_linked(&path).is_ok(),
             "a linked file without the owner read bit was refused"
         );
         let after = fs::metadata(&path).expect("metadata").permissions().mode() & 0o777;
-        assert_ne!(after & 0o400, 0, "the owner read bit was not restored");
+        if readable {
+            assert_eq!(after & 0o400, 0, "the owner read bit was not preserved");
+        } else {
+            assert_ne!(after & 0o400, 0, "the owner read bit was not restored");
+        }
         let _ = fs::remove_dir_all(&base);
     }
 }

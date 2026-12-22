@@ -1217,6 +1217,81 @@ fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
         "a non-ELF linked output replaced the old one"
     );
     assert_eq!(dir.entries(), vec!["bin", "hello.rf", "prog"]);
+
+    // An ELF prefix that is only 20 bytes (the old 20-byte check accepted
+    // it), a 63-byte truncated header, and a complete, structurally valid
+    // ET_REL relocatable object are refused: the previous output keeps its
+    // bytes and permissions, and the build reports one driver-error line.
+    let mut header20 = vec![0u8; 20];
+    header20[0..4].copy_from_slice(b"\x7fELF");
+    header20[4] = 2;
+    header20[5] = 1;
+    header20[6] = 1;
+    header20[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+    header20[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+    fs::write(bin.join("sample.elf"), &header20).expect("write 20-byte header sample");
+
+    let mut header63 = header20.clone();
+    header63.resize(63, 0);
+    fs::write(bin.join("sample63.elf"), &header63).expect("write 63-byte header sample");
+
+    // A complete 64-byte Elf64_Ehdr plus one PT_LOAD program header, with
+    // e_type ET_REL (1): a relocatable object rather than an executable.
+    let mut relocatable = vec![0u8; 128];
+    relocatable[0..4].copy_from_slice(b"\x7fELF");
+    relocatable[4] = 2;
+    relocatable[5] = 1;
+    relocatable[6] = 1;
+    relocatable[16..18].copy_from_slice(&1u16.to_le_bytes()); // ET_REL
+    relocatable[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+    relocatable[20..24].copy_from_slice(&1u32.to_le_bytes()); // e_version
+    relocatable[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff
+    relocatable[52..54].copy_from_slice(&64u16.to_le_bytes()); // e_ehsize
+    relocatable[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize
+    relocatable[56..58].copy_from_slice(&1u16.to_le_bytes()); // e_phnum
+    relocatable[64..68].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+    relocatable[72..80].copy_from_slice(&0u64.to_le_bytes());
+    relocatable[96..104].copy_from_slice(&128u64.to_le_bytes()); // p_filesz
+    relocatable[104..112].copy_from_slice(&128u64.to_le_bytes()); // p_memsz
+    fs::write(bin.join("rel.o"), &relocatable).expect("write ET_REL sample");
+
+    let permissions_before = fs::metadata(&previous)
+        .expect("metadata before")
+        .permissions();
+    for (sample, expected_fragment) in [
+        ("sample.elf", "cannot read the linked output header"),
+        ("sample63.elf", "cannot read the linked output header"),
+        ("rel.o", "not an executable ELF file"),
+    ] {
+        fs::write(
+            &text_cc,
+            format!("#!/bin/sh\ncp ./bin/{sample} \"$2\"\nexit 0\n"),
+        )
+        .expect("rewrite cc stand-in");
+        let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+        assert_eq!(run.status, 1, "{sample}: stderr: {}", run.err());
+        assert_eq!(run.out(), "", "{sample}");
+        assert!(
+            run.err().contains(expected_fragment),
+            "{sample}: unexpected message: {:?}",
+            run.err()
+        );
+        assert_eq!(run.err().lines().count(), 1, "{sample}: {}", run.err());
+        assert_eq!(
+            fs::read(&previous).expect("read previous output"),
+            b"old contents",
+            "{sample}: the invalid output replaced the old one"
+        );
+        assert_eq!(
+            fs::metadata(&previous)
+                .expect("metadata after")
+                .permissions()
+                .mode(),
+            permissions_before.mode(),
+            "{sample}: the old output permissions changed"
+        );
+        assert_eq!(dir.entries(), vec!["bin", "hello.rf", "prog"], "{sample}");
+    }
 }
 
 // REQ-090: a linker failure detail that quotes the output path must escape

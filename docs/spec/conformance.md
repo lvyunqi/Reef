@@ -118,7 +118,7 @@ that job is green.
 | `REQ-084` | `tests/cli.rs::req_084_build_does_not_execute_program`; `tests/e2e.rs::req_084_built_program_runs_without_reef` |
 | `REQ-085` | `tests/cli.rs::req_085_usage_errors`; `tests/cli.rs::help_flag_is_accepted_after_other_build_arguments`; `tests/cli.rs::non_utf8_argument_is_a_usage_error` |
 | `REQ-086` | `tests/cli.rs::req_086_exit_statuses`; `tests/cli.rs::compiler_stream_write_failures_keep_their_exit_statuses`; `tests/e2e.rs::req_056_trap_diagnostic` |
-| `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions`; `tests/cli.rs::build_succeeds_under_a_restrictive_umask`; `tests/cli.rs::output_named_like_a_scratch_directory_builds`; `tests/cli.rs::linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure`; `link::tests::check_linked_rejects_an_empty_file`; `link::tests::check_linked_accepts_a_nonempty_linux_x86_64_elf_file`; `link::tests::check_linked_reads_a_file_without_the_owner_read_bit`; `link::tests::scratch_directory_removal_is_explicit` |
+| `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions`; `tests/cli.rs::build_succeeds_under_a_restrictive_umask`; `tests/cli.rs::output_named_like_a_scratch_directory_builds`; `tests/cli.rs::linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure`; `link::tests::check_linked_rejects_an_empty_file`; `link::tests::check_linked_accepts_a_valid_linux_x86_64_elf_executable`; `link::tests::check_linked_rejects_a_truncated_or_invalid_elf_header`; `link::tests::check_linked_reads_a_file_without_the_owner_read_bit`; `link::tests::scratch_directory_removal_is_explicit` |
 | `REQ-088` | `codegen::tests::the_object_is_identical_for_identical_source`; see gaps for the linker's share |
 | `REQ-089` | `tests/cli.rs::req_089_no_extra_options` |
 
