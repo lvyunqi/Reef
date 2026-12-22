@@ -673,13 +673,14 @@ fn req_064_failing_later_argument_writes_nothing_of_the_outer_line() {
         ),
         long
     );
-    // The division is the 2525th character of its line: "    print(" (10),
-    // the quoted 2500-byte string (2502), ", step(), 1 " (13) before the "/".
+    // The division is on line 6 (the print is the second line of main) and
+    // is the 2525th character of that line: "    print(" (10), the quoted
+    // 2500-byte string (2502), ", step(), 1 " (13) before the "/".
     let run = run_source("req064-failing-arg", &source);
     assert_trapped(
         &run,
         "inner\n",
-        "error: runtime trap: division by zero at case.rf:7:2525\n",
+        "error: runtime trap: division by zero at case.rf:6:2525\n",
     );
 }
 
