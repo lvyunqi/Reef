@@ -210,6 +210,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   REQ-064 conformance gap.
 - Add an end-to-end test that a zero-byte write ends only that attempt and a
   later print still writes.
+- The write-shim tests log their injections and assert the log, use a
+  relative LD_PRELOAD path, and use an empty print() for the zero-progress
+  case.
 - The linker partial-failure test is gated to the supported host; the
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows

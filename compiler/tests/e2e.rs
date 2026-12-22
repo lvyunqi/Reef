@@ -1522,9 +1522,10 @@ fn req_064_write_failure_ends_the_attempt_and_the_program_continues() {
     );
 }
 
-// REQ-064: a short write is retried. A preloaded write() accepts one byte at
-// a time, so the runtime's retry loop must reassemble the complete line. It
-// also returns EINTR on its first call to cover the interruption retry.
+// REQ-064: a short write is retried. A preloaded write() returns EINTR once,
+// then accepts one byte at a time, so the runtime's retry loop must
+// reassemble the complete line. The shim logs both injections so the test
+// cannot pass without them.
 
 #[cfg(target_os = "linux")]
 #[test]
@@ -1543,12 +1544,22 @@ fn req_064_short_write_and_eintr_are_retried() {
             "#include <dlfcn.h>\n",
             "#include <unistd.h>\n",
             "#include <errno.h>\n",
+            "#include <fcntl.h>\n",
+            "#include <stdlib.h>\n",
+            "#include <string.h>\n",
             "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
             "static int interrupted = 0;\n",
+            "static int shorted = 0;\n",
+            "static void note(const char *what) {\n",
+            "    const char *path = getenv(\"REEF_WRITE_SHIM_LOG\");\n",
+            "    if (!path) return;\n",
+            "    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);\n",
+            "    if (fd >= 0) { real_write(fd, what, strlen(what)); close(fd); }\n",
+            "}\n",
             "ssize_t write(int fd, const void *buf, size_t count) {\n",
             "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
-            "    if (fd == 1 && !interrupted) { interrupted = 1; errno = EINTR; return -1; }\n",
-            "    if (fd == 1 && count > 1) return real_write(fd, buf, 1);\n",
+            "    if (fd == 1 && !interrupted) { interrupted = 1; errno = EINTR; note(\"eintr\\n\"); return -1; }\n",
+            "    if (fd == 1 && !shorted && count > 1) { shorted = 1; note(\"short\\n\"); return real_write(fd, buf, 1); }\n",
             "    return real_write(fd, buf, count);\n",
             "}\n",
         ),
@@ -1565,7 +1576,9 @@ fn req_064_short_write_and_eintr_are_retried() {
     assert!(status.success(), "cc could not build the write shim");
 
     let output = std::process::Command::new(dir.join("prog"))
-        .env("LD_PRELOAD", &shim_so)
+        .current_dir(dir.path())
+        .env("LD_PRELOAD", "./shim.so")
+        .env("REEF_WRITE_SHIM_LOG", "shim.log")
         .output()
         .expect("run prog with the shim");
     assert_eq!(
@@ -1576,18 +1589,28 @@ fn req_064_short_write_and_eintr_are_retried() {
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "abcdefghij\n");
     assert!(output.stderr.is_empty());
+    let log = fs::read_to_string(dir.join("shim.log")).expect("read the shim log");
+    assert!(
+        log.contains("eintr"),
+        "the shim did not inject EINTR: {log:?}"
+    );
+    assert!(
+        log.contains("short"),
+        "the shim did not inject a short write: {log:?}"
+    );
 }
 
 // REQ-064: a write that makes no progress (returns zero bytes) ends that
 // write attempt without a diagnostic, and the program continues: a later
-// print still writes normally.
+// print still writes normally. The first line is an empty print(), exactly
+// one byte, so the failed attempt covers the whole line.
 
 #[cfg(target_os = "linux")]
 #[test]
 fn req_064_zero_progress_write_ends_the_attempt() {
     require_linux!();
     let dir = TempDir::new("req064-zero-write");
-    let source = "fn main() {\n    print(\"first\");\n    print(\"second\");\n}\n";
+    let source = "fn main() {\n    print();\n    print(\"second\");\n}\n";
     let input = write_source(&dir, "case.rf", source);
     build_ok(&dir, &input, "prog");
 
@@ -1598,11 +1621,19 @@ fn req_064_zero_progress_write_ends_the_attempt() {
             "#define _GNU_SOURCE\n",
             "#include <dlfcn.h>\n",
             "#include <unistd.h>\n",
+            "#include <fcntl.h>\n",
+            "#include <stdlib.h>\n",
+            "#include <string.h>\n",
             "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
             "static int zeroed = 0;\n",
             "ssize_t write(int fd, const void *buf, size_t count) {\n",
             "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
-            "    if (fd == 1 && !zeroed) { zeroed = 1; return 0; }\n",
+            "    if (fd == 1 && !zeroed) {\n",
+            "        zeroed = 1;\n",
+            "        const char *path = getenv(\"REEF_WRITE_SHIM_LOG\");\n",
+            "        if (path) { int f = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666); if (f >= 0) { real_write(f, \"zero\\n\", 5); close(f); } }\n",
+            "        return 0;\n",
+            "    }\n",
             "    return real_write(fd, buf, count);\n",
             "}\n",
         ),
@@ -1619,7 +1650,9 @@ fn req_064_zero_progress_write_ends_the_attempt() {
     assert!(status.success(), "cc could not build the write shim");
 
     let output = std::process::Command::new(dir.join("prog"))
-        .env("LD_PRELOAD", &shim_so)
+        .current_dir(dir.path())
+        .env("LD_PRELOAD", "./shim.so")
+        .env("REEF_WRITE_SHIM_LOG", "shim.log")
         .output()
         .expect("run prog with the shim");
     assert_eq!(
@@ -1630,4 +1663,9 @@ fn req_064_zero_progress_write_ends_the_attempt() {
     );
     assert_eq!(String::from_utf8_lossy(&output.stdout), "second\n");
     assert!(output.stderr.is_empty());
+    let log = fs::read_to_string(dir.join("shim.log")).expect("read the shim log");
+    assert!(
+        log.contains("zero"),
+        "the shim did not inject a zero-byte write: {log:?}"
+    );
 }
