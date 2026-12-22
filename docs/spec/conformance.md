@@ -30,7 +30,7 @@ that job is green.
 | `REQ-011` | `sema::tests::main_rules`; `tests/e2e.rs::req_011_entry_point_is_main` |
 | `REQ-012` | `parser::tests::semicolon_rules` |
 | `REQ-013` | `parser::tests::assignment_is_a_statement` |
-| `REQ-014` | `parser::tests::expression_statements` |
+| `REQ-014` | `parser::tests::expression_statements`; `tests/e2e.rs::req_060_parenthesised_print_tail` |
 | `REQ-015` | `parser::tests::precedence_and_associativity`; `tests/e2e.rs::req_015_precedence` |
 | `REQ-016` | `tests/e2e.rs::req_016_short_circuit`; `tests/e2e.rs::req_057_evaluation_order` |
 | `REQ-017` | `parser::tests::call_syntax` |

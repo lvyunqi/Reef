@@ -1032,6 +1032,8 @@ fn req_059_comparisons_never_trap() {
 }
 
 // REQ-060: print arguments: string literals, Int, Bool, and no arguments.
+// REQ-014: a parenthesised group is transparent to the block-tail position,
+// so a parenthesised `print` tail is valid where a bare `print` tail is.
 
 #[test]
 fn req_060_print_arguments() {
@@ -1423,4 +1425,30 @@ fn req_023_many_single_assignment_bindings() {
     let source = format!("fn main() {{\n{body}    print(\"ok\");\n}}\n");
     let run = run_source("req023-many-bindings", &source);
     assert_ran(&run, 0, "ok\n");
+}
+
+// REQ-014, REQ-060: a parenthesised group is transparent to the block-tail
+// position. A group around `print` is valid where a bare `print` tail is,
+// and it still writes the line.
+
+#[test]
+fn req_060_parenthesised_print_tail() {
+    require_linux!();
+    let source = concat!(
+        "fn say() {\n",
+        "    (print(\"tail\"))\n",
+        "}\n",
+        "\n",
+        "fn deep() {\n",
+        "    ((print(\"nested\")))\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    say();\n",
+        "    deep();\n",
+        "    if true { (print(\"branch\")) }\n",
+        "}\n",
+    );
+    let run = run_source("req060-paren-tail", source);
+    assert_ran(&run, 0, "tail\nnested\nbranch\n");
 }

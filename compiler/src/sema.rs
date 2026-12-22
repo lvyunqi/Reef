@@ -339,7 +339,9 @@ impl Checker<'_> {
     /// Checks an expression whose value is discarded: an expression statement,
     /// or the tail of a block whose value is dropped. `print` is valid here
     /// ([io.md](../../docs/spec/io.md) REQ-060), and any other expression is
-    /// checked for its own errors while its type is ignored.
+    /// checked for its own errors while its type is ignored. A parenthesised
+    /// group is transparent to this context, so a `print` written in a group
+    /// keeps the same validity.
     fn discarded(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
         match &expr.kind {
             ExprKind::Print { kw_loc, args } => {
@@ -349,6 +351,11 @@ impl Checker<'_> {
                     ty: HType::Unit,
                     location: *kw_loc,
                 })
+            }
+            ExprKind::Paren(inner) => {
+                let mut checked = self.discarded(inner)?;
+                checked.location = expr.location;
+                Ok(checked)
             }
             _ => self.infer(expr),
         }
@@ -369,6 +376,16 @@ impl Checker<'_> {
                 ty: HType::Unit,
                 location: *kw_loc,
             });
+        }
+        // A parenthesised group is transparent to a unit tail: a group around
+        // `print` is valid where a bare `print` is (REQ-014, REQ-060). Other
+        // parenthesised expressions keep the ordinary type checking path.
+        if expected == HType::Unit && is_parenthesised_print(expr) {
+            if let ExprKind::Paren(inner) = &expr.kind {
+                let mut checked = self.expected(inner, expected)?;
+                checked.location = expr.location;
+                return Ok(checked);
+            }
         }
         let checked = self.infer(expr)?;
         let found = checked.ty;
@@ -553,6 +570,15 @@ impl Checker<'_> {
                 Ok(checked)
             }
         }
+    }
+}
+
+/// Returns whether `expr` is a `print` call, possibly inside parentheses.
+fn is_parenthesised_print(expr: &ast::Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Print { .. } => true,
+        ExprKind::Paren(inner) => is_parenthesised_print(inner),
+        _ => false,
     }
 }
 
@@ -1448,6 +1474,18 @@ mod tests {
         // `print` may be the tail of a unit block.
         assert!(checked("fn f() { print(1) }\nfn main() { }").is_ok());
         assert!(checked("fn main() { { print(1) } }").is_ok());
+        // A parenthesised group is transparent to the tail position: a group
+        // around `print` is valid where a bare `print` is.
+        assert!(checked("fn main() { (print(1)) }").is_ok());
+        assert!(checked("fn f() { (print(1)) }\nfn main() { }").is_ok());
+        assert!(checked("fn main() { ((print(1))) }").is_ok());
+        assert!(checked("fn main() { if true { (print(1)) } }").is_ok());
+        // It does not change the value position: a group around print is
+        // still E1111 there.
+        let d = err("fn main() { let x = (print(1)); }");
+        assert_eq!(d.code, codes::E1111);
+        let d = err("fn f() -> Int { (print(1)) }\nfn main() { }");
+        assert_eq!(d.code, codes::E1111);
     }
 
     #[test]

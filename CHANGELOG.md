@@ -143,6 +143,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   operator wraps still counts, and a completed left operand no longer counts
   against a later right operand. `E0204` is reported at the opening
   parenthesis that would open the level past the bound.
+- A parenthesised group is transparent to the block-tail position: `(print(1))`
+  is now a valid tail expression where `print(1)` is, instead of `E1111`
+  (REQ-014, REQ-060).
 - A function declaration may have at most 1024 parameters: a longer parameter
   list is rejected with the new diagnostic `E0205` at the name of the first
   parameter past the limit, instead of reaching a Cranelift assertion through
