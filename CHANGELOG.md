@@ -196,5 +196,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Add an end-to-end test that a write to a full device does not trap or
   report a diagnostic, and extend the print-buffer boundary to 1,024/1,025
   bytes (REQ-064).
+- The E1101 help for a value at the end of `main` no longer advises changing
+  the expected type (which is impossible: `main` cannot declare a return
+  type and the change gives E1006). It now says to remove the value or print
+  it.
 
 [Unreleased]: https://github.com/lvyunqi/Reef/compare/main...HEAD

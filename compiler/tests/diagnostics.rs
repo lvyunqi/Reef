@@ -530,6 +530,16 @@ const CASES: &[Case] = &[
         help: "write `=` after the variable name at this position, or remove the unexpected token.",
     },
     Case {
+        name: "main_tail_value",
+        source: "fn main() {\n    1\n}\n",
+        code: "E1101",
+        line: 2,
+        column: 5,
+        message: "type mismatch: expected `()`, found `Int`",
+        reason: "a value of type `Int` cannot be used where `()` is required; Reef has no implicit conversions.",
+        help: "remove the value from the end of `main`, or print it with `print(...)`.",
+    },
+    Case {
         name: "main_unit_return",
         source: "fn main() -> () { }\n",
         code: "E0201",
@@ -2192,8 +2202,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 117, "the diagnostic corpus has 117 cases");
-    assert_eq!(CASES.len(), 117, "the case table has 117 rows");
+    assert_eq!(names.len(), 118, "the diagnostic corpus has 118 cases");
+    assert_eq!(CASES.len(), 118, "the case table has 118 rows");
 }
 
 // REQ-072, REQ-078: each reported diagnostic is one header line and two

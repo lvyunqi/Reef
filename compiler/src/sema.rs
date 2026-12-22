@@ -59,6 +59,9 @@ struct Checker<'a> {
     next_slot: u32,
     loop_depth: u32,
     return_type: HType,
+    /// Whether this is the entry function. `main` cannot declare a return
+    /// type, so a tail type mismatch needs a different help sentence.
+    is_main: bool,
 }
 
 fn check_function(
@@ -105,6 +108,7 @@ fn check_function(
         next_slot: function.params.len() as u32,
         loop_depth: 0,
         return_type,
+        is_main: function.name == "main",
     };
 
     // The function body's own block scope.
@@ -394,6 +398,9 @@ impl Checker<'_> {
         }
         if found == HType::Unit {
             return Err(unit_where_value(checked.location));
+        }
+        if self.is_main && expected == HType::Unit {
+            return Err(type_mismatch_in_main(checked.location, found));
         }
         Err(type_mismatch(checked.location, expected, found))
     }
@@ -893,6 +900,22 @@ fn type_mismatch(location: Location, expected: HType, found: HType) -> Diagnosti
     )
 }
 
+/// The type-mismatch diagnostic for a `main` tail: `main` cannot declare a
+/// return type, so the ordinary "change the expected type" help would lead
+/// to E1006. It says to remove the value or print it instead.
+fn type_mismatch_in_main(location: Location, found: HType) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1101,
+        location,
+        format!("type mismatch: expected `()`, found `{}`", found.name()),
+        format!(
+            "a value of type `{}` cannot be used where `()` is required; Reef has no implicit conversions.",
+            found.name()
+        ),
+        "remove the value from the end of `main`, or print it with `print(...)`.",
+    )
+}
+
 fn unit_where_value(location: Location) -> Diagnostic {
     Diagnostic::new(
         codes::E1105,
@@ -1375,6 +1398,16 @@ mod tests {
         assert_eq!(d.code, codes::E1004);
         let d = err("fn main() { let x = 1 + true; }\nfn f(a: Int, a: Int) { }");
         assert_eq!(d.code, codes::E1104);
+        // A value at the end of main is E1101 with a help sentence that does
+        // not advise changing the expected type: main cannot declare one.
+        let d = err("fn main() {\n    1\n}\n");
+        assert_eq!(d.code, codes::E1101);
+        assert!(
+            d.help.contains("remove the value") && d.help.contains("print"),
+            "main tail help should be actionable: {}",
+            d.help
+        );
+        assert!(!d.help.contains("change the expected type"));
     }
 
     #[test]
