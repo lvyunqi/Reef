@@ -166,6 +166,9 @@ impl Parser<'_> {
     /// ordinary syntax error (E0201), because it does not open a level.
     fn block(&mut self) -> Result<Block, Diagnostic> {
         let location = self.expect(&TokenKind::LBrace, "`{` to start a block")?;
+        if self.depth >= MAX_NESTING_DEPTH {
+            return Err(too_deep_block(location));
+        }
         self.enter_nesting_at(location)?;
         let block = self.block_inner(location);
         self.depth -= 1;
@@ -693,6 +696,22 @@ fn too_deep(location: Location) -> Diagnostic {
             "the compiler parses at most {MAX_NESTING_DEPTH} nested expressions and blocks, which keeps its own stack bounded."
         ),
         "simplify the expression, or split it into intermediate `let` bindings.".to_string(),
+    )
+}
+
+/// E0204 for a block that would nest past the bound. A run of nested blocks
+/// has no expression to split, so its help names fewer nested blocks
+/// (recheck6 A4).
+fn too_deep_block(location: Location) -> Diagnostic {
+    Diagnostic::new(
+        codes::E0204,
+        location,
+        "expression or block nests too deeply",
+        format!(
+            "the compiler parses at most {MAX_NESTING_DEPTH} nested expressions and blocks, which keeps its own stack bounded."
+        ),
+        "reduce the number of nested blocks, or move part of the body into a separate function."
+            .to_string(),
     )
 }
 

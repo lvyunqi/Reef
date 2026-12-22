@@ -826,8 +826,8 @@ const CASES: &[Case] = &[
         line: 2,
         column: 5,
         message: "`print` cannot be used where a value is required",
-        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
-        help: "move the `print` to statement position, or remove it from this expression.",
+        reason: "`print` writes a line and produces no value, so it cannot be the tail of a function that returns `Int`.",
+        help: "keep the `print(...);` as a statement, then give the function a tail value of type `Int` or an explicit `return`.",
     },
     Case {
         name: "print_as_value",
@@ -1096,8 +1096,8 @@ const CASES: &[Case] = &[
         line: 3,
         column: 5,
         message: "expression produces no value",
-        reason: "the expression has type `()`, so it cannot be used where a value is required.",
-        help: "call a function that returns a value here, or use this expression as a statement instead.",
+        reason: "the expression has type `()`, so it cannot be the tail of a function that returns `Int`.",
+        help: "call the function as a statement first, then give the function a tail value of type `Int` or an explicit `return`.",
     },
     Case {
         name: "tail_wrong_type",

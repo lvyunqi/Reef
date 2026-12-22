@@ -80,6 +80,13 @@ enum Context {
     Return,
     /// An expression checked against an explicit expected type.
     Expected(HType),
+    /// The tail expression of a function body that can complete normally,
+    /// whose type is the function's declared return type (REQ-032). The
+    /// help of a value-discarding mistake must keep a value of that type:
+    /// moving a call or `print` to a statement leaves the function without
+    /// its tail value (E1107), so the help names a statement plus a tail
+    /// expression or explicit return of the declared type (recheck6 A3).
+    Tail(HType),
     /// An operand of an operator that requires the operand to have the
     /// given type: unary `-` and `!`, arithmetic and ordering, and
     /// `&&`/`||`.
@@ -156,7 +163,7 @@ fn check_function(
     }
     let completes_normally = block_completes(&function.body);
     let tail = match &function.body.tail {
-        Some(tail) if completes_normally => Some(checker.expected(tail, return_type)?),
+        Some(tail) if completes_normally => Some(checker.expected_tail(tail, return_type)?),
         Some(tail) => Some(checker.discarded(tail)?),
         None => {
             if return_type != HType::Unit && completes_normally {
@@ -234,12 +241,12 @@ impl Checker<'_> {
                         (init, annotation)
                     }
                     None => {
-                        let init = self.value(init)?;
-                        if init.ty == HType::Unit {
-                            return Err(unit_where_value(init.location));
+                        let checked = self.value(init)?;
+                        if checked.ty == HType::Unit {
+                            return Err(unit_where_value_for_init(checked.location, init));
                         }
-                        let ty = init.ty;
-                        (init, ty)
+                        let ty = checked.ty;
+                        (checked, ty)
                     }
                 };
                 let slot = self.allocate_slot();
@@ -379,7 +386,7 @@ impl Checker<'_> {
             ExprKind::Print { kw_loc, args } => {
                 // Check the arguments before rejecting the result type.
                 self.print_arguments(args)
-                    .and_then(|_| Err(print_where_value(*kw_loc)))
+                    .and_then(|_| Err(print_where_value_in(*kw_loc, context)))
             }
             _ => self.infer(expr),
         };
@@ -430,7 +437,7 @@ impl Checker<'_> {
             // checked before its result against the expected type.
             let args = self.print_arguments(args)?;
             if expected != HType::Unit {
-                return Err(print_where_value(*kw_loc));
+                return Err(print_where_value_in(*kw_loc, self.context));
             }
             return Ok(hir::Expr {
                 kind: hir::ExprKind::Print { args },
@@ -455,6 +462,62 @@ impl Checker<'_> {
             return Ok(checked);
         }
         if found == HType::Unit {
+            return Err(unit_where_value_in(checked.location, self.context));
+        }
+        if self.is_main && expected == HType::Unit {
+            return Err(type_mismatch_in_main(checked.location, found));
+        }
+        Err(type_mismatch(checked.location, expected, found))
+    }
+
+    /// Checks the tail expression of a function body that can complete
+    /// normally against the declared return type. On a mismatch the help
+    /// must keep the function's required value (recheck6 A3).
+    fn expected_tail(
+        &mut self,
+        expr: &ast::Expr,
+        expected: HType,
+    ) -> Result<hir::Expr, Diagnostic> {
+        // A unit-returning function (including `main`) keeps the ordinary
+        // unit-tail rules: `print` may be the tail and a parenthesised group
+        // is transparent. Only a non-unit return type needs the tail-aware
+        // help that keeps the required value (recheck6 A3).
+        if expected == HType::Unit {
+            return self.expected(expr, expected);
+        }
+        if let ExprKind::Print { kw_loc, args } = &expr.kind {
+            let args = self.print_arguments(args)?;
+            if expected != HType::Unit {
+                return Err(print_where_value_in(*kw_loc, Context::Tail(expected)));
+            }
+            return Ok(hir::Expr {
+                kind: hir::ExprKind::Print { args },
+                ty: HType::Unit,
+                location: *kw_loc,
+            });
+        }
+        // A parenthesised group is transparent to a tail, as in expected():
+        // a group around `print` is valid where a bare `print` is.
+        if expected == HType::Unit
+            && is_parenthesised_print(expr)
+            && let ExprKind::Paren(inner) = &expr.kind
+        {
+            let mut checked = self.expected_tail(inner, expected)?;
+            checked.location = expr.location;
+            return Ok(checked);
+        }
+        let checked = self.infer_in(expr, Context::Tail(expected))?;
+        let found = checked.ty;
+        if found == expected {
+            return Ok(checked);
+        }
+        if found == HType::Unit {
+            if expected != HType::Unit {
+                return Err(unit_where_value_in(
+                    checked.location,
+                    Context::Tail(expected),
+                ));
+            }
             return Err(unit_where_value(checked.location));
         }
         if self.is_main && expected == HType::Unit {
@@ -617,9 +680,10 @@ impl Checker<'_> {
             }
             ExprKind::Print { kw_loc, args } => {
                 // A parenthesised `print` reaches the checker here; keep the
-                // same argument-first ordering as the direct position.
+                // same argument-first ordering as the direct position, and
+                // keep the tail-aware help of a non-unit function (A3).
                 self.print_arguments(args)?;
-                Err(print_where_value(*kw_loc))
+                Err(print_where_value_in(*kw_loc, self.context))
             }
             ExprKind::Unary {
                 op,
@@ -905,7 +969,7 @@ fn undefined_variable(
     let unit_return = context == Context::Return && return_type == HType::Unit;
     let help = if unit_return {
         format!(
-            "the function returns no value, so write `return;` without an operand; to show `{name}`, print it in a statement before returning."
+            "the function returns no value, so write `return;` without an operand; to show `{name}`, declare `let {name} = ...;` and print it in a statement before returning."
         )
     } else {
         match context {
@@ -914,6 +978,11 @@ fn undefined_variable(
             ),
             Context::Expected(expected) | Context::Operand(expected) => format!(
                 "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling.",
+                expected.name()
+            ),
+            Context::Tail(expected) => format!(
+                "declare the variable with `let {name}: {} = ...;` before this tail, or give the function a `{}` tail value.",
+                expected.name(),
                 expected.name()
             ),
             Context::OperandSame(Some(ty)) => format!(
@@ -1054,7 +1123,7 @@ fn function_used_as_value(
                 )
             } else {
                 format!(
-                    "the operator needs an operand of type `{}`; `{name}(...)` returns `{}`. Use an expression of type `{}`.",
+                    "the operator needs an operand of type `{}` and `{name}(...)` returns `{}`, so use an expression of type `{}` instead.",
                     wanted.name(),
                     function_type.name(),
                     wanted.name()
@@ -1075,7 +1144,7 @@ fn function_used_as_value(
                     )
                 } else {
                     format!(
-                        "both operands must have the same type; `{name}(...)` returns `{}`. Use an expression of type `{}` or change the other operand.",
+                        "both operands must have the same type, and `{name}(...)` returns `{}`, so use an expression of type `{}` or change the other operand.",
                         function_type.name(),
                         ty.name()
                     )
@@ -1099,6 +1168,25 @@ fn function_used_as_value(
                 }
             }
         },
+        Context::Tail(expected) => {
+            if function_type == HType::Unit {
+                format!(
+                    "call the function `{name}(...);` as a statement first and then give the function a tail value of type `{}` or an explicit `return`, because it returns no value.",
+                    expected.name()
+                )
+            } else if function_type == expected {
+                format!(
+                    "call the function as `{name}(...)` to produce the `{}` tail value.",
+                    expected.name()
+                )
+            } else {
+                format!(
+                    "call the function as `{name}(...)` in a statement, and give the function a `{}` tail value, because its result `{}` does not match the declared return type.",
+                    expected.name(),
+                    function_type.name()
+                )
+            }
+        }
         Context::Value => {
             if function_type == HType::Unit {
                 format!("call the function as a statement `{name}(...);`; it returns no value.")
@@ -1200,7 +1288,7 @@ fn variable_called_as_function(
                 )
             } else {
                 format!(
-                    "the operator needs an operand of type `{}`; `{name}` has type `{}`. Use an expression of type `{}` instead.",
+                    "the operator needs an operand of type `{}` and `{name}` has type `{}`, so use an expression of type `{}` instead.",
                     wanted.name(),
                     variable_type.name(),
                     wanted.name()
@@ -1216,7 +1304,7 @@ fn variable_called_as_function(
                     )
                 } else {
                     format!(
-                        "both operands must have the same type; `{name}` has type `{}` while the other operand is `{}`.",
+                        "both operands must have the same type, but `{name}` has type `{}` while the other operand is `{}`.",
                         variable_type.name(),
                         ty.name()
                     )
@@ -1227,6 +1315,21 @@ fn variable_called_as_function(
                 variable_type.name()
             ),
         },
+        Context::Tail(expected) => {
+            if variable_type == expected {
+                format!(
+                    "remove the argument list after `{name}` to produce the `{}` tail value.",
+                    expected.name()
+                )
+            } else {
+                format!(
+                    "this function returns `{}`, `{name}` has type `{}`, so give the function a `{}` tail value or call a declared function that returns it.",
+                    expected.name(),
+                    variable_type.name(),
+                    expected.name()
+                )
+            }
+        }
         Context::Value => format!(
             "remove the argument list after `{name}`, or rename the call to the function you meant."
         ),
@@ -1486,6 +1589,65 @@ fn unit_in_unit_return(location: Location) -> Diagnostic {
     )
 }
 
+fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
+    match context {
+        Context::Tail(expected) if expected != HType::Unit => Diagnostic::new(
+            codes::E1105,
+            location,
+            "expression produces no value",
+            format!(
+                "the expression has type `()`, so it cannot be the tail of a function that returns `{}`.",
+                expected.name()
+            ),
+            format!(
+                "call the function as a statement first, then give the function a tail value of type `{}` or an explicit `return`.",
+                expected.name()
+            ),
+        ),
+        _ => unit_where_value(location),
+    }
+}
+
+fn print_where_value_in(location: Location, context: Context) -> Diagnostic {
+    match context {
+        Context::Tail(expected) if expected != HType::Unit => Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            format!(
+                "`print` writes a line and produces no value, so it cannot be the tail of a function that returns `{}`.",
+                expected.name()
+            ),
+            format!(
+                "keep the `print(...);` as a statement, then give the function a tail value of type `{}` or an explicit `return`.",
+                expected.name()
+            ),
+        ),
+        _ => print_where_value(location),
+    }
+}
+
+/// E1105 for a unit-valued `let` initializer. A parenthesised expression
+/// moved to a statement as `(g());` would be E0202, so the help says to
+/// drop the parentheses first (recheck6 A3).
+fn unit_where_value_for_init(location: Location, init: &ast::Expr) -> Diagnostic {
+    if is_parenthesised(init) {
+        return Diagnostic::new(
+            codes::E1105,
+            location,
+            "expression produces no value",
+            "the expression has type `()`, so it cannot initialize a variable.",
+            "remove the parentheses around the call and use it as a statement, or call a function that returns a value here.",
+        );
+    }
+    unit_where_value(location)
+}
+
+/// Returns whether `expr` is wrapped in at least one pair of parentheses.
+fn is_parenthesised(expr: &ast::Expr) -> bool {
+    matches!(expr.kind, ExprKind::Paren(_))
+}
+
 fn unit_where_value(location: Location) -> Diagnostic {
     Diagnostic::new(
         codes::E1105,
@@ -1518,6 +1680,10 @@ fn string_outside_print(location: Location, context: Context, return_type: HType
                 "remove the string from the end of the block, or print it with `print(\"...\");` as a statement."
                     .to_string()
             }
+            Context::Tail(expected) => format!(
+                "a string is not a value; print the text with `print(\"...\");` as a statement, then give the function a tail value of type `{}` or an explicit `return`.",
+                expected.name()
+            ),
             Context::Condition => {
                 "a string is not a value; write a `Bool` condition such as `x < 0`, or print the text in a separate statement."
                     .to_string()
@@ -2326,7 +2492,13 @@ mod tests {
         let d = err("fn main() { return missing; }");
         assert_eq!(d.code, codes::E1001);
         assert!(d.help.contains("return;"), "{}", d.help);
+        assert!(
+            d.help.contains("declare `let missing = ...;`"),
+            "{}",
+            d.help
+        );
         assert!(checked("fn main() { return; }").is_ok());
+        assert!(checked("fn main() { let missing = 1; print(missing); return; }").is_ok());
         let d = err("fn main() { missing }");
         assert_eq!(d.code, codes::E1001);
         assert!(
@@ -2387,5 +2559,59 @@ mod tests {
             d.help
         );
         assert!(checked("fn main() { let x = 1; print(true == true); }").is_ok());
+
+        // recheck6 A3: a non-unit function's tail keeps its required value
+        // in the help: a print tail, a unit call tail, a unit function name
+        // or a wrong-typed name in a tail all name a statement plus a tail
+        // or explicit return of the declared type, which checks.
+        let d = err("fn f() -> Int { print(1) }\nfn main() { }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(d.help.contains("tail value of type `Int`"), "{}", d.help);
+        assert!(d.help.contains("explicit `return`"), "{}", d.help);
+        assert!(checked("fn f() -> Int { print(1); 0 }\nfn main() { }").is_ok());
+        assert!(checked("fn f() -> Int { print(1); return 0; }\nfn main() { }").is_ok());
+        let d = err("fn f() -> Bool { print(1) }\nfn main() { }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(d.help.contains("tail value of type `Bool`"), "{}", d.help);
+        assert!(checked("fn f() -> Bool { print(1); true }\nfn main() { }").is_ok());
+        let d = err("fn g() { }\nfn f() -> Int { g() }\nfn main() { }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(d.help.contains("tail value of type `Int`"), "{}", d.help);
+        assert!(checked("fn g() { }\nfn f() -> Int { g(); 0 }\nfn main() { }").is_ok());
+        // Parenthesised print/unit call keeps the tail-aware help.
+        let d = err("fn f() -> Int { (print(1)) }\nfn main() { }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(d.help.contains("tail value of type `Int`"), "{}", d.help);
+        let d = err("fn g() { }\nfn f() -> Int { (g()) }\nfn main() { }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(d.help.contains("tail value of type `Int`"), "{}", d.help);
+        // A unit function name in a non-unit tail names the statement form.
+        let d = err("fn g() { }\nfn f() -> Int { g }\nfn main() { }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(d.help.contains("tail value of type `Int`"), "{}", d.help);
+        assert!(checked("fn g() { }\nfn f() -> Int { g(); 0 }\nfn main() { }").is_ok());
+        // A string tail suggests print as a statement plus the tail value.
+        let d = err("fn f() -> Int { \"x\" }\nfn main() { }");
+        assert_eq!(d.code, codes::E1109);
+        assert!(d.help.contains("tail value of type `Int`"), "{}", d.help);
+        assert!(checked("fn f() -> Int { print(\"x\"); 0 }\nfn main() { }").is_ok());
+        // A unit-returning function's tail keeps the ordinary unit rule.
+        assert!(checked("fn f() { print(1) }\nfn main() { }").is_ok());
+        // recheck6 A3: a parenthesised unit initializer tells the reader to
+        // drop the parentheses before using the call as a statement, because
+        // moving `((g()));` verbatim would be E0202.
+        let d = err("fn g() { }\nfn main() { let x = ((g())); }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(d.help.contains("remove the parentheses"), "{}", d.help);
+        assert!(checked("fn g() { }\nfn main() { g(); }").is_ok());
+        // Plain unit initializer keeps the ordinary help.
+        let d = err("fn g() { }\nfn main() { let x = g(); }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(!d.help.contains("remove the parentheses"), "{}", d.help);
+        // recheck6 A4: the two-sentence operand help is now one sentence.
+        let d = err("fn main() { let b = true; print(b() + 1); }");
+        assert_eq!(d.code, codes::E1007);
+        assert_eq!(d.help.matches('.').count(), 1, "{}", d.help);
+        assert!(d.help.ends_with('.'), "{}", d.help);
     }
 }

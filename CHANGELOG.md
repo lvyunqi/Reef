@@ -274,6 +274,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck6 A3/A4: a non-unit function's tail now gets a Tail context, so a
+  `print`, unit-call, unit-function or string tail names a statement plus a
+  tail value or explicit `return` of the declared type instead of advice
+  that leaves the function without a value; a parenthesised unit `let`
+  initializer says to remove the parentheses before using the call as a
+  statement. The unit-return E1001 help tells the reader to declare the
+  variable before printing it, an over-deep block says to reduce nested
+  blocks, and the operand help that split a sentence at `...; ... .` is one
+  sentence again.
 - recheck6 A2: at the left side of `==` / `!=` the other operand's type
   is unknown, so a unit function is no longer told to be called as an
   operand (E1104) and a value-returning function or variable-call now

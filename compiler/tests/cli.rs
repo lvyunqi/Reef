@@ -2164,7 +2164,7 @@ fn nesting_bound_prefers_syntax_errors_over_the_depth_limit() {
     }
 
     // `loop {}` at the bound does open one more block, so it is E0204 at the
-    // inner `{` (column 528).
+    // inner `{` (column 528), with block-specific help (reduce nested blocks).
     let source = format!("fn main() {}loop {{}}{}", "{".repeat(512), "}".repeat(512));
     let input = write_source(&dir, "loop-block.rf", &source);
     let run = reef(&dir, &["build", &input, "-o", "loop-block.out"]);
@@ -2175,6 +2175,20 @@ fn nesting_bound_prefers_syntax_errors_over_the_depth_limit() {
         ),
         "unexpected diagnostic: {:?}",
         run.err()
+    );
+    assert!(
+        run.err().contains("reduce the number of nested blocks"),
+        "a block nesting error should suggest reducing blocks: {:?}",
+        run.err()
+    );
+    // An expression-depth error keeps the expression help.
+    let expr_source = format!("fn main() {{ let x = {}1; }}", "(".repeat(512));
+    let expr_input = write_source(&dir, "parens.rf", &expr_source);
+    let expr_run = reef(&dir, &["build", &expr_input, "-o", "parens.out"]);
+    assert!(
+        expr_run.err().contains("simplify the expression"),
+        "an expression nesting error should suggest simplifying: {:?}",
+        expr_run.err()
     );
 
     // An empty body and a bare `return;` inside 512 blocks open no new level
