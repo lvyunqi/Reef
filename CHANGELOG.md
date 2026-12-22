@@ -274,6 +274,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- T4: `docs/spec/conformance.md`'s REQ-053 row now trace to
+  `tests/e2e.rs::req_051_checked_arithmetic` (overflow fixtures) instead of
+  a nonexistent file; new tests check that every `**REQ-NNN.**` definition in
+  `docs/spec/*.md` has exactly one traceability row and vice versa, and that
+  the 29 codes in the diagnostics.md registry table equal the compiler's
+  `codes` constants and the covered set.
 - Add a CLI test for the commit order in the linker: a cc stand-in links a
   real executable and then removes the temporary object file, so the
   compiler's explicit object removal fails; the build exits 1 with the

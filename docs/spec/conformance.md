@@ -71,7 +71,7 @@ that job is green.
 | `REQ-050` | `tests/e2e.rs::req_050_int_representation` (`int_bounds.rf`) |
 | `REQ-051` | `tests/e2e.rs::req_051_checked_arithmetic` (trap fixtures) |
 | `REQ-052` | `tests/e2e.rs::req_052_unary_negation_traps_at_min` (`overflow_neg.rf`) |
-| `REQ-053` | `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`); trap fixtures |
+| `REQ-053` | `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`); `tests/e2e.rs::req_051_checked_arithmetic` (overflow fixtures) |
 | `REQ-054` | `tests/e2e.rs::req_054_division_truncates_towards_zero` (`arith.rf`, `overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds` |
 | `REQ-055` | `tests/e2e.rs::req_055_remainder_sign` (`arith.rf`, `overflow_rem.rf`, `rem_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds` |
 | `REQ-056` | `tests/e2e.rs::req_056_trap_diagnostic` (all trap fixtures); `tests/e2e.rs::req_056_trap_diagnostic_write_failure_keeps_status_70`; `tests/e2e.rs::req_056_trap_diagnostic_to_a_closed_pipe_still_exits_70`; `tests/e2e.rs::req_056_trap_diagnostic_short_write_on_stderr_is_retried` |

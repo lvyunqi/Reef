@@ -10,7 +10,7 @@
 
 mod support;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::Path;
 
@@ -2209,6 +2209,35 @@ fn every_registered_code_is_exercised() {
     assert_eq!(registry.len(), 29, "the M1 registry has 29 codes");
     let unique: HashSet<&str> = registry.iter().copied().collect();
     assert_eq!(unique.len(), registry.len(), "registry codes are unique");
+    // The documented registry table in diagnostics.md must list exactly the
+    // codes the compiler defines and the tests cover: adding a code to the
+    // document alone, or forgetting to document one, fails here.
+    let spec = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("docs/spec/diagnostics.md");
+    let text = fs::read_to_string(&spec).expect("read diagnostics.md");
+    let mut documented: HashSet<&str> = HashSet::new();
+    for line in text.lines() {
+        let Some(rest) = line.strip_prefix("| `E") else {
+            continue;
+        };
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.len() == 4 && rest[digits.len()..].starts_with("` |") {
+            let code = &line[2 + 1..2 + 1 + 5];
+            documented.insert(code);
+        }
+    }
+    assert_eq!(
+        documented.len(),
+        29,
+        "diagnostics.md should document 29 codes: {documented:?}"
+    );
+    let documented: HashSet<&str> = documented.into_iter().collect();
+    let defined: HashSet<&str> = registry.iter().copied().collect();
+    assert_eq!(
+        documented, defined,
+        "the diagnostics.md registry and the compiler codes differ"
+    );
     // `E0204` is exercised by `nesting_limit_reports_its_diagnostic` below
     // instead of the corpus table: its source is generated from the parser's
     // own limit, which is not `const` data the table can hold.
@@ -2495,6 +2524,76 @@ fn the_conformance_table_names_only_existing_tests() {
     assert!(
         missing.is_empty(),
         "conformance.md names tests that do not exist: {missing:?}"
+    );
+}
+
+// The traceability table and the normative text must agree: every
+// \`**REQ-NNN.**\` definition in docs/spec/*.md (other than conformance.md)
+// appears as exactly one row in conformance.md, and the table has no row for
+// an undefined number. A deleted row or a mistyped number would otherwise
+// silently drop a requirement.
+
+#[test]
+fn the_conformance_table_matches_the_requirements_in_the_spec() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let spec = root.join("docs/spec");
+    let mut defined: HashMap<String, String> = HashMap::new();
+    for entry in fs::read_dir(&spec).expect("read docs/spec") {
+        let path = entry.expect("read entry").path();
+        if path.extension().and_then(|e| e.to_str()) != Some("md") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        if name == "conformance.md" {
+            continue;
+        }
+        let text = fs::read_to_string(&path).expect("read spec file");
+        for line in text.lines() {
+            if let Some(rest) = line.strip_prefix("**REQ-") {
+                let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+                if digits.len() == 3 && rest[digits.len()..].starts_with(".**") {
+                    let id = format!("REQ-{digits}");
+                    if let Some(previous) = defined.insert(id.clone(), name.clone()) {
+                        panic!("{id} is defined twice ({previous} and {name})");
+                    }
+                }
+            }
+        }
+    }
+    let conformance = fs::read_to_string(spec.join("conformance.md")).expect("read conformance.md");
+    let mut rows: Vec<String> = Vec::new();
+    for line in conformance.lines() {
+        if let Some(rest) = line.strip_prefix("| `REQ-") {
+            let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+            if digits.len() == 3 && rest[digits.len()..].starts_with("` |") {
+                rows.push(format!("REQ-{digits}"));
+            }
+        }
+    }
+    let mut seen: HashSet<String> = HashSet::new();
+    for row in &rows {
+        assert!(
+            seen.insert(row.clone()),
+            "conformance.md has more than one row for {row}"
+        );
+    }
+    let missing: Vec<&String> = defined.keys().filter(|id| !seen.contains(*id)).collect();
+    let extra: Vec<&String> = seen
+        .iter()
+        .filter(|id| !defined.contains_key(*id))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "requirements defined in the spec but missing from the table: {missing:?}"
+    );
+    assert!(
+        extra.is_empty(),
+        "table rows with no definition in the spec: {extra:?}"
+    );
+    assert!(
+        defined.len() >= 70,
+        "the check must see the spec's requirements: {}",
+        defined.len()
     );
 }
 
