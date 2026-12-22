@@ -1952,6 +1952,105 @@ fn the_specification_states_the_nesting_bound() {
     );
 }
 
+// REQ-042: a function declaration has a parameter-count limit, reported with
+// a location at the first parameter past it, in the three-part text form and
+// in JSON.
+
+#[test]
+fn parameter_limit_reports_its_diagnostic() {
+    let dir = TempDir::new("diag-parameter-limit");
+    let limit = reef::sema::MAX_FUNCTION_PARAMETERS as usize;
+    let params = |n: usize| -> String {
+        (0..n)
+            .map(|i| format!("p{i}: Int"))
+            .collect::<Vec<String>>()
+            .join(", ")
+    };
+    let source = format!("fn f({}) {{ }}\nfn main() {{ }}\n", params(limit + 1));
+    let input = write_source(&dir, "case.rf", &source);
+    let run = reef(&dir, &["build", &input, "-o", "prog"]);
+    let stderr = run.err();
+    assert_eq!(run.status, 1, "stderr:\n{stderr}");
+    assert_eq!(run.out(), "", "a diagnostic wrote to standard output");
+    assert_eq!(
+        stderr.lines().count(),
+        3,
+        "expected three lines: {stderr:?}"
+    );
+
+    // The diagnostic points at the first parameter past the limit.
+    let needle = format!("p{limit}:");
+    let column = source
+        .find(&needle)
+        .expect("the refused parameter is present")
+        + 1;
+    let message = format!(
+        "function `f` declares {} parameters, more than the limit of {limit}",
+        limit + 1
+    );
+    let reason = format!(
+        "a function declaration may have at most {limit} parameters, the most the compiler can compile."
+    );
+    let help = "split the function into smaller functions, or pass fewer parameters.";
+    assert_eq!(
+        stderr,
+        format!(
+            "case.rf:1:{column}: error[E0205]: {message}\n  = reason: {reason}\n  = help: {help}\n"
+        ),
+        "unexpected diagnostic: {stderr:?}"
+    );
+    assert!(!dir.join("prog").exists());
+
+    let json_run = reef(
+        &dir,
+        &["build", "--error-format=json", &input, "-o", "prog"],
+    );
+    assert_eq!(json_run.status, 1, "stderr:\n{}", json_run.err());
+    assert_eq!(
+        json_run.err(),
+        format!(
+            concat!(
+                "{{\"diagnostics\":[{{\"severity\":\"error\",\"code\":\"E0205\",",
+                "\"file\":\"case.rf\",\"line\":1,\"column\":{column},",
+                "\"message\":{message},\"reason\":{reason},\"help\":{help}}}]}}\n",
+            ),
+            column = column,
+            message = json_string(&message),
+            reason = json_string(&reason),
+            help = json_string(help),
+        ),
+        "unexpected JSON diagnostic: {:?}",
+        json_run.err()
+    );
+}
+
+// REQ-042: the specification states the parameter limit and registers E0205.
+
+#[test]
+fn the_specification_states_the_parameter_limit() {
+    let spec = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("docs")
+        .join("spec");
+    let semantics = fs::read_to_string(spec.join("semantics.md")).expect("read semantics.md");
+    let diagnostics = fs::read_to_string(spec.join("diagnostics.md")).expect("read diagnostics.md");
+    let limit = reef::sema::MAX_FUNCTION_PARAMETERS;
+    let flat = semantics.split_whitespace().collect::<Vec<_>>().join(" ");
+    assert!(
+        flat.contains(&format!("at most {limit} parameters")),
+        "semantics.md does not state the parameter limit {limit}"
+    );
+    assert!(
+        semantics.contains("**REQ-042.**"),
+        "semantics.md does not define REQ-042"
+    );
+    assert!(
+        diagnostics.contains(&format!("| `{}` |", codes::E0205)),
+        "diagnostics.md does not register {}",
+        codes::E0205
+    );
+}
+
 // REQ-072, REQ-079: every code in the registry is exercised by at least one
 // case, and no case reports a code outside the registry.
 //
@@ -1976,6 +2075,7 @@ fn every_registered_code_is_exercised() {
         codes::E0202,
         codes::E0203,
         codes::E0204,
+        codes::E0205,
         codes::E1001,
         codes::E1002,
         codes::E1003,
@@ -1996,7 +2096,7 @@ fn every_registered_code_is_exercised() {
         codes::E1110,
         codes::E1111,
     ];
-    assert_eq!(registry.len(), 28, "the M1 registry has 28 codes");
+    assert_eq!(registry.len(), 29, "the M1 registry has 29 codes");
     let unique: HashSet<&str> = registry.iter().copied().collect();
     assert_eq!(unique.len(), registry.len(), "registry codes are unique");
     // `E0204` is exercised by `nesting_limit_reports_its_diagnostic` below
@@ -2004,6 +2104,7 @@ fn every_registered_code_is_exercised() {
     // own limit, which is not `const` data the table can hold.
     let mut covered: HashSet<&str> = CASES.iter().map(|case| case.code).collect();
     covered.insert(codes::E0204);
+    covered.insert(codes::E0205);
     let expected: HashSet<&str> = registry
         .iter()
         .copied()

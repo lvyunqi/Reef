@@ -90,6 +90,7 @@ Codes in use in M1:
 | `E0202` | An expression that is not a call is used as a statement | First token of the expression |
 | `E0203` | A `fn` definition appears inside a block | The `fn` keyword |
 | `E0204` | An expression, block, prefix operator, or binary fold nests past the implementation limit | The first token that would open the level past the limit |
+| `E0205` | A function declaration has more parameters than the implementation limit | The name of the first parameter past the limit |
 | `E1001` | Use of a variable name with no visible binding | The name |
 | `E1002` | Call of a name that is neither a declared function nor a visible variable | The callee name |
 | `E1003` | Duplicate function name | The second function name |
@@ -110,7 +111,7 @@ Codes in use in M1:
 | `E1110` | `break` or `continue` outside any loop | The keyword |
 | `E1111` | `print` is used where a value is required | The `print` keyword |
 
-Codes `E0106` to `E0199`, `E0205` to `E0999`, `E1112` to `E9999` are
+Codes `E0106` to `E0199`, `E0206` to `E0999`, `E1112` to `E9999` are
 unassigned in M1 and reserved for future errors.
 
 ## How the compiler chooses a diagnostic

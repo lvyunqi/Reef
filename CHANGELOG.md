@@ -143,6 +143,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   operator wraps still counts, and a completed left operand no longer counts
   against a later right operand. `E0204` is reported at the opening
   parenthesis that would open the level past the bound.
+- A function declaration may have at most 1024 parameters: a longer parameter
+  list is rejected with the new diagnostic `E0205` at the name of the first
+  parameter past the limit, instead of reaching a Cranelift assertion through
+  the code generator (REQ-042).
+- `docs/spec`: add `REQ-042` (parameter limit) to `semantics.md`, register
+  `E0205` in `diagnostics.md`, trace both in `conformance.md`, and record
+  RFC 0002 as accepted.
 - The end-to-end tests retry launching a program while the kernel reports it
   busy, so a concurrent test's fork cannot fail an unrelated run.
 - Test temporary directories are created exclusively, so a directory left by an

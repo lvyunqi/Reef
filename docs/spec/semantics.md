@@ -1,9 +1,9 @@
 # Semantics
 
 Normative requirements in this document use identifiers `REQ-020` to
-`REQ-039`. Arithmetic, printing, and diagnostics are specified in their own
-documents; this document defines the type system, names, bindings, control
-flow, and functions.
+`REQ-039`, and `REQ-042`. Arithmetic, printing, and diagnostics are specified
+in their own documents; this document defines the type system, names, bindings,
+control flow, and functions.
 
 ## Types
 
@@ -211,3 +211,6 @@ unification and no inference that flows from later uses back to a binding.
 **REQ-039.** The only names that are predefined are the keywords and the
 builtin `print` ([io.md](io.md)). `print` is not a function declaration, but it
 is called with the same syntax and may not be redeclared or shadowed.
+
+**REQ-042.** A function declaration has at most 1024 parameters. A declaration
+with more is error `E0205` at the name of the first parameter past the limit.

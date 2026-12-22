@@ -11,6 +11,13 @@ use crate::ast::{self, BinOp, ExprKind, Stmt, Type, UnOp};
 use crate::diag::{Diagnostic, Location, codes};
 use crate::hir::{self, HType};
 
+/// The largest number of parameters one function declaration may have.
+///
+/// The backend addresses a block's parameters with a 16-bit index, so a list
+/// longer than that cannot be compiled. The limit is set far below the
+/// backend's own bound, where no hand-written declaration comes near it.
+pub const MAX_FUNCTION_PARAMETERS: u32 = 1024;
+
 /// Checks a parsed program and lowers it to the typed intermediate form.
 pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
     let mut names: HashMap<String, usize> = HashMap::new();
@@ -64,6 +71,13 @@ fn check_function(
         if !seen.insert(param.name.clone()) {
             return Err(duplicate_param(&param.name_loc, &param.name));
         }
+    }
+    if function.params.len() > MAX_FUNCTION_PARAMETERS as usize {
+        return Err(too_many_parameters(
+            &function.params[MAX_FUNCTION_PARAMETERS as usize].name_loc,
+            &function.name,
+            function.params.len(),
+        ));
     }
 
     let return_type = match function.return_type {
@@ -695,6 +709,20 @@ fn duplicate_param(location: &Location, name: &str) -> Diagnostic {
     )
 }
 
+fn too_many_parameters(location: &Location, name: &str, found: usize) -> Diagnostic {
+    Diagnostic::new(
+        codes::E0205,
+        *location,
+        format!(
+            "function `{name}` declares {found} parameters, more than the limit of {MAX_FUNCTION_PARAMETERS}"
+        ),
+        format!(
+            "a function declaration may have at most {MAX_FUNCTION_PARAMETERS} parameters, the most the compiler can compile."
+        ),
+        "split the function into smaller functions, or pass fewer parameters.",
+    )
+}
+
 fn undefined_variable(location: &Location, name: &str) -> Diagnostic {
     Diagnostic::new(
         codes::E1001,
@@ -1244,6 +1272,41 @@ mod tests {
         assert_eq!(d.code, codes::E1101);
         // REQ-032: a mismatched tail is reported at the start of the tail.
         assert_eq!(d.location, Location::new(1, 17));
+    }
+
+    #[test]
+    fn parameter_count_limit() {
+        let params = |n: usize| -> String {
+            (0..n)
+                .map(|i| format!("p{i}: Int"))
+                .collect::<Vec<String>>()
+                .join(", ")
+        };
+        let at_limit = format!(
+            "fn f({}) {{ }}\nfn main() {{ }}",
+            params(MAX_FUNCTION_PARAMETERS as usize)
+        );
+        assert!(checked(&at_limit).is_ok());
+        let over = format!(
+            "fn f({}) {{ }}\nfn main() {{ }}",
+            params(MAX_FUNCTION_PARAMETERS as usize + 1)
+        );
+        let d = err(&over);
+        assert_eq!(d.code, codes::E0205);
+        // The diagnostic is at the name of the first parameter past the limit.
+        let name = format!("p{}:", MAX_FUNCTION_PARAMETERS);
+        let column = over
+            .find(&name)
+            .expect("the refused parameter is in the source")
+            + 1;
+        assert_eq!(d.location, Location::new(1, column as u32));
+        // The limit applies to a function that is called, too.
+        let called = format!(
+            "fn f({}) -> Int {{ p0 }}\nfn main() {{ f({}); }}",
+            params(MAX_FUNCTION_PARAMETERS as usize + 1),
+            vec!["1"; MAX_FUNCTION_PARAMETERS as usize + 1].join(", ")
+        );
+        assert_eq!(err(&called).code, codes::E0205);
     }
 
     #[test]
