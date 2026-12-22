@@ -36,7 +36,7 @@ that job is green.
 | `REQ-017` | `parser::tests::call_syntax` |
 | `REQ-018` | `parser::tests::literals`; `tests/diagnostics.rs::string_outside_print` |
 | `REQ-019` | `parser::tests::tail_expressions`; `tests/e2e.rs::req_019_tail_expressions` |
-| `REQ-041` | `tests/cli.rs::deeply_nested_expressions_report_the_nesting_limit`; `tests/cli.rs::nesting_limit_counts_the_height_of_the_tree`; `tests/diagnostics.rs::nesting_limit_reports_its_diagnostic`; `parser::tests::long_unary_chain_is_bounded` |
+| `REQ-041` | `tests/cli.rs::deeply_nested_expressions_report_the_nesting_limit`; `tests/cli.rs::nesting_limit_counts_the_height_of_the_tree`; `tests/cli.rs::nesting_limit_reports_the_exact_offending_token`; `tests/diagnostics.rs::nesting_limit_reports_its_diagnostic`; `parser::tests::long_unary_chain_is_bounded` |
 
 ### Semantics
 
@@ -72,8 +72,8 @@ that job is green.
 | `REQ-051` | `tests/e2e.rs::req_051_checked_arithmetic` (trap fixtures) |
 | `REQ-052` | `tests/e2e.rs::req_052_unary_negation_traps_at_min` (`overflow_neg.rf`) |
 | `REQ-053` | `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`); `tests/e2e.rs::req_051_checked_arithmetic` (overflow fixtures) |
-| `REQ-054` | `tests/e2e.rs::req_054_division_truncates_towards_zero` (`arith.rf`, `overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds` |
-| `REQ-055` | `tests/e2e.rs::req_055_remainder_sign` (`arith.rf`, `overflow_rem.rf`, `rem_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds` |
+| `REQ-054` | `tests/e2e.rs::req_054_division_truncates_towards_zero` (`overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds`; `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`, which includes division and remainder) |
+| `REQ-055` | `tests/e2e.rs::req_055_remainder_sign` (`overflow_rem.rf`, `rem_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds`; `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`) |
 | `REQ-056` | `tests/e2e.rs::req_056_trap_diagnostic` (all trap fixtures); `tests/e2e.rs::req_056_trap_diagnostic_write_failure_keeps_status_70`; `tests/e2e.rs::req_056_trap_diagnostic_to_a_closed_pipe_still_exits_70`; `tests/e2e.rs::req_056_trap_diagnostic_short_write_on_stderr_is_retried` |
 | `REQ-057` | `tests/e2e.rs::req_057_evaluation_order` (`order.rf`) |
 | `REQ-058` | `tests/e2e.rs::req_058_traps_are_unrecoverable` |
@@ -96,7 +96,7 @@ that job is green.
 | Requirement | Verified by |
 | --- | --- |
 | `REQ-070` | `tests/diagnostics.rs::single_error_stops_build`; `tests/cli.rs::failed_build_leaves_output_untouched` |
-| `REQ-071` | `tests/diagnostics.rs` (all cases); golden files |
+| `REQ-071` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases`; `tests/diagnostics.rs::locations_use_columns_in_scalar_values`; `tests/diagnostics.rs::nesting_limit_reports_its_diagnostic`; `tests/diagnostics.rs::type_mismatch_golden` |
 | `REQ-072` | `tests/diagnostics.rs::every_registered_code_is_exercised`; `tests/diagnostics.rs::every_diagnostic_has_three_parts`; `sema::tests::diagnostic_help_suggestions_check`; `parser::tests::expression_statement_help_suggests_a_call_form` |
 | `REQ-073` | `tests/diagnostics.rs::type_mismatch_golden` and the other four golden cases |
 | `REQ-074` | `tests/diagnostics.rs::type_mismatch_json_golden` and the other four JSON goldens |
@@ -128,7 +128,7 @@ that job is green.
 
 | Item | Why | How it is handled |
 | --- | --- | --- |
-| `REQ-083` other hosts | CI runs Linux x86-64 only, which is the only supported host | The driver selects its backend with `cfg(all(target_os = "linux", target_arch = "x86_64"))` and reports the unsupported-host driver error otherwise; `tests/cli.rs::req_086_exit_statuses`, `tests/cli.rs::req_077_driver_errors`, `tests/cli.rs::deeply_nested_expressions_report_the_nesting_limit`, and `tests/cli.rs::nesting_limit_counts_the_height_of_the_tree` assert that error on such a host, but CI never runs those branches because it builds on Linux. No test runs `reef build` on another host. |
+| `REQ-083` other hosts | CI runs Linux x86-64 only, which is the only supported host | The driver selects its backend with `cfg(all(target_os = "linux", target_arch = "x86_64"))` and reports the unsupported-host driver error otherwise; `tests/cli.rs::req_086_exit_statuses`, `tests/cli.rs::req_077_driver_errors`, `tests/cli.rs::deeply_nested_expressions_report_the_nesting_limit`, and `tests/cli.rs::nesting_limit_counts_the_height_of_the_tree` contain assertions for that error on such a host, but the current CI runs those tests only on Linux x86-64, so those branches are not executed. |
 | `REQ-088` link-time determinism, cross-CPU determinism | The system linker decides the final ELF bytes; the backend also selects the host CPU's features, and the object embeds the input path in trap messages | `codegen::tests::the_object_is_identical_for_identical_source` compiles one source twice in one process and requires byte-identical objects, so every emitted order comes from the program rather than from a hash map. Two `reef build` runs are not compared, because the linker may embed timestamps; the object is compared only on one CPU and with one input path, since the target ISA and the trap-message path are inputs of REQ-088. |
 | `E1108` unreachable in M1 | Every expression has type `Int`, `Bool`, or unit, and a unit `print` argument is reported as `E1105` before `E1108` can fire | The code stays in the registry for future types; `tests/diagnostics.rs::every_registered_code_is_exercised` asserts the covered set is the registry minus `E1108` |
 

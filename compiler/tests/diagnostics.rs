@@ -2618,6 +2618,88 @@ fn the_conformance_table_matches_the_requirements_in_the_spec() {
         "the check must see the spec's requirements: {}",
         defined.len()
     );
+
+    // Every traceability row must name at least one concrete verification: a
+    // test function (`::name`, `::tests::name`, or a module test reference).
+    // A row whose verified-by cell is empty, or only a gap note, loses its
+    // traceability silently.
+    let mut bare = Vec::new();
+    for line in conformance.lines() {
+        let Some(rest) = line.strip_prefix("| `REQ-") else {
+            continue;
+        };
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.len() != 3 || !rest[digits.len()..].starts_with("` |") {
+            continue;
+        }
+        let id = format!("REQ-{digits}");
+        let cells: Vec<&str> = line.split('|').collect();
+        let verified = cells.get(2).copied().unwrap_or("").trim();
+        let has_test = verified.contains("::") || verified.contains(".rf");
+        if !has_test {
+            bare.push(id);
+        }
+    }
+    assert!(
+        bare.is_empty(),
+        "traceability rows without a concrete test reference: {bare:?}"
+    );
+}
+
+// Fixture ownership: a table cell that names `arith.rf` must sit on a row
+// whose tests include the one that actually loads that fixture
+// (req_053_add_sub_mul). A cell attributing a fixture to a test that does
+// not read it misleads a reader looking for the coverage.
+
+#[test]
+fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let conformance =
+        fs::read_to_string(root.join("docs/spec/conformance.md")).expect("read conformance.md");
+    let e2e = fs::read_to_string(root.join("compiler/tests/e2e.rs")).expect("read e2e.rs");
+    // The tests whose body names arith.rf; the traceability row may only
+    // list arith.rf next to one of them.
+    let mut loaders = Vec::new();
+    let mut current = String::new();
+    for line in e2e.lines() {
+        if let Some(rest) = line.strip_prefix("fn ") {
+            current = rest.split('(').next().unwrap_or("").to_string();
+        }
+        if line.contains("\"arith.rf\"") && !current.is_empty() {
+            loaders.push(current.clone());
+        }
+    }
+    assert!(
+        loaders.iter().any(|name| name == "req_053_add_sub_mul"),
+        "the scan must find the arith.rf loader: {loaders:?}"
+    );
+    for line in conformance.lines() {
+        let Some(rest) = line.strip_prefix("| `REQ-") else {
+            continue;
+        };
+        let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if digits.len() != 3 || !rest[digits.len()..].starts_with("` |") {
+            continue;
+        }
+        let id = format!("REQ-{digits}");
+        let cells: Vec<&str> = line.split('|').collect();
+        let verified = cells.get(2).copied().unwrap_or("");
+        if !verified.contains("arith.rf") {
+            continue;
+        }
+        // Each `tests/e2e.rs::name` in the cell: if a row names arith.rf it
+        // must also name a loading test, not only tests that do not read it.
+        let names: Vec<&str> = verified
+            .split(|c: char| {
+                !(c.is_ascii_alphanumeric() || c == '_' || c == ':' || c == '/' || c == '.')
+            })
+            .filter_map(|token| token.split_once(".rs::").map(|(_, name)| name))
+            .collect();
+        assert!(
+            names.iter().any(|name| loaders.iter().any(|l| l == name)),
+            "row {id} attributes arith.rf to tests that do not load it: {names:?}"
+        );
+    }
 }
 
 /// Returns whether `text` declares a test function named exactly `name`.

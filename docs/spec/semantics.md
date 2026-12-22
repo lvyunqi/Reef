@@ -44,7 +44,8 @@ at the `print` keyword, and a string literal in operand position is error
 The initializer is resolved and type checked in the scope as it exists before
 the statement: the new binding is not visible inside its own initializer, so
 `let x = x;` is `E1001` unless an outer `x` is already visible, in which
-case the initializer reads the old binding. The initializer is type checked
+case the initializer reads the old binding, or a function `x` is declared, in
+which case the name is a function used as a value (`E1008`, REQ-025). The initializer is type checked
 first. If it is a `print` expression the error
 is `E1111` at the `print` keyword; if it has type unit the error is `E1105` at
 the start of the initializer; a string literal is `E1109` at the literal. If a

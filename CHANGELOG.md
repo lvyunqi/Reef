@@ -274,7 +274,18 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
-- recheck5 06/10: `check_linked` now bounds every program header that
+- recheck5 07-09, 12: REQ-013 exempts the `=` that separates a `let`
+  binding's initializer from the general `E0201` rule; REQ-014/018/019 and
+  REQ-023 state the `print` tail in discarded blocks, the parser-before-
+  typer order of a string statement, parentheses around a tail, and the
+  declared-function E1008 in a `let` initializer. The traceability table
+  attributes `arith.rf` to `req_053_add_sub_mul` (REQ-054/055), names the
+  REQ-071 tests, and rewrites the REQ-083 gap row; new tests require every
+  REQ row to name a concrete test and `arith.rf` to sit on a row whose test
+  loads it. Add `nesting_limit_reports_the_exact_offending_token` (text and
+  JSON line/column for the fold, right-prefix and 511-+ shapes, plus a
+  passing control).
+- recheck5 06/10: `check_linked` now bounds every program header that"
   carries file content (any entry with `p_filesz > 0`, not only `PT_LOAD`),
   with a checked addition; a `PT_INTERP` path past the end, or an
   overflowing offset, is refused, and an empty `PT_INTERP` is refused too.

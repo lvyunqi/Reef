@@ -56,16 +56,21 @@ For example `if n < 2 { return n }` is well formed, and so is
 a statement, not an expression; where the grammar expects an expression, an
 `=` that follows one is a syntax error `E0201` at the `=`. Assignment to a
 parameter or an immutable binding is not a syntax error; it is reported by the
-type checker (`E1106`). An `=` that is not preceded by a plain identifier and
-not part of `==`, `!=`, `<=`, or `>=` is likewise `E0201` at the `=`.
+type checker (`E1106`). An `=` that is not part of `==`, `!=`, `<=`, or
+`>=` is `E0201` at the `=` unless it is an assignment target as above or the
+separator of a `let` binding's initializer (`let x: Int = 1;`, where the
+token before `=` may be the type name `Int` or `Bool`). In particular
+`(x) = 1;` and `1 = 2;` are `E0201`.
 
 **REQ-014.** An expression statement consists of an expression that is a call
 to a user function or to `print`, followed by a semicolon. Any other
-expression statement is a syntax error `E0202`. In particular `1 + 2;` is not
-a statement in M1. `print(...)` MAY also appear as the tail expression of a
-block; its value is unit. A call to a user function MAY be the tail expression
-of a block; its value must then match the block's expected type
-([semantics.md](semantics.md)).
+expression statement is a syntax error `E0202`; this includes a string
+literal statement like `"x";`, which is rejected by the parser before the
+string rule of REQ-018 is reached. In particular `1 + 2;` is not a statement
+in M1, and parentheses do not make a non-call expression a statement. A
+`print(...)` or user function call MAY also be the tail expression of a block
+(REQ-019); parentheses around that tail are transparent to it
+([semantics.md](semantics.md) `REQ-027`).
 
 Examples:
 
@@ -131,8 +136,10 @@ allowed. There are no lambdas, no method calls, and no first-class functions.
 Names that are not followed by `(` denote values.
 
 **REQ-018.** `true` and `false` are booleans. A string literal is only valid as
-an argument of `print`; anywhere else it is an error `E1109`. There are no
-other literal forms in M1.
+an argument of `print`; in any expression that reaches the type checker it is
+an error `E1109`. A string-literal statement is rejected earlier by the
+parser as `E0202` (REQ-014), because the parser stops before name resolution
+and typing. There are no other literal forms in M1.
 
 **REQ-019.** If a block contains a tail expression, that expression is the
 block's value. It is written without a trailing semicolon and must be the last
@@ -140,8 +147,9 @@ item before `}`. `if`, `while`, and `loop` used as a statement have unit
 value; they are not expressions and cannot be used as a tail. A call to a
 user function MAY be the tail expression; its value must match the block's
 expected type. `print(...)` is a call form with unit value and is valid as
-a tail only where the block's expected type is unit (REQ-014). An empty
-block has unit value.
+a tail where the block's expected type is unit or where the block's value is
+discarded (REQ-027). Parentheses around a tail expression are transparent to
+these rules. An empty block has unit value.
 
 **REQ-041.** Nesting is bounded so that the compiler's own recursion stays
 finite. The nesting depth of a program is the height of its syntax tree: the

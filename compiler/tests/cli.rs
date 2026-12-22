@@ -2010,6 +2010,101 @@ fn nesting_limit_counts_the_height_of_the_tree() {
     }
 }
 
+// REQ-041, REQ-071, REQ-075: the nesting diagnostic is reported at the first
+// token that would open a level past the bound. Mixed shapes (a full left
+// subtree wrapped by a fold, a trailing prefix chain, a long left-associative
+// chain) must report that token's exact line and column in both the text and
+// the JSON rendering, so the position cannot drift to an operand or a later
+// leaf without a test failing.
+
+#[test]
+fn nesting_limit_reports_the_exact_offending_token() {
+    // Each source is one line, "fn main() { let x = " being 20 characters.
+    // The columns are the refused token's one-based position: the "+" after
+    // 510 minus signs and a 1 (533), the 510th "-" of the right prefix
+    // chain (534), and the 511th "+" of the addition chain (2063).
+    let cases: Vec<(&str, String, usize)> = vec![
+        (
+            "minus-left-fold",
+            format!("fn main() {{ let x = {}1 + 1; }}", "-".repeat(510)),
+            533,
+        ),
+        (
+            "right-prefix-510",
+            format!("fn main() {{ let x = 1 + {}1; }}", "-".repeat(510)),
+            534,
+        ),
+        (
+            "add-chain-511",
+            format!("fn main() {{ let x = 1{}; }}", " + 1".repeat(511)),
+            2063,
+        ),
+    ];
+    let dir = TempDir::new("cli-nesting-position");
+    for (name, source, column) in &cases {
+        assert!(source.is_ascii() && !source.contains('\n'), "{name}");
+        let input = write_source(&dir, &format!("{name}.rf"), source);
+        let output = format!("{name}.out");
+        let text = reef(&dir, &["build", &input, "-o", &output]);
+        assert_eq!(text.status, 1, "{name}: stderr:\n{}", text.err());
+        assert_eq!(text.out(), "", "{name}");
+        let want_line =
+            format!("{name}.rf:1:{column}: error[E0204]: expression or block nests too deeply\n");
+        assert!(
+            text.err().starts_with(&want_line),
+            "{name}: expected {want_line:?}, got {:?}",
+            text.err()
+        );
+        assert_eq!(
+            text.err().lines().count(),
+            3,
+            "{name}: text diagnostic must be three lines: {:?}",
+            text.err()
+        );
+        assert!(
+            !dir.join(&output).exists(),
+            "{name}: a rejected build wrote an output"
+        );
+
+        // REQ-075: the JSON form carries the same code, file, line, and column.
+        let json = reef(
+            &dir,
+            &["build", "--error-format=json", &input, "-o", &output],
+        );
+        assert_eq!(json.status, 1, "{name}: stderr:\n{}", json.err());
+        assert_eq!(json.out(), "", "{name}");
+        let json_line = format!(
+            "{{\"diagnostics\":[{{\"severity\":\"error\",\"code\":\"E0204\",\"file\":\"{name}.rf\",\"line\":1,\"column\":{column},\"message\":\"expression or block nests too deeply\","
+        );
+        assert!(
+            json.err().starts_with(&json_line),
+            "{name}: unexpected JSON: {:?}",
+            json.err()
+        );
+        assert_eq!(
+            json.err().lines().count(),
+            1,
+            "{name}: JSON diagnostic must be one line: {:?}",
+            json.err()
+        );
+        assert!(
+            !dir.join(&output).exists(),
+            "{name}: a rejected JSON build wrote an output"
+        );
+    }
+
+    // Control: 509 minus signs then `1 + 1` stays inside the bound (block 1 +
+    // expression 1 + 509 prefixes + fold 1 = 512 levels).
+    let control = format!("fn main() {{ let x = {}1 + 1; }}", "-".repeat(509));
+    let input = write_source(&dir, "control.rf", &control);
+    let run = reef(&dir, &["build", &input, "-o", "control.out"]);
+    assert!(
+        !run.err().contains("error[E0204]"),
+        "a program inside the bound was rejected: {:?}",
+        run.err()
+    );
+}
+
 // REQ-085: an argument that is not valid UTF-8 is a usage error, not a panic.
 // The usage text is the one for the command line being parsed: the three-line
 // top-level summary for a top-level argument, and the single build usage line
