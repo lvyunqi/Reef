@@ -274,6 +274,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   one `error:` line for both text and JSON, existing output untouched) and
   never decoded with replacement characters; `REQ-001` and `REQ-077` state
   this and `tests/cli.rs::invalid_utf8_source_is_a_driver_error` checks it.
+- recheck5 06/10: `check_linked` now bounds every program header that
+  carries file content (any entry with `p_filesz > 0`, not only `PT_LOAD`),
+  with a checked addition; a `PT_INTERP` path past the end, or an
+  overflowing offset, is refused, and an empty `PT_INTERP` is refused too.
+  Split the `PT_LOAD` bounds unit tests so each breaks one condition (exact
+  EOF, one byte past EOF, `u64::MAX` offset overflow, small `p_memsz`), add
+  a two-`PT_LOAD` file whose second segment is past the end, and add a CLI
+  case whose cc stand-in copies a dynamic executable with a `PT_INTERP`
+  past the end. REQ-087 states the per-segment rule.
 - recheck5 05: E0202 help is chosen from the expression shape after
   stripping outer parentheses: a string literal says to move into
   `print(...);`, a parenthesised call (of `print` or a function) says to

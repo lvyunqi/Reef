@@ -111,11 +111,14 @@ be a regular file of at least 64 bytes that starts with a complete 64-byte
 Elf64_Ehdr for Linux x86-64: the ELF magic, 64-bit little-endian class,
 ident version 1, `e_version` 1, `e_ehsize` 64, `e_machine` x86-64, and
 `e_type` `ET_EXEC` or `ET_DYN`. The file MUST have a program header
-table of at least one 56-byte entry that lies inside the file, and at least
-one `PT_LOAD` segment whose file extent lies inside the file and does not
-exceed its memory size. A 20-byte prefix, a truncated header, a relocatable
-`ET_REL` object, or a file whose segments point past its end therefore
-fails. A linker that reports success without such a file is a link failure
+table of at least one 56-byte entry that lies inside the file. Every segment
+with a non-zero `p_filesz` (any program header, not only `PT_LOAD`) MUST
+lie inside the file: `p_offset + p_filesz` must not overflow and must not
+exceed the file size. At least one `PT_LOAD` MUST have a non-zero file size
+that does not exceed `p_memsz`, and a `PT_INTERP` MUST have a non-zero
+file size. A 20-byte prefix, a truncated header, a relocatable `ET_REL`
+object, a `PT_LOAD` whose file size exceeds its memory size, or any segment
+(including a `PT_INTERP` path) that points past its end therefore fails. A linker that reports success without such a file is a link failure
 (REQ-077): the build exits with status 1 and the previous output keeps its
 bytes and permissions, so an empty or obviously invalid product never
 replaces a working program. The intermediate object file is removed

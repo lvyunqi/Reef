@@ -258,6 +258,8 @@ const ET_EXEC: u16 = 2;
 const ET_DYN: u16 = 3;
 /// `PT_LOAD`: a loadable segment.
 const PT_LOAD: u32 = 1;
+/// `PT_INTERP`: the dynamic loader path that Linux reads from the file.
+const PT_INTERP: u32 = 3;
 
 /// Checks that the linker's output is a usable Linux x86-64 ELF64 executable
 /// before it replaces the previous output.
@@ -267,10 +269,14 @@ const PT_LOAD: u32 = 1;
 /// with the ELF magic, 64-bit little-endian class, ident and header version 1,
 /// `e_machine` x86-64, `e_ehsize` 64, `e_type` `ET_EXEC` or `ET_DYN`, at
 /// least one 56-byte program header inside the file, and at least one
-/// `PT_LOAD` segment whose file extent lies inside the file. A 20-byte
-/// prefix, a truncated header, a relocatable `ET_REL` object, or a file
-/// whose segments point past its end is rejected and reported as a link
-/// failure. Returns a plain message on failure.
+/// `PT_LOAD` segment whose file extent lies inside the file. Every segment
+/// that carries file content (any entry with a non-zero `p_filesz`, not
+/// only `PT_LOAD`) must lie inside the file and its offset plus size must
+/// not overflow; a `PT_LOAD` with `p_filesz > p_memsz` and an empty
+/// `PT_INTERP` are refused too. A 20-byte prefix, a truncated header, a
+/// relocatable `ET_REL` object, or a file whose segments point past its end
+/// is rejected and reported as a link failure. Returns a plain message on
+/// failure.
 fn check_linked(partial: &Path) -> Result<(), String> {
     let metadata = match fs::symlink_metadata(partial) {
         Ok(metadata) => metadata,
@@ -367,23 +373,40 @@ fn check_linked(partial: &Path) -> Result<(), String> {
         let entry =
             &table[index * ELF64_PROGRAM_HEADER_SIZE..(index + 1) * ELF64_PROGRAM_HEADER_SIZE];
         let p_type = u32::from_le_bytes(entry[0..4].try_into().expect("4 bytes"));
-        if p_type != PT_LOAD {
-            continue;
-        }
         let p_offset = u64::from_le_bytes(entry[8..16].try_into().expect("8 bytes"));
         let p_filesz = u64::from_le_bytes(entry[32..40].try_into().expect("8 bytes"));
-        let p_memsz = u64::from_le_bytes(entry[40..48].try_into().expect("8 bytes"));
-        if p_filesz > 0 && p_filesz > p_memsz {
-            return Err("the linker output has an invalid loadable segment".to_string());
-        }
-        let Some(segment_end) = p_offset.checked_add(p_filesz) else {
-            return Err("the linker output has an invalid loadable segment".to_string());
-        };
-        if segment_end > file_len {
-            return Err("the linker output has an invalid loadable segment".to_string());
-        }
+        // Every segment that has bytes in the file must have them inside the
+        // file: the loader reads them, so a `PT_INTERP` path (or any other
+        // content segment) that starts at or past the end of the file is a
+        // broken executable even if its header fields look consistent. The
+        // addition is checked, so an overflowing offset and size is refused.
         if p_filesz > 0 {
-            has_loadable_segment = true;
+            let inside = p_offset
+                .checked_add(p_filesz)
+                .is_some_and(|end| end <= file_len);
+            if !inside {
+                return Err("the linker output has a segment outside the file".to_string());
+            }
+        }
+        match p_type {
+            PT_LOAD => {
+                let p_memsz = u64::from_le_bytes(entry[40..48].try_into().expect("8 bytes"));
+                if p_filesz > 0 && p_filesz > p_memsz {
+                    return Err("the linker output has an invalid loadable segment".to_string());
+                }
+                if p_filesz > 0 {
+                    has_loadable_segment = true;
+                }
+            }
+            PT_INTERP => {
+                // A dynamic loader path must have at least one byte (the
+                // terminator) and it lies inside the file from the check
+                // above.
+                if p_filesz == 0 {
+                    return Err("the linker output has an empty interpreter segment".to_string());
+                }
+            }
+            _ => {}
         }
     }
     if !has_loadable_segment {
@@ -758,24 +781,14 @@ mod tests {
             check_linked(&table_past_end).is_err(),
             "a program header table past the end was accepted"
         );
-        // A loadable segment whose file extent is past the end.
-        let segment_past_end = write_elf_mutated(
-            &base,
-            "segment-end",
-            ELF64_HEADER_SIZE + 32,
-            &(valid.len() as u64 + 1).to_le_bytes(),
-        );
-        assert!(
-            check_linked(&segment_past_end).is_err(),
-            "a PT_LOAD segment past the end was accepted"
-        );
         // A program header that is not PT_LOAD (PT_NULL).
         let no_load = write_elf_mutated(&base, "no-load", ELF64_HEADER_SIZE, &0u32.to_le_bytes());
         assert!(
             check_linked(&no_load).is_err(),
             "a file without a PT_LOAD segment was accepted"
         );
-        // A PT_LOAD segment with p_filesz larger than p_memsz.
+        // A PT_LOAD segment with p_filesz larger than p_memsz (both inside
+        // the file, so only the size relation is wrong).
         let bad_sizes = write_elf_mutated(
             &base,
             "bad-sizes",
@@ -786,7 +799,115 @@ mod tests {
             check_linked(&bad_sizes).is_err(),
             "a PT_LOAD with p_filesz > p_memsz was accepted"
         );
+
+        // PT_LOAD file bounds, each case breaking exactly one condition on
+        // the 128-byte fixture (p_offset at +8, p_filesz at +32, p_memsz at
+        // +40 inside the program header at offset 64):
+        // 1. offset 0, size 128, memsz 128: exactly EOF, accepted.
+        let exact = write_elf_raw(&base, "exact-eof", &valid);
+        assert!(
+            check_linked(&exact).is_ok(),
+            "a segment ending exactly at EOF was refused"
+        );
+        // 2. offset 1, size 128, memsz 128: sizes consistent, one byte past
+        //    EOF -- this must fail on the file range, not on p_filesz>memsz.
+        let mut past = valid.clone();
+        let ph = ELF64_HEADER_SIZE;
+        past[ph + 8..ph + 16].copy_from_slice(&1u64.to_le_bytes());
+        let past = write_elf_raw(&base, "past-eof", &past);
+        let message = check_linked(&past).expect_err("a segment one byte past EOF was accepted");
+        assert!(
+            message.contains("outside the file"),
+            "unexpected message for a segment past EOF: {message}"
+        );
+        // 3. offset u64::MAX, size 1, memsz 1: the checked addition
+        //    overflows and must be refused without panicking.
+        let mut overflow = valid.clone();
+        overflow[ph + 8..ph + 16].copy_from_slice(&u64::MAX.to_le_bytes());
+        overflow[ph + 32..ph + 40].copy_from_slice(&1u64.to_le_bytes());
+        overflow[ph + 40..ph + 48].copy_from_slice(&1u64.to_le_bytes());
+        let overflow = write_elf_raw(&base, "offset-overflow", &overflow);
+        assert!(
+            check_linked(&overflow).is_err(),
+            "an overflowing segment offset was accepted"
+        );
+        // 4. offset 0, size 128, memsz 127: inside the file, so only the
+        //    p_filesz > p_memsz rule is broken.
+        let mut bad_memsz = valid.clone();
+        bad_memsz[ph + 40..ph + 48].copy_from_slice(&127u64.to_le_bytes());
+        let bad_memsz = write_elf_raw(&base, "memsz-small", &bad_memsz);
+        assert!(
+            check_linked(&bad_memsz).is_err(),
+            "a PT_LOAD with p_memsz below p_filesz was accepted"
+        );
+
+        // 5. A larger file with a valid first PT_LOAD and a second PT_LOAD
+        //    past EOF: a check that returned on the first good segment would
+        //    accept it.
+        let ph = ELF64_HEADER_SIZE;
+        let second = ph + ELF64_PROGRAM_HEADER_SIZE;
+        let mut two_loads = two_loads_bytes();
+        // Second PT_LOAD: starts at offset 250 with 64 bytes (past 256).
+        two_loads[second..second + 4].copy_from_slice(&PT_LOAD.to_le_bytes());
+        two_loads[second + 8..second + 16].copy_from_slice(&250u64.to_le_bytes());
+        two_loads[second + 32..second + 40].copy_from_slice(&64u64.to_le_bytes());
+        two_loads[second + 40..second + 48].copy_from_slice(&64u64.to_le_bytes());
+        let two_loads = write_elf_raw(&base, "second-load-past-eof", &two_loads);
+        assert!(
+            check_linked(&two_loads).is_err(),
+            "a second PT_LOAD segment past the end was accepted"
+        );
+
+        // 6. A dynamic executable whose PT_INTERP path (p_filesz 20) starts at
+        //    offset 250 in a 256-byte file: the PT_LOAD is valid, but the
+        //    loader path runs past EOF (recheck5 06).
+        let mut bad_interp = two_loads_bytes();
+        bad_interp[second..second + 4].copy_from_slice(&PT_INTERP.to_le_bytes());
+        bad_interp[second + 8..second + 16].copy_from_slice(&250u64.to_le_bytes());
+        bad_interp[second + 32..second + 40].copy_from_slice(&20u64.to_le_bytes());
+        bad_interp[second + 40..second + 48].copy_from_slice(&20u64.to_le_bytes());
+        let bad_interp = write_elf_raw(&base, "interp-past-eof", &bad_interp);
+        let message = check_linked(&bad_interp).expect_err("a PT_INTERP past EOF was accepted");
+        assert!(
+            message.contains("outside the file"),
+            "unexpected message for a PT_INTERP past EOF: {message}"
+        );
+        // The same file with the interpreter path inside the file is
+        // accepted.
+        let mut good_interp = two_loads_bytes();
+        good_interp[second..second + 4].copy_from_slice(&PT_INTERP.to_le_bytes());
+        good_interp[second + 8..second + 16].copy_from_slice(&200u64.to_le_bytes());
+        good_interp[second + 32..second + 40].copy_from_slice(&20u64.to_le_bytes());
+        good_interp[second + 40..second + 48].copy_from_slice(&20u64.to_le_bytes());
+        let good_interp = write_elf_raw(&base, "interp-inside", &good_interp);
+        assert!(
+            check_linked(&good_interp).is_ok(),
+            "a PT_INTERP inside the file was refused"
+        );
         let _ = fs::remove_dir_all(&base);
+    }
+
+    /// A 256-byte ELF fixture with a valid header, two program header slots,
+    /// and one valid PT_LOAD at slot 0; slot 1 is left zeroed for the caller
+    /// to fill with a second segment.
+    fn two_loads_bytes() -> Vec<u8> {
+        let mut bytes = vec![0u8; 256];
+        bytes[0..4].copy_from_slice(b"\x7fELF");
+        bytes[4] = 2;
+        bytes[5] = 1;
+        bytes[6] = 1;
+        bytes[16..18].copy_from_slice(&ET_DYN.to_le_bytes());
+        bytes[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+        bytes[20..24].copy_from_slice(&1u32.to_le_bytes());
+        bytes[32..40].copy_from_slice(&(ELF64_HEADER_SIZE as u64).to_le_bytes());
+        bytes[52..54].copy_from_slice(&(ELF64_HEADER_SIZE as u16).to_le_bytes());
+        bytes[54..56].copy_from_slice(&(ELF64_PROGRAM_HEADER_SIZE as u16).to_le_bytes());
+        bytes[56..58].copy_from_slice(&2u16.to_le_bytes());
+        let ph = ELF64_HEADER_SIZE;
+        bytes[ph..ph + 4].copy_from_slice(&PT_LOAD.to_le_bytes());
+        bytes[ph + 32..ph + 40].copy_from_slice(&64u64.to_le_bytes());
+        bytes[ph + 40..ph + 48].copy_from_slice(&64u64.to_le_bytes());
+        bytes
     }
 
     // A umask such as 0400 strips the owner read bit from the file cc

@@ -1317,6 +1317,32 @@ fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
     relocatable[104..112].copy_from_slice(&128u64.to_le_bytes()); // p_memsz
     fs::write(bin.join("rel.o"), &relocatable).expect("write ET_REL sample");
 
+    // A structurally valid ET_DYN executable with a valid PT_LOAD whose
+    // PT_INTERP path starts past the end of the file (recheck5 06).
+    let mut interp_sample = vec![0u8; 128];
+    interp_sample[0..4].copy_from_slice(b"\x7fELF");
+    interp_sample[4] = 2;
+    interp_sample[5] = 1;
+    interp_sample[6] = 1;
+    interp_sample[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+    interp_sample[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+    interp_sample[20..24].copy_from_slice(&1u32.to_le_bytes()); // e_version
+    interp_sample[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff
+    interp_sample[52..54].copy_from_slice(&64u16.to_le_bytes()); // e_ehsize
+    interp_sample[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize
+    interp_sample[56..58].copy_from_slice(&2u16.to_le_bytes()); // e_phnum
+    // First PT_LOAD inside the file: p_offset 0, p_filesz/memsz 128.
+    interp_sample[64..68].copy_from_slice(&1u32.to_le_bytes());
+    interp_sample[96..104].copy_from_slice(&128u64.to_le_bytes());
+    interp_sample[104..112].copy_from_slice(&128u64.to_le_bytes());
+    // Second entry, PT_INTERP (3), path starts at 120 with 32 bytes: past 128.
+    let second = 64 + 56;
+    interp_sample[second..second + 4].copy_from_slice(&3u32.to_le_bytes());
+    interp_sample[second + 8..second + 16].copy_from_slice(&120u64.to_le_bytes());
+    interp_sample[second + 32..second + 40].copy_from_slice(&32u64.to_le_bytes());
+    interp_sample[second + 40..second + 48].copy_from_slice(&32u64.to_le_bytes());
+    fs::write(bin.join("interp.elf"), &interp_sample).expect("write PT_INTERP sample");
+
     let permissions_before = fs::metadata(&previous)
         .expect("metadata before")
         .permissions();
@@ -1324,6 +1350,7 @@ fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
         ("sample.elf", "cannot read the linked output header"),
         ("sample63.elf", "cannot read the linked output header"),
         ("rel.o", "not an executable ELF file"),
+        ("interp.elf", "outside the file"),
     ] {
         fs::write(
             &text_cc,
