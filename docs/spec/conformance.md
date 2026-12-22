@@ -76,7 +76,7 @@ that job is green.
 | `REQ-055` | `tests/e2e.rs::req_055_remainder_sign` (`arith.rf`, `overflow_rem.rf`, `rem_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds` |
 | `REQ-056` | `tests/e2e.rs::req_056_trap_diagnostic` (all trap fixtures) |
 | `REQ-057` | `tests/e2e.rs::req_057_evaluation_order` (`order.rf`) |
-| `REQ-058` | `tests/e2e.rs::req_058_traps_are_unrecoverable`; `tests/cli.rs::req_085_usage_errors` |
+| `REQ-058` | `tests/e2e.rs::req_058_traps_are_unrecoverable` |
 | `REQ-059` | `tests/e2e.rs::req_059_comparisons_never_trap` (`bools.rf`, `int_bounds.rf`) |
 
 ### Input and output
@@ -105,7 +105,7 @@ that job is green.
 | `REQ-077` | `tests/cli.rs::req_077_driver_errors`; `tests/cli.rs::linker_that_writes_and_fails_is_a_clean_link_failure` |
 | `REQ-078` | `tests/cli.rs::req_077_driver_errors`; `tests/diagnostics.rs::every_diagnostic_has_three_parts`; `tests/cli.rs::internal_invariants_hold_for_unreachable_and_looping_code` |
 | `REQ-079` | `tests/diagnostics.rs::every_registered_code_is_exercised` |
-| `REQ-090` | `tests/diagnostics.rs::text_path_escapes_line_breaks`; `tests/diagnostics.rs::text_path_escape_is_reversible_and_plain_paths_are_unchanged`; `tests/cli.rs::linker_failure_detail_escapes_paths` |
+| `REQ-090` | `tests/diagnostics.rs::text_path_escapes_line_breaks`; `tests/diagnostics.rs::text_path_escape_is_reversible_and_plain_paths_are_unchanged`; `tests/cli.rs::linker_failure_detail_escapes_paths`; `tests/e2e.rs::req_090_trap_message_escapes_the_source_path` |
 
 ### Command line and pipeline
 

@@ -233,6 +233,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   (REQ-087). Add a CLI test with umask 0100.
 - `docs/spec` grammar: REQ-010 now says a program is zero or more function
   definitions, matching the EBNF and the E1005 path for an empty source file.
+- Add a trap end-to-end test whose source path contains a line feed, so the
+  REQ-090 escaping of runtime trap paths is exercised.
+- `docs/spec/conformance.md`: drop the unrelated `req_085_usage_errors` from
+  the REQ-058 row.
 - The linker partial-failure test is gated to the supported host; the
   conformance test-name check no longer accepts a function name that only
   appears inside a string literal; the write-failure test now also shows

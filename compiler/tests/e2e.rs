@@ -1853,3 +1853,28 @@ fn req_064_closed_stdout_pipe_does_not_kill_the_program() {
         String::from_utf8_lossy(&output.stderr)
     );
 }
+
+// REQ-090: a runtime trap message also escapes a source path that contains
+// a line feed: the trap line must stay one line and show the escaped path.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_090_trap_message_escapes_the_source_path() {
+    require_linux!();
+    let dir = TempDir::new("req090-trap-escape");
+    let name = "line\nbreak.rf";
+    let source = "fn main() {\n    let zero: Int = 0;\n    print(1 / zero);\n}\n";
+    fs::write(dir.join(name), source).expect("write source");
+    build_ok(&dir, name, "prog");
+    let output = std::process::Command::new("./prog")
+        .current_dir(dir.path())
+        .output()
+        .expect("run prog");
+    assert_eq!(output.status.code(), Some(70));
+    assert_eq!(
+        String::from_utf8_lossy(&output.stderr),
+        "error: runtime trap: division by zero at line\\nbreak.rf:3:13\n",
+        "stderr: {:?}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
