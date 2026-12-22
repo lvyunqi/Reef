@@ -1151,6 +1151,74 @@ fn linker_that_writes_and_fails_is_a_clean_link_failure() {
     assert_eq!(names(&bin), vec!["cc"]);
 }
 
+// REQ-084, REQ-087: a linker that exits 0 but produces an empty file (or a
+// file that is not a Linux x86-64 ELF executable) is a link failure: it must
+// not replace the previous output, which stays byte for byte, and no
+// temporary file may remain.
+
+#[cfg(unix)]
+#[test]
+fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-linker-empty-ok");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let previous = dir.join("prog");
+    fs::write(&previous, b"old contents").expect("write old output");
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    // $2 is the output path: create an empty file and report success.
+    fs::write(&cc, "#!/bin/sh\n: > \"$2\"\nexit 0\n").expect("write cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert!(
+        run.err().starts_with(
+            "error: linker failed: the linker reported success but produced an empty file"
+        ),
+        "unexpected message: {:?}",
+        run.err()
+    );
+    assert_eq!(run.err().lines().count(), 1, "{}", run.err());
+    assert_eq!(
+        fs::read(&previous).expect("read previous output"),
+        b"old contents",
+        "an empty linked output replaced the old one"
+    );
+    assert_eq!(dir.entries(), vec!["bin", "hello.rf", "prog"]);
+    assert_eq!(names(&bin), vec!["cc"]);
+
+    // A non-empty file that is not an ELF executable is refused too.
+    let text_cc = bin.join("cc");
+    fs::write(
+        &text_cc,
+        "#!/bin/sh\nprintf 'not an elf' > \"$2\"\nexit 0\n",
+    )
+    .expect("rewrite cc stand-in");
+    let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert!(
+        run.err()
+            .starts_with("error: linker failed: the linker output is not an ELF file"),
+        "unexpected message: {:?}",
+        run.err()
+    );
+    assert_eq!(run.err().lines().count(), 1, "{}", run.err());
+    assert_eq!(
+        fs::read(&previous).expect("read previous output"),
+        b"old contents",
+        "a non-ELF linked output replaced the old one"
+    );
+    assert_eq!(dir.entries(), vec!["bin", "hello.rf", "prog"]);
+}
+
 // REQ-090: a linker failure detail that quotes the output path must escape
 // that path: an output directory whose name has a line feed must not turn
 // the driver error into several lines.

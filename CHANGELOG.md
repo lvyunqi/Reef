@@ -269,6 +269,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - Set the temporary object file's mode to 0600 on the open handle before the
   linker runs, so a umask such as 0400 cannot strip the owner read bit; the
   umask CLI test covers 0100 and 0400.
+- After the linker exits 0, the compiler requires the linked file to be a
+  non-empty 64-bit little-endian x86-64 ELF executable before it sets the
+  permission and renames it over the output, so an empty or non-ELF product
+  never replaces a working program (REQ-081, REQ-087). The intermediate
+  object file is removed explicitly before the rename; a failure there fails
+  the build with the old output untouched, and only a cleanup failure after
+  the committed rename is ignored.
 - The compiler writes help, version, usage-error, driver-error, and diagnostic
   text through explicit `Write` calls instead of the panicking print macros, so
   a failed standard stream keeps the error's exit status (2 or 1) and a failed

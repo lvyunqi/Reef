@@ -102,7 +102,7 @@ that job is green.
 | `REQ-074` | `tests/diagnostics.rs::type_mismatch_json_golden` and the other four JSON goldens |
 | `REQ-075` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases` |
 | `REQ-076` | `tests/cli.rs::req_080_help_and_version`; `tests/cli.rs::req_076_success_is_silent` |
-| `REQ-077` | `tests/cli.rs::req_077_driver_errors`; `tests/cli.rs::linker_that_writes_and_fails_is_a_clean_link_failure` |
+| `REQ-077` | `tests/cli.rs::req_077_driver_errors`; `tests/cli.rs::linker_that_writes_and_fails_is_a_clean_link_failure`; `tests/cli.rs::linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure` |
 | `REQ-078` | `tests/cli.rs::req_077_driver_errors`; `tests/diagnostics.rs::every_diagnostic_has_three_parts`; `tests/cli.rs::internal_invariants_hold_for_unreachable_and_looping_code`; `driver::tests::guard_pipeline_turns_a_panic_into_the_internal_error_outcome` |
 | `REQ-079` | `tests/diagnostics.rs::every_registered_code_is_exercised` |
 | `REQ-090` | `tests/diagnostics.rs::text_path_escapes_line_breaks`; `tests/diagnostics.rs::text_path_escape_is_reversible_and_plain_paths_are_unchanged`; `tests/cli.rs::linker_failure_detail_escapes_paths`; `tests/e2e.rs::req_090_trap_message_escapes_the_source_path` |
@@ -118,7 +118,7 @@ that job is green.
 | `REQ-084` | `tests/cli.rs::req_084_build_does_not_execute_program`; `tests/e2e.rs::req_084_built_program_runs_without_reef` |
 | `REQ-085` | `tests/cli.rs::req_085_usage_errors`; `tests/cli.rs::help_flag_is_accepted_after_other_build_arguments` |
 | `REQ-086` | `tests/cli.rs::req_086_exit_statuses`; `tests/cli.rs::compiler_stream_write_failures_keep_their_exit_statuses`; `tests/e2e.rs::req_056_trap_diagnostic` |
-| `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions`; `tests/cli.rs::build_succeeds_under_a_restrictive_umask`; `tests/cli.rs::output_named_like_a_scratch_directory_builds` |
+| `REQ-087` | `tests/cli.rs::req_087_artifacts_and_permissions`; `tests/cli.rs::build_succeeds_under_a_restrictive_umask`; `tests/cli.rs::output_named_like_a_scratch_directory_builds`; `tests/cli.rs::linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure`; `link::tests::check_linked_rejects_an_empty_file`; `link::tests::check_linked_accepts_a_nonempty_linux_x86_64_elf_file`; `link::tests::scratch_directory_removal_is_explicit` |
 | `REQ-088` | `codegen::tests::the_object_is_identical_for_identical_source`; see gaps for the linker's share |
 | `REQ-089` | `tests/cli.rs::req_089_no_extra_options` |
 

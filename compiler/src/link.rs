@@ -7,7 +7,7 @@
 //! every path, and a partially written output is removed when the link fails.
 
 use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -16,7 +16,8 @@ static NEXT_ID: AtomicU64 = AtomicU64::new(0);
 
 /// A private scratch directory next to the requested output.
 struct ScratchDir {
-    path: PathBuf,
+    /// The directory path; `None` once it has been removed explicitly.
+    path: Option<PathBuf>,
 }
 
 impl ScratchDir {
@@ -38,7 +39,7 @@ impl ScratchDir {
             }
             let path = directory.join(&name);
             match make_private_dir(&path) {
-                Ok(()) => return Ok(ScratchDir { path }),
+                Ok(()) => return Ok(ScratchDir { path: Some(path) }),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(format!("cannot write temporary object file: {error}")),
             }
@@ -46,9 +47,32 @@ impl ScratchDir {
     }
 }
 
+impl ScratchDir {
+    /// The directory path.
+    fn path(&self) -> &Path {
+        self.path
+            .as_deref()
+            .expect("scratch directory is still present")
+    }
+
+    /// Removes the directory explicitly and reports a failure.
+    ///
+    /// Used before the output is committed, when a cleanup error can still
+    /// fail the build without touching the previous output (REQ-081, REQ-087).
+    fn remove(mut self) -> std::io::Result<()> {
+        let path = self
+            .path
+            .take()
+            .expect("scratch directory is still present");
+        fs::remove_dir_all(path)
+    }
+}
+
 impl Drop for ScratchDir {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.path);
+        if let Some(path) = self.path.take() {
+            let _ = fs::remove_dir_all(path);
+        }
     }
 }
 
@@ -107,8 +131,8 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
         _ => PathBuf::from("."),
     };
     let scratch = ScratchDir::create(&directory, output_path)?;
-    let object_path = scratch.path.join("object.o");
-    let partial_path = scratch.path.join("output");
+    let object_path = scratch.path().join("object.o");
+    let partial_path = scratch.path().join("output");
 
     let mut object_file = match OpenOptions::new()
         .write(true)
@@ -166,6 +190,15 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
         }
     }
 
+    // A linker that exits 0 without leaving a usable executable must not
+    // replace the previous output. Require a non-empty regular file with the
+    // Linux x86-64 ELF header before the permission change and the rename.
+    // This only rules out an obviously wrong result; it cannot prove that
+    // the file runs (REQ-084 keeps Reef from executing it).
+    if let Err(message) = check_linked(&partial_path) {
+        return Err(format!("linker failed: {message}"));
+    }
+
     // A restrictive umask can strip the owner execute bit cc gave the
     // partial output; REQ-087 requires the executable bit, so set it on the
     // partial path before the rename — the rename is the final commit step,
@@ -192,11 +225,76 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
             crate::diag::escape_text(output)
         ));
     }
+    // Remove the intermediate object file explicitly before the output is
+    // committed, so a cleanup failure can still fail the build without
+    // touching the previous output (REQ-081, REQ-087); the empty directory
+    // left by this removal is removed again by the explicit directory
+    // removal below.
+    if let Err(error) = fs::remove_file(&object_path) {
+        return Err(format!("cannot remove temporary object file: {error}"));
+    }
+    // From here on the rename is the final commit step. If the scratch
+    // directory cannot be removed afterwards, the new output is already in
+    // place and the build still succeeds: the failure is limited to the
+    // temporary directory, which REQ-087 reports as a best-effort cleanup
+    // after a successful build.
     if let Err(error) = fs::rename(&partial_path, output_path) {
         return Err(format!(
             "cannot write output file `{}`: {error}",
             crate::diag::escape_text(output)
         ));
+    }
+    let _ = scratch.remove();
+    Ok(())
+}
+
+/// Checks that the linker's output is a non-empty regular file with the
+/// Linux x86-64 ELF header (`\x7fELF`, 64-bit, little-endian, `e_machine`
+/// x86-64), so an obviously failed or empty product never replaces the old
+/// output. Returns a plain message on failure.
+fn check_linked(partial: &Path) -> Result<(), String> {
+    let metadata = match fs::symlink_metadata(partial) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            return Err(format!(
+                "the linker reported success but produced no output file: {error}"
+            ));
+        }
+    };
+    if !metadata.file_type().is_file() {
+        return Err("the linker reported success but the output is not a regular file".to_string());
+    }
+    if metadata.len() == 0 {
+        return Err("the linker reported success but produced an empty file".to_string());
+    }
+    let mut header = [0u8; 20];
+    let mut file = match fs::File::open(partial) {
+        Ok(file) => file,
+        Err(error) => return Err(format!("cannot read the linked output: {error}")),
+    };
+    let mut filled = 0;
+    while filled < header.len() {
+        match file.read(&mut header[filled..]) {
+            Ok(0) => break,
+            Ok(count) => filled += count,
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(format!("cannot read the linked output header: {error}")),
+        }
+    }
+    // ELF identification: 0x7f 'E' 'L' 'F', class 2 (64-bit), data 1
+    // (little-endian), version 1. `e_machine` sits at offset 18 and is
+    // 0x3e for x86-64.
+    if filled < 4 || &header[0..4] != b"\x7fELF" {
+        return Err("the linker output is not an ELF file".to_string());
+    }
+    if filled < header.len() {
+        return Err("the linker output is too short to be an ELF header".to_string());
+    }
+    if header[4] != 2 || header[5] != 1 {
+        return Err("the linker output is not a 64-bit little-endian ELF file".to_string());
+    }
+    if u16::from_le_bytes([header[18], header[19]]) != 0x3e {
+        return Err("the linker output is not an x86-64 ELF file".to_string());
     }
     Ok(())
 }
@@ -258,17 +356,17 @@ mod tests {
         let base = test_base("private");
         let scratch =
             ScratchDir::create(&base, &base.join("prog")).expect("create scratch directory");
-        assert!(scratch.path.is_dir());
+        assert!(scratch.path().is_dir());
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(&scratch.path)
+            let mode = fs::metadata(scratch.path())
                 .expect("scratch metadata")
                 .permissions()
                 .mode();
             assert_eq!(mode & 0o777, 0o700, "scratch directory is not private");
         }
-        let path = scratch.path.clone();
+        let path = scratch.path().to_path_buf();
         drop(scratch);
         assert!(!path.exists(), "scratch directory was not removed");
         let _ = fs::remove_dir_all(&base);
@@ -296,7 +394,7 @@ mod tests {
         }
         let scratch =
             ScratchDir::create(&base, &base.join("prog")).expect("create scratch directory");
-        let mode = fs::metadata(&scratch.path)
+        let mode = fs::metadata(scratch.path())
             .expect("scratch metadata")
             .permissions()
             .mode();
@@ -317,7 +415,7 @@ mod tests {
         let reserved = base.join(format!(".reef-{}-{}", std::process::id(), next));
         let scratch = ScratchDir::create(&base, &reserved).expect("create scratch directory");
         assert_ne!(
-            scratch.path.file_name(),
+            scratch.path().file_name(),
             reserved.file_name(),
             "the scratch directory reused the reserved output name"
         );
@@ -330,12 +428,94 @@ mod tests {
         let first =
             ScratchDir::create(&base, &base.join("prog")).expect("create scratch directory");
         assert!(
-            make_private_dir(&first.path).is_err(),
+            make_private_dir(first.path()).is_err(),
             "an existing scratch directory name must not be reused"
         );
         let second = ScratchDir::create(&base, &base.join("prog"))
             .expect("create another scratch directory");
-        assert_ne!(first.path, second.path);
+        assert_ne!(first.path(), second.path());
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn scratch_directory_removal_is_explicit() {
+        let base = test_base("remove");
+        let scratch =
+            ScratchDir::create(&base, &base.join("prog")).expect("create scratch directory");
+        let path = scratch.path().to_path_buf();
+        scratch.remove().expect("remove scratch directory");
+        assert!(!path.exists(), "explicit removal left the directory behind");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    /// Writes a file holding a 20-byte ELF header with the given class,
+    /// endianness, and machine fields.
+    fn write_elf(dir: &Path, name: &str, class: u8, data: u8, machine: u16) -> PathBuf {
+        let mut header = [0u8; 20];
+        header[0..4].copy_from_slice(b"\x7fELF");
+        header[4] = class;
+        header[5] = data;
+        header[6] = 1;
+        header[18..20].copy_from_slice(&machine.to_le_bytes());
+        let path = dir.join(name);
+        fs::write(&path, header).expect("write ELF header");
+        path
+    }
+
+    #[test]
+    fn check_linked_accepts_a_nonempty_linux_x86_64_elf_file() {
+        let base = test_base("linked-ok");
+        let path = write_elf(&base, "prog", 2, 1, 0x3e);
+        assert!(check_linked(&path).is_ok(), "a valid header was refused");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn check_linked_rejects_an_empty_file() {
+        let base = test_base("linked-empty");
+        let path = base.join("empty");
+        fs::write(&path, b"").expect("write empty file");
+        let message = check_linked(&path).expect_err("an empty file was accepted");
+        assert!(message.contains("empty"), "{message}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn check_linked_rejects_a_missing_file() {
+        let base = test_base("linked-missing");
+        let message = check_linked(&base.join("absent")).expect_err("a missing file was accepted");
+        assert!(message.contains("no output file"), "{message}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn check_linked_rejects_a_non_elf_or_wrong_architecture_file() {
+        let base = test_base("linked-bad");
+        let text = base.join("text");
+        fs::write(&text, b"not an executable at all").expect("write text file");
+        assert!(
+            check_linked(&text)
+                .expect_err("a text file was accepted")
+                .contains("not an ELF")
+        );
+        let short = base.join("short");
+        fs::write(&short, b"\x7fEL").expect("write short file");
+        assert!(check_linked(&short).is_err(), "a short file was accepted");
+        let elf32 = write_elf(&base, "elf32", 1, 1, 0x3e);
+        assert!(check_linked(&elf32).is_err(), "a 32-bit ELF was accepted");
+        let big_endian = write_elf(&base, "be", 2, 2, 0x3e);
+        assert!(
+            check_linked(&big_endian).is_err(),
+            "a big-endian ELF was accepted"
+        );
+        let arm = write_elf(&base, "arm", 2, 1, 0xb7);
+        assert!(check_linked(&arm).is_err(), "a non-x86-64 ELF was accepted");
+        let dir = base.join("dir");
+        fs::create_dir(&dir).expect("create directory");
+        assert!(
+            check_linked(&dir).is_err(),
+            "a directory was accepted as a linked output"
+        );
         let _ = fs::remove_dir_all(&base);
     }
 }

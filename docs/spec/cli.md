@@ -100,6 +100,17 @@ removed before the build exits. On a failed link the partially written output
 is removed if the compiler created it. The compiler leaves no other files in
 the working directory.
 
+After the linker exits with status 0, the compiler checks the linked file
+before it is committed: it MUST be a non-empty regular file whose first bytes
+are a 64-bit little-endian ELF header for x86-64. A linker that reports
+success without such a file is a link failure (REQ-077): the build exits with
+status 1 and the previous output is left untouched, so an empty or obviously
+invalid product never replaces a working program. The intermediate object
+file is removed explicitly before the rename; if removing it fails, the build
+fails with a driver error and the previous output is untouched. After the
+rename commits the new output, a failure to remove the now-empty scratch
+directory is ignored, because the output is already in place.
+
 **REQ-088.** The build is deterministic for a given source text, input path,
 compiler version, target instruction set, and toolchain: given the same
 inputs, the generated machine code and object-file bytes are identical, and
