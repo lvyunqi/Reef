@@ -135,9 +135,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - A program that nests more than 512 levels deep is rejected with the new
   diagnostic `E0204` instead of driving the compiler past its own recursion
   (REQ-041). Every construct that deepens the tree counts: blocks, expressions,
-  prefix operators, and binary folds. The count is of constructs, so the source
-  depth that reaches the bound depends on where the value is written; 510
-  parentheses around a value in a `let` initializer reach it.
+  prefix operators, and binary folds. The count is the height of the syntax
+  tree, so the source depth that reaches the bound depends on where the value
+  is written; 510 parentheses around a value in a `let` initializer reach it.
+- The nesting bound now measures the height of the syntax tree rather than the
+  order in which the parser counts: a tall group or prefix chain that a later
+  operator wraps still counts, and a completed left operand no longer counts
+  against a later right operand. `E0204` is reported at the opening
+  parenthesis that would open the level past the bound.
 - The end-to-end tests retry launching a program while the kernel reports it
   busy, so a concurrent test's fork cannot fail an unrelated run.
 - Test temporary directories are created exclusively, so a directory left by an

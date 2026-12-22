@@ -1189,6 +1189,180 @@ fn deeply_nested_expressions_report_the_nesting_limit() {
     }
 }
 
+// REQ-041: the bound counts the height of the syntax tree, not the parser
+// calls that built it. A fold wraps the taller of its operands, so a tall
+// group on the left of an operator still counts when the operator wraps it,
+// and a completed left operand does not count against a later right operand.
+// Each row sits on one side of the boundary.
+
+#[test]
+fn nesting_limit_counts_the_height_of_the_tree() {
+    let dir = TempDir::new("cli-nesting-height");
+
+    // A 510-operator left chain is 1 block + 1 expression + 510 folds = 512.
+    let chain = |operators: usize| -> String {
+        let mut source = String::from("fn main() { let x = 1");
+        for _ in 0..operators {
+            source.push_str(" + 1");
+        }
+        source.push_str("; }");
+        source
+    };
+
+    let mut cases: Vec<(String, String, bool)> = vec![
+        ("add-510".into(), chain(510), true),
+        ("add-511".into(), chain(511), false),
+    ];
+
+    // The last operand being `-1` adds one level only on the right arm,
+    // which is shorter than the 510-fold left arm: still 512.
+    let mut terminal = String::from("fn main() { let x = 1");
+    for _ in 0..509 {
+        terminal.push_str(" + 1");
+    }
+    terminal.push_str(" + -1; }");
+    cases.push(("terminal-neg".into(), terminal.clone(), true));
+    // The same value moved one position earlier: also 512.
+    let mut control = String::from("fn main() { let x = 1");
+    for _ in 0..508 {
+        control.push_str(" + 1");
+    }
+    control.push_str(" + -1 + 1; }");
+    cases.push(("terminal-neg-control".into(), control, true));
+
+    // A group 509 additions tall, wrapped by 509 further folds: the left
+    // group still counts through the parentheses, so the tree is far past
+    // the bound.
+    let inner = format!("(1{})", " + 1".repeat(509));
+    cases.push((
+        "grouped-left".into(),
+        format!("fn main() {{ let x = {inner}{}; }}", " + 1".repeat(509)),
+        false,
+    ));
+
+    // 510 prefix operators on the left of a fold: block + expression + 510
+    // prefixes + the fold is 513 levels, so the fold is refused. 509 fits.
+    cases.push((
+        "prefix-left-510".into(),
+        format!("fn main() {{ let x = {}1 + 1; }}", "-".repeat(510)),
+        false,
+    ));
+    cases.push((
+        "prefix-left-509".into(),
+        format!("fn main() {{ let x = {}1 + 1; }}", "-".repeat(509)),
+        true,
+    ));
+    cases.push((
+        "prefix-right-510".into(),
+        format!("fn main() {{ let x = 1 + {}1; }}", "-".repeat(510)),
+        false,
+    ));
+    cases.push((
+        "prefix-right-509".into(),
+        format!("fn main() {{ let x = 1 + {}1; }}", "-".repeat(509)),
+        true,
+    ));
+
+    // A 510-operator prefix chain is accepted on its own, but a binary fold
+    // that wraps it is one level more than the bound.
+    cases.push((
+        "unary-then-and-510".into(),
+        format!("fn main() {{ let x = {}true && true; }}", "!".repeat(510)),
+        false,
+    ));
+    cases.push((
+        "unary-then-and-509".into(),
+        format!("fn main() {{ let x = {}true && true; }}", "!".repeat(509)),
+        true,
+    ));
+
+    // The earlier folds of a chain belong to the left subtree only: with 509
+    // parentheses around the last operand the tree is 512 levels, not more.
+    cases.push((
+        "adds-509-parens".into(),
+        format!(
+            "fn main() {{ let x = 1 + 1 + {}1{}; }}",
+            "(".repeat(509),
+            ")".repeat(509)
+        ),
+        true,
+    ));
+    cases.push((
+        "adds-510-parens".into(),
+        format!(
+            "fn main() {{ let x = 1 + 1 + {}1{}; }}",
+            "(".repeat(510),
+            ")".repeat(510)
+        ),
+        false,
+    ));
+
+    // Prefix operators and parentheses share the same budget: neither count
+    // alone reaches the bound, but together they do.
+    cases.push((
+        "compound-300-210".into(),
+        format!(
+            "fn main() {{ let x = {}{}true{}; }}",
+            "!".repeat(300),
+            "(".repeat(210),
+            ")".repeat(210)
+        ),
+        true,
+    ));
+    cases.push((
+        "compound-300-211".into(),
+        format!(
+            "fn main() {{ let x = {}{}true{}; }}",
+            "!".repeat(300),
+            "(".repeat(211),
+            ")".repeat(211)
+        ),
+        false,
+    ));
+
+    // A parenthesised operand at the end of a 510-fold chain adds one level
+    // above the folds: the group is 1 level, so the tree is still 512.
+    let mut right = String::from("fn main() { let x = 1");
+    for _ in 0..509 {
+        right.push_str(" + 1");
+    }
+    right.push_str(" + (1); }");
+    cases.push(("right-group".into(), right, true));
+
+    for (name, source, accepted) in &cases {
+        let input = write_source(&dir, &format!("{name}.rf"), source);
+        let output = format!("{name}.out");
+        let run = reef(&dir, &["build", &input, "-o", &output]);
+        let stderr = run.err();
+        assert!(
+            !stderr.contains("overflowed") && !stderr.contains("panicked"),
+            "{name}: the compiler crashed:\n{stderr}"
+        );
+        if *accepted {
+            assert!(
+                !stderr.contains("error[E0204]"),
+                "{name}: a program inside the bound was rejected:\n{stderr}"
+            );
+            if supported() {
+                assert_eq!(run.status, 0, "{name}: stderr:\n{stderr}");
+                assert_eq!(stderr, "", "{name}: a build wrote to standard error");
+            } else {
+                assert_driver_error(&run, "unsupported host");
+            }
+        } else {
+            assert_eq!(run.status, 1, "{name}: stderr:\n{stderr}");
+            assert!(
+                stderr.contains("error[E0204]"),
+                "{name}: expected E0204, got:\n{stderr}"
+            );
+            assert!(
+                !dir.join(&output).exists(),
+                "{name}: a rejected build wrote an output"
+            );
+        }
+    }
+}
+
 // REQ-085: an argument that is not valid UTF-8 is a usage error, not a panic.
 
 #[cfg(unix)]

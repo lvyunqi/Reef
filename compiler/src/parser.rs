@@ -372,39 +372,48 @@ impl Parser<'_> {
     }
 
     fn expression(&mut self) -> Result<Expr, Diagnostic> {
-        self.enter_nesting()?;
-        let expr = self.binary(1);
+        self.expression_height().map(|(expr, _)| expr)
+    }
+
+    /// Parses one expression and returns it with the number of levels it
+    /// needs below its own entry level.
+    ///
+    /// A literal or variable needs none (`0`); each prefix operator, each
+    /// binary fold, and each wrapping group or argument adds one above its
+    /// tall operand. The deepest level the expression reaches is therefore
+    /// `depth + 1 + height`, where `depth` is the depth before the call.
+    fn expression_height(&mut self) -> Result<(Expr, u32), Diagnostic> {
+        let location = self.peek().location;
+        self.expression_at(location)
+    }
+
+    /// Parses one expression, charging its entry level and reporting a level
+    /// past the bound at `location`.
+    ///
+    /// A parenthesised group passes the location of its opening parenthesis,
+    /// so the group that would open the level past the bound is reported at
+    /// that parenthesis rather than at the first token inside it.
+    fn expression_at(&mut self, location: Location) -> Result<(Expr, u32), Diagnostic> {
+        self.enter_nesting_at(location)?;
+        let result = self.binary(1);
         self.depth -= 1;
-        expr
+        result
     }
 
     /// Counts one more level of nesting at the current token, or reports
     /// `E0204` when the limit is reached.
-    ///
-    /// Every caller releases the level it charged, so the counter returns to
-    /// zero when a construct is complete and separate statements do not
-    /// accumulate.
     fn enter_nesting(&mut self) -> Result<(), Diagnostic> {
         self.enter_nesting_at(self.peek().location)
     }
 
     /// Counts one more level of nesting, reported at `location`.
     ///
-    /// Every construct that adds a level to the tree charges through this one
-    /// function, so the bound is the same for parentheses, blocks, prefix
-    /// operators, and binary folds.
+    /// Every construct that adds a level to the syntax tree charges through
+    /// this one function, so the bound is the same for blocks, parenthesised
+    /// groups, prefix operators, and binary folds.
     fn enter_nesting_at(&mut self, location: Location) -> Result<(), Diagnostic> {
         if self.depth >= MAX_NESTING_DEPTH {
-            return Err(Diagnostic::new(
-                codes::E0204,
-                location,
-                "expression or block nests too deeply",
-                format!(
-                    "the compiler parses at most {MAX_NESTING_DEPTH} nested expressions and blocks, which keeps its own stack bounded."
-                ),
-                "simplify the expression, or split it into intermediate `let` bindings."
-                    .to_string(),
-            ));
+            return Err(too_deep(location));
         }
         self.depth += 1;
         Ok(())
@@ -412,59 +421,64 @@ impl Parser<'_> {
 
     /// Precedence climbing over the binary operators. `min_precedence` is 1
     /// for `||` through 5 for the multiplicative operators.
-    fn binary(&mut self, min_precedence: u8) -> Result<Expr, Diagnostic> {
-        let mut lhs = self.unary()?;
-        // Folding an operator wraps its operands, so each fold adds one level to
-        // the tree without adding a parser frame. A left-associative chain such
-        // as `a + b + c + ...` is folded here, so the fold charges the same
-        // nesting budget that parentheses use.
-        let mut charged = 0u32;
-        let result = loop {
+    ///
+    /// Returns the expression and the levels it needs below the current
+    /// depth. Folding an operator wraps its operands, so the result is one
+    /// level taller than the taller operand; a fold whose left operand is
+    /// already too tall to fit is reported at the operator token, before its
+    /// right operand is parsed. While the right operand is parsed the fold
+    /// stays charged as one open level, so the operand's own checks see it,
+    /// and then it is removed so a later fold of the same chain counts only
+    /// the operand on its own side of the tree.
+    fn binary(&mut self, min_precedence: u8) -> Result<(Expr, u32), Diagnostic> {
+        let (mut lhs, mut lhs_height) = self.unary()?;
+        loop {
             let Some((op, precedence)) = binary_operator(&self.peek().kind) else {
-                break Ok(lhs);
+                break;
             };
             if precedence < min_precedence {
-                break Ok(lhs);
+                break;
             }
             let op_loc = self.peek().location;
-            if let Err(diagnostic) = self.enter_nesting_at(op_loc) {
-                break Err(diagnostic);
+            // The fold adds one level above the taller operand. The left
+            // operand is complete, so its height counts toward the budget
+            // here; the right operand is parsed one level deeper, where its
+            // own checks see the pending fold as an enclosing level.
+            if self.depth + lhs_height + 1 > MAX_NESTING_DEPTH {
+                return Err(too_deep(op_loc));
             }
-            charged += 1;
+            self.depth += 1;
             self.bump();
-            match self.binary(precedence + 1) {
-                Ok(rhs) => {
-                    let location = lhs.location;
-                    lhs = Expr {
-                        location,
-                        kind: ExprKind::Binary {
-                            op,
-                            op_loc,
-                            lhs: Box::new(lhs),
-                            rhs: Box::new(rhs),
-                        },
-                    };
-                }
-                Err(diagnostic) => break Err(diagnostic),
-            }
-        };
-        self.depth -= charged;
-        result
+            let rhs = self.binary(precedence + 1);
+            self.depth -= 1;
+            let (rhs, rhs_height) = rhs?;
+            let location = lhs.location;
+            lhs = Expr {
+                location,
+                kind: ExprKind::Binary {
+                    op,
+                    op_loc,
+                    lhs: Box::new(lhs),
+                    rhs: Box::new(rhs),
+                },
+            };
+            lhs_height = 1 + lhs_height.max(rhs_height);
+        }
+        Ok((lhs, lhs_height))
     }
 
     /// Parses a run of prefix operators and its operand.
     ///
     /// The operators are collected in a loop instead of recursing, so parsing
     /// them costs no parser stack per operator. The resulting tree is the same
-    /// one a recursive descent would build, so the operators still charge the
-    /// nesting budget below.
-    fn unary(&mut self) -> Result<Expr, Diagnostic> {
-        // Each operator adds a level of the tree, and the tree is dropped
-        // recursively, so the chain charges the same nesting budget that
-        // parentheses use. The operators are charged as they are consumed, so
-        // the reported token is the first one past the bound, and the budget
-        // they hold is in place while their operand is parsed: `!!(...)`
-        // therefore cannot spend the same levels twice.
+    /// one a recursive descent would build: each operator adds one level and
+    /// charges the nesting budget at its own token, and the charge stays in
+    /// place while the operand is parsed, so `!!(...)` cannot spend the same
+    /// levels twice.
+    ///
+    /// Returns the expression and the levels it needs below the current
+    /// depth: one per operator above the levels of its operand.
+    fn unary(&mut self) -> Result<(Expr, u32), Diagnostic> {
         let mut operators = Vec::new();
         loop {
             let (op, op_loc) = match self.peek().kind {
@@ -479,14 +493,10 @@ impl Parser<'_> {
             self.bump();
             operators.push((op, op_loc));
         }
-        let mut expr = match self.primary() {
-            Ok(expr) => expr,
-            Err(diagnostic) => {
-                self.depth -= operators.len() as u32;
-                return Err(diagnostic);
-            }
-        };
-        self.depth -= operators.len() as u32;
+        let count = operators.len() as u32;
+        let result = self.primary();
+        self.depth -= count;
+        let (mut expr, operand_height) = result?;
         for (op, op_loc) in operators.into_iter().rev() {
             expr = Expr {
                 location: op_loc,
@@ -497,87 +507,111 @@ impl Parser<'_> {
                 },
             };
         }
-        Ok(expr)
+        Ok((expr, count + operand_height))
     }
 
-    fn primary(&mut self) -> Result<Expr, Diagnostic> {
+    fn primary(&mut self) -> Result<(Expr, u32), Diagnostic> {
         let token = self.peek().clone();
         let location = token.location;
         match token.kind {
             TokenKind::IntLit(value) => {
                 self.bump();
-                Ok(Expr {
-                    kind: ExprKind::Int(value),
-                    location,
-                })
+                Ok((
+                    Expr {
+                        kind: ExprKind::Int(value),
+                        location,
+                    },
+                    0,
+                ))
             }
             TokenKind::True => {
                 self.bump();
-                Ok(Expr {
-                    kind: ExprKind::Bool(true),
-                    location,
-                })
+                Ok((
+                    Expr {
+                        kind: ExprKind::Bool(true),
+                        location,
+                    },
+                    0,
+                ))
             }
             TokenKind::False => {
                 self.bump();
-                Ok(Expr {
-                    kind: ExprKind::Bool(false),
-                    location,
-                })
+                Ok((
+                    Expr {
+                        kind: ExprKind::Bool(false),
+                        location,
+                    },
+                    0,
+                ))
             }
             TokenKind::StrLit(bytes) => {
                 self.bump();
-                Ok(Expr {
-                    kind: ExprKind::Str(bytes),
-                    location,
-                })
+                Ok((
+                    Expr {
+                        kind: ExprKind::Str(bytes),
+                        location,
+                    },
+                    0,
+                ))
             }
             TokenKind::Print => {
                 self.bump();
                 self.expect(&TokenKind::LParen, "`(` after `print`")?;
-                let args = self.arguments()?;
-                Ok(Expr {
-                    kind: ExprKind::Print {
-                        kw_loc: location,
-                        args,
+                let (args, height) = self.arguments()?;
+                Ok((
+                    Expr {
+                        kind: ExprKind::Print {
+                            kw_loc: location,
+                            args,
+                        },
+                        location,
                     },
-                    location,
-                })
+                    height,
+                ))
             }
             TokenKind::Ident(name) => {
                 self.bump();
                 if self.peek().kind == TokenKind::LParen {
                     self.bump();
-                    let args = self.arguments()?;
-                    Ok(Expr {
-                        location,
-                        kind: ExprKind::Call {
-                            name,
-                            callee_loc: location,
-                            args,
+                    let (args, height) = self.arguments()?;
+                    Ok((
+                        Expr {
+                            location,
+                            kind: ExprKind::Call {
+                                name,
+                                callee_loc: location,
+                                args,
+                            },
                         },
-                    })
+                        height,
+                    ))
                 } else {
-                    Ok(Expr {
-                        location,
-                        kind: ExprKind::Var {
-                            name,
-                            name_loc: location,
+                    Ok((
+                        Expr {
+                            location,
+                            kind: ExprKind::Var {
+                                name,
+                                name_loc: location,
+                            },
                         },
-                    })
+                        0,
+                    ))
                 }
             }
             TokenKind::LParen => {
                 self.bump();
-                let inner = self.expression()?;
+                let (inner, inner_height) = self.expression_at(location)?;
                 self.expect(
                     &TokenKind::RParen,
                     "`)` to close the parenthesised expression",
                 )?;
-                Ok(Expr {
-                    location,
-                    kind: ExprKind::Paren(Box::new(inner)),
-                })
+                Ok((
+                    Expr {
+                        location,
+                        kind: ExprKind::Paren(Box::new(inner)),
+                    },
+                    1 + inner_height,
+                ))
             }
             _ => Err(self.unexpected("an expression")),
         }
@@ -585,14 +619,21 @@ impl Parser<'_> {
 
     /// Parses the argument list of a call after its opening `(` and consumes
     /// the closing `)`.
-    fn arguments(&mut self) -> Result<Vec<Expr>, Diagnostic> {
+    ///
+    /// Returns the arguments and the number of levels the call adds below the
+    /// level it is parsed at: a call with no arguments adds none, and a call
+    /// with arguments adds one above its tallest argument.
+    fn arguments(&mut self) -> Result<(Vec<Expr>, u32), Diagnostic> {
         let mut args = Vec::new();
         if self.peek().kind == TokenKind::RParen {
             self.bump();
-            return Ok(args);
+            return Ok((args, 0));
         }
+        let mut tallest = 0u32;
         loop {
-            args.push(self.expression()?);
+            let (arg, height) = self.expression_height()?;
+            tallest = tallest.max(height);
+            args.push(arg);
             match self.peek().kind {
                 TokenKind::Comma => {
                     self.bump();
@@ -604,8 +645,22 @@ impl Parser<'_> {
                 _ => return Err(self.unexpected("`,` or `)` after an argument")),
             }
         }
-        Ok(args)
+        Ok((args, 1 + tallest))
     }
+}
+
+/// The diagnostic reported when a construct would add the level past
+/// `MAX_NESTING_DEPTH`, located at `location`.
+fn too_deep(location: Location) -> Diagnostic {
+    Diagnostic::new(
+        codes::E0204,
+        location,
+        "expression or block nests too deeply",
+        format!(
+            "the compiler parses at most {MAX_NESTING_DEPTH} nested expressions and blocks, which keeps its own stack bounded."
+        ),
+        "simplify the expression, or split it into intermediate `let` bindings.".to_string(),
+    )
 }
 
 /// Returns the binary operator for a token and its precedence level, where a

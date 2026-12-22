@@ -1845,10 +1845,11 @@ fn nesting_limit_reports_its_diagnostic() {
         3,
         "expected three lines: {stderr:?}"
     );
-    // The diagnostic points at the parenthesis that would open the level past
-    // the bound. The column is one-based, `    let x = ` is 12 characters, and
-    // the refused parenthesis is the bound-th one in the value.
-    let column = "    let x = ".chars().count() + reef::parser::MAX_NESTING_DEPTH as usize;
+    // The diagnostic points at the opening parenthesis that would open the
+    // level past the bound. The column is one-based, `    let x = ` is 12
+    // characters, and the refused parenthesis is the last of the bound minus
+    // one parentheses around the value.
+    let column = "    let x = ".chars().count() + reef::parser::MAX_NESTING_DEPTH as usize - 1;
     // REQ-072 fixes the three-line form and REQ-075 keeps the text and JSON
     // renderings in step, so the whole line is checked, not just its prefix.
     assert_eq!(
@@ -1867,6 +1868,20 @@ fn nesting_limit_reports_its_diagnostic() {
     assert!(
         !dir.join("prog").exists(),
         "a rejected build wrote an output"
+    );
+
+    // The location is the opening parenthesis itself: whitespace after it
+    // must not move the diagnostic to the first token inside the group.
+    let spaced_source = nesting_limit_source().replacen("true", "\n    true", 1);
+    let spaced = write_source(&dir, "spaced.rf", &spaced_source);
+    let spaced_run = reef(&dir, &["build", &spaced, "-o", "prog"]);
+    assert_eq!(spaced_run.status, 1, "stderr:\n{}", spaced_run.err());
+    assert!(
+        spaced_run
+            .err()
+            .starts_with(&format!("spaced.rf:2:{column}: error[E0204]")),
+        "the diagnostic did not stay at the opening parenthesis:\n{}",
+        spaced_run.err()
     );
 
     // REQ-075: the JSON form carries the same code, location, and three text
