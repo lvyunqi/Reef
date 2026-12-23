@@ -30,9 +30,10 @@ The help is chosen from the position of the expression, not only from the
 expression's own shape:
 
 - a unit value or `print` in a value position names the type that position
-  needs, and a parenthesised call is told to drop the parentheses before it
-  becomes a statement, because an expression statement must be an unwrapped
-  call;
+  needs, and a parenthesised call or `print` is told to drop the parentheses
+  before it becomes a statement, because an expression statement must be an
+  unwrapped call; the same applies to a nested operand, which names the
+  operand type and the outer step;
 - a call, a name, or an operator whose result cannot satisfy a non-unit
   function tail or a `return` operand names the value the function needs
   instead of an edit that would fail there again;

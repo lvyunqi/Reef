@@ -424,7 +424,7 @@ impl Checker<'_> {
             // Bool condition (print(1); if true { }) instead of leaving an
             // empty condition behind (recheck11 A3).
             self.print_arguments(args)?;
-            return Err(print_where_value_in(*kw_loc, Context::Condition));
+            return Err(print_where_value_in(*kw_loc, Context::Condition, false));
         }
         let checked = self.value_in(expr, Context::Condition)?;
         if checked.ty != HType::Bool {
@@ -447,8 +447,9 @@ impl Checker<'_> {
         let result = match &expr.kind {
             ExprKind::Print { kw_loc, args } => {
                 // Check the arguments before rejecting the result type.
+                let parenthesised = self.parenthesised;
                 self.print_arguments(args)
-                    .and_then(|_| Err(print_where_value_in(*kw_loc, context)))
+                    .and_then(|_| Err(print_where_value_in(*kw_loc, context, parenthesised)))
             }
             _ => self.infer(expr),
         };
@@ -499,7 +500,11 @@ impl Checker<'_> {
             // checked before its result against the expected type.
             let args = self.print_arguments(args)?;
             if expected != HType::Unit {
-                return Err(print_where_value_in(*kw_loc, Context::Expected(expected)));
+                return Err(print_where_value_in(
+                    *kw_loc,
+                    Context::Expected(expected),
+                    self.parenthesised,
+                ));
             }
             return Ok(hir::Expr {
                 kind: hir::ExprKind::Print { args },
@@ -553,7 +558,11 @@ impl Checker<'_> {
         }
         if let ExprKind::Print { kw_loc, args } = &expr.kind {
             self.print_arguments(args)?;
-            return Err(print_where_value_in(*kw_loc, Context::Tail(expected)));
+            return Err(print_where_value_in(
+                *kw_loc,
+                Context::Tail(expected),
+                false,
+            ));
         }
         let checked = self.infer_in(expr, Context::Tail(expected))?;
         let found = checked.ty;
@@ -747,7 +756,11 @@ impl Checker<'_> {
                 // same argument-first ordering as the direct position, and
                 // keep the tail-aware help of a non-unit function (A3).
                 self.print_arguments(args)?;
-                Err(print_where_value_in(*kw_loc, self.context))
+                Err(print_where_value_in(
+                    *kw_loc,
+                    self.context,
+                    self.parenthesised,
+                ))
             }
             ExprKind::Unary {
                 op,
@@ -2481,7 +2494,25 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
     }
 }
 
-fn print_where_value_in(location: Location, context: Context) -> Diagnostic {
+/// Returns "an `Int` expression" or "a `Bool` expression" for an operand
+/// help phrase.
+fn operand_article(ty: HType) -> String {
+    match ty {
+        HType::Int => "an `Int` expression".to_string(),
+        HType::Bool => "a `Bool` expression".to_string(),
+        HType::Unit => "a value".to_string(),
+    }
+}
+
+fn print_where_value_in(location: Location, context: Context, parenthesised: bool) -> Diagnostic {
+    // Moving `(print(1));` verbatim to statement position would be E0202, so
+    // a parenthesised `print` is told to drop the parentheses first
+    // (recheck12 A4).
+    let statement = if parenthesised {
+        "remove the parentheses around the `print` and run it as a statement"
+    } else {
+        "keep the `print(...);` as a statement"
+    };
     match context {
         Context::Tail(expected) if expected != HType::Unit => Diagnostic::new(
             codes::E1111,
@@ -2492,7 +2523,7 @@ fn print_where_value_in(location: Location, context: Context) -> Diagnostic {
                 expected.name()
             ),
             format!(
-                "keep the `print(...);` as a statement, then give the function a tail value of type `{}` or an explicit `return`.",
+                "{statement}, then give the function a tail value of type `{}` or an explicit `return`.",
                 expected.name()
             ),
         ),
@@ -2505,7 +2536,7 @@ fn print_where_value_in(location: Location, context: Context) -> Diagnostic {
                 expected.name()
             ),
             format!(
-                "keep the `print(...);` as a statement, then supply a value of type `{}` here.",
+                "{statement}, then supply a value of type `{}` here.",
                 expected.name()
             ),
         ),
@@ -2518,7 +2549,7 @@ fn print_where_value_in(location: Location, context: Context) -> Diagnostic {
                 needed.name()
             ),
             format!(
-                "keep the `print(...);` as a statement, then return a value of type `{}`.",
+                "{statement}, then return a value of type `{}`.",
                 needed.name()
             ),
         ),
@@ -2527,21 +2558,99 @@ fn print_where_value_in(location: Location, context: Context) -> Diagnostic {
             location,
             "`print` cannot be used where a value is required",
             "`print` writes a line and produces no value, so it cannot be used as the operand of `return`.",
-            "keep the `print(...);` as a statement, then write `return;` without a value.",
-        ),
-        Context::Operand(_) | Context::OperandSame(_) => Diagnostic::new(
-            codes::E1111,
-            location,
-            "`print` cannot be used where a value is required",
-            "`print` writes a line and produces no value, so it cannot be an operand.",
-            "move the `print` to a statement of its own, then use a value expression as the operand.",
+            format!("{statement}, then write `return;` without a value."),
         ),
         Context::Condition => Diagnostic::new(
             codes::E1111,
             location,
             "`print` cannot be used where a value is required",
             "`print` writes a line and produces no value, so it cannot be a condition.",
-            "move the `print(...);` to a statement first, then give the condition a `Bool` expression such as `true`.",
+            if parenthesised {
+                "remove the parentheses around the `print` and move it to a statement first, then give the condition a `Bool` expression such as `true`."
+                    .to_string()
+            } else {
+                "move the `print(...);` to a statement first, then give the condition a `Bool` expression such as `true`."
+                    .to_string()
+            },
+        ),
+        // An operand of an operator: the operand type is known for `-`, `!`,
+        // arithmetic, ordering and `&&`/`||`, and for the first side of
+        // `==`/`!=` when the other side's type is known. Name that type (or
+        // say which comparable type) and the comparison step for `==`/`!=`
+        // (recheck12 A4).
+        Context::Operand(wanted) => Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            format!(
+                "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
+                wanted.name()
+            ),
+            format!(
+                "{statement}, then use {} as the operand.",
+                operand_article(wanted)
+            ),
+        ),
+        Context::OperandSame(Some(ty)) if ty != HType::Unit => Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            format!(
+                "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
+                ty.name()
+            ),
+            format!(
+                "{statement}, then use {} as the operand.",
+                operand_article(ty)
+            ),
+        ),
+        Context::OperandSame(_) => Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            "`print` writes a line and produces no value, so it cannot be an operand.",
+            format!(
+                "{statement}, then compare two values of the same type, either `Int` or `Bool`."
+            ),
+        ),
+        // The operand of an operator whose own result cannot satisfy the
+        // surrounding position: name the operand's type, the statement step,
+        // and how to make the position valid (recheck12 A4).
+        Context::OperandCut {
+            wanted,
+            result,
+            needed,
+            kind,
+            source,
+            produces,
+        } => {
+            let step = outer_need_step(kind, needed, result, source, produces);
+            let operand_text = match wanted {
+                Some(ty) => operand_article(ty),
+                None => "a comparable expression".to_string(),
+            };
+            let reason = match wanted {
+                Some(ty) => format!(
+                    "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
+                    ty.name()
+                ),
+                None => "`print` writes a line and produces no value, so it cannot be an operand."
+                    .to_string(),
+            };
+            Diagnostic::new(
+                codes::E1111,
+                location,
+                "`print` cannot be used where a value is required",
+                reason,
+                format!("{statement}, then use {operand_text} as the operand instead, {step}."),
+            )
+        }
+        _ if parenthesised => Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            "`print` writes a line and produces no value, so it cannot be used where a value is required.",
+            "remove the parentheses around the `print` and run it as a statement, then supply a value such as `0` or `false` here.",
         ),
         _ => print_where_value(location),
     }
@@ -4399,5 +4508,60 @@ fn main() { log(1); if 0 < 1 { } }"
             )
             .is_ok()
         );
+        // recheck12 A4: a `print` in an operand keeps the operand type, a
+        // nested operand also names the outer step, and a parenthesised
+        // `print` says to drop the parentheses first.
+        let d = err("fn main() { let n = 1 + print(2); }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help.contains("use an `Int` expression as the operand"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { print(2); let n = 1 + 0; }").is_ok());
+        let d = err("fn main() { let n = true && print(2); }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help.contains("use a `Bool` expression as the operand"),
+            "{}",
+            d.help
+        );
+        let d = err("fn main() { let n = 1 == print(2); }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help.contains("use an `Int` expression as the operand"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { print(2); let n = 1 == 0; }").is_ok());
+        let d = err("fn main() { if (print(1)) + 1 { } }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help.contains("remove the parentheses around the `print`")
+                && d.help.contains("use an `Int` expression as the operand")
+                && d.help
+                    .contains("compare the result because a condition needs a `Bool`"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { print(1); if 0 + 1 > 0 { } }").is_ok());
+        let d = err("fn main() { let x = ((print(1))); }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help.contains("remove the parentheses around the `print`")
+                && d.help.contains("run it as a statement"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { print(1); let x = 0; }").is_ok());
+        let d = err("fn main() { if (print(1)) { } }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help.contains("remove the parentheses around the `print`")
+                && d.help.contains("`Bool`"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { print(1); if true { } }").is_ok());
     }
 }

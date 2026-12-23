@@ -38,6 +38,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 A4: an `E1111` in an operand position now names the operand
+  type (`an `Int` expression`, a `Bool` expression) and the comparable types
+  for `==`/`!=`, a nested operand names the operand type plus the outer
+  step, and a parenthesised `print` says to remove the parentheses before
+  running it as a statement.
 - recheck12 A2: an `E1103` whose call would still be rejected after the argument
   count is fixed now names the second step for every position: an
   unconstrained value position (`let x = log()`, `print(log())`) and
