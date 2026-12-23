@@ -7,6 +7,8 @@ Fill in every section. Delete guidance comments before requesting review.
 
 What changes and why, in two or three sentences. Link the issue or RFC this
 pull request implements: `Refs: #123` or `Implements RFC 0007`.
+<!-- For coordinated work, link the task and current dispatch comment.
+     Note any approved scope changes and name the acceptance cases. -->
 
 ## Changes
 

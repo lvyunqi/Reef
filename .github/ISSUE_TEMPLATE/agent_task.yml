@@ -1,0 +1,62 @@
+name: Coordinated task
+description: Propose one scoped change or independent review for a Reef worker.
+title: "[task] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Follow the [handoff procedure](https://github.com/lvyunqi/Reef/blob/main/docs/development/agent-workflow.md).
+        The lead dispatches work separately. Report suspected security issues privately.
+  - type: dropdown
+    id: assignment
+    attributes:
+      label: Worker role and mode
+      options:
+        - feature / change
+        - quality / review
+        - quality / change
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Goal and exclusions
+      description: Describe one observable outcome and what must remain unchanged.
+    validations:
+      required: true
+  - type: textarea
+    id: basis
+    attributes:
+      label: Decision basis
+      description: Link the rule, accepted RFC or approved issue. Explain any unresolved design choice.
+    validations:
+      required: true
+  - type: input
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: List blocking issues or PRs, or write "none".
+    validations:
+      required: true
+  - type: input
+    id: target
+    attributes:
+      label: Target revision
+      description: Use main for changes. For review give a commit SHA and the PR number if applicable.
+    validations:
+      required: true
+  - type: textarea
+    id: paths
+    attributes:
+      label: Allowed write paths
+      description: One exact repository-relative file per line, including new files. Write "none" for review.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance and evidence
+      description: Include expected behavior, controls and CI coverage, or the requested review evidence.
+    validations:
+      required: true

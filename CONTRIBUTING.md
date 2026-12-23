@@ -24,6 +24,11 @@ The [development guide](docs/development/README.md) maps changes to compiler
 stages, examples, review evidence and release work. See the
 [build guide](docs/development/builds.md) to interpret CI measurements.
 
+For coordinated work across nodes, start with the [role skills](AGENTS.md)
+and [issue handoff procedure](docs/development/agent-workflow.md).
+The lead coordinates assignments. The maintainer retains review and merge
+authority. Other contributions follow the ordinary workflow below.
+
 Reef is built and tested **only in CI**. Do not add instructions that ask
 contributors to compile or run tests on their local machine for this
 repository, and do not rely on local results when asking for a review. GitHub

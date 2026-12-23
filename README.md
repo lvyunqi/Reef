@@ -30,6 +30,7 @@ Start with the [documentation index](docs/README.md).
 | Write or repair an M1 program | [Guide for people and agents](docs/guide.md) |
 | Check a rule against the implementation | [Specification](docs/spec/README.md) and [conformance](docs/spec/conformance.md) |
 | Change the compiler | [Development workflow and source map](docs/development/README.md) |
+| Coordinate work across nodes | [Role skills](AGENTS.md) and [issue handoffs](docs/development/agent-workflow.md) |
 | Investigate build time or disk use | [Rust builds and performance measurements](docs/development/builds.md) |
 | Evaluate future language features | [Design proposals](docs/design/README.md) and [delivery plan](docs/development/roadmap.md) |
 | Find or propose a decision | [RFC index](docs/rfcs/README.md) |
