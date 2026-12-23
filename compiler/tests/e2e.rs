@@ -1994,7 +1994,7 @@ fn req_064_short_write_and_eintr_are_retried() {
             "}\n",
             "ssize_t write(int fd, const void *buf, size_t count) {\n",
             "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
-            "    if (fd == 1 && !interrupted) { interrupted = 1; errno = EINTR; note(\"eintr\\n\"); return -1; }\n",
+            "    if (fd == 1 && !interrupted) { interrupted = 1; note(\"eintr\\n\"); errno = EINTR; return -1; }\n",
             "    if (fd == 1 && count > 1) { shorted += 1; note(\"short\\n\"); return real_write(fd, buf, 1); }\n",
             "    return real_write(fd, buf, count);\n",
             "}\n",
@@ -2035,6 +2035,231 @@ fn req_064_short_write_and_eintr_are_retried() {
         shorts >= 2,
         "the shim did not force repeated short writes ({shorts}): {log:?}"
     );
+}
+
+/// Builds `source` into `{tag}/prog` with the write shim source `shim`,
+/// runs it with `LD_PRELOAD`, and returns the run and the shim log.
+#[cfg(target_os = "linux")]
+fn run_with_write_shim(tag: &str, source: &str, shim: &str) -> (Run, String) {
+    let dir = TempDir::new(tag);
+    let input = write_source(&dir, "case.rf", source);
+    build_ok(&dir, &input, "prog");
+    let shim_c = dir.join("shim.c");
+    fs::write(&shim_c, shim).expect("write the write shim");
+    let shim_so = dir.join("shim.so");
+    let status = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&shim_so)
+        .arg(&shim_c)
+        .arg("-ldl")
+        .status()
+        .expect("run cc for the shim");
+    assert!(status.success(), "cc could not build the write shim");
+    let output = std::process::Command::new("./prog")
+        .current_dir(dir.path())
+        .env("LD_PRELOAD", "./shim.so")
+        .env("REEF_WRITE_SHIM_LOG", "shim.log")
+        .output()
+        .expect("run prog with the shim");
+    let run = Run {
+        stdout: output.stdout,
+        stderr: output.stderr,
+        status: output.status.code().unwrap_or(-1),
+    };
+    let log = fs::read_to_string(dir.join("shim.log")).unwrap_or_default();
+    (run, log)
+}
+
+// REQ-064: a short write whose remaining bytes then fail (zero bytes) keeps
+// the three accepted bytes of that line, and the next `print` still writes
+// (recheck8 C5). The shim accepts the first three bytes of the first write,
+// then fails twice without progress.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_short_write_then_failure_keeps_its_prefix() {
+    require_linux!();
+    let shim = concat!(
+        "#define _GNU_SOURCE\n",
+        "#include <dlfcn.h>\n",
+        "#include <unistd.h>\n",
+        "#include <errno.h>\n",
+        "#include <fcntl.h>\n",
+        "#include <stdlib.h>\n",
+        "#include <string.h>\n",
+        "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
+        "static int stage = 0;\n",
+        "static void note(const char *what) {\n",
+        "    const char *path = getenv(\"REEF_WRITE_SHIM_LOG\");\n",
+        "    if (!path) return;\n",
+        "    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);\n",
+        "    if (fd >= 0) { real_write(fd, what, strlen(what)); close(fd); }\n",
+        "}\n",
+        "ssize_t write(int fd, const void *buf, size_t count) {\n",
+        "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
+        "    if (fd == 1) {\n",
+        "        if (stage == 0) {\n",
+        "            stage = 1;\n",
+        "            note(\"partial 3\\n\");\n",
+        "            errno = 0;\n",
+        "            return real_write(fd, buf, 3);\n",
+        "        }\n",
+        "        if (stage == 1) { stage = 2; note(\"fail-again\\n\"); errno = EIO; return -1; }\n",
+        "    }\n",
+        "    return real_write(fd, buf, count);\n",
+        "}\n",
+    );
+    let (run, log) = run_with_write_shim(
+        "req064-short-then-fail",
+        "fn main() {\n    print(\"abcdefghij\");\n    print(\"next\");\n}\n",
+        shim,
+    );
+    // The first line keeps the three bytes the shim accepted; the rest of
+    // the failed chunk is dropped, and the next print is still written.
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_eq!(run.out(), "abcnext\n");
+    assert!(run.err().is_empty());
+    assert!(
+        log.contains("partial 3"),
+        "the shim did not short-write: {log:?}"
+    );
+    assert!(log.contains("fail-again"), "the shim did not fail: {log:?}");
+}
+
+// REQ-064: a trap whose message write cannot progress after a partial write
+// leaves the accepted prefix on standard error and still exits 70
+// (recheck8 C5). The message is `error: runtime trap: division by zero at
+// ...`; the shim accepts its first three bytes and then fails.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_short_write_then_failure_in_a_trap_keeps_the_prefix() {
+    require_linux!();
+    let shim = concat!(
+        "#define _GNU_SOURCE\n",
+        "#include <dlfcn.h>\n",
+        "#include <unistd.h>\n",
+        "#include <errno.h>\n",
+        "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
+        "static int stage = 0;\n",
+        "ssize_t write(int fd, const void *buf, size_t count) {\n",
+        "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
+        "    if (fd == 2) {\n",
+        "        if (stage == 0) { stage = 1; return real_write(fd, buf, 3); }\n",
+        "        if (stage == 1) { stage = 2; errno = EIO; return -1; }\n",
+        "    }\n",
+        "    return real_write(fd, buf, count);\n",
+        "}\n",
+    );
+    let (run, _log) = run_with_write_shim(
+        "req064-trap-short-fail",
+        "fn main() {\n    let zero: Int = 0;\n    print(1 / zero);\n}\n",
+        shim,
+    );
+    assert_eq!(run.status, 70, "stderr: {:?}", run.err());
+    assert_eq!(run.out(), "");
+    assert_eq!(
+        run.err(),
+        "err",
+        "only the accepted prefix of the trap line may remain: {:?}",
+        run.err()
+    );
+}
+
+// REQ-064: a write that returns EAGAIN waits for the descriptor with poll;
+// when poll is interrupted it is retried, and the line is written completely
+// with no repeated prefix (recheck8 C5). The shim logs the order of the
+// events and the poll arguments it observed.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_poll_interrupted_is_retried() {
+    require_linux!();
+    let shim = concat!(
+        "#define _GNU_SOURCE\n",
+        "#include <dlfcn.h>\n",
+        "#include <unistd.h>\n",
+        "#include <errno.h>\n",
+        "#include <fcntl.h>\n",
+        "#include <poll.h>\n",
+        "#include <stdlib.h>\n",
+        "#include <stdio.h>\n",
+        "#include <string.h>\n",
+        "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
+        "static int (*real_poll)(struct pollfd *, nfds_t, int) = 0;\n",
+        "static int polls = 0;\n",
+        "static FILE *log_file(void) {\n",
+        "    const char *path = getenv(\"REEF_WRITE_SHIM_LOG\");\n",
+        "    if (!path) return 0;\n",
+        "    return fopen(path, \"a\");\n",
+        "}\n",
+        "static void note(const char *what) {\n",
+        "    FILE *f = log_file();\n",
+        "    if (!f) return;\n",
+        "    fprintf(f, \"%s\\n\", what);\n",
+        "    fclose(f);\n",
+        "}\n",
+        "int poll(struct pollfd *fds, nfds_t n, int timeout) {\n",
+        "    if (!real_poll) real_poll = (int (*)(struct pollfd *, nfds_t, int))dlsym(RTLD_NEXT, \"poll\");\n",
+        "    polls += 1;\n",
+        "    char line[128];\n",
+        "    snprintf(line, sizeof(line), \"poll %d fd=%d events=%d n=%lu\", polls, fds[0].fd, (int)fds[0].events, (unsigned long)n);\n",
+        "    note(line);\n",
+        "    if (polls == 1) { errno = EINTR; return -1; }\n",
+        "    return real_poll(fds, n, timeout);\n",
+        "}\n",
+        "ssize_t write(int fd, const void *buf, size_t count) {\n",
+        "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
+        "    if (fd == 1 && polls == 0) { note(\"eagain\"); errno = EAGAIN; return -1; }\n",
+        "    ssize_t done = real_write(fd, buf, count);\n",
+        "    note(\"write\");\n",
+        "    return done;\n",
+        "}\n",
+    );
+    let (run, log) = run_with_write_shim(
+        "req064-poll-eintr",
+        "fn main() {\n    print(\"complete line\");\n}\n",
+        shim,
+    );
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_eq!(run.out(), "complete line\n", "log: {log:?}");
+    assert!(run.err().is_empty());
+    let order: Vec<&str> = log
+        .lines()
+        .filter(|line| !line.starts_with("poll "))
+        .collect();
+    assert_eq!(order, vec!["eagain", "write"], "log: {log:?}");
+    let polls: Vec<&str> = log
+        .lines()
+        .filter(|line| line.starts_with("poll "))
+        .collect();
+    assert_eq!(polls.len(), 2, "poll must be retried after EINTR: {log:?}");
+    for line in &polls {
+        assert!(
+            line.contains("fd=1") && line.contains("events=4") && line.contains("n=1"),
+            "unexpected poll arguments: {line:?}"
+        );
+    }
+}
+
+// REQ-061: the decimal digits of an Int cross the print buffer boundary at
+// every offset. 1,003, 1,004 and 1,005 ASCII bytes followed by the smallest
+// Int put the value's 20 digits and the newline at the flush boundaries
+// (recheck8 C5); the bytes must be reassembled exactly.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_061_int_digits_cross_the_buffer_boundary() {
+    require_linux!();
+    for pad in [1_003usize, 1_004, 1_005] {
+        let pad_text = "x".repeat(pad);
+        let source = format!(
+            "fn main() {{\n    let min: Int = -9223372036854775807 - 1;\n    print(\"{pad_text}\", min);\n}}\n"
+        );
+        let run = run_source(&format!("req061-boundary-{pad}"), &source);
+        let want = format!("{pad_text}-9223372036854775808\n");
+        assert_ran(&run, 0, &want);
+    }
 }
 
 // REQ-064: a write that makes no progress (returns zero bytes) ends that
@@ -2148,7 +2373,7 @@ fn req_064_eagain_write_waits_for_poll_and_retries() {
             "}\n",
             "ssize_t write(int fd, const void *buf, size_t count) {\n",
             "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
-            "    if (fd == 1 && !eagain_done) { eagain_done = 1; errno = EAGAIN; note(\"eagain\\n\"); return -1; }\n",
+            "    if (fd == 1 && !eagain_done) { eagain_done = 1; note(\"eagain\\n\"); errno = EAGAIN; return -1; }\n",
             "    return real_write(fd, buf, count);\n",
             "}\n",
         ),

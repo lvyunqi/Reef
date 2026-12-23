@@ -31,6 +31,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck8 C5: end-to-end write-shim tests now cover a partial write whose
+remaining bytes then fail (the accepted prefix of the line is kept and the
+next `print` still writes; a trap message keeps its accepted prefix and
+exits 70), a write that returns EAGAIN followed by a poll interrupted by
+EINTR (the poll is retried with the same descriptor and POLLOUT, logged in
+order: write, poll, poll, write), and Int digits crossing the print buffer
+boundary at 1,003/1,004/1,005 bytes. The existing shims set their injected
+`errno` after writing the log, so a log operation cannot change the error
+the runtime observes.
 - recheck8 C3/C4: end-to-end tests now cover a nested loop whose inner
 `continue` must target the inner loop (`12`/`22` output and an `end` after
 each outer iteration), the static reachability of a `break` after an inner
