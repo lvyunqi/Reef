@@ -51,8 +51,10 @@ expression's own shape:
   it, which would leave an empty condition;
 - an `E0201` at the end of the file asks for the missing text alone (there
   is no token to remove) and, when the file still has open blocks, function
-  parameter lists, or parentheses, names their closing tokens, so a fix for
-  the reported token does not leave the file rejected for a missing closer;
+  parameter lists, or parentheses, names every closing token still owed —
+  including repeated ones such as two `)` in `print((1`, counting the innermost
+  closer that the message itself already requests — so a fix for the
+  reported token does not leave the file rejected for a missing closer;
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a

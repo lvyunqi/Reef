@@ -38,6 +38,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck11 A4: end-of-file help now counts every open closer instead of
+  de-duplicating by kind. `fn main() { print((1` names both `)` and `}`
+  (only the innermost `)` the message already asks for is dropped), and
+  `fn main() { {` names both `}`. Two items join with "and" and longer runs
+  with commas. REQ-072 and the parser unit test cover nested groups, nested
+  blocks, and the repaired sources.
 - recheck11 A2: an outer type requirement is no longer lost through nested
   operators. `if missing * 2 + 1 {}` now names both steps (declare `missing: Int`, then
   compare the result for a `Bool` condition), as do the return, tail, and

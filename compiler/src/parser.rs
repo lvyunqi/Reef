@@ -34,8 +34,9 @@ struct Parser<'a> {
     position: usize,
     /// The closing tokens still owed at the current point: a `}` for each
     /// open block and a `)` for each open call, function parameter list, or
-    /// group. Used only to make the end-of-file help name what still has to
-    /// be closed (recheck9 item 2, recheck10).
+    /// group, innermost last. Used only to make the end-of-file help name
+    /// what still has to be closed, counting every open closer (recheck9
+    /// item 2, recheck10, recheck11 A4).
     open_closers: Vec<&'static str>,
     /// Current nesting depth of expressions and blocks.
     depth: u32,
@@ -66,19 +67,30 @@ impl Parser<'_> {
     ///
     /// At the end of the file there is no token to remove, so the help asks
     /// for the missing text and names the open blocks or parentheses that
-    /// still need their closing tokens (recheck9 item 2). The closer that
-    /// `what` itself requests is not repeated in the owed list.
+    /// still need their closing tokens (recheck9 item 2). The innermost
+    /// closer that `what` itself names is not repeated in the owed list, but
+    /// every other open closer is listed, including several of the same kind
+    /// (recheck11 A4): `print((1` owes two `)` and a `}`, and only the
+    /// group's `)` is the one `what` asks for.
     fn eof_help(&self, what: &str, ordinary_suffix: &str) -> String {
-        let mut owed: Vec<&'static str> = Vec::new();
-        for closer in self.open_closers.iter().rev() {
-            // `what` names a closer as "`}` to close the block" or "`)` to
-            // close ..."; if it is the same closer, it is not repeated.
-            let named = what.starts_with(closer) || what.contains(closer);
-            if named || owed.contains(closer) {
-                continue;
+        // Find the innermost open closer that `what` names (a message such
+        // as "`}` to close the block" names one). Exactly that occurrence is
+        // the one the first part of the help requests; the rest stay owed.
+        let mut named: Option<usize> = None;
+        for (index, closer) in self.open_closers.iter().enumerate().rev() {
+            if what.contains(closer) {
+                named = Some(index);
+                break;
             }
-            owed.push(closer);
         }
+        let owed: Vec<&'static str> = self
+            .open_closers
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| Some(*index) != named)
+            .map(|(_, closer)| *closer)
+            .rev()
+            .collect();
         if owed.is_empty() {
             return format!("{ordinary_suffix} at the end of the file.");
         }
@@ -86,7 +98,7 @@ impl Parser<'_> {
             owed[0].to_string()
         } else {
             format!(
-                "{}, and {}",
+                "{} and {}",
                 owed[..owed.len() - 1].join(", "),
                 owed[owed.len() - 1]
             )
@@ -1432,5 +1444,43 @@ mod tests {
             d.help
         );
         assert!(!d.help.contains("remaining open"), "{}", d.help);
+        // recheck11 A4: every open closer is counted, and only the innermost
+        // one the message names is dropped. `print((1` owes two `)` and a
+        // `}`, and the help lists the other `)` and the `}`.
+        let d = parse_err("fn main() { print((1");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("at the end of the file") && d.help.contains("with `)` and `}`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            parse(&lex("fn main() { print((1)); }").unwrap()).is_ok(),
+            "adding the closers to the source parses"
+        );
+        // Three nested groups: one named by the error, two more owed.
+        let d = parse_err("fn main() { print(((1");
+        assert_eq!(d.code, codes::E0201);
+        assert!(d.help.contains("with `)`, `)` and `}`"), "{}", d.help);
+        assert!(parse(&lex("fn main() { print(((1))); }").unwrap()).is_ok());
+        // Two open blocks owe two `}` even though the earlier block's body is
+        // only a missing semicolon: only the innermost `}` is named by the
+        // missing-semicolon report, so the other `}` stays owed.
+        let d = parse_err("fn main() { { let x = 1");
+        assert_eq!(d.code, codes::E0201);
+        assert!(d.help.contains("with `}` and `}`"), "{}", d.help);
+        assert!(parse(&lex("fn main() { { let x = 1; } }").unwrap()).is_ok());
+        // Two blocks with no inner statement: one `}` is named, the other is
+        // owed.
+        let d = parse_err("fn main() { {");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("write `}` to close the block at the end of the file")
+                && d.help.contains("with `}`"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { { } }").unwrap()).is_ok());
     }
 }
