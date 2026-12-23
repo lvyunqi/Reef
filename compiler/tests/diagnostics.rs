@@ -577,7 +577,7 @@ const CASES: &[Case] = &[
         column: 15,
         message: "expected `=` after the variable name, found `;`",
         reason: "the grammar of Reef does not allow this token here.",
-        help: "write `=` after the variable name at this position, or remove the unexpected token.",
+        help: "write `=` and an initializer here; a `let` binding must have a value, or remove the declaration.",
     },
     Case {
         name: "main_return_value",
@@ -607,7 +607,7 @@ const CASES: &[Case] = &[
         column: 14,
         message: "expected a type, `Int` or `Bool`, found `(`",
         reason: "the grammar of Reef does not allow this token here.",
-        help: "write a type, `Int` or `Bool` at this position, or remove the unexpected token.",
+        help: "write `Int` or `Bool` after `->`, or remove the whole `->` return type; `()` is written by omitting it.",
     },
     Case {
         name: "main_with_bool_return",

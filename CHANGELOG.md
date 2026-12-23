@@ -38,6 +38,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 A6: end-of-file help now keeps every open closer when the
+  message offers two alternatives (`fn main() { print(1)` still owes `}`),
+  lists the `;` of a `let` before the block's `}`, adds the `}` a completion
+  opens (`if true` owes two `}`), names `main`'s zero-parameter rule
+  (`fn main(`), and offers the bare `return;` at EOF. Non-EOF `let x: Int;`
+  and `-> ()` now name an initializer / removing the return type.
 - recheck12 A7: a parenthesised group refused at the nesting bound (for
   example 511 blocks with `let x = (1);`) now gets the expression help
   instead of the remove-blocks help, because `expression_at` knows the level

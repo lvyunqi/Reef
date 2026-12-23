@@ -72,25 +72,34 @@ impl Parser<'_> {
     /// every other open closer is listed, including several of the same kind
     /// (recheck11 A4): `print((1` owes two `)` and a `}`, and only the
     /// group's `)` is the one `what` asks for.
-    fn eof_help(&self, what: &str, ordinary_suffix: &str) -> String {
+    fn eof_help(&self, what: &str, ordinary_suffix: &str, extra_owed: &[&'static str]) -> String {
         // Find the innermost open closer that `what` names (a message such
         // as "`}` to close the block" names one). Exactly that occurrence is
         // the one the first part of the help requests; the rest stay owed.
         let mut named: Option<usize> = None;
-        for (index, closer) in self.open_closers.iter().enumerate().rev() {
-            if what.contains(closer) {
-                named = Some(index);
-                break;
+        // A message that offers two alternatives (for example "write `;`
+        // after the statement or `}` to close the block") does not guarantee
+        // that the reader picks the closer, so no open closer is dropped:
+        // choosing `;` leaves every block owed (recheck12 A6).
+        if !what.contains(" or ") {
+            for (index, closer) in self.open_closers.iter().enumerate().rev() {
+                if what.contains(closer) {
+                    named = Some(index);
+                    break;
+                }
             }
         }
-        let owed: Vec<&'static str> = self
-            .open_closers
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| Some(*index) != named)
-            .map(|(_, closer)| *closer)
-            .rev()
-            .collect();
+        // Anything the missing text itself would open (a block's `{` adds
+        // its `}`) closes before the already-open constructs (recheck12 A6).
+        let mut owed: Vec<&'static str> = extra_owed.to_vec();
+        owed.extend(
+            self.open_closers
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| Some(*index) != named)
+                .map(|(_, closer)| *closer)
+                .rev(),
+        );
         if owed.is_empty() {
             return format!("{ordinary_suffix} at the end of the file.");
         }
@@ -115,9 +124,14 @@ impl Parser<'_> {
     /// real token gets the ordinary write-or-remove help (review-9a99154 3,
     /// recheck9 item 2).
     fn unexpected(&self, what: &str) -> Diagnostic {
+        self.unexpected_with(what, &[])
+    }
+
+    /// `unexpected` with closers that the missing text itself would open.
+    fn unexpected_with(&self, what: &str, extra_owed: &[&'static str]) -> Diagnostic {
         let token = self.peek();
         let help = if token.kind == TokenKind::Eof {
-            self.eof_help(what, &format!("write {what}"))
+            self.eof_help(what, &format!("write {what}"), extra_owed)
         } else {
             format!("write {what} at this position, or remove the unexpected token.")
         };
@@ -172,12 +186,12 @@ impl Parser<'_> {
         // list (for example `fn main(x` missing its `:`) still names the
         // `)` the fix must add (recheck10).
         self.open_closers.push("`)`");
-        let parameters = self.parameter_list();
+        let parameters = self.parameter_list(name == "main");
         self.open_closers.pop();
         let params = parameters?;
         let return_type = if self.peek().kind == TokenKind::Arrow {
             self.bump();
-            Some(self.type_name()?)
+            Some(self.return_type_name()?)
         } else {
             None
         };
@@ -196,8 +210,23 @@ impl Parser<'_> {
     ///
     /// Split from `function` so the caller can record the owed `)` in
     /// `open_closers` across every early return from the list (recheck10).
-    fn parameter_list(&mut self) -> Result<Vec<Param>, Diagnostic> {
+    fn parameter_list(&mut self, is_main: bool) -> Result<Vec<Param>, Diagnostic> {
         let mut params = Vec::new();
+        if self.peek().kind == TokenKind::Eof {
+            let location = self.peek().location;
+            let help = if is_main {
+                "write `)` to close the parameter list at the end of the file, then `{}` for the body; `main` takes no parameters."
+            } else {
+                "write `)` to close the empty parameter list at the end of the file, then `{}` for the body."
+            };
+            return Err(Diagnostic::new(
+                codes::E0201,
+                location,
+                "expected a parameter name, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                help.to_string(),
+            ));
+        }
         if self.peek().kind != TokenKind::RParen {
             loop {
                 let (param_name, param_loc) = self.identifier("a parameter name")?;
@@ -249,7 +278,15 @@ impl Parser<'_> {
     /// charged: at the nesting bound a token that is not a brace is an
     /// ordinary syntax error (E0201), because it does not open a level.
     fn block(&mut self) -> Result<Block, Diagnostic> {
-        let location = self.expect(&TokenKind::LBrace, "`{` to start a block")?;
+        let location = if self.peek().kind == TokenKind::LBrace {
+            let location = self.peek().location;
+            self.bump();
+            location
+        } else if self.peek().kind == TokenKind::Eof {
+            return Err(self.unexpected_with("`{` to start a block", &["`}`"]));
+        } else {
+            return Err(self.unexpected("`{` to start a block"));
+        };
         if self.depth >= MAX_NESTING_DEPTH {
             // The blocks already open fill the bound, so the help counts
             // how many of them must be removed: `block_depth` blocks are
@@ -345,8 +382,17 @@ impl Parser<'_> {
         } else {
             None
         };
-        self.expect(&TokenKind::Eq, "`=` after the variable name")?;
-        let init = self.expression()?;
+        if self.peek().kind != TokenKind::Eq {
+            return Err(self.let_equals_expected());
+        }
+        self.bump();
+        // While the initializer is parsed, its closing `;` is owed, so an
+        // end-of-file error inside it lists `;` before the enclosing `}`
+        // (recheck12 A6: `fn main() { let n = (1` needs `);}`).
+        self.open_closers.push("`;`");
+        let init = self.expression();
+        self.open_closers.pop();
+        let init = init?;
         self.expect(&TokenKind::Semicolon, "`;` after the `let` initializer")?;
         Ok(Stmt::Let {
             location,
@@ -356,6 +402,58 @@ impl Parser<'_> {
             ty,
             init,
         })
+    }
+
+    /// E0201 for a `let` whose name (and optional type) is followed by
+    /// something other than `=`: M1 requires an initializer, so adding only
+    /// `=` would leave an empty initializer (recheck12 A6).
+    fn let_equals_expected(&mut self) -> Diagnostic {
+        let token = self.peek().clone();
+        let help = if token.kind == TokenKind::Eof {
+            "write `=` and an initializer, then `;` at the end of the file; a `let` binding must have a value."
+                .to_string()
+        } else {
+            "write `=` and an initializer here; a `let` binding must have a value, or remove the declaration."
+                .to_string()
+        };
+        Diagnostic::new(
+            codes::E0201,
+            token.location,
+            format!(
+                "expected `=` after the variable name, found {}",
+                describe(&token.kind)
+            ),
+            "the grammar of Reef does not allow this token here.",
+            help,
+        )
+    }
+
+    /// Parses the return type after `->`, reporting an invalid type with a
+    /// help that fixes or removes the whole return type (recheck12 A6).
+    fn return_type_name(&mut self) -> Result<Type, Diagnostic> {
+        match self.peek().kind {
+            TokenKind::IntType => {
+                self.bump();
+                Ok(Type::Int)
+            }
+            TokenKind::BoolType => {
+                self.bump();
+                Ok(Type::Bool)
+            }
+            _ => {
+                let token = self.peek().clone();
+                Err(Diagnostic::new(
+                    codes::E0201,
+                    token.location,
+                    format!(
+                        "expected a type, `Int` or `Bool`, found {}",
+                        describe(&token.kind)
+                    ),
+                    "the grammar of Reef does not allow this token here.",
+                    "write `Int` or `Bool` after `->`, or remove the whole `->` return type; `()` is written by omitting it.",
+                ))
+            }
+        }
     }
 
     fn assignment_statement(&mut self) -> Result<Stmt, Diagnostic> {
@@ -426,6 +524,21 @@ impl Parser<'_> {
                 kw_loc,
                 value: None,
             });
+        }
+        if self.peek().kind == TokenKind::Eof {
+            let location = self.peek().location;
+            let help = self.eof_help(
+                "",
+                "write `;` after `return` for a bare return, or a value followed by `;` only in a function that declares a return type",
+                &[],
+            );
+            return Err(Diagnostic::new(
+                codes::E0201,
+                location,
+                "expected an expression, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                help,
+            ));
         }
         let value = self.expression()?;
         self.end_simple_statement()?;
@@ -777,7 +890,7 @@ impl Parser<'_> {
                 _ => {
                     let token = self.peek().clone();
                     let help = if token.kind == TokenKind::Eof {
-                        self.eof_help("`)`", "add `)` to close the argument list")
+                        self.eof_help("`)`", "add `)` to close the argument list", &[])
                     } else {
                         "add `)` to close the argument list, or add `,` and another argument."
                             .to_string()
@@ -1499,5 +1612,75 @@ mod tests {
             d.help
         );
         assert!(parse(&lex("fn main() { { } }").unwrap()).is_ok());
+        // recheck12 A6: an end-of-file error offers a completion that
+        // carries every closer the completion itself opens, keeps the
+        // alternative branches, and names the right edit for a `let` without
+        // an initializer, a bad return type, and a bare `return` at EOF.
+        let d = parse_err("fn main() { print(1)");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("with `}`"),
+            "a `;` after the call still owes the block: {}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { print(1); }").unwrap()).is_ok());
+        let d = parse_err("fn main() { { print(1)");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("with `}` and `}`"),
+            "two open blocks both stay owed: {}",
+            d.help
+        );
+        let d = parse_err("fn main() { let n = (1");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("with `;` and `}`"),
+            "the let's `;` comes before the block's `}}`: {}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { let n = (1); }").unwrap()).is_ok());
+        let d = parse_err("fn main() { if true");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("write `{` to start a block") && d.help.contains("with `}` and `}`"),
+            "the new block's `}}` and the function's `}}` are both owed: {}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { if true { } }").unwrap()).is_ok());
+        let d = parse_err("fn main(");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("then `{}` for the body")
+                && d.help.contains("`main` takes no parameters"),
+            "main's empty parameter list is named: {}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { }").unwrap()).is_ok());
+        let d = parse_err("fn main() { return");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("write `;` after `return` for a bare return")
+                && d.help.contains("with `}`"),
+            "a bare return is offered: {}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { return; }").unwrap()).is_ok());
+        let d = parse_err("fn main() { let x: Int; }");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("and an initializer"),
+            "the let must keep an initializer: {}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { let x: Int = 0; }").unwrap()).is_ok());
+        let d = parse_err("fn main() -> () { }");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("remove the whole `->` return type"),
+            "the return type edit is named: {}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { }").unwrap()).is_ok());
     }
 }

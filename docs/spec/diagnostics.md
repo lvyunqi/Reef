@@ -63,8 +63,12 @@ expression's own shape:
   is no token to remove) and, when the file still has open blocks, function
   parameter lists, or parentheses, names every closing token still owed —
   including repeated ones such as two `)` in `print((1`, counting the innermost
-  closer that the message itself already requests — so a fix for the
-  reported token does not leave the file rejected for a missing closer;
+  closer that the message itself already requests, a `;` whose `let`
+  initializer was parsed, and the `}` of a block the completion itself
+  opens — so a fix for the reported token does not leave the file rejected
+  for a missing closer; an end-of-file position that M1 restricts further
+  names the restriction (`fn main(` asks for `) {}`, and a bare `return`
+  offers `;` without a value);
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a
