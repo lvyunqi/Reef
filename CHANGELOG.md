@@ -31,6 +31,18 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck8 B2/B3/B5: REQ-041 now defines the tree height (a block is one
+level, an expression position inside a block is one more, a leaf adds no
+height of its own) separately from the `E0204` position, with the position
+listed for each construct (block brace, group paren, prefix operator, fold
+operator, call argument); `diagnostics.md` states that the per-function
+parameter and body checks interleave in source order, that `fn print` is
+parsed only to produce `E1003` after the whole file parses, and that a call
+checks its callee and argument count before its arguments while `print`
+checks its arguments first; REQ-064 states that a failed write truncates the
+line at the chunk boundary that could not be written and later chunks and
+lines are still attempted. Two corpus cases pin the wrong-argument-count
+and `fn print` order (corpus count and README now 129 cases).
 - recheck8 A10: `Location` line and column are 64-bit and the lexer counters
 saturate instead of wrapping or panicking past the old `u32` limit, so a
 source longer than 4,294,967,295 characters keeps a one-based position.

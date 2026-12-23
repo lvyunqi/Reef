@@ -70,6 +70,16 @@ const CASES: &[Case] = &[
         help: "make both operands `Bool`; a comparison such as `x < 0` produces a `Bool` from an `Int`.",
     },
     Case {
+        name: "argument_too_many_with_undefined_name",
+        source: "fn f(a: Int) { }\nfn main() {\n    f(missing, 2);\n}\n",
+        code: "E1103",
+        line: 3,
+        column: 5,
+        message: "function `f` takes 1 argument, found 2",
+        reason: "the number of arguments in a call must equal the number of parameters in the declaration.",
+        help: "pass exactly 1 argument to `f`.",
+    },
+    Case {
         name: "argument_too_many_and_wrong_type",
         source: "fn f(a: Int) { }\nfn main() {\n    f(true, false);\n}\n",
         code: "E1103",
@@ -940,6 +950,16 @@ const CASES: &[Case] = &[
         help: "call a function that returns a value here, or use this expression as a statement instead.",
     },
     Case {
+        name: "redeclare_print_before_syntax_error",
+        source: "fn print() {} fn main() { let x = ; }\n",
+        code: "E0201",
+        line: 1,
+        column: 35,
+        message: "expected an expression, found `;`",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write an expression at this position, or remove the unexpected token.",
+    },
+    Case {
         name: "redeclare_print",
         source: "fn print() { }\nfn main() { }\n",
         code: "E1003",
@@ -1345,6 +1365,7 @@ const INTEGER_LITERAL_CASES: &[&str] = &[
 /// Case names exercised by one grouped diagnostic test.
 const SYNTAX_ERRORS: &[&str] = &[
     "expression_statement_in_block",
+    "redeclare_print_before_syntax_error",
     "main_unit_return",
     "missing_closing_brace",
     "missing_closing_paren",
@@ -1444,6 +1465,7 @@ const WHILE_CONDITION_CASES: &[&str] = &[
 /// Case names exercised by one grouped diagnostic test.
 const WRONG_ARG_COUNT_CASES: &[&str] = &[
     "argument_too_many_and_wrong_type",
+    "argument_too_many_with_undefined_name",
     "too_few_arguments",
     "too_many_arguments",
 ];
@@ -2579,8 +2601,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 127, "the diagnostic corpus has 127 cases");
-    assert_eq!(CASES.len(), 127, "the case table has 127 rows");
+    assert_eq!(names.len(), 129, "the diagnostic corpus has 129 cases");
+    assert_eq!(CASES.len(), 129, "the case table has 129 rows");
 }
 
 /// Returns the diagnostic code shown on the first standard error line, such

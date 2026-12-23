@@ -166,16 +166,33 @@ output is unchanged: the `file` field carries the path as a JSON string.
 The phases run in this order: reading, lexing, parsing, declaration checks,
 type checking. The first error found ends the build, so later errors are never
 reported. Within declaration checks the order is: duplicate function names in
-source order; then `main` existence; then the `main` signature; then the
-parameter-count limit over every declaration; then parameter duplicates and
-function bodies in source order.
+source order (including a function declared with the reserved builtin name
+`print`); then `main` existence; then the `main` signature; then the
+parameter-count limit over every declaration; then, for each function in
+source order, parameter duplicates followed by its body. The two per-function
+checks are therefore interleaved: a type error in an earlier function is
+reported before a duplicate parameter in a later one, and a duplicate
+parameter in an earlier function is reported before a type error in a later
+one (B3).
+
+A later syntax error is reported before an earlier declaration error even
+when the declaration error is about a name the parser accepts only to produce
+it: `fn print() {}` is parsed (the function name is accepted for this one
+diagnostic) and then rejected with `E1003` only after the whole file parses,
+so `fn print() {} fn main() { let x = ; }` reports the syntax error `E0201`.
 
 For an expression, the type checker first checks the expression's own
 operands and subexpressions left to right, then checks the result against the
 expected type. A type mismatch is reported at the start of the whole
 expression, not at an operand. An invalid operator reports at the operator
 token, after both operands have been checked. A condition reports at the first
-token of the condition expression.
+token of the condition expression. In a call, the callee name and the argument
+count are checked before any argument expression: `f(missing)` with a wrong
+number of arguments is `E1103`, and a call to an unknown function is `E1002`
+before each argument is checked; only when the count matches are the
+arguments checked left to right. By contrast, `print` in a value position
+checks its own arguments first, so an undefined name inside it is `E1001`
+before the `print` itself is rejected (B3).
 
 ## Examples
 

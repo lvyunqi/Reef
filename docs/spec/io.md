@@ -49,13 +49,19 @@ by a buffering layer: `print` writes its line to file descriptor 1 before it
 returns, so bytes already written before a trap are visible on a terminal or
 in a pipe in the usual way. The contract is the bytes and their order, not a
 single system call: a line MAY be written with more than one write operation,
-and a line longer than the print buffer is written in chunks. If the
-operating system accepts only part of a write, the compiler's runtime MAY
-retry the remaining bytes; the logical output MUST still be the complete
-line. If a write cannot make progress — it returns zero bytes, or an error
-other than interruption or a retryable condition — that write attempt ends
-without a diagnostic and the program continues; the bytes it did not accept
-are not written, and later writes are still attempted. M1 makes no guarantee
+and a line longer than the print buffer is written in chunks.
+
+If the operating system accepts only part of a write, the compiler's runtime
+retries the remaining bytes of that chunk; the logical output MUST still be
+the complete line. If a write cannot make progress — it returns zero bytes,
+or an error other than interruption or a retryable condition — the attempt
+to write that chunk ends without a diagnostic and the program continues: the
+bytes of that chunk which were not accepted are dropped, while the rest of
+the line (later chunks of the same `print`, the newline, and later `print`
+statements) is still attempted. A failed write therefore truncates the line
+at the boundary of the internal chunk that could not be written, and the
+exact boundary depends on the print buffer size; the bytes accepted before
+the failure remain, and no later write is suppressed. M1 makes no guarantee
 about interleaving with other processes that share the same file descriptor.
 
 ## Exit status

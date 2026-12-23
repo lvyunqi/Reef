@@ -157,40 +157,54 @@ these rules. An empty block has unit value.
 
 **REQ-041.** Nesting is bounded so that the compiler's own recursion stays
 finite. The nesting depth of a program is the height of its syntax tree: the
-number of levels on the longest path from a block to a leaf. A block, a
-parenthesised group, a prefix operator, a binary operator, a call, and a leaf
-expression each count one level, so the left-associative chain `a + b + c`
-counts two levels above its operands. A block and the expression inside it are
-separate levels: `let x = true;` in a function body uses one level for the
-function body and one for the initializer, and each argument of a call is its
-own expression. The compiler accepts a program that reaches 512 levels, and
-reports `E0204` at the first token that would open the 513th.
+number of levels on the longest path from a block to a leaf. The components
+of the height are defined separately from the diagnostic position:
 
-The bound counts the shape of the tree rather than the order of parsing. A
-tall subexpression keeps its levels when an enclosing group or operator wraps
-it, and a completed operand does not count against a later operand of the same
-chain. A block, a parenthesised group, a prefix operator, a call, and a binary
-operator each add one level above the expression they contain; a leaf
-expression adds none of its own. In `let x = true;` inside a function body,
-the block is level 1 and the leaf `true` is at level 2 (the initializer
-position itself adds no extra level beyond the block). In
-`let x = (((true)));` the block is level 1, each parenthesis is one more
-level, and the leaf sits inside them; 510 parentheses (levels 1..511 for block
-and groups) leave the leaf at level 512 and are accepted, and the 511th
+- A block is one level. Inside a block, an expression position (a `let`
+  initializer, a condition, a `return` operand, an argument, a statement
+  expression, or a block tail) is one more level; a leaf in that position
+  (an integer, `true` or `false`, or a name) adds no height of its own once it
+  occupies the position.
+- A parenthesised group, a prefix operator, a call that has at least one
+  argument, and a binary operator each add one level above the expression
+  they wrap. A call with no arguments adds none. So the left-associative
+  chain `a + b + c` counts two levels above its operands.
+- The compiler accepts a program that reaches 512 levels, and reports `E0204`
+  at the first token that would open the 513th; which token that is depends on
+  the construct that introduces the level, as listed below.
+
+In `let x = true;` inside a function body, the block is level 1, the
+initializer position is level 2, and the leaf `true` is at level 2. In
+`let x = (((true)));` the block is level 1, the initializer is level 2, each
+parenthesis adds one level, and the leaf sits inside them: 510 parentheses
+(levels 2..511 for the groups, leaf at 512) are accepted, and the 511th
 parenthesis opens level 513 and is rejected.
 
-`E0204` is attributed to the token that opens the level past the bound: the
-`{` of a block, the `(` of a parenthesised group (not the first token inside
-it), the prefix operator token, the binary operator token of a fold, or the
-first token of a call or argument expression that is itself too deep. The
-help depends on the shape the bound refuses: an expression with levels of
+The bound counts the shape of the tree rather than the order of parsing: a
+tall subexpression keeps its levels when an enclosing group or operator wraps
+it, and a completed operand does not count against a later operand of the same
+chain.
+
+`E0204` is attributed to the token that would open the level past the bound,
+which depends on the construct that introduces that level:
+
+- a block: the `{` of the block that would be the 513th block;
+- a parenthesised group: its `(` (not the first token inside it);
+- a prefix operator: the operator token;
+- a binary fold: the operator token of the fold that would form the 513th
+  level (for a left-associative chain, the operator that makes the tree root
+  too tall);
+- a call or argument expression that is itself too deep: the first token of
+  the expression or argument that would open the level (for nested calls, the
+  leaf or the inner argument that sits at the bound).
+
+The help depends on the shape the bound refuses: an expression with levels of
 its own is told to simplify or split it into `let` bindings, while a leaf
 under open blocks (such as the argument of a call that is already at the
 bound) is told how many blocks to remove, because no edit inside the leaf
-reduces its depth. Programs
-past the bound are rejected the same way regardless of the shape that nests
-them, which is part of M1's guarantee that an input either builds or is
-rejected with a diagnostic.
+reduces its depth. Programs past the bound are rejected the same way
+regardless of the shape that nests them, which is part of M1's guarantee that
+an input either builds or is rejected with a diagnostic.
 
 ## Ambiguities resolved
 
