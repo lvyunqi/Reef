@@ -3110,6 +3110,31 @@ fn main() {}{}f(1);{}",
         "the help must not overcount: {:?}",
         run.err()
     );
+    // recheck12 C2: the count belongs to the first refusal, not to the whole
+    // input. 514 nested blocks are refused at the same 513th `{` as 513 of
+    // them, and the help names the same one block: the compiler stops at the
+    // first level past the bound instead of counting the rest of the file.
+    // The 513th `{` is the 523rd character of line 1 (`fn main() ` is 10
+    // characters), and stderr has the same three lines as the 513-block case.
+    let blocks514 = format!("fn main() {}{}", "{".repeat(514), "}".repeat(514));
+    let input = write_source(&dir, "blocks-514.rf", &blocks514);
+    let run = reef(&dir, &["build", &input, "-o", "blocks-514.out"]);
+    assert_eq!(run.status, 1, "stderr:\n{}", run.err());
+    assert!(
+        run.err().starts_with("blocks-514.rf:1:523: error[E0204]:"),
+        "514 blocks are refused at the 513th brace: {:?}",
+        run.err()
+    );
+    assert!(
+        run.err()
+            .contains("reduce the number of nested blocks by at least 1,"),
+        "the count describes the first refusal, not the whole file: {:?}",
+        run.err()
+    );
+    assert!(
+        !dir.join("blocks-514.out").exists(),
+        "a rejected build wrote an output"
+    );
     let parens = format!(
         "fn main() {{ let x = {}true{}; }}",
         "(".repeat(511),

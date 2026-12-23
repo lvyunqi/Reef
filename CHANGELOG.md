@@ -38,6 +38,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 C2: the E0204 help that names nested blocks now says which
+  count it reports. It is one more than the open blocks past the bound,
+  and the compiler refuses the next block before more than 512 are open,
+  so the help always names one block: the smallest number that brings the
+  refused level under the bound, not the number that makes the whole input
+  fit. REQ-041 says so, and a new CLI control builds 514 nested blocks to
+  pin that they are refused at the same 513th `{` with the same help as
+  513, since the report stops at the first refusal.
 - recheck12 C1: REQ-064 now says which chunk a newline belongs to and what a
   failed wait means. A chunk is the unit that is written and that can fail;
   a failed chunk drops its unaccepted bytes, including a newline it holds,

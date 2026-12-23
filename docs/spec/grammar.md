@@ -204,12 +204,25 @@ The help depends on the shape the bound refuses: an expression with levels of
 its own (a parenthesised group, a prefix operator, a binary operator, or a call
 with arguments) is told to simplify or split it into `let` bindings, while a
 leaf under open blocks (such as a literal after a full block stack) is told how
-many blocks to remove — the number of open blocks beyond the bound by which
-the count exceeds it, so 513 open blocks including the function body need one
-removed — because no edit inside the leaf reduces its depth. Programs past the
-bound are rejected the same way regardless of the shape that nests them,
-which is part of M1's guarantee that an input either builds or is rejected with
-a diagnostic.
+many blocks to remove, because no edit inside the leaf reduces its depth.
+
+The number of blocks help names counts only what the rejected level
+itself needs: it is one more than the number of open blocks past the bound,
+and the compiler never opens more than `512` blocks before it refuses the next
+one, so the leaf help always names exactly one block. That is the smallest
+number of blocks which brings the rejected level under the bound; it is not
+the number that makes the whole input fit when the source nests deeper. With
+`fn main()` followed by nested blocks, 513 blocks including the function body
+report the 513th `{` and need one block removed, and so do 514 and 600 blocks:
+the first refused block is the same one in each, and the report stops there
+rather than counting the rest of the file. A reader who removes one block from
+a 514-block program still leaves 513 and is told the same thing again, so the
+number is a statement about the first refusal and its position, not a promise
+that editing by it makes an arbitrarily deep file acceptable.
+
+Programs past the bound are rejected the same way regardless of the shape that
+nests them, which is part of M1's guarantee that an input either builds or is
+rejected with a diagnostic.
 
 ## Ambiguities resolved
 
