@@ -251,9 +251,10 @@ impl Parser<'_> {
     fn block(&mut self) -> Result<Block, Diagnostic> {
         let location = self.expect(&TokenKind::LBrace, "`{` to start a block")?;
         if self.depth >= MAX_NESTING_DEPTH {
-            // Opening this brace would be the level past the bound, so the
-            // count of blocks in the hint includes it.
-            return Err(too_deep_block(location, self.block_depth + 1));
+            // The blocks already open fill the bound, so the help counts
+            // how many of them must be removed: `block_depth` blocks are
+            // open and the refused one would be the next (recheck11 A6).
+            return Err(too_deep_block(location, self.block_depth));
         }
         self.enter_nesting_at(location)?;
         self.block_depth += 1;
@@ -490,15 +491,22 @@ impl Parser<'_> {
             return Err(self.unexpected("an expression"));
         }
         if self.depth >= MAX_NESTING_DEPTH {
-            // When the open levels are mostly blocks, a leaf expression (a
-            // literal or a call argument that has nothing to simplify) can
-            // only be brought under the bound by removing an enclosing
-            // block; splitting `let` bindings moves the leaf without
-            // reducing the count (recheck7 A6, recheck8 A9).
-            if self.block_depth >= MAX_NESTING_DEPTH {
-                return Err(too_deep_block(location, self.block_depth));
-            }
-            if self.block_depth > 0 && !starts_shallow_operand(&self.peek().kind) {
+            // When the open levels are only blocks plus this expression
+            // position, a leaf expression (a literal or a call argument
+            // that has nothing to simplify) can only be brought under the
+            // bound by removing an enclosing block; splitting `let`
+            // bindings moves the leaf without reducing the count (recheck7
+            // A6, recheck8 A9). If expression levels of their own (groups,
+            // operators) are already open, the refused level is one of
+            // those instead, so the expression help is the one that
+            // applies; judging by the next token alone told a group's `(`
+            // to remove blocks (recheck11 A6).
+            let expression_levels = self.depth - self.block_depth;
+            if self.block_depth >= MAX_NESTING_DEPTH
+                || (self.block_depth > 0
+                    && expression_levels <= 1
+                    && !starts_shallow_operand(&self.peek().kind))
+            {
                 return Err(too_deep_block(location, self.block_depth));
             }
             return Err(too_deep(location));
@@ -843,9 +851,11 @@ fn too_deep(location: Location) -> Diagnostic {
 /// E0204 for a block that would nest past the bound, or for an expression
 /// whose open blocks alone already use every level. A run of nested blocks
 /// has no expression to split, so its help names fewer nested blocks
-/// (recheck6 A4, recheck7 A6).
-fn too_deep_block(location: Location, block_depth: u32) -> Diagnostic {
-    let opened = block_depth.saturating_sub(MAX_NESTING_DEPTH) + 1;
+/// (recheck6 A4, recheck7 A6). `open_blocks` is the number of blocks open
+/// before the refused one, so `open_blocks - MAX + 1` is the least number
+/// of them to remove (recheck11 A6).
+fn too_deep_block(location: Location, open_blocks: u32) -> Diagnostic {
+    let opened = open_blocks.saturating_sub(MAX_NESTING_DEPTH) + 1;
     Diagnostic::new(
         codes::E0204,
         location,

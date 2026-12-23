@@ -3047,6 +3047,46 @@ fn main() {}{}f(1);{}",
         run.err()
     );
 
+    // recheck11 A6: 513 nested blocks starting at the function body need one
+    // block removed, not two, because the function's own body is one of the
+    // 513 open blocks. And 511 parentheses around a value in a let are an
+    // expression nesting, so the help suggests simplifying the expression
+    // rather than removing blocks.
+    let blocks513 = format!("fn main() {}", "{".repeat(513));
+    let blocks513 = format!("{}{}", blocks513, "}".repeat(513));
+    let input = write_source(&dir, "blocks-513.rf", &blocks513);
+    let run = reef(&dir, &["build", &input, "-o", "blocks-513.out"]);
+    assert_eq!(run.status, 1, "stderr:\n{}", run.err());
+    assert!(
+        run.err()
+            .contains("reduce the number of nested blocks by at least 1,"),
+        "513 blocks need one block removed: {:?}",
+        run.err()
+    );
+    assert!(
+        !run.err().contains("by at least 2"),
+        "the help must not overcount: {:?}",
+        run.err()
+    );
+    let parens = format!(
+        "fn main() {{ let x = {}true{}; }}",
+        "(".repeat(511),
+        ")".repeat(511)
+    );
+    let input = write_source(&dir, "parens-511.rf", &parens);
+    let run = reef(&dir, &["build", &input, "-o", "parens-511.out"]);
+    assert_eq!(run.status, 1, "stderr:\n{}", run.err());
+    assert!(
+        run.err().contains("simplify the expression"),
+        "a parenthesised expression past the bound must suggest simplifying it: {:?}",
+        run.err()
+    );
+    assert!(
+        !run.err().contains("reduce the number of nested blocks"),
+        "parentheses are not blocks: {:?}",
+        run.err()
+    );
+
     // One fewer block still builds: the suggested edit is the fix.
     let input = write_source(&dir, "blocks-510-again.rf", &source(510));
     let run = reef(&dir, &["build", &input, "-o", "blocks-510-again.out"]);

@@ -38,6 +38,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck11 A6: the E0204 help counts the refused construct once: 513
+  nested blocks including the function body now say to remove at least 1 block
+  instead of 2. The help now decides by the expression levels already open
+  rather than the next token, so 511 parentheses around a value in a `let`
+  suggest simplifying the expression instead of removing blocks; a leaf under
+  a full block stack still names the blocks. REQ-041 and the CLI test cover
+  both cases.
 - recheck11 A5: fixing a call's argument count can still leave a call rejected
   at the same position when the callee returns unit or another type. The
   E1103 help now names the second step for a condition, annotated `let`,

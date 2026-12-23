@@ -199,12 +199,15 @@ which depends on the construct that introduces that level:
   leaf or the inner argument that sits at the bound).
 
 The help depends on the shape the bound refuses: an expression with levels of
-its own is told to simplify or split it into `let` bindings, while a leaf
-under open blocks (such as the argument of a call that is already at the
-bound) is told how many blocks to remove, because no edit inside the leaf
-reduces its depth. Programs past the bound are rejected the same way
-regardless of the shape that nests them, which is part of M1's guarantee that
-an input either builds or is rejected with a diagnostic.
+its own (a parenthesised group, a prefix operator, a binary operator, or a call
+with arguments) is told to simplify or split it into `let` bindings, while a
+leaf under open blocks (such as a literal after a full block stack) is told how
+many blocks to remove — the number of open blocks beyond the bound by which
+the count exceeds it, so 513 open blocks including the function body need one
+removed — because no edit inside the leaf reduces its depth. Programs past the
+bound are rejected the same way regardless of the shape that nests them,
+which is part of M1's guarantee that an input either builds or is rejected with
+a diagnostic.
 
 ## Ambiguities resolved
 
