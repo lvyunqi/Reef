@@ -1548,22 +1548,75 @@ mod tests {
             "unexpected message: {message}"
         );
 
-        // Entry one byte past the segment's memory range.
-        let mut past = valid.clone();
-        past[24..32].copy_from_slice(&(0x40_0000u64 + 128).to_le_bytes());
-        let past = write_elf_raw(&base, "entry-past", &past);
+        // recheck12 T3: the last address inside the 128-byte segment is
+        // `p_vaddr + p_memsz - 1` and is accepted; one byte further, at
+        // `p_vaddr + p_memsz`, and one byte beyond that are refused. On this
+        // fixture p_filesz and p_memsz are both 128, so the file range and
+        // the memory range end together.
+        let mut last = valid.clone();
+        last[24..32].copy_from_slice(&(0x40_0000u64 + 127).to_le_bytes());
+        let last = write_elf_raw(&base, "entry-last", &last);
         assert!(
-            check_linked(&past).is_err(),
-            "an entry past the segment was accepted"
+            check_linked(&last).is_ok(),
+            "the last byte of the segment was refused"
         );
 
         // Entry exactly at the segment end.
         let mut at_end = valid.clone();
         at_end[24..32].copy_from_slice(&(0x40_0000u64 + 128).to_le_bytes());
         let at_end = write_elf_raw(&base, "entry-end", &at_end);
+        let message = check_linked(&at_end).expect_err("an entry at the segment end was accepted");
         assert!(
-            check_linked(&at_end).is_err(),
-            "an entry at the segment end was accepted"
+            message.contains("entry point"),
+            "unexpected message: {message}"
+        );
+
+        // Entry one byte past the segment's memory range.
+        let mut past = valid.clone();
+        past[24..32].copy_from_slice(&(0x40_0000u64 + 129).to_le_bytes());
+        let past = write_elf_raw(&base, "entry-past", &past);
+        assert!(
+            check_linked(&past).is_err(),
+            "an entry past the segment was accepted"
+        );
+
+        // A single candidate segment whose p_vaddr + p_memsz overflows: the
+        // checked addition refuses it instead of wrapping into a range that
+        // appears to contain the entry (recheck12 T3). p_memsz is the largest
+        // value that still keeps p_filesz <= p_memsz, so only the addition
+        // can reject it.
+        let mut overflow = valid.clone();
+        overflow[ph + 40..ph + 48].copy_from_slice(&(u64::MAX - 0x40_0000 + 1).to_le_bytes());
+        let overflow = write_elf_raw(&base, "entry-memsz-overflow", &overflow);
+        let message =
+            check_linked(&overflow).expect_err("an overflowing p_vaddr + p_memsz was accepted");
+        assert!(
+            message.contains("entry point"),
+            "unexpected message: {message}"
+        );
+
+        // A segment with file content in its first 64 bytes and memory-only
+        // bytes up to 256: an entry in the memory-only tail (offset 128) is
+        // judged by p_memsz, as REQ-087 states, and accepted (recheck12 T3).
+        let mut tail = valid.clone();
+        tail[ph + 32..ph + 40].copy_from_slice(&64u64.to_le_bytes()); // p_filesz
+        tail[ph + 40..ph + 48].copy_from_slice(&256u64.to_le_bytes()); // p_memsz
+        tail[24..32].copy_from_slice(&(0x40_0000u64 + 128).to_le_bytes());
+        let tail = write_elf_raw(&base, "entry-memory-tail", &tail);
+        assert!(
+            check_linked(&tail).is_ok(),
+            "an entry in the memory-only tail of an executable segment was refused"
+        );
+
+        // The same segment with its entry one byte past p_memsz is refused.
+        let mut tail_past = valid.clone();
+        tail_past[ph + 32..ph + 40].copy_from_slice(&64u64.to_le_bytes());
+        tail_past[ph + 40..ph + 48].copy_from_slice(&256u64.to_le_bytes());
+        tail_past[24..32].copy_from_slice(&(0x40_0000u64 + 256).to_le_bytes());
+        let tail_past = write_elf_raw(&base, "entry-memory-tail-past", &tail_past);
+        assert!(
+            check_linked(&tail_past).is_err(),
+            "an entry past the memory-only tail was accepted"
         );
 
         // The segment is mapped but not executable (flags 4 = R only).
@@ -1632,6 +1685,35 @@ mod tests {
             check_linked(&trailing).expect_err("a trailing byte after the terminator was accepted");
         assert!(
             message.contains("after its terminator"),
+            "unexpected message: {message}"
+        );
+
+        // recheck12 T3: the shortest valid segment, one non-NUL byte followed
+        // by its terminator, is accepted; the first-byte-only fault (a leading
+        // NUL with a valid terminator at the end) is refused by the empty-path
+        // rule alone, since `/lib/ld.so` followed by a byte and a NUL would be
+        // accepted.
+        let shortest = write_elf_raw(&base, "interp-shortest", &build(b"a\x00"));
+        assert!(
+            check_linked(&shortest).is_ok(),
+            "the shortest interpreter segment was refused"
+        );
+        let first_nul = write_elf_raw(&base, "interp-first-nul", &build(b"\x00a\x00"));
+        let message =
+            check_linked(&first_nul).expect_err("a leading-NUL interpreter segment was accepted");
+        assert!(
+            message.contains("empty interpreter path"),
+            "unexpected message: {message}"
+        );
+        let first_nul_long = write_elf_raw(
+            &base,
+            "interp-first-nul-long",
+            &build(b"\x00/lib/ld.so\x00"),
+        );
+        let message = check_linked(&first_nul_long)
+            .expect_err("a leading-NUL interpreter path with a terminator was accepted");
+        assert!(
+            message.contains("empty interpreter path"),
             "unexpected message: {message}"
         );
 

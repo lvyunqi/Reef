@@ -38,6 +38,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 T3: the linked-ELF boundary checks gained their missing
+  controls in `compiler/src/link.rs`. `PT_INTERP` now has the shortest
+  valid segment (`b"a\0"`) and a first-byte-only fault (`b"\0a\0"`, plus a
+  longer leading-NUL path with a terminator). The `PT_LOAD` entry-point
+  test now separates `p_vaddr + p_memsz - 1` (accepted) from `+ p_memsz`
+  and `+ p_memsz + 1` (both refused), adds an overflowing
+  `p_vaddr + p_memsz` candidate, and accepts an entry in the memory-only
+  tail of a `0 < p_filesz < p_memsz` executable segment while refusing
+  one past that tail.
 - recheck12 T2: the REQ-064 chunked-write tests now pin the retry range and
   the newline boundary. The middle-chunk test uses a cycling byte pattern,
   asserts the exact shim log `short 1024 1024 3` then `fail 1027 1021 -1`,
