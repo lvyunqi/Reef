@@ -181,7 +181,9 @@ impl Parser<'_> {
     fn block(&mut self) -> Result<Block, Diagnostic> {
         let location = self.expect(&TokenKind::LBrace, "`{` to start a block")?;
         if self.depth >= MAX_NESTING_DEPTH {
-            return Err(too_deep_block(location));
+            // Opening this brace would be the level past the bound, so the
+            // count of blocks in the hint includes it.
+            return Err(too_deep_block(location, self.block_depth + 1));
         }
         self.enter_nesting_at(location)?;
         self.block_depth += 1;
@@ -416,12 +418,16 @@ impl Parser<'_> {
             return Err(self.unexpected("an expression"));
         }
         if self.depth >= MAX_NESTING_DEPTH {
-            // When the open levels are blocks, their depth alone has
-            // exhausted the bound: the expression would be the 513th level
-            // but a literal has nothing to simplify or split, so the help
-            // names the outer blocks instead (recheck7 A6).
+            // When the open levels are mostly blocks, a leaf expression (a
+            // literal or a call argument that has nothing to simplify) can
+            // only be brought under the bound by removing an enclosing
+            // block; splitting `let` bindings moves the leaf without
+            // reducing the count (recheck7 A6, recheck8 A9).
             if self.block_depth >= MAX_NESTING_DEPTH {
-                return Err(too_deep_block(location));
+                return Err(too_deep_block(location, self.block_depth));
+            }
+            if self.block_depth > 0 && !starts_shallow_operand(&self.peek().kind) {
+                return Err(too_deep_block(location, self.block_depth));
             }
             return Err(too_deep(location));
         }
@@ -741,7 +747,8 @@ fn too_deep(location: Location) -> Diagnostic {
 /// whose open blocks alone already use every level. A run of nested blocks
 /// has no expression to split, so its help names fewer nested blocks
 /// (recheck6 A4, recheck7 A6).
-fn too_deep_block(location: Location) -> Diagnostic {
+fn too_deep_block(location: Location, block_depth: u32) -> Diagnostic {
+    let opened = block_depth.saturating_sub(MAX_NESTING_DEPTH) + 1;
     Diagnostic::new(
         codes::E0204,
         location,
@@ -749,8 +756,21 @@ fn too_deep_block(location: Location) -> Diagnostic {
         format!(
             "the compiler parses at most {MAX_NESTING_DEPTH} nested expressions and blocks, which keeps its own stack bounded."
         ),
-        "reduce the number of nested blocks, or move part of the body into a separate function."
-            .to_string(),
+        format!(
+            "reduce the number of nested blocks by at least {opened}, or move part of the body into a separate function."
+        ),
+    )
+}
+
+/// Returns whether `kind` starts an expression that has levels of its own
+/// to give up: a parenthesised group, a `print` call, or a prefix operator.
+/// A literal, a `true`/`false`, or a name is a leaf (a name may still begin
+/// a call, but the call adds its levels only for its arguments), so its
+/// depth is fixed by the levels around it and the help names fewer blocks.
+fn starts_shallow_operand(kind: &TokenKind) -> bool {
+    matches!(
+        kind,
+        TokenKind::LParen | TokenKind::Print | TokenKind::Minus | TokenKind::Bang
     )
 }
 

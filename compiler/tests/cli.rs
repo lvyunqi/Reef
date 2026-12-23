@@ -3000,6 +3000,59 @@ fn nesting_limit_counts_call_arguments_by_the_tallest() {
     }
 }
 
+// REQ-041: a call inside a run of blocks puts its argument at the level past
+// the bound. Reducing one block keeps the call, while splitting the argument
+// into a `let` cannot help, so the help must name the blocks (recheck8 A9).
+// 510 blocks build; 511 report E0204 at the argument on line 2, and the
+// control with one fewer block builds too.
+
+#[test]
+fn nesting_limit_names_blocks_when_only_blocks_can_be_reduced() {
+    let dir = TempDir::new("cli-nesting-blocks");
+    let source = |n: usize| {
+        format!(
+            "fn f(x: Int) {{ }}
+fn main() {}{}f(1);{}",
+            "{".repeat(n),
+            "",
+            "}".repeat(n)
+        )
+    };
+    // 510 blocks: the call is at level 511 and the argument at 512.
+    let input = write_source(&dir, "blocks-510.rf", &source(510));
+    let run = reef(&dir, &["build", &input, "-o", "blocks-510.out"]);
+    assert!(
+        !run.err().contains("error[E0204]"),
+        "blocks-510: a program inside the bound was rejected:
+{}",
+        run.err()
+    );
+    assert_build_accepted(&dir, "blocks-510", "blocks-510.out", &run);
+
+    // 511 blocks: the argument `1` at line 2 is the level past the bound.
+    // `fn main() ` is 10 characters and 511 braces precede the call, so the
+    // argument sits after `fn main() {` * 511 + `f(` = 10 + 511 + 2 = 523
+    // characters, at column 524.
+    let input = write_source(&dir, "blocks-511.rf", &source(511));
+    let run = reef(&dir, &["build", &input, "-o", "blocks-511.out"]);
+    assert_nesting_refusal(&dir, "blocks-511", 2, 524, "blocks-511.out", &run);
+    assert!(
+        run.err().contains("reduce the number of nested blocks"),
+        "the help must name the blocks: {:?}",
+        run.err()
+    );
+    assert!(
+        !run.err().contains("split it into intermediate"),
+        "the help must not suggest a `let` split that cannot help: {:?}",
+        run.err()
+    );
+
+    // One fewer block still builds: the suggested edit is the fix.
+    let input = write_source(&dir, "blocks-510-again.rf", &source(510));
+    let run = reef(&dir, &["build", &input, "-o", "blocks-510-again.out"]);
+    assert_build_accepted(&dir, "blocks-510-again", "blocks-510-again.out", &run);
+}
+
 /// Asserts that a build and its JSON twin both refuse `output` with E0204 at
 /// the exact line and column, each leaving no output behind (REQ-041,
 /// REQ-071, REQ-075).

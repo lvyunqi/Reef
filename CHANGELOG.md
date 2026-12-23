@@ -31,6 +31,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck8 A9: an `E0204` for a leaf under open blocks (for example the
+argument of a call that already sits at the bound) now names the number of
+nested blocks to remove instead of suggesting a `let` split that cannot
+reduce the depth; an expression with levels of its own keeps the simplify
+or split help. REQ-041 states the two helps, and a CLI test checks the
+510/511 block boundary and that the suggested edit builds.
 - review-9a99154 3 and recheck8 A3-A7: diagnostic help now names an edit
 that checks in the position where the error is reported. A unit value or
 `print` in a value position names the type the position needs, and a

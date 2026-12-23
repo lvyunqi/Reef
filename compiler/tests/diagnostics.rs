@@ -1934,7 +1934,7 @@ fn nesting_limit_reports_its_diagnostic() {
             concat!(
                 "case.rf:2:{column}: error[E0204]: expression or block nests too deeply\n",
                 "  = reason: the compiler parses at most {bound} nested expressions and blocks, which keeps its own stack bounded.\n",
-                "  = help: simplify the expression, or split it into intermediate `let` bindings.\n",
+                "  = help: reduce the number of nested blocks by at least 1, or move part of the body into a separate function.\n",
             ),
             column = column,
             bound = reef::parser::MAX_NESTING_DEPTH,
@@ -1973,7 +1973,7 @@ fn nesting_limit_reports_its_diagnostic() {
         "the compiler parses at most {bound} nested expressions and blocks, which keeps its own stack bounded.",
         bound = reef::parser::MAX_NESTING_DEPTH,
     );
-    let help = "simplify the expression, or split it into intermediate `let` bindings.";
+    let help = "reduce the number of nested blocks by at least 1, or move part of the body into a separate function.";
     assert_eq!(
         json_run.err(),
         format!(

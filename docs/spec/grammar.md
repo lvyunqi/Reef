@@ -182,7 +182,12 @@ parenthesis opens level 513 and is rejected.
 `E0204` is attributed to the token that opens the level past the bound: the
 `{` of a block, the `(` of a parenthesised group (not the first token inside
 it), the prefix operator token, the binary operator token of a fold, or the
-first token of a call or argument expression that is itself too deep. Programs
+first token of a call or argument expression that is itself too deep. The
+help depends on the shape the bound refuses: an expression with levels of
+its own is told to simplify or split it into `let` bindings, while a leaf
+under open blocks (such as the argument of a call that is already at the
+bound) is told how many blocks to remove, because no edit inside the leaf
+reduces its depth. Programs
 past the bound are rejected the same way regardless of the shape that nests
 them, which is part of M1's guarantee that an input either builds or is
 rejected with a diagnostic.
