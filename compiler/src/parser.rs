@@ -899,7 +899,7 @@ mod tests {
         }
         assert_eq!(columns.len(), depth as usize);
         assert_eq!(columns.first().copied(), Some(21));
-        assert_eq!(columns.last().copied(), Some(21 + depth - 1));
+        assert_eq!(columns.last().copied(), Some(21 + depth as u64 - 1));
 
         // A chain past the bound is rejected with E0204 rather than built.
         let over = MAX_NESTING_DEPTH as usize + 100;

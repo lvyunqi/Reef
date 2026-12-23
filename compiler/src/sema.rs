@@ -2641,7 +2641,7 @@ mod tests {
             .find(&name)
             .expect("the refused parameter is in the source")
             + 1;
-        assert_eq!(d.location, Location::new(1, column as u32));
+        assert_eq!(d.location, Location::new(1, column as u64));
         // The limit applies to a function that is called, too.
         let called = format!(
             "fn f({}) -> Int {{ p0 }}\nfn main() {{ f({}); }}",

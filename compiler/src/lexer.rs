@@ -184,8 +184,8 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
 struct Lexer {
     chars: Vec<char>,
     index: usize,
-    line: u32,
-    column: u32,
+    line: u64,
+    column: u64,
 }
 
 impl Lexer {
@@ -198,15 +198,17 @@ impl Lexer {
     }
 
     /// Advances one character and updates the position. A line feed starts a
-    /// new line; every other character advances the column.
+    /// new line; every other character advances the column. The counters
+    /// saturate at the largest value instead of wrapping, so a position is
+    /// always one-based (recheck8 A10).
     fn bump(&mut self) -> Option<char> {
         let ch = self.peek(0)?;
         self.index += 1;
         if ch == '\n' {
-            self.line += 1;
+            self.line = self.line.saturating_add(1);
             self.column = 1;
         } else {
-            self.column += 1;
+            self.column = self.column.saturating_add(1);
         }
         Some(ch)
     }
@@ -753,5 +755,54 @@ mod tests {
         assert_eq!(d.location, Location::new(1, 11));
         assert_eq!(error("let x = 1 & 2;").code, codes::E0101);
         assert_eq!(error("let x = 1 | 2;").code, codes::E0101);
+    }
+
+    // recheck8 A10: the one-based line and column counters are 64-bit and
+    // saturate, so a source longer than u32 would not wrap or panic. The
+    // counters are started at the largest value and one more character is
+    // advanced, without allocating a huge source.
+    #[test]
+    fn position_counters_saturate_instead_of_wrapping() {
+        // A column at u64::MAX stays at u64::MAX after one more character.
+        let mut lexer = Lexer {
+            chars: vec!['1'],
+            index: 0,
+            line: 1,
+            column: u64::MAX,
+        };
+        assert_eq!(lexer.bump(), Some('1'));
+        assert_eq!(lexer.location(), Location::new(1, u64::MAX));
+        assert_ne!(lexer.location().column, 0, "the column wrapped to zero");
+
+        // A line at u64::MAX stays there after a line feed, and the column
+        // resets to 1.
+        let mut lexer = Lexer {
+            chars: vec!['\n'],
+            index: 0,
+            line: u64::MAX,
+            column: 7,
+        };
+        assert_eq!(lexer.bump(), Some('\n'));
+        assert_eq!(lexer.location(), Location::new(u64::MAX, 1));
+
+        // The old u32 boundary: 4,294,967,295 spaces then `@` puts `@` at
+        // column 4,294,967,296, which a u32 could not hold. Simulated by
+        // starting the counter just below the boundary: the first `bump`
+        // takes it to 2^32 and the next character is at that column.
+        let mut lexer = Lexer {
+            chars: vec![' ', ' '],
+            index: 0,
+            line: 1,
+            column: (u32::MAX - 1) as u64,
+        };
+        lexer.bump();
+        lexer.bump();
+        assert_eq!(
+            lexer.location(),
+            Location::new(1, u32::MAX as u64 + 1),
+            "the position past 2^32 must stay one-based"
+        );
+        // `Location` is 64-bit: the column accepted from `new` matches.
+        assert_eq!(Location::new(1, u32::MAX as u64 + 1).column, 4_294_967_296);
     }
 }

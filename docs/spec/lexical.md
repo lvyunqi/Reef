@@ -15,8 +15,11 @@ are accepted.
 
 **REQ-002.** Source positions are one-based. The line number counts line feeds;
 the column number counts Unicode scalar values since the start of the line.
-A tab counts as one column. Every diagnostic and every runtime trap location
-uses this numbering; see [diagnostics.md](diagnostics.md).
+A tab counts as one column. The line and column are 64-bit quantities: a
+position stays one-based for any source the address space can hold, and a
+counter that reaches its largest value stays there rather than wrapping to
+zero. Every diagnostic and every runtime trap location uses this numbering;
+see [diagnostics.md](diagnostics.md).
 
 ## Whitespace and comments
 

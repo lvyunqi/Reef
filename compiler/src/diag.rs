@@ -95,12 +95,16 @@ diagnostic_codes! {
 }
 
 /// A one-based source location. Line and column count Unicode scalar values.
+///
+/// Both fields are 64-bit so a source of any length the address space can
+/// hold keeps a one-based position: a `u32` counter would wrap or panic
+/// past 4,294,967,295 characters on one line or one file (recheck8 A10).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Location {
     /// One-based line number.
-    pub line: u32,
+    pub line: u64,
     /// One-based column number, counted in Unicode scalar values.
-    pub column: u32,
+    pub column: u64,
 }
 
 impl Location {
@@ -110,7 +114,7 @@ impl Location {
     }
 
     /// Creates a location from one-based line and column numbers.
-    pub const fn new(line: u32, column: u32) -> Self {
+    pub const fn new(line: u64, column: u64) -> Self {
         Location { line, column }
     }
 }

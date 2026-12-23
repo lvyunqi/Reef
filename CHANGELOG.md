@@ -31,6 +31,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck8 A10: `Location` line and column are 64-bit and the lexer counters
+saturate instead of wrapping or panicking past the old `u32` limit, so a
+source longer than 4,294,967,295 characters keeps a one-based position.
+REQ-002 states the 64-bit one-based positions; `lexer::tests::position_
+counters_saturate_instead_of_wrapping` checks the boundary without
+allocating a huge source.
 - recheck8 A8/B4: an `E0105` suffix that cannot start a name (a Unicode
 digit such as U+0662 or a reserved word such as `fn`) is told to be removed
 or the number rewritten as decimal, because an operator cannot separate it;
