@@ -8,6 +8,7 @@
 use std::fs;
 use std::io::Write;
 use std::panic::AssertUnwindSafe;
+#[cfg(not(unix))]
 use std::path::{Path, PathBuf};
 
 use crate::diag::Diagnostic;

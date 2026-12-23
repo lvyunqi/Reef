@@ -174,21 +174,40 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
         .open(&object_path)
     {
         Ok(file) => file,
-        Err(error) => return Err(format!("cannot write temporary object file: {error}")),
+        Err(error) => {
+            let message = format!("cannot write temporary object file: {error}");
+            return Err(with_cleanup_failure(
+                message,
+                cleanup(&scratch, &object_path, &partial_path),
+            ));
+        }
     };
     // The file's initial mode is filtered by the umask: a umask such as 0400
-    // would leave the owner without read access, and `cc` (which reopens
+    // would leave the owner without read access, and `cc` (which reopens)
     // the object by path) could not read it. Set 0600 on the open handle
     // (chmod is not subject to the umask) before handing it to the linker.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         if let Err(error) = object_file.set_permissions(fs::Permissions::from_mode(0o600)) {
-            return Err(format!("cannot write temporary object file: {error}"));
+            // Close the handle before cleanup so the file can be removed on
+            // every platform, and report a failed cleanup on the same line
+            // (review-9a99154 2).
+            drop(object_file);
+            let message = format!("cannot write temporary object file: {error}");
+            return Err(with_cleanup_failure(
+                message,
+                cleanup(&scratch, &object_path, &partial_path),
+            ));
         }
     }
     if let Err(error) = object_file.write_all(object) {
-        return Err(format!("cannot write temporary object file: {error}"));
+        drop(object_file);
+        let message = format!("cannot write temporary object file: {error}");
+        return Err(with_cleanup_failure(
+            message,
+            cleanup(&scratch, &object_path, &partial_path),
+        ));
     }
     drop(object_file);
 
@@ -386,7 +405,7 @@ fn cleanup(scratch: &ScratchDir, object_path: &Path, partial_path: &Path) -> Opt
     // Remove the partial output and the object explicitly first, so the
     // error names the file that could not be removed; then remove the
     // directory itself, restoring its owner bits when needed.
-    let mut first_error: Option<String> = None;
+    let mut first_error: Option<(PathBuf, String)> = None;
     for path in [partial_path, object_path] {
         // A cc wrapper can leave a directory at the partial output path; a
         // directory is removed recursively, while a symlink or a regular
@@ -405,23 +424,44 @@ fn cleanup(scratch: &ScratchDir, object_path: &Path, partial_path: &Path) -> Opt
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => {
                 if first_error.is_none() {
-                    first_error = Some(format!(
-                        "cannot remove temporary file `{}`: {error}",
-                        crate::diag::escape_text(&path.to_string_lossy())
+                    first_error = Some((
+                        path.to_path_buf(),
+                        format!(
+                            "cannot remove temporary file `{}`: {error}",
+                            crate::diag::escape_text(&path.to_string_lossy())
+                        ),
                     ));
                 }
             }
         }
     }
-    if let Err(error) = remove_scratch_dir(scratch.path()) {
-        if first_error.is_none() {
-            first_error = Some(format!(
+    finish_cleanup(scratch, first_error)
+}
+
+/// Removes the scratch directory after the explicit file removals and turns
+/// the result into the cleanup error, if anything remains.
+///
+/// Removing one file can fail transiently (a tool may still hold it open)
+/// while the recursive removal of the whole directory succeeds afterwards.
+/// When the directory is gone nothing remains, so an earlier file error is
+/// dropped instead of naming a path that no longer exists; when the
+/// directory persists, the error names the file that is still there, or the
+/// directory itself (review-9a99154 2).
+fn finish_cleanup(scratch: &ScratchDir, file_error: Option<(PathBuf, String)>) -> Option<String> {
+    match remove_scratch_dir(scratch.path()) {
+        Ok(()) => None,
+        Err(error) => {
+            if let Some((path, message)) = file_error
+                && fs::symlink_metadata(&path).is_ok()
+            {
+                return Some(message);
+            }
+            Some(format!(
                 "cannot remove temporary directory `{}`: {error}",
                 crate::diag::escape_text(&scratch.path().to_string_lossy())
-            ));
+            ))
         }
     }
-    first_error
 }
 
 /// Appends the cleanup failure, if any, to a link failure message so the
@@ -461,6 +501,14 @@ const PT_LOAD: u32 = 1;
 const PT_INTERP: u32 = 3;
 /// `PF_X`: the segment is executable.
 const PF_X: u32 = 1;
+/// The largest program header table Linux accepts, in bytes: the loader
+/// refuses a table longer than 65536 bytes (both Linux 6.12 and 6.18 keep
+/// the check).
+const MAX_PROGRAM_HEADER_TABLE_SIZE: u64 = 65536;
+/// The largest `PT_INTERP` segment Linux accepts, in bytes: the path is read
+/// into a `PATH_MAX` buffer, and a segment shorter than 2 bytes has no room
+/// for a path and its NUL terminator.
+const MAX_INTERPRETER_SIZE: u64 = 4096;
 
 /// Checks that the linker's output is a usable Linux x86-64 ELF64 executable
 /// before it replaces the previous output.
@@ -473,9 +521,12 @@ const PF_X: u32 = 1;
 /// `PT_LOAD` segment whose file extent lies inside the file. Every segment
 /// that carries file content (any entry with a non-zero `p_filesz`, not
 /// only `PT_LOAD`) must lie inside the file and its offset plus size must
-/// not overflow; a `PT_LOAD` with `p_filesz > p_memsz`, a `PT_INTERP` whose
-/// path is empty or not NUL-terminated, and an `e_entry` that does not lie
-/// in an executable `PT_LOAD` segment are refused too. A 20-byte prefix, a
+/// not overflow; a `PT_LOAD` with `p_filesz > p_memsz`, and an `e_entry` that
+/// does not lie in an executable `PT_LOAD` segment are refused too. The
+/// program header table may not exceed 65536 bytes; a `PT_INTERP` segment
+/// must be between 2 and 4096 bytes long, start with a non-NUL byte, and end
+/// with the NUL terminator (the loader rejects a trailing byte after the
+/// terminator or a segment longer than `PATH_MAX`). A 20-byte prefix, a
 /// truncated header, a relocatable `ET_REL` object, or a file whose segments
 /// point past its end is rejected and reported as a link failure. Returns a
 /// plain message on failure.
@@ -569,6 +620,9 @@ fn check_linked(partial: &Path) -> Result<(), String> {
     if e_phoff < ELF64_HEADER_SIZE as u64 || table_end > file_len {
         return Err("the linker output has an invalid program header table".to_string());
     }
+    if table_len > MAX_PROGRAM_HEADER_TABLE_SIZE {
+        return Err("the linker output has a program header table that is too large".to_string());
+    }
     let table = read_at(&mut file, e_phoff, table_len as usize)
         .map_err(|error| format!("cannot read the linked output program headers: {error}"))?;
     let mut has_loadable_segment = false;
@@ -618,25 +672,38 @@ fn check_linked(partial: &Path) -> Result<(), String> {
                 }
             }
             PT_INTERP => {
-                // A dynamic loader path must be non-empty and NUL-terminated
-                // (recheck8 B1). An empty segment or a path with no
-                // terminator cannot name a loader.
+                // A dynamic loader path must be non-empty and end with a NUL
+                // byte (recheck8 B1, review-9a99154 1). The kernel reads the
+                // segment into a `PATH_MAX` buffer, requires its length to be
+                // between 2 and 4096 bytes, and requires its last byte to be
+                // the NUL terminator; an empty segment, an oversized segment,
+                // a path starting with NUL, or a segment whose last byte is
+                // not NUL cannot name a loader. The size is checked before
+                // the bytes are read, so a huge segment cannot allocate a
+                // huge buffer here.
                 if p_filesz == 0 {
                     return Err("the linker output has an empty interpreter segment".to_string());
+                }
+                if p_filesz < 2 || p_filesz > MAX_INTERPRETER_SIZE {
+                    return Err("the linker output has an invalid interpreter segment".to_string());
                 }
                 let path_len = p_filesz as usize;
                 let bytes = read_at(&mut file, p_offset, path_len)
                     .map_err(|error| format!("cannot read the linked output: {error}"))?;
-                match bytes.iter().position(|byte| *byte == 0) {
-                    Some(0) => {
-                        return Err("the linker output has an empty interpreter path".to_string());
-                    }
-                    Some(_) => {}
-                    None => {
-                        return Err(
-                            "the linker output has an unterminated interpreter path".to_string()
-                        );
-                    }
+                if bytes[0] == 0 {
+                    return Err("the linker output has an empty interpreter path".to_string());
+                }
+                if bytes[path_len - 1] != 0 {
+                    // The last byte must be the NUL terminator. A segment
+                    // with no NUL at all is unterminated; one with a NUL
+                    // followed by more bytes has trailing garbage after the
+                    // terminator that Linux rejects.
+                    let message = if bytes.contains(&0) {
+                        "the linker output has an interpreter path with bytes after its terminator"
+                    } else {
+                        "the linker output has an unterminated interpreter path"
+                    };
+                    return Err(message.to_string());
                 }
             }
             _ => {}
@@ -1145,7 +1212,7 @@ mod tests {
         good_interp[second + 8..second + 16].copy_from_slice(&200u64.to_le_bytes());
         good_interp[second + 32..second + 40].copy_from_slice(&20u64.to_le_bytes());
         good_interp[second + 40..second + 48].copy_from_slice(&20u64.to_le_bytes());
-        good_interp[200..220].copy_from_slice(b"/lib64/ld-linux.so  ");
+        good_interp[200..220].copy_from_slice(b"/lib64/ld-linux.so\x00\x00");
         let good_interp = write_elf_raw(&base, "interp-inside", &good_interp);
         assert!(
             check_linked(&good_interp).is_ok(),
@@ -1419,7 +1486,7 @@ mod tests {
         };
 
         // A path beginning with NUL is empty.
-        let empty_path = write_elf_raw(&base, "interp-empty-path", &build(b" abc"));
+        let empty_path = write_elf_raw(&base, "interp-empty-path", &build(b"\x00abc"));
         let message =
             check_linked(&empty_path).expect_err("an empty interpreter path was accepted");
         assert!(
@@ -1436,13 +1503,202 @@ mod tests {
             "unexpected message: {message}"
         );
 
-        // A path that is NUL-terminated inside the segment: accepted.
-        let good = write_elf_raw(&base, "interp-good", &build(b"/lib/ld.so "));
+        // A path that is NUL-terminated inside the segment and ends with
+        // that terminator: accepted.
+        let good = write_elf_raw(&base, "interp-good", &build(b"/lib/ld.so\x00"));
         assert!(
             check_linked(&good).is_ok(),
             "a NUL-terminated interpreter path was refused"
         );
 
+        // A byte after the terminator: the kernel requires the segment's
+        // last byte to be NUL, so this is refused (review-9a99154 1).
+        let trailing = write_elf_raw(&base, "interp-trailing", &build(b"/lib/ld.so\x00X"));
+        let message =
+            check_linked(&trailing).expect_err("a trailing byte after the terminator was accepted");
+        assert!(
+            message.contains("after its terminator"),
+            "unexpected message: {message}"
+        );
+
+        // Padding with internal NUL bytes and a final NUL is accepted.
+        let mut padded = b"/lib/ld.so\x00".to_vec();
+        padded.resize(20, 0);
+        let padded = write_elf_raw(&base, "interp-padded", &build(&padded));
+        assert!(
+            check_linked(&padded).is_ok(),
+            "a padded NUL-terminated interpreter path was refused"
+        );
+
+        // A one-byte interpreter segment has no room for a path and its
+        // NUL terminator.
+        let one_byte = write_elf_raw(&base, "interp-one-byte", &build(b"\x00"));
+        let message =
+            check_linked(&one_byte).expect_err("a one-byte interpreter segment was accepted");
+        assert!(
+            message.contains("invalid interpreter segment"),
+            "unexpected message: {message}"
+        );
+
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // The kernel reads the PT_INTERP segment into a PATH_MAX buffer, so a
+    // segment longer than 4096 bytes is refused even when its first byte is
+    // non-NUL and its last byte is NUL (review-9a99154 1).
+    #[test]
+    fn check_linked_limits_the_interpreter_segment_length() {
+        let base = test_base("interp-limit");
+        let second = ELF64_HEADER_SIZE + ELF64_PROGRAM_HEADER_SIZE;
+        let build = |len: usize| {
+            let total = 200 + len;
+            let mut elf = vec![0u8; total];
+            elf[0..4].copy_from_slice(b"\x7fELF");
+            elf[4] = 2;
+            elf[5] = 1;
+            elf[6] = 1;
+            elf[16..18].copy_from_slice(&ET_DYN.to_le_bytes());
+            elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+            elf[20..24].copy_from_slice(&1u32.to_le_bytes());
+            elf[24..32].copy_from_slice(&0x40_0000u64.to_le_bytes());
+            elf[32..40].copy_from_slice(&(ELF64_HEADER_SIZE as u64).to_le_bytes());
+            elf[52..54].copy_from_slice(&(ELF64_HEADER_SIZE as u16).to_le_bytes());
+            elf[54..56].copy_from_slice(&(ELF64_PROGRAM_HEADER_SIZE as u16).to_le_bytes());
+            elf[56..58].copy_from_slice(&2u16.to_le_bytes());
+            let ph = ELF64_HEADER_SIZE;
+            elf[ph..ph + 4].copy_from_slice(&PT_LOAD.to_le_bytes());
+            elf[ph + 4..ph + 8].copy_from_slice(&5u32.to_le_bytes());
+            elf[ph + 16..ph + 24].copy_from_slice(&0x40_0000u64.to_le_bytes());
+            elf[ph + 32..ph + 40].copy_from_slice(&(total as u64).to_le_bytes());
+            elf[ph + 40..ph + 48].copy_from_slice(&(total as u64).to_le_bytes());
+            elf[second..second + 4].copy_from_slice(&PT_INTERP.to_le_bytes());
+            elf[second + 8..second + 16].copy_from_slice(&200u64.to_le_bytes());
+            elf[second + 32..second + 40].copy_from_slice(&(len as u64).to_le_bytes());
+            elf[second + 40..second + 48].copy_from_slice(&(len as u64).to_le_bytes());
+            elf[200] = b'/';
+            elf[total - 1] = 0;
+            elf
+        };
+
+        // Exactly 4096 bytes is accepted.
+        let at_limit = write_elf_raw(&base, "interp-4096", &build(4096));
+        assert!(
+            check_linked(&at_limit).is_ok(),
+            "a 4096-byte interpreter segment was refused"
+        );
+        // One byte more is refused.
+        let over = write_elf_raw(&base, "interp-4097", &build(4097));
+        let message =
+            check_linked(&over).expect_err("a 4097-byte interpreter segment was accepted");
+        assert!(
+            message.contains("invalid interpreter segment"),
+            "unexpected message: {message}"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // Linux refuses a program header table longer than 65536 bytes. A table
+    // of 1171 entries (65576 bytes) is refused before it is read; 1170
+    // entries (65520 bytes) is the largest accepted table
+    // (review-9a99154 1).
+    #[test]
+    fn check_linked_limits_the_program_header_table_size() {
+        let base = test_base("phdr-limit");
+        let build = |entries: usize| {
+            let table_len = entries * ELF64_PROGRAM_HEADER_SIZE;
+            let total = ELF64_HEADER_SIZE + table_len;
+            let mut elf = vec![0u8; total];
+            elf[0..4].copy_from_slice(b"\x7fELF");
+            elf[4] = 2;
+            elf[5] = 1;
+            elf[6] = 1;
+            elf[16..18].copy_from_slice(&ET_DYN.to_le_bytes());
+            elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+            elf[20..24].copy_from_slice(&1u32.to_le_bytes());
+            elf[24..32].copy_from_slice(&0x40_0000u64.to_le_bytes());
+            elf[32..40].copy_from_slice(&(ELF64_HEADER_SIZE as u64).to_le_bytes());
+            elf[52..54].copy_from_slice(&(ELF64_HEADER_SIZE as u16).to_le_bytes());
+            elf[54..56].copy_from_slice(&(ELF64_PROGRAM_HEADER_SIZE as u16).to_le_bytes());
+            elf[56..58].copy_from_slice(&(entries as u16).to_le_bytes());
+            let ph = ELF64_HEADER_SIZE;
+            elf[ph..ph + 4].copy_from_slice(&PT_LOAD.to_le_bytes());
+            elf[ph + 4..ph + 8].copy_from_slice(&5u32.to_le_bytes());
+            elf[ph + 16..ph + 24].copy_from_slice(&0x40_0000u64.to_le_bytes());
+            elf[ph + 32..ph + 40].copy_from_slice(&(total as u64).to_le_bytes());
+            elf[ph + 40..ph + 48].copy_from_slice(&(total as u64).to_le_bytes());
+            elf
+        };
+
+        let at_limit = write_elf_raw(&base, "phdr-1170", &build(1170));
+        assert!(
+            check_linked(&at_limit).is_ok(),
+            "a 65520-byte program header table was refused"
+        );
+        let over = write_elf_raw(&base, "phdr-1171", &build(1171));
+        let message =
+            check_linked(&over).expect_err("a 65576-byte program header table was accepted");
+        assert!(
+            message.contains("too large"),
+            "unexpected message: {message}"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // finish_cleanup reports only what remains: when the scratch directory
+    // is removed, a stale error about a file inside it is dropped; when the
+    // directory cannot be removed, the error names the file that is still
+    // present, or the directory itself (review-9a99154 2).
+    #[cfg(unix)]
+    #[test]
+    fn finish_cleanup_reports_only_what_remains() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = test_base("cleanup-report");
+
+        // The directory is removed: a stale error about a file that is gone
+        // with it must not be reported.
+        let scratch = ScratchDir::create(&base, &base.join("prog")).expect("create scratch");
+        let path = scratch.path().to_path_buf();
+        let stale = Some((
+            path.join("output"),
+            "cannot remove temporary file: stale".to_string(),
+        ));
+        assert!(
+            finish_cleanup(&scratch, stale).is_none(),
+            "a removed directory must clear a stale file error"
+        );
+        assert!(!path.exists(), "the scratch directory must be gone");
+        drop(scratch);
+
+        // The directory cannot be removed because a nested directory is
+        // read-only: the error names the file that still exists, or the
+        // directory when no file error was recorded.
+        let scratch = ScratchDir::create(&base, &base.join("prog")).expect("create scratch");
+        let path = scratch.path().to_path_buf();
+        let inner = path.join("inner");
+        fs::create_dir(&inner).expect("create inner");
+        let kept = inner.join("kept");
+        fs::write(&kept, b"x").expect("write kept");
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o500)).expect("chmod inner");
+        // Probe without changing the tree: a non-root process cannot unlink a
+        // file inside a 0500 directory, while root (CAP_DAC_OVERRIDE) can.
+        let blocked = fs::remove_file(&kept).is_err();
+        if blocked {
+            let kept_message = "cannot remove temporary file: denied".to_string();
+            let message = finish_cleanup(&scratch, Some((kept.clone(), kept_message.clone())));
+            assert_eq!(
+                message,
+                Some(kept_message),
+                "an existing file must be named"
+            );
+            let message =
+                finish_cleanup(&scratch, None).expect("a remaining directory is reported");
+            assert!(
+                message.contains("cannot remove temporary directory"),
+                "unexpected message: {message}"
+            );
+        }
+        let _ = fs::set_permissions(&inner, fs::Permissions::from_mode(0o700));
+        let _ = fs::remove_dir_all(&path);
         let _ = fs::remove_dir_all(&base);
     }
 

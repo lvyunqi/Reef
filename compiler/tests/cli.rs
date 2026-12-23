@@ -2122,6 +2122,119 @@ fn linker_symlink_and_directory_products_are_refused_and_cleaned_up() {
     }
 }
 
+// REQ-084, REQ-087: ELF products the kernel would reject are refused even
+// when the remaining structure is valid: a PT_INTERP segment whose last byte
+// is not NUL, one longer than 4096 bytes, and a program header table longer
+// than 65536 bytes (review-9a99154 1). The old output keeps its bytes and
+// permissions and the scratch directory is removed.
+
+#[cfg(unix)]
+#[test]
+fn linker_refuses_elf_products_the_kernel_would_reject() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-linker-elf-limits");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let previous = dir.join("prog");
+    fs::write(&previous, b"old contents").expect("write old output");
+    fs::set_permissions(&previous, fs::Permissions::from_mode(0o640)).expect("set old mode");
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    // A minimal valid header: 64-byte Ehdr, a PT_LOAD covering the whole file
+    // at vaddr 0x400000, the entry inside it, and `entries` program headers
+    // starting at offset 64.
+    let build = |entries: usize, total: usize| {
+        let mut elf = vec![0u8; total];
+        elf[0..4].copy_from_slice(b"\x7fELF");
+        elf[4] = 2;
+        elf[5] = 1;
+        elf[6] = 1;
+        elf[16..18].copy_from_slice(&3u16.to_le_bytes()); // ET_DYN
+        elf[18..20].copy_from_slice(&0x3eu16.to_le_bytes());
+        elf[20..24].copy_from_slice(&1u32.to_le_bytes());
+        elf[24..32].copy_from_slice(&0x40_0000u64.to_le_bytes()); // e_entry
+        elf[32..40].copy_from_slice(&64u64.to_le_bytes()); // e_phoff
+        elf[52..54].copy_from_slice(&64u16.to_le_bytes()); // e_ehsize
+        elf[54..56].copy_from_slice(&56u16.to_le_bytes()); // e_phentsize
+        elf[56..58].copy_from_slice(&(entries as u16).to_le_bytes());
+        let ph = 64;
+        elf[ph..ph + 4].copy_from_slice(&1u32.to_le_bytes()); // PT_LOAD
+        elf[ph + 4..ph + 8].copy_from_slice(&5u32.to_le_bytes()); // R|X
+        elf[ph + 16..ph + 24].copy_from_slice(&0x40_0000u64.to_le_bytes());
+        elf[ph + 32..ph + 40].copy_from_slice(&(total as u64).to_le_bytes());
+        elf[ph + 40..ph + 48].copy_from_slice(&(total as u64).to_le_bytes());
+        elf
+    };
+    let with_interp = |bytes: &[u8]| {
+        let total = 200 + bytes.len();
+        let mut elf = build(2, total);
+        let second = 64 + 56;
+        elf[second..second + 4].copy_from_slice(&3u32.to_le_bytes()); // PT_INTERP
+        elf[second + 8..second + 16].copy_from_slice(&200u64.to_le_bytes());
+        elf[second + 32..second + 40].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+        elf[second + 40..second + 48].copy_from_slice(&(bytes.len() as u64).to_le_bytes());
+        elf[200..200 + bytes.len()].copy_from_slice(bytes);
+        elf
+    };
+
+    let trailing = with_interp(b"/lib/ld.so\x00X");
+    fs::write(bin.join("interp-trailing.elf"), &trailing).expect("write trailing sample");
+
+    let mut long_path = vec![b'/'; 4096];
+    long_path.push(0);
+    let oversized = with_interp(&long_path);
+    fs::write(bin.join("interp-4097.elf"), &oversized).expect("write oversized interp sample");
+
+    let big_table = build(1171, 64 + 1171 * 56);
+    fs::write(bin.join("phdr-1171.elf"), &big_table).expect("write big table sample");
+
+    for (sample, expected_fragment) in [
+        ("interp-trailing.elf", "after its terminator"),
+        ("interp-4097.elf", "invalid interpreter segment"),
+        ("phdr-1171.elf", "too large"),
+    ] {
+        fs::write(
+            &cc,
+            format!("#!/bin/sh\ncp ./bin/{sample} \"$2\"\nexit 0\n"),
+        )
+        .expect("rewrite cc stand-in");
+        fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+        let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+        assert_eq!(run.status, 1, "{sample}: stderr: {}", run.err());
+        assert_eq!(run.out(), "", "{sample}");
+        assert!(
+            run.err().contains(expected_fragment),
+            "{sample}: unexpected message: {:?}",
+            run.err()
+        );
+        assert_eq!(run.err().lines().count(), 1, "{sample}: {}", run.err());
+        assert_eq!(
+            fs::read(&previous).expect("read old output"),
+            b"old contents",
+            "{sample}: the invalid output replaced the old one"
+        );
+        assert_eq!(
+            fs::metadata(&previous)
+                .expect("metadata after")
+                .permissions()
+                .mode()
+                & 0o777,
+            0o640,
+            "{sample}: the old output mode changed"
+        );
+        assert_eq!(
+            dir.entries(),
+            vec!["bin", "hello.rf", "prog"],
+            "{sample}: the scratch directory was left behind"
+        );
+    }
+}
+
 // REQ-087: a restrictive umask must not make the private scratch directory
 // unusable. A umask of 0100 would strip the owner's search bit from a 0700
 // mkdir request; the build must still succeed and leave a working program.

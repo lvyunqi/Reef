@@ -354,26 +354,16 @@ impl Lexer {
     fn string(&mut self, start: Location) -> Result<TokenKind, Diagnostic> {
         self.bump(); // opening quote
         let mut bytes: Vec<u8> = Vec::new();
-        // Set when the last character consumed was a backslash that started
-        // an escape and the string ended right after it (at a line feed or
-        // the end of the file). Adding a closing quote there would turn the
-        // backslash and the quote into an escape, so the help must say to
-        // finish the escape first or drop the dangling backslash (REQ-072).
-        let mut dangling_escape = false;
+        // A backslash that starts an escape and is followed by a line feed
+        // or the end of the file returns dangling_escape_string directly
+        // from the escape branch below, so the scan only needs the ordinary
+        // unterminated-string error here (REQ-072).
         loop {
             let Some(ch) = self.peek(0) else {
-                return Err(if dangling_escape {
-                    dangling_escape_string(start)
-                } else {
-                    unterminated_string(start)
-                });
+                return Err(unterminated_string(start));
             };
             if ch == '\n' || (ch == '\r' && self.peek(1) == Some('\n')) {
-                return Err(if dangling_escape {
-                    dangling_escape_string(start)
-                } else {
-                    unterminated_string(start)
-                });
+                return Err(unterminated_string(start));
             }
             if ch == '"' {
                 self.bump();
@@ -412,10 +402,8 @@ impl Lexer {
                         ));
                     }
                 }
-                dangling_escape = false;
                 continue;
             }
-            dangling_escape = false;
             // Copy the character's UTF-8 encoding.
             let mut buf = [0u8; 4];
             bytes.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());

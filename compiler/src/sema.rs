@@ -495,25 +495,8 @@ impl Checker<'_> {
             return self.expected(expr, expected);
         }
         if let ExprKind::Print { kw_loc, args } = &expr.kind {
-            let args = self.print_arguments(args)?;
-            if expected != HType::Unit {
-                return Err(print_where_value_in(*kw_loc, Context::Tail(expected)));
-            }
-            return Ok(hir::Expr {
-                kind: hir::ExprKind::Print { args },
-                ty: HType::Unit,
-                location: *kw_loc,
-            });
-        }
-        // A parenthesised group is transparent to a tail, as in expected():
-        // a group around `print` is valid where a bare `print` is.
-        if expected == HType::Unit
-            && is_parenthesised_print(expr)
-            && let ExprKind::Paren(inner) = &expr.kind
-        {
-            let mut checked = self.expected_tail(inner, expected)?;
-            checked.location = expr.location;
-            return Ok(checked);
+            self.print_arguments(args)?;
+            return Err(print_where_value_in(*kw_loc, Context::Tail(expected)));
         }
         let checked = self.infer_in(expr, Context::Tail(expected))?;
         let found = checked.ty;
@@ -521,13 +504,10 @@ impl Checker<'_> {
             return Ok(checked);
         }
         if found == HType::Unit {
-            if expected != HType::Unit {
-                return Err(unit_where_value_in(
-                    checked.location,
-                    Context::Tail(expected),
-                ));
-            }
-            return Err(unit_where_value(checked.location));
+            return Err(unit_where_value_in(
+                checked.location,
+                Context::Tail(expected),
+            ));
         }
         if self.is_main && expected == HType::Unit {
             return Err(type_mismatch_in_main(checked.location, found));
