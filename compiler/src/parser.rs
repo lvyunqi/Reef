@@ -32,10 +32,10 @@ pub const MAX_NESTING_DEPTH: u32 = 512;
 struct Parser<'a> {
     tokens: &'a [Token],
     position: usize,
-    /// The closing tokens still owed at the current point: a @{@ for each
-    /// open block and a @)@ for each open call or group. Used only to make
-    /// the end-of-file help name what still has to be closed (recheck9
-    /// item 2).
+    /// The closing tokens still owed at the current point: a `}` for each
+    /// open block and a `)` for each open call, function parameter list, or
+    /// group. Used only to make the end-of-file help name what still has to
+    /// be closed (recheck9 item 2, recheck10).
     open_closers: Vec<&'static str>,
     /// Current nesting depth of expressions and blocks.
     depth: u32,
@@ -155,6 +155,36 @@ impl Parser<'_> {
             Err(diagnostic) => return Err(diagnostic),
         };
         self.expect(&TokenKind::LParen, "`(` after the function name")?;
+        // The parameter list's closing parenthesis is owed from here until
+        // the matching `)` is consumed, so an end-of-file error inside the
+        // list (for example `fn main(x` missing its `:`) still names the
+        // `)` the fix must add (recheck10).
+        self.open_closers.push("`)`");
+        let parameters = self.parameter_list();
+        self.open_closers.pop();
+        let params = parameters?;
+        let return_type = if self.peek().kind == TokenKind::Arrow {
+            self.bump();
+            Some(self.type_name()?)
+        } else {
+            None
+        };
+        let body = self.block()?;
+        Ok(Function {
+            name,
+            name_loc,
+            params,
+            return_type,
+            body,
+        })
+    }
+
+    /// Parses a parameter list after its opening `(` and consumes the
+    /// closing `)`.
+    ///
+    /// Split from `function` so the caller can record the owed `)` in
+    /// `open_closers` across every early return from the list (recheck10).
+    fn parameter_list(&mut self) -> Result<Vec<Param>, Diagnostic> {
         let mut params = Vec::new();
         if self.peek().kind != TokenKind::RParen {
             loop {
@@ -174,20 +204,7 @@ impl Parser<'_> {
             }
         }
         self.expect(&TokenKind::RParen, "`)` after the parameter list")?;
-        let return_type = if self.peek().kind == TokenKind::Arrow {
-            self.bump();
-            Some(self.type_name()?)
-        } else {
-            None
-        };
-        let body = self.block()?;
-        Ok(Function {
-            name,
-            name_loc,
-            params,
-            return_type,
-            body,
-        })
+        Ok(params)
     }
 
     fn type_name(&mut self) -> Result<Type, Diagnostic> {
@@ -1343,9 +1360,10 @@ mod tests {
         assert!(parse(&lex("fn main() { let x = 1; }").unwrap()).is_ok());
     }
 
-    // recheck9 item 2: at end of file the help for a missing piece names the
-    // still-open blocks or parentheses as well, so a fix for the reported
-    // token does not leave the file rejected for a missing closer.
+    // recheck9 item 2, recheck10: at end of file the help for a missing piece
+    // names the still-open blocks, function parameter lists, or parentheses
+    // as well, so a fix for the reported token does not leave the file
+    // rejected for a missing closer.
     #[test]
     fn end_of_file_help_names_remaining_closers() {
         // A `let` whose initializer is complete but whose `;` and `}` are both
@@ -1371,6 +1389,35 @@ mod tests {
         );
         assert!(d.help.contains("`}`"), "{}", d.help);
         assert!(parse(&lex("fn main() { print(1); }").unwrap()).is_ok());
+        // A function parameter list cut off at end of file still owes its
+        // closing parenthesis, so the help for the missing `:` names it too
+        // (recheck10).
+        let d = parse_err("fn main(x");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("write `:` after the parameter name at the end of the file"),
+            "{}",
+            d.help
+        );
+        assert!(d.help.contains("`)`"), "{}", d.help);
+        let fixed = "fn main(x: Int) { }";
+        assert!(
+            parse(&lex(fixed).unwrap()).is_ok(),
+            "the fixed source parses"
+        );
+        // A missing `)` after a complete parameter list names the parameter
+        // list's own closer without repeating it as a remaining closer.
+        let d = parse_err("fn main(x: Int");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("write `)` after the parameter list at the end of the file"),
+            "{}",
+            d.help
+        );
+        assert!(!d.help.contains("remaining open"), "{}", d.help);
+        assert!(parse(&lex("fn main(x: Int) { }").unwrap()).is_ok());
         // A missing `}` alone has nothing else to close.
         let d = parse_err(
             "fn main() {

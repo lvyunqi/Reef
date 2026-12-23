@@ -31,6 +31,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck10: an end-of-file syntax error inside a function parameter list
+  (for example `fn main(x`) now names the parameter list's closing `)` as
+  well as the missing `:`, because the parser records the `)` in its
+  open-closer list from the `(` until the list closes; the fixed head now
+  parses and `parser::tests::end_of_file_help_names_remaining_closers`
+  covers a list cut off after the name and one cut off after the type.
 - recheck9: high source positions are now checked all the way to the output
   text: synthetic unit tests build positions past `u32::MAX` and at
   `u64::MAX` with `Location::new` and assert that the diagnostic text, the
