@@ -38,6 +38,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck11 A2: an outer type requirement is no longer lost through nested
+  operators. `if missing * 2 + 1 {}` now names both steps (declare `missing: Int`, then
+  compare the result for a `Bool` condition), as do the return, tail, and
+  annotated-`let` forms; the help now names the operator that produced the
+  value (`the `!` expression`, `the `&&` expression`) instead of calling every
+  mismatch a comparison. REQ-072 updated; sema tests cover the two-level nesting
+  and a positive control where the inner result already has the needed type.
 - recheck11 A1: a type mismatch where a binary operator produces the wrong type
   for its position now reports E1101 at the start of the whole expression, as
   REQ-031/REQ-032/REQ-071 require, instead of at the operator token. A

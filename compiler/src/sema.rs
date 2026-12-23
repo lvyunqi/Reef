@@ -120,6 +120,12 @@ enum Context {
         result: HType,
         needed: HType,
         kind: NeedKind,
+        /// Noun phrase naming the operation that produced `result`, such as
+        /// "the comparison", for the help step.
+        source: &'static str,
+        /// Clause saying what that operation produces, such as "a comparison
+        /// produces a `Bool`".
+        produces: &'static str,
     },
     /// An expression with no type expectation of its own: an unannotated
     /// `let` initializer, a `print` argument, or an untyped operand.
@@ -749,11 +755,14 @@ impl Checker<'_> {
                     outer_value_need(self.context).is_some_and(|(needed, _)| needed != result);
                 let operand_context = if conflict {
                     let (needed, kind) = outer_value_need(self.context).expect("conflict");
+                    let (source, produces) = unary_source(*op);
                     Context::OperandCut {
                         wanted: Some(wanted),
                         result,
                         needed,
                         kind,
+                        source,
+                        produces,
                     }
                 } else {
                     Context::Operand(wanted)
@@ -816,10 +825,10 @@ impl Checker<'_> {
                             BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne => HType::Bool,
                         };
                         let lhs_context =
-                            operand_context(self.context, wanted, result_type, _conflict);
+                            operand_context(self.context, *op, wanted, result_type, _conflict);
                         let lhs = self.value_in(lhs, lhs_context)?;
                         let rhs_context =
-                            operand_context(self.context, wanted, result_type, _conflict);
+                            operand_context(self.context, *op, wanted, result_type, _conflict);
                         let rhs = self.value_in(rhs, rhs_context)?;
                         (lhs, rhs)
                     }
@@ -1062,7 +1071,13 @@ fn too_many_parameters(location: &Location, name: &str, found: usize) -> Diagnos
 /// The second half of a help for a name inside an operator operand whose
 /// result cannot satisfy the surrounding position: how to make the position
 /// valid as well as the operand (recheck9 item 1).
-fn outer_need_step(kind: NeedKind, needed: HType, result: HType) -> String {
+fn outer_need_step(
+    kind: NeedKind,
+    needed: HType,
+    result: HType,
+    source: &str,
+    produces: &str,
+) -> String {
     match (needed, result) {
         (HType::Bool, HType::Int) => match kind {
             NeedKind::Condition => {
@@ -1081,20 +1096,17 @@ fn outer_need_step(kind: NeedKind, needed: HType, result: HType) -> String {
         },
         (HType::Int, HType::Bool) => match kind {
             NeedKind::Expected => {
-                "and write an `Int` expression instead of the comparison, because a comparison produces a `Bool`"
-                    .to_string()
+                format!("and write an `Int` expression instead of {source}, because {produces}")
             }
             NeedKind::Return => {
-                "and return a value of type `Int` instead of the comparison, because a comparison produces a `Bool`"
-                    .to_string()
+                format!("and return a value of type `Int` instead of {source}, because {produces}")
             }
             NeedKind::Tail => {
-                "and give the function a tail value of type `Int` instead of the comparison, because a comparison produces a `Bool`"
-                    .to_string()
+                format!(
+                    "and give the function a tail value of type `Int` instead of {source}, because {produces}"
+                )
             }
-            NeedKind::Condition => {
-                "and write a `Bool` expression instead".to_string()
-            }
+            NeedKind::Condition => "and write a `Bool` expression instead".to_string(),
         },
         _ => format!(
             "and make the expression produce `{}` instead of `{}`",
@@ -1145,6 +1157,8 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                 result,
                 needed,
                 kind,
+                source,
+                produces,
             } => {
                 // The operand's type alone cannot make the surrounding
                 // expression valid: the operator produces `result`, but the
@@ -1159,7 +1173,7 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                         "declare the variable with `let {name} = ...;` before this use, or fix the spelling"
                     ),
                 };
-                let step = outer_need_step(kind, needed, result);
+                let step = outer_need_step(kind, needed, result, source, produces);
                 format!("{declared}, {step}.")
             }
             _ => format!(
@@ -1384,8 +1398,10 @@ fn function_used_as_value(
             result,
             needed,
             kind,
+            source,
+            produces,
         } => {
-            let step = outer_need_step(kind, needed, result);
+            let step = outer_need_step(kind, needed, result, source, produces);
             match wanted {
                 Some(wanted) if function_type == wanted => format!(
                     "call the function as `{name}(...)` to produce the `{}` operand, {step}.",
@@ -1556,8 +1572,10 @@ fn variable_called_as_function(
             result,
             needed,
             kind,
+            source,
+            produces,
         } => {
-            let step = outer_need_step(kind, needed, result);
+            let step = outer_need_step(kind, needed, result, source, produces);
             match wanted {
                 Some(wanted) if variable_type == wanted => format!(
                     "remove the argument list after `{name}` to use its `{}` value as the operand, {step}.",
@@ -1673,7 +1691,33 @@ fn outer_value_need(context: Context) -> Option<(HType, NeedKind)> {
         Context::Return(ty) if ty != HType::Unit => Some((ty, NeedKind::Return)),
         Context::Tail(ty) if ty != HType::Unit => Some((ty, NeedKind::Tail)),
         Context::Expected(ty) if ty != HType::Unit => Some((ty, NeedKind::Expected)),
+        // An operator inside an already-cut operand keeps the outermost
+        // position's unmet need, so a second operator level cannot drop it
+        // (recheck11 A2).
+        Context::OperandCut { needed, kind, .. } => Some((needed, kind)),
         _ => None,
+    }
+}
+
+/// The noun phrase and clause for what a unary operator produces.
+fn unary_source(op: UnOp) -> (&'static str, &'static str) {
+    match op {
+        UnOp::Neg => ("the arithmetic expression", "`-` produces an `Int`"),
+        UnOp::Not => ("the `!` expression", "`!` produces a `Bool`"),
+    }
+}
+
+/// The noun phrase and clause for what a binary operator produces.
+fn binary_source(op: BinOp) -> (&'static str, &'static str) {
+    match op {
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            ("the comparison", "a comparison produces a `Bool`")
+        }
+        BinOp::And => ("the `&&` expression", "`&&` produces a `Bool`"),
+        BinOp::Or => ("the `||` expression", "`||` produces a `Bool`"),
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+            ("the arithmetic expression", "arithmetic produces an `Int`")
+        }
     }
 }
 
@@ -1682,14 +1726,23 @@ fn outer_value_need(context: Context) -> Option<(HType, NeedKind)> {
 /// different type, the operand carries that fact so an undefined name is
 /// not told to declare a type that would still fail at the position
 /// (recheck9 item 1).
-fn operand_context(outer: Context, wanted: HType, result: HType, conflict: bool) -> Context {
+fn operand_context(
+    outer: Context,
+    op: BinOp,
+    wanted: HType,
+    result: HType,
+    conflict: bool,
+) -> Context {
     if conflict {
         let (needed, kind) = outer_value_need(outer).expect("a conflict needs an outer type");
+        let (source, produces) = binary_source(op);
         return Context::OperandCut {
             wanted: Some(wanted),
             result,
             needed,
             kind,
+            source,
+            produces,
         };
     }
     Context::Operand(wanted)
@@ -1705,6 +1758,8 @@ fn comparison_operand_context(outer: Context, other: Option<HType>) -> Context {
             result,
             needed,
             kind,
+            source: "the comparison",
+            produces: "a comparison produces a `Bool`",
         };
     }
     Context::OperandSame(other)
@@ -3466,6 +3521,68 @@ fn main() { }");
             d.help
         );
         assert!(checked("fn main() { let missing: Int = 1; if missing + 1 > 0 { } }").is_ok());
+        // recheck11 A2: a name two operator levels deep still carries the
+        // outer position's unmet need, so declaring the name alone no longer
+        // leaves a non-Bool condition (or non-Int tail) behind.
+        let d = err("fn main() { if missing * 2 + 1 { } }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("let missing: Int = ...;") && d.help.contains("compare the result"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { let missing: Int = 1; if missing * 2 + 1 > 0 { } }").is_ok());
+        let d = err("fn main() { if -missing + 1 { } }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(d.help.contains("compare the result"), "{}", d.help);
+        assert!(checked("fn main() { let missing: Int = 1; if -missing + 1 > 0 { } }").is_ok());
+        // Two levels with an Int result in a Bool tail: the tail keeps its need.
+        let d = err("fn f() -> Bool { missing * 2 + 1 }\nfn main() { }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("tail value of type `Bool`") && d.help.contains("comparing the result"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn f() -> Bool { let missing: Int = 1; missing * 2 + 1 > 0 }\nfn main() { }")
+                .is_ok()
+        );
+        // Two levels with an annotated `let` expected type.
+        let d = err("fn main() { let b: Bool = missing * 2 + 1; }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("required here") && d.help.contains("compare the result"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn main() { let missing: Int = 1; let b: Bool = missing * 2 + 1 > 0; }")
+                .is_ok()
+        );
+        // Two levels with a Bool result in an Int tail: the wording names the
+        // operator that produced it.
+        let d = err("fn f() -> Int { missing && true }\nfn main() { }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("the `&&` expression") && d.help.contains("`&&` produces a `Bool`"),
+            "{}",
+            d.help
+        );
+        // A unary `!` is not called a comparison.
+        let d = err("fn f() -> Int { !missing }\nfn main() { }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("the `!` expression") && !d.help.contains("comparison"),
+            "{}",
+            d.help
+        );
+        // A positive control: when the inner result already has the needed
+        // type, no extra step is added.
+        let d = err("fn main() { if missing * 2 < 1 { } }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(!d.help.contains("compare the result"), "{}", d.help);
+        assert!(checked("fn main() { let missing: Int = 1; if missing * 2 < 1 { } }").is_ok());
         let d = err("fn main() { let b: Bool = missing + 1; }");
         assert_eq!(d.code, codes::E1001);
         assert!(

@@ -42,7 +42,10 @@ expression's own shape:
   the surrounding condition, `return`, function tail, or expected type
   names both steps: the declaration that satisfies the operator and the
   edit that satisfies the position (for example comparing the result to get
-  a `Bool` condition);
+  a `Bool` condition); the outer requirement is kept through nested
+  operators, so `if missing * 2 + 1 {}` and `if -missing + 1 {}` keep it
+  two levels deep, and the step names the operator that produced the
+  value (for example `the `!` expression`);
 - a `print` used as an `if` or `while` condition is told to move the call to a
   statement first and give the condition a `Bool` expression, rather than only to move
   it, which would leave an empty condition;
