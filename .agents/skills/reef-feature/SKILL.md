@@ -1,13 +1,23 @@
 ---
 name: reef-feature
-description: Implement a dispatched Reef feature, internal improvement or design draft as the feature node, with scoped tests and a review handoff.
+description: Implement a dispatched Reef change or design draft as the feature node, or independently review a quality worker's fix at a pinned revision.
 ---
 
-# Advance one approved change
+# Work as the feature node
 
 Read the [shared rules](../../../AGENTS.md) and
 [dispatch procedure](../../../docs/development/agent-workflow.md).
-Verify the feature assignment and current attempt before editing.
+Verify the assignment, mode and current attempt. Leave PR readiness,
+approval, merging and remote branch cleanup to the lead or owner.
+
+## Read-only review
+
+For a review of a quality worker's PR, check the pinned diff against the
+rule, reproducer, nearby control and regression coverage. Inspect CI and
+return the [independent report](../../../docs/development/agent-workflow.md#independent-review).
+Do not edit the PR or review a patch you helped write.
+
+## Assigned change
 
 1. Restate the observable goal and exclusions. Trace one small example
    through the relevant stages in the

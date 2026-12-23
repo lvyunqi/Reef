@@ -26,8 +26,10 @@ stages, examples, review evidence and release work. See the
 
 For coordinated work across nodes, start with the [role skills](AGENTS.md)
 and [issue handoff procedure](docs/development/agent-workflow.md).
-The lead coordinates assignments. The maintainer retains review and merge
-authority. Other contributions follow the ordinary workflow below.
+The designated lead coordinates assignments and can execute
+[routine merges for the owner](docs/development/agent-workflow.md#delegated-merge).
+The owner remains the sole maintainer. Other contributions follow the
+ordinary workflow below.
 
 Reef is built and tested **only in CI**. Do not add instructions that ask
 contributors to compile or run tests on their local machine for this

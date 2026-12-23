@@ -13,6 +13,7 @@ body:
       label: Worker role and mode
       options:
         - feature / change
+        - feature / review
         - quality / review
         - quality / change
     validations:

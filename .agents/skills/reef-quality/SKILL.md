@@ -8,6 +8,8 @@ description: Review a pinned Reef revision or address a separately dispatched de
 Read the [shared rules](../../../AGENTS.md) and
 [dispatch procedure](../../../docs/development/agent-workflow.md).
 Verify the quality assignment, mode and exact target revision.
+Leave PR readiness, approval, merging and remote branch cleanup to the
+lead or owner. Never review your own change.
 
 ## Read-only review
 
@@ -24,6 +26,8 @@ Verify the quality assignment, mode and exact target revision.
 - Return findings in severity order, or state the reviewed scope and
   remaining gaps if none were found. If the head changed, identify the
   stale review and request a new target. Leave the author's branch alone.
+- Return the [independent report](../../../docs/development/agent-workflow.md#independent-review)
+  for the reviewed SHA. A report is evidence for the lead's decision.
 
 ## Assigned change
 
