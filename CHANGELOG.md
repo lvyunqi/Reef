@@ -38,6 +38,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 T1: the diagnostic corpus now pins the stable location of a
+  parenthesised binary result in an annotated `let`, an assignment, and a
+  call argument (`let_parenthesised_binary_result`,
+  `assign_parenthesised_binary_result`,
+  `argument_parenthesised_binary_result`), reported at the outermost `(`
+  of the group and, for an argument, at the argument's own `(` rather
+  than the call's argument list. Two more cases keep operand and
+  condition positions: `let_parenthesised_add_bool` (E1104 at `+`) and
+  `if_parenthesised_add_condition` (E1102 at the condition's `(`). The
+  corpus count is now 137.
 - recheck12 C3: REQ-087 now states that a linked ELF program header
   table must start at or after the end of the 64-byte header (`e_phoff`
   at least 64), as Reef's own static screening condition rather than a

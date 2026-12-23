@@ -1371,6 +1371,63 @@ fn main() { }
         reason: "a condition decides whether a block runs, so it must be a `Bool`.",
         help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
     },
+    // recheck12 T1: a binary result in a parenthesised group inside an
+    // annotated let, an assignment, and a call argument is reported at the
+    // outermost `(` of the group, not at the operator inside it. The
+    // argument case is the first `(` of the argument, not the call's own
+    // argument list. The last two are operand and condition checks that keep
+    // their own positions: E1104 at the operator and E1102 at the condition's
+    // `(`.
+    Case {
+        name: "let_parenthesised_binary_result",
+        source: "fn main() { let n: Int = ((1 < 2)); }\n",
+        code: "E1101",
+        line: 1,
+        column: 26,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Int`, or change the expected type to `Bool`.",
+    },
+    Case {
+        name: "assign_parenthesised_binary_result",
+        source: "fn main() { let mut n = 0; n = ((1 < 2)); }\n",
+        code: "E1101",
+        line: 1,
+        column: 32,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Int`, or change the expected type to `Bool`.",
+    },
+    Case {
+        name: "argument_parenthesised_binary_result",
+        source: "fn main() { take(((1 < 2))); }\nfn take(x: Int) {}\n",
+        code: "E1101",
+        line: 1,
+        column: 18,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Int`, or change the expected type to `Bool`.",
+    },
+    Case {
+        name: "let_parenthesised_add_bool",
+        source: "fn main() { let n: Int = ((1 + true)); }\n",
+        code: "E1104",
+        line: 1,
+        column: 30,
+        message: "operator `+` cannot be applied to `Int` and `Bool`",
+        reason: "the `+` operator requires two operands of type `Int`.",
+        help: "make both operands `Int`; no operator in M1 accepts an `Int` and a `Bool` together.",
+    },
+    Case {
+        name: "if_parenthesised_add_condition",
+        source: "fn main() { if (1 + 2) {} }\n",
+        code: "E1102",
+        line: 1,
+        column: 16,
+        message: "`if` condition must have type `Bool`, found `Int`",
+        reason: "a condition decides whether a block runs, so it must be a `Bool`.",
+        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+    },
 ];
 
 /// Case names exercised by one grouped diagnostic test.
@@ -2646,8 +2703,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 132, "the diagnostic corpus has 132 cases");
-    assert_eq!(CASES.len(), 132, "the case table has 132 rows");
+    assert_eq!(names.len(), 137, "the diagnostic corpus has 137 cases");
+    assert_eq!(CASES.len(), 137, "the case table has 137 rows");
 }
 
 /// Returns the diagnostic code shown on the first standard error line, such
