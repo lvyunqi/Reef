@@ -79,6 +79,53 @@ fn req_011_entry_point_is_main() {
     assert_ran(&run, 0, "main\n");
 }
 
+// REQ-005, REQ-011: names are case-sensitive and may use Unicode letters; the
+// lexer, the name resolution, the emitted symbols, and the entry-point choice
+// must agree. Functions spelled with different cases are separate functions,
+// and only the name `main` is the entry point.
+
+#[test]
+fn req_005_names_are_case_sensitive() {
+    require_linux!();
+    let source = concat!(
+        "fn Reef() -> Int { 1 }\n",
+        "fn REEF() -> Int { 2 }\n",
+        "fn reef() -> Int { 3 }\n",
+        "fn WENQQ() -> Int { 4 }\n",
+        "fn main() {\n",
+        "    print(Reef());\n",
+        "    print(REEF());\n",
+        "    print(reef());\n",
+        "    print(WENQQ());\n",
+        "}\n",
+    )
+    .replace("WENQQ", "温度٢");
+    let run = run_source("req005-case", &source);
+    assert_ran(&run, 0, "1\n2\n3\n4\n");
+}
+
+// REQ-011: a program that defines only `Main` has no entry point, and the
+// missing-main error is reported at line 1 column 1 like any other.
+
+#[test]
+fn req_011_main_is_case_sensitive() {
+    require_linux!();
+    let source = concat!(
+        "fn Main() {\n",
+        "    print(\"not the entry point\");\n",
+        "}\n",
+    );
+    let dir = TempDir::new("req011-case");
+    let input = write_source(&dir, "case.rf", source);
+    let run = reef(&dir, &["build", &input, "-o", "prog"]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert_eq!(
+        run.err(),
+        "case.rf:1:1: error[E1005]: the program has no `main` function\n  = reason: a Reef program starts executing at the function named `main`, and this file does not define one.\n  = help: add `fn main() { }` at the top level of the program.\n"
+    );
+    assert!(!dir.join("prog").exists());
+}
+
 // REQ-007: a literal with leading zeros denotes its decimal value, not an
 // octal or other reading. The lexer test covers the token; this covers the
 // value the program computes and prints.
@@ -870,6 +917,80 @@ fn req_051_checked_arithmetic() {
         &run,
         "",
         "error: runtime trap: integer overflow at case.rf:2:31\n",
+    );
+}
+
+// REQ-051, REQ-053: every overflow direction traps at the operator that
+// overflows, with a visible prefix from the preceding print, and the
+// boundary values that do not overflow print normally (recheck8 C2).
+
+#[test]
+fn req_051_overflow_directions() {
+    require_linux!();
+
+    // `min + (-1)` traps at the binary plus, not at the unary minus.
+    let min_plus_neg = concat!(
+        "fn main() {\n",
+        "    let min: Int = -9223372036854775807 - 1;\n",
+        "    print(\"before\");\n",
+        "    print(min + (-1));\n",
+        "}\n",
+    );
+    let run = run_source("req051-min-plus-neg", min_plus_neg);
+    assert_trapped(
+        &run,
+        "before\n",
+        "error: runtime trap: integer overflow at case.rf:4:15\n",
+    );
+
+    // `max - (-1)` traps at the binary minus.
+    let max_sub_neg = concat!(
+        "fn main() {\n",
+        "    let max: Int = 9223372036854775807;\n",
+        "    print(\"before\");\n",
+        "    print(max - (-1));\n",
+        "}\n",
+    );
+    let run = run_source("req051-max-sub-neg", max_sub_neg);
+    assert_trapped(
+        &run,
+        "before\n",
+        "error: runtime trap: integer overflow at case.rf:4:15\n",
+    );
+
+    // `min * (-1)` overflows positively and `min * 2` negatively; both point
+    // at the multiplication sign.
+    for (name, expression) in [
+        ("req051-min-mul-neg", "min * (-1)"),
+        ("req051-min-mul-two", "min * 2"),
+    ] {
+        let source = format!(
+            "fn main() {{\n    let min: Int = -9223372036854775807 - 1;\n    print(\"before\");\n    print({expression});\n}}\n"
+        );
+        let run = run_source(name, &source);
+        assert_trapped(
+            &run,
+            "before\n",
+            "error: runtime trap: integer overflow at case.rf:4:15\n",
+        );
+    }
+
+    // The products that stay in range print the exact values.
+    let boundary = concat!(
+        "fn main() {\n",
+        "    let min: Int = -9223372036854775807 - 1;\n",
+        "    let max: Int = 9223372036854775807;\n",
+        "    print(min * 1);\n",
+        "    print(min * 0);\n",
+        "    print(min + 0);\n",
+        "    print(max - 0);\n",
+        "}\n",
+    );
+    let run = run_source("req051-boundary", boundary);
+    assert_ran(
+        &run,
+        0,
+        "-9223372036854775808\n0\n-9223372036854775808\n9223372036854775807\n",
     );
 }
 

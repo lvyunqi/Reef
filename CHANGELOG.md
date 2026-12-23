@@ -31,6 +31,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck8 C1/C2: end-to-end tests now check that names are case-sensitive
+and may use Unicode letters across the lexer, name resolution, emitted
+symbols, and entry-point choice (`Reef`, `REEF`, `reef`, and a name ending
+in U+0662 each return a different number; a program with only `Main`
+reports `E1005` at 1:1); and that both overflow directions of addition,
+subtraction, and multiplication trap at the operator with the exact
+position and a visible prefix, while the boundary products and sums print
+normally.
 - recheck8 B2/B3/B5: REQ-041 now defines the tree height (a block is one
 level, an expression position inside a block is one more, a leaf adds no
 height of its own) separately from the `E0204` position, with the position

@@ -17,7 +17,7 @@ that job is green.
 | `REQ-002` | `lexer::tests::positions_are_one_based`; `lexer::tests::position_counters_saturate_instead_of_wrapping`; `tests/diagnostics.rs::locations_use_columns_in_scalar_values`; `tests/e2e.rs::req_002_trap_column_counts_scalar_values` |
 | `REQ-003` | `lexer::tests::whitespace_separates_tokens` |
 | `REQ-004` | `lexer::tests::line_comments` |
-| `REQ-005` | `lexer::tests::identifiers_and_keywords` |
+| `REQ-005` | `lexer::tests::identifiers_and_keywords`; `tests/e2e.rs::req_005_names_are_case_sensitive` |
 | `REQ-006` | `lexer::tests::operators_longest_match` |
 | `REQ-007` | `lexer::tests::integer_literal_range`; `tests/diagnostics.rs::integer_literal_out_of_range`; `tests/e2e.rs::req_007_leading_zeros_are_decimal` |
 | `REQ-008` | `lexer::tests::string_literals_and_escapes`; `tests/e2e.rs::req_062_print_bytes` |
@@ -27,7 +27,7 @@ that job is green.
 | Requirement | Verified by |
 | --- | --- |
 | `REQ-010` | `parser::tests::nested_function_is_rejected` |
-| `REQ-011` | `sema::tests::main_rules`; `tests/e2e.rs::req_011_entry_point_is_main` |
+| `REQ-011` | `sema::tests::main_rules`; `tests/e2e.rs::req_011_entry_point_is_main`; `tests/e2e.rs::req_011_main_is_case_sensitive` |
 | `REQ-012` | `parser::tests::semicolon_rules` |
 | `REQ-013` | `parser::tests::assignment_is_a_statement` |
 | `REQ-014` | `parser::tests::expression_statements`; `tests/e2e.rs::req_060_parenthesised_print_tail` |
@@ -69,7 +69,7 @@ that job is green.
 | Requirement | Verified by |
 | --- | --- |
 | `REQ-050` | `tests/e2e.rs::req_050_int_representation` (`int_bounds.rf`) |
-| `REQ-051` | `tests/e2e.rs::req_051_checked_arithmetic` (inline overflow sources for +, -, *); `tests/e2e.rs::req_052_unary_negation_traps_at_min` (`overflow_neg.rf`); `tests/e2e.rs::req_054_division_truncates_towards_zero` (`overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_055_remainder_sign` (`overflow_rem.rf`, `rem_zero.rf`) |
+| `REQ-051` | `tests/e2e.rs::req_051_checked_arithmetic` (inline overflow sources for +, -, *); `tests/e2e.rs::req_051_overflow_directions` (both overflow directions of +, -, * and the boundary products); `tests/e2e.rs::req_052_unary_negation_traps_at_min` (`overflow_neg.rf`); `tests/e2e.rs::req_054_division_truncates_towards_zero` (`overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_055_remainder_sign` (`overflow_rem.rf`, `rem_zero.rf`) |
 | `REQ-052` | `tests/e2e.rs::req_052_unary_negation_traps_at_min` (`overflow_neg.rf`) |
 | `REQ-053` | `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`); `tests/e2e.rs::req_051_checked_arithmetic` (inline overflow sources for +, -, *) |
 | `REQ-054` | `tests/e2e.rs::req_054_division_truncates_towards_zero` (`overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds`; `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`, which includes division and remainder) |
