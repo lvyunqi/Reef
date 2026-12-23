@@ -148,6 +148,10 @@ struct Checker<'a> {
     is_main: bool,
     /// The context of the expression currently being checked.
     context: Context,
+    /// Whether the expression currently being checked is wrapped in at least
+    /// one pair of parentheses, so an E1103 help that moves a call to a
+    /// statement can also say to drop the parentheses (recheck12 A2).
+    parenthesised: bool,
 }
 
 fn check_function(
@@ -188,6 +192,7 @@ fn check_function(
         return_type,
         is_main: function.name == "main",
         context: Context::Value,
+        parenthesised: false,
     };
 
     // The function body's own block scope.
@@ -717,6 +722,7 @@ impl Checker<'_> {
                         args.len(),
                         self.context,
                         callee_return,
+                        self.parenthesised,
                     ));
                 }
                 let mut checked = Vec::with_capacity(args.len());
@@ -850,7 +856,11 @@ impl Checker<'_> {
                 })
             }
             ExprKind::Paren(inner) => {
-                let mut checked = self.infer(inner)?;
+                let was_parenthesised = self.parenthesised;
+                self.parenthesised = true;
+                let result = self.infer(inner);
+                self.parenthesised = was_parenthesised;
+                let mut checked = result?;
                 checked.location = location;
                 Ok(checked)
             }
@@ -1631,6 +1641,7 @@ fn wrong_argument_count(
     found: usize,
     context: Context,
     callee_return: HType,
+    parenthesised: bool,
 ) -> Diagnostic {
     let plural = if expected == 1 { "" } else { "s" };
     let help = match context {
@@ -1678,7 +1689,7 @@ fn wrong_argument_count(
                 format!("{call}.")
             } else if callee_return == HType::Unit {
                 format!(
-                    "{call} and compare a value such as `0 < 1`, because the function returns no value."
+                    "{call}, then call it as a statement first and compare a value such as `0 < 1`, because the function returns no value."
                 )
             } else {
                 format!(
@@ -1738,9 +1749,90 @@ fn wrong_argument_count(
                 )
             }
         }
-        // A discarded statement and an unconstrained value position accept
-        // any return type, so fixing the count is enough.
+        // An unconstrained value position (an unannotated `let` initializer
+        // or a `print` argument) accepts any value type, but not unit: after
+        // the count is fixed, a unit callee still fails as a value
+        // (recheck12 A2).
+        Context::Value => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then use a value such as `0` here, because the function returns no value."
+                )
+            } else {
+                format!("{call}.")
+            }
+        }
+        // Left side of `==` or `!=` before the other type is known: a unit
+        // callee still fails as an operand after the count is fixed.
+        Context::OperandSame(None) => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then compare a value such as `0` or `false`, because the function returns no value."
+                )
+            } else {
+                format!("{call}.")
+            }
+        }
+        // An operand of an operator whose own result cannot satisfy the
+        // surrounding position: an operand with the wrong type would still
+        // fail the operator after the count is fixed, and the outer position
+        // still needs its edit (recheck12 A2).
+        Context::OperandCut {
+            wanted,
+            result,
+            needed,
+            kind,
+            source,
+            produces,
+        } => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            let step = outer_need_step(kind, needed, result, source, produces);
+            match wanted {
+                Some(wanted) if callee_return == wanted => {
+                    format!(
+                        "{call} and use its `{}` result as the operand, {step}.",
+                        wanted.name()
+                    )
+                }
+                Some(wanted) if callee_return == HType::Unit => format!(
+                    "{call}, then call it as a statement first and use a `{}` operand instead, and {step}, because the function returns no value.",
+                    wanted.name()
+                ),
+                Some(wanted) => format!(
+                    "{call} and use a `{}` operand instead, because `{name}(...)` returns `{}`, and {step}.",
+                    wanted.name(),
+                    callee_return.name()
+                ),
+                None => format!("{call} {step}."),
+            }
+        }
+        // A unit position (a unit function tail or a `main` tail): a callee
+        // that returns a value still cannot be a unit tail after the count is
+        // fixed, so the call must become a statement (recheck12 A2).
+        Context::Expected(HType::Unit) => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == HType::Unit {
+                format!("{call}.")
+            } else {
+                format!(
+                    "{call} and call it as a statement `{name}(...);` instead, because its `{}` result cannot be a unit tail.",
+                    callee_return.name()
+                )
+            }
+        }
+        // A discarded statement accepts any return type, and a value
+        // position accepts any value type, so fixing the count is enough.
         _ => format!("pass exactly {expected} argument{plural} to `{name}`."),
+    };
+    let help = if parenthesised {
+        format!(
+            "remove the parentheses around the call and {}",
+            lower_first(&help)
+        )
+    } else {
+        help
     };
     Diagnostic::new(
         codes::E1103,
@@ -1752,6 +1844,16 @@ fn wrong_argument_count(
         "the number of arguments in a call must equal the number of parameters in the declaration.",
         help,
     )
+}
+
+/// Lowercases the first character of `text`, for a sentence embedded after
+/// a prefix such as "remove the parentheses around the call and ".
+fn lower_first(text: &str) -> String {
+    let mut chars = text.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => String::new(),
+    }
 }
 
 /// The type a surrounding position requires, when it requires a value type,
@@ -4178,5 +4280,124 @@ fn main() { }"
         let d = err("fn main() { if missing * 2 < 1 { } }");
         assert_eq!(d.code, codes::E1001);
         assert!(!d.help.contains("compare the result"), "{}", d.help);
+        // recheck12 A2: fixing the argument count cannot leave the call
+        // rejected at the same position; the E1103 help names the second
+        // step for Value, OperandSame(None), OperandCut and Expected(Unit),
+        // and a parenthesised call also says to drop the parentheses.
+        let d = err("fn log(x: Int) { }
+fn main() { let x = log(); }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("pass exactly 1 argument to `log`")
+                && d.help.contains("call it as a statement first")
+                && d.help.contains("use a value such as `0`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn log(x: Int) { }
+fn main() { log(1); let x = 0; }"
+            )
+            .is_ok()
+        );
+        let d = err("fn log(x: Int) { }
+fn main() { print(log()); }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("call it as a statement first"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn log(x: Int) { }
+fn main() { log(1); print(0); }"
+            )
+            .is_ok()
+        );
+        let d = err("fn log(x: Int) { }
+fn main() { if log() == 1 { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("pass exactly 1 argument to `log`")
+                && d.help.contains("call it as a statement first")
+                && d.help.contains("compare a value"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn log(x: Int) { }
+fn main() { log(1); if 0 == 1 { } }"
+            )
+            .is_ok()
+        );
+        let d = err("fn n(x: Int) -> Int { x }
+fn main() { if n() + 1 { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("use its `Int` result as the operand")
+                && d.help
+                    .contains("compare the result because a condition needs a `Bool`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn n(x: Int) -> Int { x }
+fn main() { if n(1) + 1 > 0 { } }"
+            )
+            .is_ok()
+        );
+        let d = err("fn n(x: Int) -> Int { x }
+fn u() { n() }
+fn main() { }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("call it as a statement") && d.help.contains("cannot be a unit tail"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn n(x: Int) -> Int { x }
+fn u() { n(1); }
+fn main() { }"
+            )
+            .is_ok()
+        );
+        let d = err("fn log(x: Int) { }
+fn main() { let x = (log()); }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("remove the parentheses around the call")
+                && d.help.contains("pass exactly 1 argument to `log`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn log(x: Int) { }
+fn main() { log(1); let x = 0; }"
+            )
+            .is_ok()
+        );
+        // A unit callee in a condition also names the statement step.
+        let d = err("fn log(x: Int) { }
+fn main() { if log() { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("call it as a statement first"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn log(x: Int) { }
+fn main() { log(1); if 0 < 1 { } }"
+            )
+            .is_ok()
+        );
     }
 }

@@ -38,6 +38,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 A2: an `E1103` whose call would still be rejected after the argument
+  count is fixed now names the second step for every position: an
+  unconstrained value position (`let x = log()`, `print(log())`) and
+  `== `/ ` !=` left side with a unit callee, an operator operand whose
+  result cannot satisfy the position (`if n() + 1 {}`), and a unit tail with a
+  value callee. A parenthesised call also says to remove the parentheses
+  before it becomes a statement.
 - recheck12 A1: nested operators keep the outermost mismatch, so an undefined
   name inside `missing + 1 < 2` as an `Int` tail, `!(missing && true)` in an
   `Int` tail, `!(missing + 1)` as a condition, and `return missing + 1;` in a unit
