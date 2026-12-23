@@ -43,6 +43,9 @@ expression's own shape:
   names both steps: the declaration that satisfies the operator and the
   edit that satisfies the position (for example comparing the result to get
   a `Bool` condition);
+- a `print` used as an `if` or `while` condition is told to move the call to a
+  statement first and give the condition a `Bool` expression, rather than only to move
+  it, which would leave an empty condition;
 - an `E0201` at the end of the file asks for the missing text alone (there
   is no token to remove) and, when the file still has open blocks, function
   parameter lists, or parentheses, names their closing tokens, so a fix for

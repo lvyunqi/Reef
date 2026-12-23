@@ -38,6 +38,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck11 A3: a `print` used as an `if` or `while` condition (directly or in
+  parentheses) now keeps the condition-aware help: move the call to a statement
+  first, then give the condition a `Bool` expression such as `true`. The arguments
+  are still checked before the `print` itself is rejected; REQ-072 lists the rule and
+  the corpus cases `print_as_if_condition` and `print_as_while_condition` pin it.
 - recheck10: an end-of-file syntax error inside a function parameter list
   (for example `fn main(x`) now names the parameter list's closing `)` as
   well as the missing `:`, because the parser records the `)` in its

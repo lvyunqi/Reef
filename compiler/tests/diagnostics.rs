@@ -826,8 +826,8 @@ const CASES: &[Case] = &[
         line: 2,
         column: 8,
         message: "`print` cannot be used where a value is required",
-        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
-        help: "move the `print` to statement position, or remove it from this expression.",
+        reason: "`print` writes a line and produces no value, so it cannot be a condition.",
+        help: "move the `print(...);` to a statement first, then give the condition a `Bool` expression such as `true`.",
     },
     Case {
         name: "print_as_nonunit_tail",
@@ -906,8 +906,8 @@ const CASES: &[Case] = &[
         line: 2,
         column: 11,
         message: "`print` cannot be used where a value is required",
-        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
-        help: "move the `print` to statement position, or remove it from this expression.",
+        reason: "`print` writes a line and produces no value, so it cannot be a condition.",
+        help: "move the `print(...);` to a statement first, then give the condition a `Bool` expression such as `true`.",
     },
     Case {
         name: "print_bad_operator",

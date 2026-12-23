@@ -400,9 +400,12 @@ impl Checker<'_> {
     /// Checks a condition, which must have type `Bool`.
     fn condition(&mut self, expr: &ast::Expr, keyword: &str) -> Result<hir::Expr, Diagnostic> {
         if let ExprKind::Print { kw_loc, args } = &expr.kind {
-            // Check the arguments before rejecting the result type.
+            // Check the arguments before rejecting the result type. A
+            // condition needs a Bool, so the help names the statement plus a
+            // Bool condition (print(1); if true { }) instead of leaving an
+            // empty condition behind (recheck11 A3).
             self.print_arguments(args)?;
-            return Err(print_where_value(*kw_loc));
+            return Err(print_where_value_in(*kw_loc, Context::Condition));
         }
         let checked = self.value_in(expr, Context::Condition)?;
         if checked.ty != HType::Bool {
@@ -2233,6 +2236,13 @@ fn print_where_value_in(location: Location, context: Context) -> Diagnostic {
             "`print` writes a line and produces no value, so it cannot be an operand.",
             "move the `print` to a statement of its own, then use a value expression as the operand.",
         ),
+        Context::Condition => Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            "`print` writes a line and produces no value, so it cannot be a condition.",
+            "move the `print(...);` to a statement first, then give the condition a `Bool` expression such as `true`.",
+        ),
         _ => print_where_value(location),
     }
 }
@@ -2730,6 +2740,20 @@ mod tests {
         assert_eq!(d.location, Location::new(1, 16));
         let d = err("fn main() { if print(1) { } }");
         assert_eq!(d.code, codes::E1111);
+        assert_eq!(d.location, Location::new(1, 16));
+        assert!(
+            d.help.contains("condition") && d.help.contains("`true`"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { print(1); if true { } }").is_ok());
+        let d = err("fn main() { if (print(1)) { } }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(d.help.contains("condition"), "{}", d.help);
+        assert!(checked("fn main() { print(1); if true { } }").is_ok());
+        // An undefined argument is still reported before the print itself.
+        let d = err("fn main() { if print(missing) { } }");
+        assert_eq!(d.code, codes::E1001);
         let d = err("fn main() { if true { } else if 1 { } }");
         assert_eq!(d.code, codes::E1102);
         // An `if` is a statement, not an expression.
@@ -2747,6 +2771,11 @@ mod tests {
         assert_eq!(d.code, codes::E1102);
         let d = err("fn main() { while print(1) { } }");
         assert_eq!(d.code, codes::E1111);
+        assert!(d.help.contains("condition"), "{}", d.help);
+        let d = err("fn main() { while (print(1)) { } }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(d.help.contains("condition"), "{}", d.help);
+        assert!(checked("fn main() { print(1); while true { } }").is_ok());
     }
 
     #[test]
