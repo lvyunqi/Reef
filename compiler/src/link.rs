@@ -673,14 +673,17 @@ fn check_linked(partial: &Path) -> Result<(), String> {
             }
             PT_INTERP => {
                 // A dynamic loader path must be non-empty and end with a NUL
-                // byte (recheck8 B1, review-9a99154 1). The kernel reads the
-                // segment into a `PATH_MAX` buffer, requires its length to be
-                // between 2 and 4096 bytes, and requires its last byte to be
-                // the NUL terminator; an empty segment, an oversized segment,
-                // a path starting with NUL, or a segment whose last byte is
-                // not NUL cannot name a loader. The size is checked before
-                // the bytes are read, so a huge segment cannot allocate a
-                // huge buffer here.
+                // byte (recheck8 B1, review-9a99154 1, recheck11). The kernel
+                // reads the segment into a `PATH_MAX` buffer, requires its
+                // length to be between 2 and 4096 bytes, and requires its
+                // last byte to be the NUL terminator; it uses the path up to
+                // the first NUL, so bytes between the first and last may be
+                // anything (zero padding and bytes after an earlier NUL are
+                // accepted). An empty segment, an oversized segment, a path
+                // starting with NUL, or a segment whose last byte is not NUL
+                // cannot name a loader. The size is checked before the bytes
+                // are read, so a huge segment cannot allocate a huge buffer
+                // here.
                 if p_filesz == 0 {
                     return Err("the linker output has an empty interpreter segment".to_string());
                 }
@@ -1528,6 +1531,17 @@ mod tests {
         assert!(
             check_linked(&padded).is_ok(),
             "a padded NUL-terminated interpreter path was refused"
+        );
+
+        // The rule is fixed: first byte non-NUL and last byte NUL; bytes
+        // between them are ignored by the kernel, which uses the path up to
+        // its first NUL. So `/lib/ld.so\x00X\x00` (bytes after an earlier
+        // NUL, with the segment still ending in NUL) is accepted, while
+        // `/lib/ld.so\x00X` (no final NUL) is refused above (recheck11).
+        let internal = write_elf_raw(&base, "interp-internal", &build(b"/lib/ld.so\x00X\x00"));
+        assert!(
+            check_linked(&internal).is_ok(),
+            "a segment with bytes after an internal NUL but a final NUL was refused"
         );
 
         // A one-byte interpreter segment has no room for a path and its

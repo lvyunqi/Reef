@@ -38,6 +38,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck11: clarified the `PT_INTERP` rule (the last byte must be NUL; internal
+  bytes are ignored by the kernel, so zero padding and `/lib/ld.so\x00X\x00` are
+  accepted; link tests pin all three shapes); documented the non-Unix
+  same-file comparison gap in REQ-081 and the conformance gaps; added Linux
+  end-to-end tests for a short write in the middle chunk that then fails
+  (accepted prefix kept, later chunks and the next print still written) and
+  for a `poll` failure with a non-EINTR errno after EAGAIN.
 - recheck11 A6: the E0204 help counts the refused construct once: 513
   nested blocks including the function body now say to remove at least 1 block
   instead of 2. The help now decides by the expression levels already open

@@ -2242,6 +2242,169 @@ fn req_064_poll_interrupted_is_retried() {
     }
 }
 
+// REQ-064: a short write in the middle chunk of a long line whose remaining
+// bytes then fail keeps the accepted prefix, drops the rest of that chunk,
+// and still writes later chunks of the same line, the newline, and the next
+// print (recheck11). The shim accepts three bytes of the second 1 KiB chunk
+// and then fails every write until the third chunk begins.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_short_write_then_failure_across_chunks_keeps_prefix() {
+    require_linux!();
+    let dir = TempDir::new("req064-chunk-fail");
+    let a = "A".repeat(1024);
+    let b = "B".repeat(1024);
+    let c = "C".repeat(8);
+    let source = format!("fn main() {{\n    print(\"{a}{b}{c}\");\n    print(\"next\");\n}}\n");
+    let input = write_source(&dir, "case.rf", &source);
+    build_ok(&dir, &input, "prog");
+
+    let shim = dir.join("shim.c");
+    fs::write(
+        &shim,
+        concat!(
+            "#define _GNU_SOURCE\n",
+            "#include <dlfcn.h>\n",
+            "#include <unistd.h>\n",
+            "#include <fcntl.h>\n",
+            "#include <errno.h>\n",
+            "#include <stdlib.h>\n",
+            "#include <string.h>\n",
+            "#include <stdio.h>\n",
+            "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
+            "static size_t total = 0;\n",
+            "static int stage = 0;\n",
+            "static void note(const char *what, size_t offset, size_t req, ssize_t ret) {\n",
+            "    const char *path = getenv(\"REEF_WRITE_SHIM_LOG\");\n",
+            "    if (!path) return;\n",
+            "    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);\n",
+            "    if (fd >= 0) {\n",
+            "        char line[160];\n",
+            "        int len = snprintf(line, sizeof(line), \"%s %zu %zu %zd\\n\", what, offset, req, ret);\n",
+            "        if (len > 0) { real_write(fd, line, (size_t)len); }\n",
+            "        close(fd);\n",
+            "    }\n",
+            "}\n",
+            "ssize_t write(int fd, const void *buf, size_t count) {\n",
+            "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
+            "    if (fd == 1) {\n",
+            "        if (stage == 0 && total >= 1024 && total < 2048) {\n",
+            "            stage = 1;\n",
+            "            ssize_t done = real_write(fd, buf, 3);\n",
+            "            if (done > 0) { note(\"short\", total, count, done); total += (size_t)done; }\n",
+            "            return done;\n",
+            "        }\n",
+            "        if (stage == 1) {\n",
+            "            stage = 2;\n",
+            "            note(\"fail\", total, count, -1);\n",
+            "            errno = EIO;\n",
+            "            return -1;\n",
+            "        }\n",
+            "    }\n",
+            "    ssize_t done = real_write(fd, buf, count);\n",
+            "    if (fd == 1 && done > 0) total += (size_t)done;\n",
+            "    return done;\n",
+            "}\n",
+        ),
+    )
+    .expect("write the write shim");
+    let shim_so = dir.join("shim.so");
+    let status = std::process::Command::new("cc")
+        .args(["-shared", "-fPIC", "-o"])
+        .arg(&shim_so)
+        .arg(&shim)
+        .arg("-ldl")
+        .status()
+        .expect("run cc for the shim");
+    assert!(status.success(), "cc could not build the write shim");
+
+    let output = std::process::Command::new("./prog")
+        .current_dir(dir.path())
+        .env("LD_PRELOAD", "./shim.so")
+        .env("REEF_WRITE_SHIM_LOG", "shim.log")
+        .output()
+        .expect("run prog with the shim");
+    assert_eq!(
+        output.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    // The first chunk (1024 A) is complete, the second keeps only the 3
+    // bytes accepted before the failure, the rest of that chunk is dropped,
+    // and the third chunk (8 C), the newline, and the next print are written.
+    let want = format!("{a}BBB{c}\nnext\n");
+    assert_eq!(
+        String::from_utf8_lossy(&output.stdout),
+        want,
+        "the failing middle chunk was not truncated exactly at its accepted prefix"
+    );
+    assert!(output.stderr.is_empty());
+    let log = fs::read_to_string(dir.join("shim.log")).expect("read the shim log");
+    assert!(
+        log.contains("short 1024"),
+        "the shim did not short-write: {log:?}"
+    );
+    assert!(log.contains("fail"), "the shim did not fail: {log:?}");
+}
+
+// REQ-064: when `poll` fails with an errno other than EINTR after a write
+// returned EAGAIN, the attempt for that chunk ends without a diagnostic and
+// the program continues; a later print still writes (recheck11). The shim
+// returns EAGAIN once, then makes poll fail with EINVAL.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_poll_non_eintr_failure_ends_the_chunk() {
+    require_linux!();
+    let shim = concat!(
+        "#define _GNU_SOURCE\n",
+        "#include <dlfcn.h>\n",
+        "#include <unistd.h>\n",
+        "#include <errno.h>\n",
+        "#include <fcntl.h>\n",
+        "#include <poll.h>\n",
+        "#include <stdlib.h>\n",
+        "#include <string.h>\n",
+        "#include <stdio.h>\n",
+        "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
+        "static int (*real_poll)(struct pollfd *, nfds_t, int) = 0;\n",
+        "static int eagain_once = 0;\n",
+        "static void note(const char *what) {\n",
+        "    const char *path = getenv(\"REEF_WRITE_SHIM_LOG\");\n",
+        "    if (!path) return;\n",
+        "    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);\n",
+        "    if (fd >= 0) { real_write(fd, what, strlen(what)); close(fd); }\n",
+        "}\n",
+        "int poll(struct pollfd *fds, nfds_t n, int timeout) {\n",
+        "    if (!real_poll) real_poll = (int (*)(struct pollfd *, nfds_t, int))dlsym(RTLD_NEXT, \"poll\");\n",
+        "    (void)fds; (void)n; (void)timeout;\n",
+        "    note(\"poll-fail\\n\");\n",
+        "    errno = EINVAL;\n",
+        "    return -1;\n",
+        "}\n",
+        "ssize_t write(int fd, const void *buf, size_t count) {\n",
+        "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
+        "    if (fd == 1 && !eagain_once) { eagain_once = 1; note(\"eagain\\n\"); errno = EAGAIN; return -1; }\n",
+        "    return real_write(fd, buf, count);\n",
+        "}\n",
+    );
+    let (run, log) = run_with_write_shim(
+        "req064-poll-fail",
+        "fn main() {\n    print(\"lost\");\n    print(\"next\");\n}\n",
+        shim,
+    );
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_eq!(run.out(), "next\n");
+    assert!(run.err().is_empty());
+    assert!(
+        log.contains("eagain"),
+        "the shim did not inject EAGAIN: {log:?}"
+    );
+    assert!(log.contains("poll-fail"), "poll was not called: {log:?}");
+}
+
 // REQ-061: the decimal digits of an Int cross the print buffer boundary at
 // every offset. 1,003, 1,004 and 1,005 ASCII bytes followed by the smallest
 // Int put the value's 20 digits and the newline at the flush boundaries

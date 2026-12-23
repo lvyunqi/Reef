@@ -45,8 +45,12 @@ path. Options and the input path may be interleaved.
 
 The output path MUST NOT name the same file as the input path — compared by
 device and inode on Unix, so relative spellings, hard links, and symbolic
-links to one file are caught. Such a build is refused with a driver error
-before the source is read (REQ-077), leaving the input untouched. On Unix an
+links to one file are caught. On a host without device/inode metadata the
+compiler compares canonical paths, which catches relative spellings and
+symbolic links but not hard links; that difference is a known gap of the
+unsupported hosts (conformance.md, REQ-083), not a relaxation of REQ-081 on
+Unix. Such a build is refused with a driver error before the source is read
+(REQ-077), leaving the input untouched. On Unix an
 existing output that is a directory, FIFO, socket, or device node is refused
 with a driver error instead of replaced; an existing regular file is
 replaced, and a symbolic link is replaced as the link itself, so its target
@@ -124,8 +128,11 @@ executable `PT_LOAD` segment that has non-zero file size: `p_vaddr` added to
 `p_memsz` must not overflow, and `e_entry` must be at least `p_vaddr` and
 less than that sum. A `PT_INTERP` MUST have a file size of at least 2 bytes
 and at most 4096 bytes, its first byte MUST NOT be NUL, and its last byte
-MUST be the NUL terminator, so the loader path is a non-empty string that
-fits the kernel's `PATH_MAX` buffer with no byte after its terminator. A
+MUST be the NUL terminator. Bytes between the first and the last MAY be
+anything: the kernel reads the loader path up to its first NUL but requires
+only the segment's last byte to be NUL, so zero padding and bytes after
+an earlier NUL are accepted (for example `/lib/ld.so\x00`, zero-padded
+to the segment size, and `/lib/ld.so\x00X\x00`). A
 20-byte prefix, a truncated header, a relocatable `ET_REL` object, a
 program header table longer than 65536 bytes, a `PT_LOAD` whose file size
 exceeds its memory size, an entry point outside every executable loadable
