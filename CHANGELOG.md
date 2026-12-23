@@ -38,6 +38,17 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 C1: REQ-064 now says which chunk a newline belongs to and what a
+  failed wait means. A chunk is the unit that is written and that can fail;
+  a failed chunk drops its unaccepted bytes, including a newline it holds,
+  and neither the newline nor those bytes are written later, while a
+  newline in a chunk not yet tried is still attempted. A wait for the
+  descriptor that fails with an error other than interruption ends the
+  chunk like a write that makes no progress, and an interrupted wait leaves
+  the chunk pending. A failed middle chunk therefore leaves a gap inside
+  the line rather than a truncation at its end. REQ-061 now says `print`
+  returns normally when the operating system refuses part of the line, so
+  the two requirements agree.
 - recheck12 B1: a linker that reports success but leaves extra entries
   in the scratch directory (an extra file, or a nested directory without owner
   write permission) no longer leaves them behind: the entries are removed

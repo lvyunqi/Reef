@@ -25,8 +25,10 @@ converted to its decimal representation with an optional leading `-` and no
 leading zeros except for the value zero itself (`0`). Each `Bool` argument
 contributes `true` or `false` in lowercase. The written text is the
 concatenation of the contributions in argument order, followed by exactly one
-line feed (U+000A). The line is then written to standard output. `print` has
-type unit and returns after the line has been written.
+line feed (U+000A). The line is then written to standard output, and `print`
+has type unit. A `print` whose line is written without error returns once the
+line has been handed to the operating system; `print` also returns normally
+when the operating system refuses part of the line, as `REQ-064` describes.
 
 `print` is not a value: it may appear only as a statement, as the tail of
 a block whose expected type is unit, or as the tail of a block whose value is
@@ -51,20 +53,39 @@ in a pipe in the usual way. The contract is the bytes and their order, not a
 single system call: a line MAY be written with more than one write operation,
 and a line longer than the print buffer is written in chunks.
 
-If the operating system accepts only part of a write, the compiler's runtime
-retries the remaining bytes of that chunk; when the retries succeed, the
-logical output MUST still be the complete line. The complete-line guarantee
-applies only to a write that ultimately succeeds: if a write cannot make
-progress — it returns zero bytes, or an error other than interruption or a
-retryable condition — the attempt to write that chunk ends without a
-diagnostic and the program continues: the bytes of that chunk which were not
-accepted are dropped, while the rest of the line (later chunks of the same
-`print`, the newline, and later `print` statements) is still attempted. A
-failed write therefore truncates the line at the boundary of the internal
-chunk that could not be written, and the exact boundary depends on the print
-buffer size; the bytes accepted before the failure remain, and no later
-write is suppressed. M1 makes no guarantee about interleaving with other
-processes that share the same file descriptor.
+The bytes of a line are grouped into chunks by the print buffer, and a chunk
+is the unit that is written and that can fail. A retry re-issues only the
+bytes of its chunk the operating system has not yet accepted, and those bytes
+are contiguous from that point on. If the operating system accepts only part
+of a write, the compiler's runtime retries the remaining bytes of that chunk;
+when the retries succeed, the logical output MUST still be the complete line.
+The complete-line guarantee applies only to a line whose chunks all ultimately
+succeed, and it is a statement about the bytes of each chunk, not about the
+number of write operations: an implementation MAY issue such a line as one
+write or as several.
+
+A failed chunk does not fail the program. A write fails when it makes no
+progress: it returns zero bytes, or it returns an error other than
+interruption or a retryable condition. A chunk is also abandoned when the
+runtime must wait for the descriptor to accept bytes and that wait itself
+fails with an error other than interruption; an interrupted wait is not a
+failure, and the chunk is still pending after it. In each of these cases the
+attempt to write that chunk ends without a diagnostic and the program
+continues: the bytes of that chunk which were not accepted are dropped, and
+nothing is written on their behalf later. The later chunks of the same line
+are still attempted, and so are the later `print` statements. The bytes
+accepted before the failure remain, and no later write is suppressed.
+
+The newline belongs to the chunk that holds it, so a failed chunk takes an
+unaccepted newline with it and it is not written separately afterwards. When
+the newline lies in a chunk the runtime has not tried yet, that chunk is
+attempted as usual. What reaches the descriptor is therefore the accepted
+bytes of every chunk that could be written, in order, with a failed chunk
+contributing only the prefix that was accepted before the error. When a
+middle chunk fails that way the line loses the bytes of that chunk only, so
+the loss is a gap in the middle of the line and not a truncation at its end;
+where the gap falls depends on the print buffer size. M1 makes no guarantee
+about interleaving with other processes that share the same file descriptor.
 
 ## Exit status
 
