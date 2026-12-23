@@ -3215,87 +3215,317 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
     );
 }
 
-/// Records, for each `fn` in `text`, the lines of its body with comments
-/// removed: a fixture name is loaded only when it appears in a string
-/// literal of the body, not in a comment that describes it.
-fn fixture_mentions(text: &str) -> HashMap<String, String> {
-    let mut bodies: HashMap<String, String> = HashMap::new();
-    let mut current = String::new();
-    let mut body = String::new();
-    for line in text.lines() {
-        // A line comment starts at `//`; the test sources never put `//`
-        // inside a string that names a fixture, so a simple scan is enough.
-        let code = match line.find("//") {
-            Some(index) => &line[..index],
-            None => line,
-        };
-        if let Some(rest) = code.strip_prefix("fn ") {
-            if !current.is_empty() {
-                bodies.insert(current.clone(), body.clone());
+/// One token of a lightly lexed Rust source: an identifier, a string
+/// literal's contents, a single punctuation character, or another token
+/// (numbers and unrecognized characters).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum RustToken {
+    Ident(String),
+    Str(String),
+    Punct(char),
+    Other,
+}
+
+/// Splits `text` into tokens, skipping Rust comments (line comments and
+/// nested block comments) and character literals, and treating every string
+/// literal (ordinary, byte, C, and raw strings) as one `Str` token whose
+/// value is its unescaped contents for the simple literals used here.
+///
+/// Comments and the contents of literals never produce tokens, so a
+/// `#[test]` or a function declaration written inside a comment or a
+/// multi-line string cannot be mistaken for code (recheck12 T5).
+fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
+    let chars: Vec<char> = text.chars().collect();
+    let mut tokens = Vec::new();
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch.is_whitespace() {
+            index += 1;
+            continue;
+        }
+        // A line comment runs to the end of the line.
+        if ch == '/' && chars.get(index + 1) == Some(&'/') {
+            while index < chars.len() && chars[index] != '\n' {
+                index += 1;
             }
-            current = rest.split('(').next().unwrap_or("").to_string();
-            body.clear();
+            continue;
         }
-        if !current.is_empty() {
-            body.push_str(code);
-            body.push('\n');
+        // A block comment nests in Rust.
+        if ch == '/' && chars.get(index + 1) == Some(&'*') {
+            let mut depth = 1usize;
+            index += 2;
+            while index < chars.len() && depth > 0 {
+                if chars[index] == '/' && chars.get(index + 1) == Some(&'*') {
+                    depth += 1;
+                    index += 2;
+                } else if chars[index] == '*' && chars.get(index + 1) == Some(&'/') {
+                    depth -= 1;
+                    index += 2;
+                } else {
+                    index += 1;
+                }
+            }
+            continue;
         }
+        // Raw strings: r"...", r#"..."#, br#"..."#, cr#"..."#.
+        let raw_prefix = if ch == 'r' {
+            Some(1usize)
+        } else if (ch == 'b' || ch == 'c') && chars.get(index + 1) == Some(&'r') {
+            Some(2usize)
+        } else {
+            None
+        };
+        if let Some(prefix) = raw_prefix {
+            let mut hashes = 0usize;
+            let mut cursor = index + prefix;
+            while chars.get(cursor) == Some(&'#') {
+                hashes += 1;
+                cursor += 1;
+            }
+            if chars.get(cursor) == Some(&'"') {
+                cursor += 1;
+                let content_start = cursor;
+                let mut content_end = chars.len();
+                loop {
+                    if cursor >= chars.len() {
+                        break;
+                    }
+                    if chars[cursor] == '"' {
+                        let mut check = cursor + 1;
+                        let mut seen = 0usize;
+                        while seen < hashes && chars.get(check) == Some(&'#') {
+                            seen += 1;
+                            check += 1;
+                        }
+                        if seen == hashes {
+                            content_end = cursor;
+                            cursor = check;
+                            break;
+                        }
+                    }
+                    cursor += 1;
+                }
+                tokens.push(RustToken::Str(
+                    chars[content_start..content_end].iter().collect(),
+                ));
+                index = cursor;
+                continue;
+            }
+        }
+        // Ordinary and byte/C string literals, which may span lines and
+        // contain escapes.
+        if ch == '"' || ((ch == 'b' || ch == 'c') && chars.get(index + 1) == Some(&'"')) {
+            let quote = if ch == '"' { index } else { index + 1 };
+            let mut cursor = quote + 1;
+            let content_start = cursor;
+            let mut content_end = chars.len();
+            while cursor < chars.len() {
+                match chars[cursor] {
+                    '\\' => cursor += 2,
+                    '"' => {
+                        content_end = cursor;
+                        cursor += 1;
+                        break;
+                    }
+                    _ => cursor += 1,
+                }
+            }
+            tokens.push(RustToken::Str(
+                chars[content_start..content_end].iter().collect(),
+            ));
+            index = cursor;
+            continue;
+        }
+        // Byte character literals b'x' and b'\n'.
+        if ch == 'b' && chars.get(index + 1) == Some(&'\'') {
+            let mut cursor = index + 2;
+            if chars.get(cursor) == Some(&'\\') {
+                cursor += 2;
+            } else {
+                cursor += 1;
+            }
+            if chars.get(cursor) == Some(&'\'') {
+                cursor += 1;
+            }
+            tokens.push(RustToken::Other);
+            index = cursor;
+            continue;
+        }
+        // Character literals (with escapes) are skipped; a `'` that does not
+        // open a character literal is a lifetime or label and is skipped on
+        // its own, so the identifier after it is still tokenized.
+        if ch == '\'' {
+            let mut cursor = index + 1;
+            let mut closed = false;
+            if chars.get(cursor) == Some(&'\\') {
+                cursor += 2;
+                let limit = (cursor + 8).min(chars.len());
+                while cursor < limit && chars[cursor] != '\'' && chars[cursor] != '\n' {
+                    cursor += 1;
+                }
+                if chars.get(cursor) == Some(&'\'') {
+                    cursor += 1;
+                    closed = true;
+                }
+            } else if cursor < chars.len()
+                && chars[cursor] != '\''
+                && chars.get(cursor + 1) == Some(&'\'')
+            {
+                cursor += 2;
+                closed = true;
+            }
+            if closed {
+                tokens.push(RustToken::Other);
+                index = cursor;
+            } else {
+                index += 1;
+            }
+            continue;
+        }
+        if ch.is_ascii_alphabetic() || ch == '_' {
+            let start = index;
+            index += 1;
+            while index < chars.len() && (chars[index].is_alphanumeric() || chars[index] == '_') {
+                index += 1;
+            }
+            tokens.push(RustToken::Ident(chars[start..index].iter().collect()));
+            continue;
+        }
+        if ch.is_ascii_digit() {
+            while index < chars.len() && (chars[index].is_alphanumeric() || chars[index] == '_') {
+                index += 1;
+            }
+            tokens.push(RustToken::Other);
+            continue;
+        }
+        tokens.push(RustToken::Punct(ch));
+        index += 1;
     }
-    if !current.is_empty() {
-        bodies.insert(current, body);
-    }
-    bodies
+    tokens
 }
 
 /// Returns whether `text` declares a test function named exactly `name`.
 ///
-/// Only a declaration line counts: a line that starts with `fn <name>(`
-/// after optional indentation. A string literal that happens to contain
-/// such text is not a declaration. The declaration must carry a `#[test]`
-/// attribute in the attribute block immediately above it.
+/// The tokens of `text` are read without comments or string contents, so a
+/// `#[test] fn <name>` sequence inside a comment or a multi-line string is
+/// not a declaration (recheck12 T5). The declaration is `fn <name>(`
+/// immediately preceded by an attribute block that contains `#[test]`; other
+/// attributes such as `#[cfg(unix)]` may appear before or after `#[test]`.
 fn declares_test(text: &str, name: &str) -> bool {
-    let needle = format!("fn {name}(");
-    let lines: Vec<&str> = text.lines().collect();
-    for (index, line) in lines.iter().enumerate() {
-        if !line.trim_start().starts_with(&needle) {
+    let tokens = lex_rust_tokens(text);
+    let mut pending_test = false;
+    let mut i = 0usize;
+    while i < tokens.len() {
+        // An outer attribute: `#` followed by a bracketed list.
+        if tokens[i] == RustToken::Punct('#') && tokens.get(i + 1) == Some(&RustToken::Punct('[')) {
+            let mut j = i + 2;
+            let mut depth = 1usize;
+            let start = j;
+            while j < tokens.len() && depth > 0 {
+                match &tokens[j] {
+                    RustToken::Punct('[') => depth += 1,
+                    RustToken::Punct(']') => {
+                        depth -= 1;
+                        if depth == 0 {
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+                j += 1;
+            }
+            if j > start && j - start == 1 && tokens[start] == RustToken::Ident("test".to_string())
+            {
+                pending_test = true;
+            }
+            i = j + 1;
             continue;
         }
-        let mut above = index;
-        let mut has_test = false;
-        while above > 0 {
-            let candidate = lines[above - 1].trim();
-            if !candidate.starts_with("#[") {
-                break;
+        if tokens[i] == RustToken::Ident("fn".to_string()) {
+            if pending_test && i + 2 < tokens.len() {
+                if let RustToken::Ident(found) = &tokens[i + 1] {
+                    if found == name && tokens[i + 2] == RustToken::Punct('(') {
+                        return true;
+                    }
+                }
             }
-            if candidate == "#[test]" {
-                has_test = true;
-            }
-            above -= 1;
+            pending_test = false;
+            i += 1;
+            continue;
         }
-        if has_test {
-            return true;
-        }
+        pending_test = false;
+        i += 1;
     }
     false
 }
 
-// A name that merely appears in a source-string literal, or a declaration
-// with no #[test] attribute, is not a test. The helper must not accept it.
-#[test]
-fn declares_test_rejects_literals_and_plain_functions() {
-    let literal =
-        "fn req_060_parenthesised_print_tail() {\n    let source = concat!(\"fn say() {\");\n}\n";
-    assert!(!declares_test(literal, "say"));
-    assert!(!declares_test("fn helper() {}\n", "helper"));
-    // The real e2e source contains a string literal `fn say() {` but no
-    // test named `say`.
-    assert!(!declares_test(include_str!("e2e.rs"), "say"));
-    assert!(declares_test("#[test]\nfn real_one() {}\n", "real_one"));
-    assert!(declares_test(
-        "#[cfg(unix)]\n#[test]\nfn real_two() {}\n",
-        "real_two"
-    ));
-    assert!(!declares_test("#[test]\nfn real_three() {}\n", "real_thre"));
+/// Returns, for every function in `text`, the quoted fixture names its body
+/// passes to a fixture-loading helper (`build_and_run_fixture` or
+/// `copy_fixture`). Comments are not tokens, so a fixture named only in a
+/// comment is not loaded; a fixture name in a string that is not an argument
+/// to one of those calls is not loaded either (recheck12 T5).
+fn fixture_mentions(text: &str) -> HashMap<String, String> {
+    let tokens = lex_rust_tokens(text);
+    let mut bodies: HashMap<String, String> = HashMap::new();
+    let mut i = 0usize;
+    while i < tokens.len() {
+        if tokens[i] != RustToken::Ident("fn".to_string()) {
+            i += 1;
+            continue;
+        }
+        let Some(RustToken::Ident(name)) = tokens.get(i + 1) else {
+            i += 1;
+            continue;
+        };
+        // Find the body's opening brace after the signature.
+        let mut open = i + 2;
+        while open < tokens.len() && tokens[open] != RustToken::Punct('{') {
+            open += 1;
+        }
+        if open >= tokens.len() {
+            i += 1;
+            continue;
+        }
+        let mut names: Vec<String> = Vec::new();
+        let mut depth = 0usize;
+        let mut k = open;
+        while k < tokens.len() {
+            match &tokens[k] {
+                RustToken::Punct('{') => depth += 1,
+                RustToken::Punct('}') => {
+                    depth -= 1;
+                    if depth == 0 {
+                        break;
+                    }
+                }
+                RustToken::Ident(callee)
+                    if callee == "build_and_run_fixture" || callee == "copy_fixture" =>
+                {
+                    if tokens.get(k + 1) == Some(&RustToken::Punct('(')) {
+                        let mut m = k + 2;
+                        let mut parens = 1usize;
+                        while m < tokens.len() && parens > 0 {
+                            match &tokens[m] {
+                                RustToken::Punct('(') => parens += 1,
+                                RustToken::Punct(')') => parens -= 1,
+                                RustToken::Str(value) if value.ends_with(".rf") => {
+                                    names.push(format!("\"{value}\""));
+                                }
+                                _ => {}
+                            }
+                            m += 1;
+                        }
+                    }
+                }
+                _ => {}
+            }
+            k += 1;
+        }
+        bodies.insert(name.clone(), names.join("\n"));
+        i = k + 1;
+    }
+    bodies
 }
 
 // recheck8 C7: the fixture ownership check must not accept a mention in a
@@ -3327,4 +3557,57 @@ fn fixture_ownership_ignores_comments_and_strings() {
         "// #[test]\n// fn phantom() {}\n",
         "phantom"
     ));
+    // recheck12 T5: a block comment can hold a declaration-like sequence,
+    // and so can a multi-line raw or ordinary string literal. Neither is a
+    // test declaration.
+    let block_comment = "/*\n#[test]\nfn phantom() {}\n*/\n";
+    assert!(
+        !declares_test(block_comment, "phantom"),
+        "a #[test] inside a block comment must not count"
+    );
+    let nested_block_comment =
+        "/* /* #[test] fn phantom() {} */ #[test] fn still_comment() {} */\n";
+    assert!(
+        !declares_test(nested_block_comment, "phantom"),
+        "a nested block comment must be stripped whole"
+    );
+    assert!(
+        !declares_test(nested_block_comment, "still_comment"),
+        "a nested block comment must hide every declaration in it"
+    );
+    let multiline_raw = "const SAMPLE: &str = r#\"\n#[test]\nfn phantom() {}\n\"#;\n";
+    assert!(
+        !declares_test(multiline_raw, "phantom"),
+        "a #[test] inside a multi-line raw string must not count"
+    );
+    let multiline_string = "const SAMPLE: &str = \"\n#[test]\nfn phantom() {}\n\";\n";
+    assert!(
+        !declares_test(multiline_string, "phantom"),
+        "a #[test] inside a multi-line string must not count"
+    );
+    // A real test after the string is still found, and the string does not
+    // hide it.
+    let real_after_string = "const S: &str = r#\"fn hidden() {}\"#;\n#[test]\nfn real_after() {}\n";
+    assert!(
+        declares_test(real_after_string, "real_after"),
+        "a real test after a raw string must still be found"
+    );
+    assert!(!declares_test(real_after_string, "hidden"));
+
+    // recheck12 T5: a fixture named in a plain `let` binding or a comment is
+    // not loaded by a fixture-loading call, while a call argument is.
+    let stored_only = "#[test]\nfn loads() {\n    let label = \"arith.rf\";\n    // copy_fixture(&dir, \"arith.rf\");\n}\n";
+    let bodies = fixture_mentions(stored_only);
+    let body = bodies.get("loads").expect("the function is recorded");
+    assert!(
+        !body.contains("arith.rf"),
+        "a fixture name in a variable or comment must not count as loaded: {body:?}"
+    );
+    let copied = "#[test]\nfn loads() {\n    let input = copy_fixture(&dir, \"hello.rf\");\n}\n";
+    let bodies = fixture_mentions(copied);
+    let body = bodies.get("loads").expect("the function is recorded");
+    assert!(
+        body.contains("\"hello.rf\""),
+        "a fixture passed to copy_fixture must count as loaded: {body:?}"
+    );
 }

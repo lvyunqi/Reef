@@ -38,6 +38,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 T5: the traceability checks in `compiler/tests/diagnostics.rs`
+  now tokenize the scanned Rust sources and skip comments, so a `#[test]`
+  or `fn` inside a line comment, a nested block comment, or a multi-line
+  string or raw string is not a declaration. Fixture ownership is also
+  bound to the fixture-loading calls (`build_and_run_fixture` and
+  `copy_fixture`) instead of any string mention, so a fixture name stored
+  in a `let` binding or a comment no longer counts as loaded; the unit
+  tests add those counterexamples.
 - recheck12 T4: REQ-084 now has an observable side-effect check.
   `req_084_build_does_not_execute_the_linked_program` uses a `cc`
   stand-in that builds a real ELF program writing a marker file at an
