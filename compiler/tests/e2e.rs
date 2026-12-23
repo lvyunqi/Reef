@@ -2247,8 +2247,16 @@ fn req_064_poll_interrupted_is_retried() {
 /// chunk are distinguishable in the output (recheck12 T2).
 #[cfg(target_os = "linux")]
 fn cycling_letters(start: u8, len: usize) -> String {
+    // Wrap inside the alphabet of `start`, so the bytes stay letters: a bare
+    // `start + index % 26` would pass beyond `Z` or `z` into characters such
+    // as the backslash and the quote, which a Reef string literal cannot hold.
+    let base = if start.is_ascii_uppercase() {
+        b'A'
+    } else {
+        b'a'
+    };
     (0..len)
-        .map(|index| (start + (index % 26) as u8) as char)
+        .map(|index| (base + (start - base + (index % 26) as u8) % 26) as char)
         .collect()
 }
 
@@ -2356,7 +2364,7 @@ fn req_064_short_write_then_failure_across_chunks_keeps_prefix() {
     // cumulative offset 1027 that failed with -1. `badbuf` instead of `fail`
     // would mean the retry did not start at the fourth byte of the middle
     // chunk, so a retry that resent the whole chunk could not pass.
-    let want = format!("{a}MNO{c}\\nnext\\n");
+    let want = format!("{a}MNO{c}\nnext\n");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         want,
