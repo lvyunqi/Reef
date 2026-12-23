@@ -38,6 +38,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck11 A1: a type mismatch where a binary operator produces the wrong type
+  for its position now reports E1101 at the start of the whole expression, as
+  REQ-031/REQ-032/REQ-071 require, instead of at the operator token. A
+  parenthesised tail or `return` operand reports at its opening
+  parenthesis; the help still names the position (tail value, returned value,
+  or expected type) and says whether arithmetic or a comparison produced the
+  value. Operand errors (E1104) still report at the operator. New corpus cases
+  `binary_result_in_tail`, `parenthesised_tail_binary_result`, `parenthesised_return_binary_result`
+  and sema location assertions; corpus count is now 132.
 - recheck11 A3: a `print` used as an `if` or `while` condition (directly or in
   parentheses) now keeps the condition-aware help: move the call to a statement
   first, then give the condition a `Bool` expression such as `true`. The arguments

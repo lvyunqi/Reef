@@ -551,6 +551,15 @@ impl Checker<'_> {
         if self.is_main && expected == HType::Unit {
             return Err(type_mismatch_in_main(checked.location, found));
         }
+        if let Some(op) = outer_binary_operator(expr) {
+            return Err(mismatch_in_operator_position(
+                checked.location,
+                expected,
+                found,
+                op,
+                Context::Tail(expected),
+            ));
+        }
         Err(type_mismatch(checked.location, expected, found))
     }
 
@@ -585,6 +594,15 @@ impl Checker<'_> {
         }
         if self.return_type == HType::Unit {
             return Err(type_mismatch_in_unit_return(checked.location, checked.ty));
+        }
+        if let Some(op) = outer_binary_operator(expr) {
+            return Err(mismatch_in_operator_position(
+                checked.location,
+                self.return_type,
+                checked.ty,
+                op,
+                Context::Return(self.return_type),
+            ));
         }
         Err(type_mismatch(
             checked.location,
@@ -806,42 +824,19 @@ impl Checker<'_> {
                         (lhs, rhs)
                     }
                 };
-                let tail = match self.context {
-                    Context::Tail(expected) if expected != HType::Unit => Some(expected),
-                    _ => None,
-                };
+                // Only the operand types are decided here. Whether the
+                // operator's own result satisfies the surrounding position
+                // is decided by the caller that holds the full expression,
+                // so a mismatch is reported at the start of that expression
+                // (for example the `(` of a parenthesised group) rather than
+                // at the operator inside it (recheck11 A1).
                 let result = check_binary_operand_types(
                     *op_loc,
                     *op,
                     lhs.ty,
                     rhs.ty,
                     required_type(self.context),
-                    tail,
-                    self.context,
                 )?;
-                // The operands may be valid while the operator's own result
-                // cannot satisfy a non-unit tail or return position; report
-                // the position's required value in the help instead of
-                // letting the position check offer an edit that fails there.
-                let needed = match self.context {
-                    Context::Tail(expected) | Context::Return(expected)
-                        if expected != HType::Unit =>
-                    {
-                        Some(expected)
-                    }
-                    _ => None,
-                };
-                if let Some(expected) = needed
-                    && result != expected
-                {
-                    return Err(mismatch_in_operator_position(
-                        location,
-                        expected,
-                        result,
-                        *op,
-                        self.context,
-                    ));
-                }
                 Ok(hir::Expr {
                     kind: hir::ExprKind::Binary {
                         op: *op,
@@ -878,8 +873,6 @@ fn check_binary_operand_types(
     lhs: HType,
     rhs: HType,
     required: Option<HType>,
-    tail: Option<HType>,
-    context: Context,
 ) -> Result<HType, Diagnostic> {
     use BinOp::*;
     let operands_match = match op {
@@ -894,21 +887,19 @@ fn check_binary_operand_types(
         Eq | Ne | Lt | Le | Gt | Ge | And | Or => HType::Bool,
         Add | Sub | Mul | Div | Rem => HType::Int,
     };
-    // A non-unit tail needs the operator's result type to match: a valid
-    // comparison still cannot provide an `Int` tail value, and no edit to
-    // its operands changes that (review-9a99154 3).
-    if let Some(expected) = tail
-        && result != expected
-    {
-        return Err(mismatch_in_operator_position(
-            op_location,
-            expected,
-            result,
-            op,
-            context,
-        ));
-    }
     Ok(result)
+}
+
+/// Returns the binary operator at the top of `expr` after stripping any
+/// enclosing parentheses, so a result-type mismatch can keep the
+/// operator-aware help while still being reported at the start of the whole
+/// expression (recheck11 A1).
+fn outer_binary_operator(expr: &ast::Expr) -> Option<BinOp> {
+    match &expr.kind {
+        ExprKind::Paren(inner) => outer_binary_operator(inner),
+        ExprKind::Binary { op, .. } => Some(*op),
+        _ => None,
+    }
 }
 
 // Flow analysis. All of it is purely syntactic: there is no constant folding.
@@ -2858,6 +2849,25 @@ mod tests {
         assert_eq!(d.code, codes::E1101);
         // REQ-032: a mismatched tail is reported at the start of the tail.
         assert_eq!(d.location, Location::new(1, 17));
+        // recheck11 A1: a parenthesised binary tail is reported at its
+        // opening parenthesis, and a parenthesised binary return operand at
+        // its opening parenthesis too, not at the operator inside.
+        let d = err("fn f() -> Bool { (1 + 2) }
+fn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        assert_eq!(d.location, Location::new(1, 18));
+        let d = err("fn f() -> Bool { return (1 + 2); }
+fn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        assert_eq!(d.location, Location::new(1, 25));
+        let d = err("fn f() -> Bool { 1 + 2 }
+fn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        assert_eq!(d.location, Location::new(1, 18));
+        // The operand-error control still reports at the operator.
+        let d = err("fn main() { let x = 1 + true; }");
+        assert_eq!(d.code, codes::E1104);
+        assert_eq!(d.location, Location::new(1, 23));
     }
 
     #[test]
@@ -3547,6 +3557,9 @@ fn main() { }");
         let d = err("fn f() -> Int { return true && false; }
 fn main() { }");
         assert_eq!(d.code, codes::E1101);
+        // recheck11 A1: the mismatch is reported at the start of the
+        // returned expression, not at the operator inside it.
+        assert_eq!(d.location, Location::new(1, 24));
         assert!(
             d.help.contains("return a value of type `Int`"),
             "{}",

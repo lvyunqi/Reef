@@ -980,6 +980,48 @@ const CASES: &[Case] = &[
         help: "write a function definition starting with `fn` at this position, or remove the unexpected token.",
     },
     Case {
+        name: "binary_result_in_tail",
+        source: "fn f() -> Bool {
+    1 + 2
+}
+fn main() { }
+",
+        code: "E1101",
+        line: 2,
+        column: 5,
+        message: "type mismatch: expected `Bool`, found `Int`",
+        reason: "a value of type `Int` cannot be used where `Bool` is required; Reef has no implicit conversions.",
+        help: "give the function a tail value of type `Bool` or an explicit `return`, because arithmetic produces an `Int`.",
+    },
+    Case {
+        name: "parenthesised_return_binary_result",
+        source: "fn f() -> Bool {
+    return (1 + 2);
+}
+fn main() { }
+",
+        code: "E1101",
+        line: 2,
+        column: 12,
+        message: "type mismatch: expected `Bool`, found `Int`",
+        reason: "a value of type `Int` cannot be used where `Bool` is required; Reef has no implicit conversions.",
+        help: "return a value of type `Bool`, because arithmetic produces an `Int`.",
+    },
+    Case {
+        name: "parenthesised_tail_binary_result",
+        source: "fn f() -> Int {
+    (true && false)
+}
+fn main() { }
+",
+        code: "E1101",
+        line: 2,
+        column: 5,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "give the function a tail value of type `Int` or an explicit `return`, because a comparison produces a `Bool`.",
+    },
+    Case {
         name: "return_call_wrong_type",
         source: "fn g() -> Bool { true }\nfn f() -> Int { return g(); }\nfn main() { }\n",
         code: "E1101",
@@ -1481,8 +1523,11 @@ const CALL_ERRORS: &[&str] = &[
 /// Case names exercised by one grouped diagnostic test.
 const RETURN_ERRORS: &[&str] = &[
     "bare_return_in_int_fn",
+    "binary_result_in_tail",
     "if_missing_else_value",
     "missing_return_value",
+    "parenthesised_return_binary_result",
+    "parenthesised_tail_binary_result",
     "print_as_nonunit_tail",
     "return_at_top_level",
     "return_call_wrong_type",
@@ -2601,8 +2646,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 129, "the diagnostic corpus has 129 cases");
-    assert_eq!(CASES.len(), 129, "the case table has 129 rows");
+    assert_eq!(names.len(), 132, "the diagnostic corpus has 132 cases");
+    assert_eq!(CASES.len(), 132, "the case table has 132 rows");
 }
 
 /// Returns the diagnostic code shown on the first standard error line, such
