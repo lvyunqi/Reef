@@ -38,6 +38,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 T4: REQ-084 now has an observable side-effect check.
+  `req_084_build_does_not_execute_the_linked_program` uses a `cc`
+  stand-in that builds a real ELF program writing a marker file at an
+  absolute path when it runs; after `reef build` the marker is absent and
+  the output directory holds only the expected files, while running the
+  output explicitly creates the marker.
 - recheck12 T3: the linked-ELF boundary checks gained their missing
   controls in `compiler/src/link.rs`. `PT_INTERP` now has the shortest
   valid segment (`b"a\0"`) and a first-byte-only fault (`b"\0a\0"`, plus a

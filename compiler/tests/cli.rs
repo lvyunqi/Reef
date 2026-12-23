@@ -514,6 +514,82 @@ fn req_084_build_does_not_execute_program() {
     );
 }
 
+// REQ-084: a build never executes the linked product, even when the linker
+// is a wrapper that produces a program with an observable side effect
+// (recheck12 T4). The `cc` stand-in compiles a small C program that writes a
+// marker file at an absolute path outside the build directory when it runs,
+// and writes the program to the partial output. A build that ran either the
+// partial or the final output would create the marker; after the build the
+// marker must not exist, and only running the output explicitly creates it.
+
+#[cfg(unix)]
+#[test]
+fn req_084_build_does_not_execute_the_linked_program() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-noexec-side-effect");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let marker = dir.join("marker");
+    let source_c = dir.join("flag.c");
+    fs::write(
+        &source_c,
+        format!(
+            "#include <stdio.h>\nint main(void) {{ FILE *f = fopen(\"{}\", \"w\"); if (f) {{ fputs(\"ran\\n\", f); fclose(f); }} puts(\"flag program\"); return 0; }}\n",
+            marker.display()
+        ),
+    )
+    .expect("write flag source");
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    // $1 is `-o`, $2 the partial output, $3 the object path: ignore the
+    // object and compile the flag program with the real compiler instead, so
+    // the linked product really would write the marker if anything executed
+    // it. The stand-in uses an absolute path so it cannot call itself through
+    // the PATH entry that reaches it.
+    let real_cc = Command::new("sh")
+        .arg("-c")
+        .arg("command -v cc")
+        .output()
+        .expect("locate cc");
+    let real_cc = String::from_utf8_lossy(&real_cc.stdout).trim().to_string();
+    assert!(!real_cc.is_empty(), "no system cc found");
+    fs::write(
+        &cc,
+        format!(
+            "#!/bin/sh\nexec \"{}\" -o \"$2\" \"{}\"\n",
+            real_cc,
+            source_c.display()
+        ),
+    )
+    .expect("write cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert_eq!(run.err(), "");
+    assert!(
+        !marker.exists(),
+        "the build executed the linked program: the marker file was created"
+    );
+    assert_eq!(dir.entries(), vec!["bin", "flag.c", "hello.rf", "prog"]);
+
+    // Running the output by hand does create the marker.
+    let run = run_program(&dir.join("prog"));
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_eq!(run.out(), "flag program\n");
+    assert_eq!(run.err(), "");
+    assert!(
+        marker.exists(),
+        "running the output did not create its marker file"
+    );
+    assert_eq!(fs::read_to_string(&marker).expect("read marker"), "ran\n");
+}
+
 // REQ-085: usage errors are reported before any stage runs, exit 2, and
 // print `error: <message>` plus a usage line to standard error.
 
