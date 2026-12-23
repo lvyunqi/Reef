@@ -473,16 +473,22 @@ impl Parser<'_> {
     /// `depth + 1 + height`, where `depth` is the depth before the call.
     fn expression_height(&mut self) -> Result<(Expr, u32), Diagnostic> {
         let location = self.peek().location;
-        self.expression_at(location)
+        self.expression_at(location, false)
     }
 
     /// Parses one expression, charging its entry level and reporting a level
     /// past the bound at `location`.
     ///
-    /// A parenthesised group passes the location of its opening parenthesis,
-    /// so the group that would open the level past the bound is reported at
-    /// that parenthesis rather than at the first token inside it.
-    fn expression_at(&mut self, location: Location) -> Result<(Expr, u32), Diagnostic> {
+    /// A parenthesised group passes the location of its opening parenthesis
+    /// and `from_group = true`, so the group that would open the level past
+    /// the bound is reported at that parenthesis rather than at the first
+    /// token inside it, and is told to simplify the expression rather than
+    /// to remove blocks (recheck12 A7).
+    fn expression_at(
+        &mut self,
+        location: Location,
+        from_group: bool,
+    ) -> Result<(Expr, u32), Diagnostic> {
         // The token must be able to begin an expression before the level is
         // charged: at the nesting bound an illegal token such as `=` or `;`
         // is a syntax error (E0201) at that token, not E0204, because it
@@ -502,10 +508,11 @@ impl Parser<'_> {
             // applies; judging by the next token alone told a group's `(`
             // to remove blocks (recheck11 A6).
             let expression_levels = self.depth - self.block_depth;
-            if self.block_depth >= MAX_NESTING_DEPTH
-                || (self.block_depth > 0
-                    && expression_levels <= 1
-                    && !starts_shallow_operand(&self.peek().kind))
+            if !from_group
+                && (self.block_depth >= MAX_NESTING_DEPTH
+                    || (self.block_depth > 0
+                        && expression_levels <= 1
+                        && !starts_shallow_operand(&self.peek().kind)))
             {
                 return Err(too_deep_block(location, self.block_depth));
             }
@@ -709,7 +716,7 @@ impl Parser<'_> {
             TokenKind::LParen => {
                 self.bump();
                 self.open_closers.push("`)`");
-                let parsed = self.expression_at(location);
+                let parsed = self.expression_at(location, true);
                 let closed = match parsed {
                     Ok((inner, inner_height)) => match self.expect(
                         &TokenKind::RParen,

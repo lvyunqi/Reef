@@ -189,7 +189,9 @@ chain.
 which depends on the construct that introduces that level:
 
 - a block: the `{` of the block that would be the 513th block;
-- a parenthesised group: its `(` (not the first token inside it);
+- a parenthesised group: its `(` (not the first token inside it); the help
+  names simplifying the expression, even when the first token inside is a
+  leaf;
 - a prefix operator: the operator token;
 - a binary fold: the operator token of the fold that would form the 513th
   level (for a left-associative chain, the operator that makes the tree root

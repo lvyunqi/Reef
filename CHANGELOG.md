@@ -38,6 +38,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 A7: a parenthesised group refused at the nesting bound (for
+  example 511 blocks with `let x = (1);`) now gets the expression help
+  instead of the remove-blocks help, because `expression_at` knows the level
+  comes from the group; a literal leaf or a call argument leaf still names
+  the blocks.
 - recheck12 A5: a unit function used as the unknown left side of `==`/`!=`
   no longer says "the other side's type" (it names `Int` or `Bool` and
   compare the other operand); a unit function in a condition keeps the

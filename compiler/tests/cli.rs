@@ -3087,6 +3087,58 @@ fn main() {}{}f(1);{}",
         run.err()
     );
 
+    // recheck12 A7: 511 blocks with `let x = (1);` refuse the group's `(`,
+    // an expression construct of its own, so the help names simplifying the
+    // expression rather than removing blocks; `let x = 1;` still parses, and
+    // the argument leaf `f(1)` still names the blocks.
+    let block_group = format!(
+        "fn main() {}{}{}",
+        "{".repeat(511),
+        "let x = (1);",
+        "}".repeat(511)
+    );
+    let input = write_source(&dir, "blocks-511-group.rf", &block_group);
+    let run = reef(&dir, &["build", &input, "-o", "blocks-511-group.out"]);
+    assert_eq!(run.status, 1, "stderr:\n{}", run.err());
+    assert!(
+        run.err().contains("simplify the expression"),
+        "a group past the bound must suggest simplifying it: {:?}",
+        run.err()
+    );
+    assert!(
+        !run.err().contains("reduce the number of nested blocks"),
+        "a parenthesised group is not a block: {:?}",
+        run.err()
+    );
+    let block_leaf = format!(
+        "fn main() {}{}{}",
+        "{".repeat(511),
+        "let x = 1;",
+        "}".repeat(511)
+    );
+    let input = write_source(&dir, "blocks-511-leaf.rf", &block_leaf);
+    let run = reef(&dir, &["build", &input, "-o", "blocks-511-leaf.out"]);
+    assert!(
+        !run.err().contains("error[E0204]"),
+        "511 blocks with a literal leaf should be inside the bound: {:?}",
+        run.err()
+    );
+    let call_leaf = format!(
+        "fn f(x: Int) {{ }}
+fn main() {}{}{}",
+        "{".repeat(511),
+        "f(1);",
+        "}".repeat(511)
+    );
+    let input = write_source(&dir, "blocks-511-call.rf", &call_leaf);
+    let run = reef(&dir, &["build", &input, "-o", "blocks-511-call.out"]);
+    assert_eq!(run.status, 1, "stderr:\n{}", run.err());
+    assert!(
+        run.err().contains("reduce the number of nested blocks"),
+        "the argument leaf must still name the blocks: {:?}",
+        run.err()
+    );
+
     // One fewer block still builds: the suggested edit is the fix.
     let input = write_source(&dir, "blocks-510-again.rf", &source(510));
     let run = reef(&dir, &["build", &input, "-o", "blocks-510-again.out"]);
