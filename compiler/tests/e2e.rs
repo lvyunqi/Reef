@@ -2433,10 +2433,12 @@ fn req_064_short_write_recovers_across_chunked_print() {
     let input = write_source(&dir, "case.rf", &source);
     build_ok(&dir, &input, "prog");
 
-    // The shim logs each short write as "short <requested> <returned>" and
-    // halves any write of more than two bytes: the test asserts that at least
-    // one positive short write really happened, so it cannot pass merely
-    // because the shim missed the write.
+    // The shim records the cumulative bytes accepted before each write and
+    // cuts the first write inside the second 1 KiB chunk in half. It logs the
+    // short write as "short <offset> <requested> <returned>", so the test
+    // proves the middle chunk itself was shortened and the complete line was
+    // reassembled byte for byte (review-9a99154 section 4). Without the cut
+    // the test cannot pass.
     let shim = dir.join("shim.c");
     fs::write(
         &shim,
@@ -2449,26 +2451,31 @@ fn req_064_short_write_recovers_across_chunked_print() {
             "#include <string.h>\n",
             "#include <stdio.h>\n",
             "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
-            "static void note(const char *what, size_t req, size_t ret) {\n",
+            "static size_t total = 0;\n",
+            "static int cut = 0;\n",
+            "static void note(const char *what, size_t offset, size_t req, size_t ret) {\n",
             "    const char *path = getenv(\"REEF_WRITE_SHIM_LOG\");\n",
             "    if (!path) return;\n",
             "    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);\n",
             "    if (fd >= 0) {\n",
             "        char line[128];\n",
-            "        int len = snprintf(line, sizeof(line), \"%s %zu %zu\\n\", what, req, ret);\n",
+            "        int len = snprintf(line, sizeof(line), \"%s %zu %zu %zu\\n\", what, offset, req, ret);\n",
             "        if (len > 0) { real_write(fd, line, (size_t)len); }\n",
             "        close(fd);\n",
             "    }\n",
             "}\n",
             "ssize_t write(int fd, const void *buf, size_t count) {\n",
             "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
-            "    if (fd == 1 && count > 2) {\n",
+            "    if (fd == 1 && !cut && count > 2 && total >= 1024 && total < 2048) {\n",
+            "        cut = 1;\n",
             "        size_t half = count / 2;\n",
             "        ssize_t done = real_write(fd, buf, half);\n",
-            "        if (done > 0) note(\"short\", count, (size_t)done);\n",
+            "        if (done > 0) { note(\"short\", total, count, (size_t)done); total += (size_t)done; }\n",
             "        return done;\n",
             "    }\n",
-            "    return real_write(fd, buf, count);\n",
+            "    ssize_t done = real_write(fd, buf, count);\n",
+            "    if (fd == 1 && done > 0) { total += (size_t)done; }\n",
+            "    return done;\n",
             "}\n",
         ),
     )
@@ -2502,8 +2509,9 @@ fn req_064_short_write_recovers_across_chunked_print() {
     );
     assert!(output.stderr.is_empty());
 
-    // At least one write request was cut short with a positive count, and it
-    // was a multi-byte write (the shim only cuts requests larger than two).
+    // Exactly one short write was injected, inside the second 1 KiB chunk:
+    // the offset is the cumulative bytes accepted before that write, so the
+    // cut lies between byte 1024 and byte 2048 of the line.
     let log = fs::read_to_string(dir.join("shim.log")).expect("read the shim log");
     let mut short_writes = Vec::new();
     for line in log.lines() {
@@ -2511,6 +2519,10 @@ fn req_064_short_write_recovers_across_chunked_print() {
         if fields.next() != Some("short") {
             continue;
         }
+        let offset: usize = fields
+            .next()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or_else(|| panic!("bad shim log line: {line:?}"));
         let requested: usize = fields
             .next()
             .and_then(|value| value.parse().ok())
@@ -2520,14 +2532,19 @@ fn req_064_short_write_recovers_across_chunked_print() {
             .and_then(|value| value.parse().ok())
             .unwrap_or_else(|| panic!("bad shim log line: {line:?}"));
         assert!(
+            (1024..2048).contains(&offset),
+            "the short write was not inside the second chunk: {line:?}"
+        );
+        assert!(
             returned > 0 && returned < requested,
             "the shim logged a non-short write: {line:?}"
         );
-        short_writes.push((requested, returned));
+        short_writes.push((offset, requested, returned));
     }
-    assert!(
-        !short_writes.is_empty(),
-        "the shim did not inject a short write: {log:?}"
+    assert_eq!(
+        short_writes.len(),
+        1,
+        "the shim must inject exactly one short write in the middle chunk: {log:?}"
     );
 }
 
