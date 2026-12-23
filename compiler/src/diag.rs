@@ -280,4 +280,37 @@ mod tests {
         push_json_string(&mut out, "a\"b\\c\nd\te\u{1}f\u{00e9}中");
         assert_eq!(out, "\"a\\\"b\\\\c\\nd\\te\\u0001f\u{00e9}中\"");
     }
+
+    // recheck9: a position past `u32::MAX` and one at `u64::MAX` are
+    // rendered with every decimal digit in both the text location and the
+    // JSON number; a cast to a narrower type anywhere would truncate them.
+    #[test]
+    fn high_locations_keep_every_decimal_digit() {
+        let past_u32 = Location::new(4_294_967_296, 4_294_967_297);
+        let at_max = Location::new(u64::MAX, u64::MAX);
+        for (location, line, column) in [
+            (past_u32, "4294967296", "4294967297"),
+            (at_max, "18446744073709551615", "18446744073709551615"),
+        ] {
+            let d = Diagnostic::new(
+                codes::E1101,
+                location,
+                "type mismatch: expected `Int`, found `Bool`",
+                "a value of type `Bool` is not an `Int`.",
+                "use an `Int` expression here.",
+            );
+            let text = d.render_text("hello.rf");
+            let prefix = format!("hello.rf:{line}:{column}: error[E1101]: ");
+            assert!(
+                text.starts_with(&prefix),
+                "text lost part of the position: {text:?}"
+            );
+            let json = d.render_json("hello.rf");
+            let fields = format!("\"line\":{line},\"column\":{column},\"message\":");
+            assert!(
+                json.contains(&fields),
+                "JSON lost part of the position: {json:?}"
+            );
+        }
+    }
 }

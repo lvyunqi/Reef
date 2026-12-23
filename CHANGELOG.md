@@ -31,6 +31,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck9: high source positions are now checked all the way to the output
+  text: synthetic unit tests build positions past `u32::MAX` and at
+  `u64::MAX` with `Location::new` and assert that the diagnostic text, the
+  JSON numbers, and the runtime trap message table keep every decimal digit
+  (`diag::tests::high_locations_keep_every_decimal_digit`,
+  `codegen::tests::trap_messages_keep_high_locations`).
 - recheck9: REQ-064 now limits the complete-line guarantee to a write that
   ultimately succeeds, matching the failure rule that a chunk which cannot
   make progress is dropped and later chunks and prints are still attempted.

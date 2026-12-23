@@ -14,7 +14,7 @@ that job is green.
 | Requirement | Verified by |
 | --- | --- |
 | `REQ-001` | `lexer::tests::source_utf8_crlf`; `tests/cli.rs::invalid_utf8_source_is_a_driver_error` |
-| `REQ-002` | `lexer::tests::positions_are_one_based`; `lexer::tests::position_counters_saturate_instead_of_wrapping`; `tests/diagnostics.rs::locations_use_columns_in_scalar_values`; `tests/e2e.rs::req_002_trap_column_counts_scalar_values` |
+| `REQ-002` | `lexer::tests::positions_are_one_based`; `lexer::tests::position_counters_saturate_instead_of_wrapping`; `diag::tests::high_locations_keep_every_decimal_digit`; `codegen::tests::trap_messages_keep_high_locations`; `tests/diagnostics.rs::locations_use_columns_in_scalar_values`; `tests/e2e.rs::req_002_trap_column_counts_scalar_values` |
 | `REQ-003` | `lexer::tests::whitespace_separates_tokens` |
 | `REQ-004` | `lexer::tests::line_comments` |
 | `REQ-005` | `lexer::tests::identifiers_and_keywords`; `tests/e2e.rs::req_005_names_are_case_sensitive` |

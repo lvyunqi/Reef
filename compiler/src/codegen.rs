@@ -2275,4 +2275,55 @@ mod tests {
         let bytes = generate(&program, "test.rf").expect("code generation succeeds");
         assert!(!bytes.is_empty());
     }
+
+    // recheck9: a runtime trap location past `u32::MAX` and one at
+    // `u64::MAX` are written to the trap message table with every decimal
+    // digit, so the message the program writes on standard error is not
+    // truncated, and the object carries the complete message bytes.
+    #[test]
+    fn trap_messages_keep_high_locations() {
+        let past_u32 = Location::new(4_294_967_296, 4_294_967_297);
+        let at_max = Location::new(u64::MAX, u64::MAX);
+        assert_eq!(
+            trap_message("case.rf", "division by zero", &past_u32),
+            "error: runtime trap: division by zero at case.rf:4294967296:4294967297\n"
+        );
+        assert_eq!(
+            trap_message("case.rf", "integer overflow", &at_max),
+            "error: runtime trap: integer overflow at case.rf:18446744073709551615:18446744073709551615\n"
+        );
+
+        // The same position flows through the trap table `generate` builds and
+        // into the object's data. The program is checked from ordinary source
+        // and only the operator's location is replaced, so no huge input is
+        // allocated.
+        let mut program = checked("fn main() { print(1 / 0); }");
+        let statement = &mut program.functions[0].body.statements[0];
+        let expression = match statement {
+            hir::Stmt::Expr(expression) => expression,
+            other => panic!("unexpected statement: {other:?}"),
+        };
+        let arg = match &mut expression.kind {
+            hir::ExprKind::Print { args } => match &mut args[0] {
+                hir::PrintArg::Expr(arg) => arg,
+                other => panic!("unexpected print argument: {other:?}"),
+            },
+            other => panic!("unexpected expression: {other:?}"),
+        };
+        match &mut arg.kind {
+            hir::ExprKind::Binary { op_location, .. } => *op_location = past_u32,
+            other => panic!("unexpected expression: {other:?}"),
+        }
+        let messages = trap_messages(&program, "case.rf");
+        assert!(
+            messages.contains(&trap_message("case.rf", "division by zero", &past_u32)),
+            "trap table lost part of the position: {messages:?}"
+        );
+        let bytes = generate(&program, "case.rf").expect("code generation succeeds");
+        let needle = b"division by zero at case.rf:4294967296:4294967297";
+        assert!(
+            bytes.windows(needle.len()).any(|window| window == needle),
+            "the object does not carry the complete trap message"
+        );
+    }
 }
