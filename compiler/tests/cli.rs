@@ -1594,6 +1594,48 @@ fn failed_object_removal_keeps_the_previous_output() {
     assert_eq!(names(&bin), vec!["cc"]);
 }
 
+// REQ-087: a linker that reports success but leaves extra entries in the
+// scratch directory must not leave them behind after a successful build: a
+// plain extra file and a nested directory without owner write permission are
+// removed before the output is committed (recheck12 B1).
+#[cfg(unix)]
+#[test]
+fn linker_success_cleans_scratch_leftovers() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-linker-leftovers");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let real_cc = Command::new("sh")
+        .arg("-c")
+        .arg("command -v cc")
+        .output()
+        .expect("locate cc");
+    let real_cc = String::from_utf8_lossy(&real_cc.stdout).trim().to_string();
+    assert!(!real_cc.is_empty(), "no system cc found");
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    // Link for real, then leave an extra file and a 0500 nested directory
+    // holding a file in the scratch directory (the parent of $2).
+    fs::write(
+        &cc,
+        format!(
+            "#!/bin/sh\n\"{real_cc}\" \"$@\" || exit 1\nprintf 'x' > \"$(dirname \"$2\")/leftover\"\nmkdir \"$(dirname \"$2\")/inner\"\nprintf 'y' > \"$(dirname \"$2\")/inner/kept\"\nchmod 0500 \"$(dirname \"$2\")/inner\"\nexit 0\n"
+        ),
+    )
+    .expect("write cc stand-in");
+    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert_eq!(dir.entries(), vec!["bin", "hello.rf", "prog"]);
+    assert!(dir.join("prog").exists(), "the output must be in place");
+}
+
 // REQ-070, REQ-081, REQ-087: a linker that exits 0 after hard-linking the old
 // output to the partial output path must be refused before any permission
 // change, because chmod on the shared inode would alter the old output's

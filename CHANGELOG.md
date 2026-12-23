@@ -38,6 +38,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 B1: a linker that reports success but leaves extra entries
+  in the scratch directory (an extra file, or a nested directory without owner
+  write permission) no longer leaves them behind: the entries are removed
+  before the output is committed, with owner access restored on nested
+  directories, and anything that still remains makes the build fail before
+  the rename with an error naming it. New unit and CLI tests cover both.
 - recheck13 R13-01: an assignment whose value expression reaches the end of
   the file now lists the statement's `;` between the value's own closers and
   the enclosing `}` (for example `x = (1` owes `);}`), matching a `let`

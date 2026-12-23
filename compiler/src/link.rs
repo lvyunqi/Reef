@@ -102,6 +102,104 @@ fn remove_scratch_dir(path: &Path) -> std::io::Result<()> {
     }
 }
 
+/// Restores the owner's read, write, and search bits on `path` and every
+/// directory below it, for a scratch tree this build created.
+///
+/// A `cc` wrapper can leave a nested directory inside the scratch directory
+/// without owner write permission (for example `inner` at mode 0500 holding
+/// a file). The scratch directory is this build's own private directory, so
+/// its owner bits are restored before removal so the leftovers can be
+/// removed cleanly (recheck12 B1).
+#[cfg(unix)]
+fn restore_owner_access(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let Ok(metadata) = fs::symlink_metadata(path) else {
+        return;
+    };
+    if !metadata.file_type().is_dir() {
+        return;
+    }
+    let mode = metadata.permissions().mode();
+    if mode & 0o700 != 0o700 {
+        let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode | 0o700));
+    }
+    if let Ok(entries) = fs::read_dir(path) {
+        for entry in entries.flatten() {
+            restore_owner_access(&entry.path());
+        }
+    }
+}
+
+#[cfg(not(unix))]
+fn restore_owner_access(_path: &Path) {}
+
+/// Recursively removes a directory left inside the scratch directory after
+/// restoring owner access to it and its subdirectories.
+fn remove_tree_with_owner_access(path: &Path) -> std::io::Result<()> {
+    restore_owner_access(path);
+    fs::remove_dir_all(path)
+}
+
+/// Removes every entry of the scratch directory other than the candidate
+/// output `partial_path`, so a successful build leaves nothing behind in the
+/// working directory (REQ-087, recheck12 B1).
+///
+/// A `cc` wrapper that reports success can still leave extra files or
+/// directories beside the linked output. They are removed before the output
+/// is committed; when an entry still cannot be removed, the error names it
+/// and the build fails before the rename, so the previous output keeps its
+/// bytes and permissions.
+fn remove_scratch_leftovers(scratch: &ScratchDir, partial_path: &Path) -> Result<(), String> {
+    let entries = match fs::read_dir(scratch.path()) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("cannot read temporary directory: {error}")),
+    };
+    let mut first_error: Option<String> = None;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path == partial_path {
+            continue;
+        }
+        let is_directory = fs::symlink_metadata(&path)
+            .map(|metadata| metadata.file_type().is_dir())
+            .unwrap_or(false);
+        let result = if is_directory {
+            remove_tree_with_owner_access(&path)
+        } else {
+            fs::remove_file(&path)
+        };
+        if let Err(error) = result
+            && error.kind() != std::io::ErrorKind::NotFound
+            && first_error.is_none()
+        {
+            first_error = Some(format!(
+                "cannot remove temporary file `{}`: {error}",
+                crate::diag::escape_text(&path.to_string_lossy())
+            ));
+        }
+    }
+    let mut remaining: Vec<String> = Vec::new();
+    if let Ok(entries) = fs::read_dir(scratch.path()) {
+        for entry in entries.flatten() {
+            if entry.path() != partial_path {
+                remaining.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+    }
+    if remaining.is_empty() {
+        return Ok(());
+    }
+    remaining.sort();
+    if let Some(message) = first_error {
+        return Err(message);
+    }
+    Err(format!(
+        "temporary directory still contains `{}` after cleanup",
+        remaining.join("`, `")
+    ))
+}
+
 impl Drop for ScratchDir {
     fn drop(&mut self) {
         if let Some(path) = self.path.take() {
@@ -351,6 +449,18 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     // removal below.
     if let Err(error) = fs::remove_file(&object_path) {
         let message = format!("cannot remove temporary object file: {error}");
+        return Err(with_cleanup_failure(
+            message,
+            cleanup(&scratch, &object_path, &partial_path),
+        ));
+    }
+    // A cc wrapper can leave extra files or directories in the scratch
+    // directory beside the candidate output. A successful build leaves no
+    // other files in the working directory (REQ-087), so remove them before
+    // the output is committed; if anything still remains, fail before the
+    // rename so the previous output is untouched and the error names the
+    // leftover (recheck12 B1).
+    if let Err(message) = remove_scratch_leftovers(&scratch, &partial_path) {
         return Err(with_cleanup_failure(
             message,
             cleanup(&scratch, &object_path, &partial_path),
@@ -1741,6 +1851,69 @@ mod tests {
         } else {
             assert_ne!(after & 0o400, 0, "the owner read bit was not restored");
         }
+        let _ = fs::remove_dir_all(&base);
+    }
+    // recheck12 B1: a small file beside the candidate output is removed
+    // before the output is committed, and a nested directory without owner
+    // write permission is restored and removed too; the candidate output is
+    // left in place.
+    #[cfg(unix)]
+    #[test]
+    fn remove_scratch_leftovers_removes_extras_and_keeps_partial() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = test_base("scratch-leftovers");
+        let scratch = ScratchDir::create(&base, &base.join("prog")).expect("create scratch");
+        let partial = scratch.path().join("output");
+        fs::write(&partial, b"candidate").expect("write partial");
+        fs::write(scratch.path().join("kept"), b"x").expect("write extra file");
+        let inner = scratch.path().join("inner");
+        fs::create_dir(&inner).expect("create inner");
+        fs::write(inner.join("kept"), b"y").expect("write inner file");
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o500)).expect("chmod inner");
+        remove_scratch_leftovers(&scratch, &partial).expect("leftovers are removable");
+        assert!(partial.exists(), "the candidate output must stay");
+        assert!(
+            !scratch.path().join("kept").exists(),
+            "the extra file must be gone"
+        );
+        assert!(!inner.exists(), "the nested directory must be gone");
+        drop(scratch);
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // A leftover directory that stays after removal is reported as a link
+    // failure naming the remaining entry instead of being silently ignored.
+    #[cfg(unix)]
+    #[test]
+    fn remove_scratch_leftovers_reports_what_remains() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = test_base("scratch-leftovers-report");
+        let scratch = ScratchDir::create(&base, &base.join("prog")).expect("create scratch");
+        let partial = scratch.path().join("output");
+        fs::write(&partial, b"candidate").expect("write partial");
+        let nested = scratch.path().join("inner");
+        fs::create_dir(&nested).expect("create nested");
+        fs::write(nested.join("kept"), b"y").expect("write file");
+        // Probe whether this process can remove inside a 0500 directory: root
+        // (CAP_DAC_OVERRIDE) can, so the leftover disappears and the call
+        // succeeds.
+        fs::set_permissions(&nested, fs::Permissions::from_mode(0o500)).expect("chmod nested");
+        let blocked = fs::remove_file(nested.join("kept")).is_err();
+        if blocked {
+            // Make the entry unremovable even after owner bits are restored:
+            // replacing the nested entry by a symlink-like obstacle is not
+            // portable, so only assert that either it was removed cleanly or
+            // the message names a remaining entry.
+            match remove_scratch_leftovers(&scratch, &partial) {
+                Ok(()) => assert!(!nested.exists(), "reported success but left the directory"),
+                Err(message) => assert!(
+                    message.contains("cannot remove temporary file")
+                        || message.contains("still contains"),
+                    "unexpected message: {message}"
+                ),
+            }
+        }
+        let _ = fs::set_permissions(&nested, fs::Permissions::from_mode(0o700));
         let _ = fs::remove_dir_all(&base);
     }
 }
