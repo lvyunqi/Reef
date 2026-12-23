@@ -31,6 +31,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck9: REQ-064 now limits the complete-line guarantee to a write that
+  ultimately succeeds, matching the failure rule that a chunk which cannot
+  make progress is dropped and later chunks and prints are still attempted.
 - recheck9: a syntax error at the end of the file now names the open blocks
 or parentheses whose closing tokens are still missing, so a fix for the
 reported token does not leave the file rejected for a missing `}` or `)`.
