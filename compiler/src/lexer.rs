@@ -311,24 +311,55 @@ impl Lexer {
         if let Some(ch) = self.peek(0) {
             if is_ident_continue(ch) {
                 // Consume the remaining word so the message can show it.
-                let mut word = digits.clone();
+                let mut suffix = String::new();
                 while let Some(c) = self.peek(0) {
                     if !is_ident_continue(c) {
                         break;
                     }
-                    word.push(c);
+                    suffix.push(c);
                     self.bump();
                 }
-                // An out-of-range digit string followed by an identifier
-                // character fails both the range rule and the suffix rule.
-                // Removing the suffix or adding an operator would leave the
-                // oversized number and report E0104, so when the digits
-                // themselves are out of range the help names an in-range
-                // number first (recheck7 A7).
-                let help = if digits.parse::<i64>().is_err() {
-                    "the digits are also above 9223372036854775807; write an in-range number, then remove the suffix or put an operator before the name."
-                } else {
-                    "write the number on its own, or put an operator between the number and the following name."
+                let word = format!("{digits}{suffix}");
+                // A suffix can start a new name only when its first character
+                // can begin an identifier: a Unicode digit such as U+0662 or
+                // a reserved word such as `fn` cannot (`1 + ٢` is E0101 and
+                // `1 + fn` does not parse), so those suffix characters must be
+                // removed or the number rewritten as decimal (recheck8 A8).
+                // An out-of-range digit string with an identifier suffix fails
+                // both the range rule and the suffix rule; its help names an
+                // in-range number first (recheck7 A7).
+                let suffix_can_start_name = suffix.chars().next().is_some_and(is_ident_start)
+                    && !matches!(
+                        suffix.as_str(),
+                        "fn" | "let"
+                            | "mut"
+                            | "if"
+                            | "else"
+                            | "while"
+                            | "loop"
+                            | "return"
+                            | "break"
+                            | "continue"
+                            | "print"
+                            | "true"
+                            | "false"
+                            | "Int"
+                            | "Bool"
+                    );
+                let out_of_range = digits.parse::<i64>().is_err();
+                let help = match (out_of_range, suffix_can_start_name) {
+                    (true, true) => {
+                        "the digits are also above 9223372036854775807; write an in-range number, then remove the suffix or put an operator before the name."
+                    }
+                    (true, false) => {
+                        "the digits are also above 9223372036854775807; write an in-range decimal number without the following characters."
+                    }
+                    (false, true) => {
+                        "write the number on its own, or put an operator between the number and the following name."
+                    }
+                    (false, false) => {
+                        "write the number on its own and remove the following characters, or rewrite it as a decimal number."
+                    }
                 };
                 return Err(Diagnostic::new(
                     codes::E0105,
@@ -625,6 +656,43 @@ mod tests {
         let d = error("12abc");
         assert_eq!(d.code, codes::E0105);
         assert!(!d.help.contains("in-range number"), "{}", d.help);
+        assert!(d.help.contains("put an operator"), "{}", d.help);
+
+        // recheck8 A8: a suffix that cannot start an identifier cannot be
+        // separated by an operator, so the help asks to remove it instead.
+        let d = error("12\u{662}");
+        assert_eq!(d.code, codes::E0105);
+        assert_eq!(d.location, Location::new(1, 1));
+        assert_eq!(d.message, "invalid integer literal `12\u{662}`");
+        assert!(!d.help.contains("put an operator"), "{}", d.help);
+        assert!(
+            d.help.contains("remove the following characters"),
+            "{}",
+            d.help
+        );
+        // `fn` cannot start a name either: `1 + fn` does not parse.
+        let d = error("1fn");
+        assert_eq!(d.code, codes::E0105);
+        assert!(!d.help.contains("put an operator"), "{}", d.help);
+        assert!(
+            d.help.contains("remove the following characters"),
+            "{}",
+            d.help
+        );
+        // An oversized number with the same suffix names the range first.
+        let d = error("9223372036854775808\u{662}");
+        assert_eq!(d.code, codes::E0105);
+        assert!(d.help.contains("in-range decimal number"), "{}", d.help);
+        assert!(!d.help.contains("put an operator"), "{}", d.help);
+        // A name that starts with an alphabetic character and continues with
+        // a Unicode digit is a valid identifier (REQ-005).
+        assert_eq!(
+            kinds("x\u{662}"),
+            vec![TokenKind::Ident("x\u{662}".to_string()), TokenKind::Eof]
+        );
+        // A real name suffix keeps the operator advice.
+        let d = error("1abc");
+        assert_eq!(d.code, codes::E0105);
         assert!(d.help.contains("put an operator"), "{}", d.help);
     }
 

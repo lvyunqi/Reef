@@ -28,7 +28,7 @@ The only supported way to build and test Reef is the `compiler` job of the
 GitHub Actions workflow in `.github/workflows/ci.yml`. It builds the workspace
 and runs the full test suite on `ubuntu-latest`: the unit tests, the command
 line tests in `compiler/tests/cli.rs`, the diagnostic tests in
-`compiler/tests/diagnostics.rs` (a 124-case corpus with text and JSON
+`compiler/tests/diagnostics.rs` (a 127-case corpus with text and JSON
 goldens), and the end-to-end suite in `compiler/tests/e2e.rs`, which
 compiles, links, and executes real programs for the language semantics,
 checked arithmetic traps, and print output.

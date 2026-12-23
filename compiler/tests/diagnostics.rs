@@ -450,6 +450,16 @@ const CASES: &[Case] = &[
         help: "use a value between 0 and 9223372036854775807, or build the negative value with arithmetic.",
     },
     Case {
+        name: "integer_out_of_range_with_suffix",
+        source: "fn main() {\n    let x: Int = 9223372036854775808n;\n}\n",
+        code: "E0105",
+        line: 2,
+        column: 18,
+        message: "invalid integer literal `9223372036854775808n`",
+        reason: "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
+        help: "the digits are also above 9223372036854775807; write an in-range number, then remove the suffix or put an operator before the name.",
+    },
+    Case {
         name: "integer_too_large",
         source: "fn main() {\n    let x: Int = 9223372036854775808;\n}\n",
         code: "E0104",
@@ -480,6 +490,16 @@ const CASES: &[Case] = &[
         help: "write the number on its own, or put an operator between the number and the following name.",
     },
     Case {
+        name: "invalid_integer_keyword_suffix",
+        source: "fn main() {\n    print(1fn);\n}\n",
+        code: "E0105",
+        line: 2,
+        column: 11,
+        message: "invalid integer literal `1fn`",
+        reason: "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
+        help: "write the number on its own and remove the following characters, or rewrite it as a decimal number.",
+    },
+    Case {
         name: "invalid_integer_suffix",
         source: "fn main() {\n    let x = 12abc;\n}\n",
         code: "E0105",
@@ -488,6 +508,16 @@ const CASES: &[Case] = &[
         message: "invalid integer literal `12abc`",
         reason: "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
         help: "write the number on its own, or put an operator between the number and the following name.",
+    },
+    Case {
+        name: "invalid_integer_unicode_suffix",
+        source: "fn main() {\n    print(1٢);\n}\n",
+        code: "E0105",
+        line: 2,
+        column: 11,
+        message: "invalid integer literal `1٢`",
+        reason: "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
+        help: "write the number on its own and remove the following characters, or rewrite it as a decimal number.",
     },
     Case {
         name: "let_bool_from_int",
@@ -1304,9 +1334,12 @@ const LOCATION_CASES: &[&str] = &[
 const INTEGER_LITERAL_CASES: &[&str] = &[
     "integer_much_too_large",
     "integer_negative_too_large",
+    "integer_out_of_range_with_suffix",
     "integer_too_large",
     "invalid_integer_hex",
+    "invalid_integer_keyword_suffix",
     "invalid_integer_suffix",
+    "invalid_integer_unicode_suffix",
 ];
 
 /// Case names exercised by one grouped diagnostic test.
@@ -2546,8 +2579,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 124, "the diagnostic corpus has 124 cases");
-    assert_eq!(CASES.len(), 124, "the case table has 124 rows");
+    assert_eq!(names.len(), 127, "the diagnostic corpus has 127 cases");
+    assert_eq!(CASES.len(), 127, "the case table has 127 rows");
 }
 
 /// Returns the diagnostic code shown on the first standard error line, such

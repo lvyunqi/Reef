@@ -64,7 +64,13 @@ is `9223372036854775808`, which is out of range (`E0104`); write
 
 If digits are immediately followed by an identifier character (a letter,
 underscore, or Unicode alphanumeric character), as in `12abc` or `0x10`, the
-token is error `E0105` reported at the first digit.
+token is error `E0105` reported at the first digit. The suffix rule is
+checked before the range rule: an out-of-range digit string followed directly
+by such a character, as in `9223372036854775808n`, is `E0105` (with a help
+that also names the range), and only a digit string with no suffix is
+`E0104`. The help suggests putting an operator before the suffix only when
+the suffix can start a name; otherwise it asks for the suffix to be removed,
+because `1٢` or `1fn` cannot be separated by an operator.
 
 ## String literals
 

@@ -31,6 +31,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck8 A8/B4: an `E0105` suffix that cannot start a name (a Unicode
+digit such as U+0662 or a reserved word such as `fn`) is told to be removed
+or the number rewritten as decimal, because an operator cannot separate it;
+a real name suffix keeps the operator advice. REQ-007 states that the suffix
+rule is checked before the range rule and the operator advice only applies
+to a name suffix; the lexer unit test and three corpus cases pin an
+out-of-range number with a suffix, `1fn`, `1` + U+0662, and a valid
+identifier that continues with that digit.
 - recheck8 A9: an `E0204` for a leaf under open blocks (for example the
 argument of a call that already sits at the bound) now names the number of
 nested blocks to remove instead of suggesting a `let` split that cannot
