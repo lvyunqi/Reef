@@ -31,6 +31,19 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- review-9a99154 3 and recheck8 A3-A7: diagnostic help now names an edit
+that checks in the position where the error is reported. A unit value or
+`print` in a value position names the type the position needs, and a
+parenthesised call is told to drop the parentheses before it becomes a
+statement; a call, a name, or an operator whose result cannot satisfy a
+non-unit function tail or `return` operand names the value the function
+needs; an annotated `let` rewrites only the `E1105` its own initializer
+raises; a unit operand of `==` or `!=` is replaced by a comparable value in
+both directions; an `E0201` at the end of the file asks for the missing
+text alone and a missing `)` names closing the argument list. REQ-072 lists
+these rules; the diagnostic corpus, the traceability row, and
+`sema::tests::diagnostic_help_suggestions_check` and
+`parser::tests::unexpected_token_help_is_actionable` follow them.
 - review-9a99154: the static ELF check now also refuses a program header
 table longer than 65536 bytes, a `PT_INTERP` shorter than 2 or longer than
 4096 bytes, and a `PT_INTERP` whose last byte is not NUL (with a separate

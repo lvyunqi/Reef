@@ -57,14 +57,23 @@ impl Parser<'_> {
     }
 
     /// Reports `expected <what>` at the current token.
+    ///
+    /// At the end of the file there is no unexpected token to remove, so the
+    /// help asks for the missing text alone; a real token gets the ordinary
+    /// write-or-remove help (review-9a99154 3).
     fn unexpected(&self, what: &str) -> Diagnostic {
         let token = self.peek();
+        let help = if token.kind == TokenKind::Eof {
+            format!("write {what} at the end of the file.")
+        } else {
+            format!("write {what} at this position, or remove the unexpected token.")
+        };
         Diagnostic::new(
             codes::E0201,
             token.location,
             format!("expected {what}, found {}", describe(&token.kind)),
             "the grammar of Reef does not allow this token here.",
-            format!("write {what} at this position, or remove the unexpected token."),
+            help,
         )
     }
 
@@ -655,7 +664,19 @@ impl Parser<'_> {
                     self.bump();
                     break;
                 }
-                _ => return Err(self.unexpected("`,` or `)` after an argument")),
+                _ => {
+                    let token = self.peek();
+                    return Err(Diagnostic::new(
+                        codes::E0201,
+                        token.location,
+                        format!(
+                            "expected `,` or `)` after an argument, found {}",
+                            describe(&token.kind)
+                        ),
+                        "the grammar of Reef does not allow this token here.",
+                        "add `)` to close the argument list, or add `,` and another argument.",
+                    ));
+                }
             }
         }
         Ok((args, 1 + tallest))
@@ -1187,5 +1208,50 @@ mod tests {
         assert!(parse(&lex("fn main() { print(1 + 2); }").unwrap()).is_ok());
         // The reason no longer claims other expressions have no effect.
         assert!(!d.reason.contains("no effect"), "{}", d.reason);
+    }
+
+    // review-9a99154 3: E0201 help is actionable at the reported token. At
+    // the end of the file there is nothing to remove, so the help asks only
+    // for the missing text; a missing `)` keeps the call statement.
+    #[test]
+    fn unexpected_token_help_is_actionable() {
+        let d = parse_err(
+            "fn main() {
+    print(1);
+",
+        );
+        assert_eq!(d.code, codes::E0201);
+        assert!(d.message.contains("end of file"), "{}", d.message);
+        assert!(!d.help.contains("remove"), "{}", d.help);
+        assert!(d.help.contains("end of the file"), "{}", d.help);
+        let fixed = "fn main() {
+    print(1);
+}
+";
+        assert!(parse(&lex(fixed).unwrap()).is_ok());
+
+        let d = parse_err(
+            "fn main() {
+    print(1;
+}
+",
+        );
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("add `)` to close the argument list"),
+            "{}",
+            d.help
+        );
+        let fixed = "fn main() {
+    print(1);
+}
+";
+        assert!(parse(&lex(fixed).unwrap()).is_ok());
+
+        // A real unexpected token keeps the write-or-remove help.
+        let d = parse_err("fn main() { let x = ; }");
+        assert_eq!(d.code, codes::E0201);
+        assert!(d.help.contains("or remove"), "{}", d.help);
+        assert!(parse(&lex("fn main() { let x = 1; }").unwrap()).is_ok());
     }
 }

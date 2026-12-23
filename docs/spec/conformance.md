@@ -97,7 +97,7 @@ that job is green.
 | --- | --- |
 | `REQ-070` | `tests/diagnostics.rs::single_error_stops_build`; `tests/diagnostics.rs::phase_order_decides_the_first_error`; `tests/cli.rs::failed_build_leaves_output_untouched` |
 | `REQ-071` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases`; `tests/diagnostics.rs::locations_use_columns_in_scalar_values`; `tests/diagnostics.rs::nesting_limit_reports_its_diagnostic`; `tests/diagnostics.rs::type_mismatch_golden`; `tests/diagnostics.rs::phase_order_decides_the_first_error` |
-| `REQ-072` | `tests/diagnostics.rs::every_registered_code_is_exercised`; `tests/diagnostics.rs::every_diagnostic_has_three_parts`; `sema::tests::diagnostic_help_suggestions_check`; `parser::tests::expression_statement_help_suggests_a_call_form` |
+| `REQ-072` | `tests/diagnostics.rs::every_registered_code_is_exercised`; `tests/diagnostics.rs::every_diagnostic_has_three_parts`; `sema::tests::diagnostic_help_suggestions_check`; `parser::tests::expression_statement_help_suggests_a_call_form`; `parser::tests::unexpected_token_help_is_actionable` |
 | `REQ-073` | `tests/diagnostics.rs::type_mismatch_golden` and the other four golden cases |
 | `REQ-074` | `tests/diagnostics.rs::type_mismatch_json_golden` and the other four JSON goldens |
 | `REQ-075` | `tests/diagnostics.rs::text_and_json_agree_for_all_cases` |

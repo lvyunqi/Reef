@@ -26,6 +26,21 @@ and where they are reported. Wording of messages and sentences may change
 without notice; the code and the location are the stable interface that tests
 and tools may rely on.
 
+The help is chosen from the position of the expression, not only from the
+expression's own shape:
+
+- a unit value or `print` in a value position names the type that position
+  needs, and a parenthesised call is told to drop the parentheses before it
+  becomes a statement, because an expression statement must be an unwrapped
+  call;
+- a call, a name, or an operator whose result cannot satisfy a non-unit
+  function tail or a `return` operand names the value the function needs
+  instead of an edit that would fail there again;
+- a unit operand of `==` or `!=` is replaced by a value of a comparable
+  type, because `()` is never a comparable operand;
+- an `E0201` at the end of the file asks for the missing text alone, because
+  there is no token to remove.
+
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a
 line feed:

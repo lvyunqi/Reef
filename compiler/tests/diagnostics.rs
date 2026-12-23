@@ -86,8 +86,8 @@ const CASES: &[Case] = &[
         line: 4,
         column: 7,
         message: "expression produces no value",
-        reason: "the expression has type `()`, so it cannot be used where a value is required.",
-        help: "call a function that returns a value here, or use this expression as a statement instead.",
+        reason: "the expression has type `()`, so it cannot be used where `Int` is required.",
+        help: "call the function as a statement first, then supply an expression of type `Int` here.",
     },
     Case {
         name: "argument_wrong_type",
@@ -136,8 +136,8 @@ const CASES: &[Case] = &[
         line: 3,
         column: 9,
         message: "`print` cannot be used where a value is required",
-        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
-        help: "move the `print` to statement position, or remove it from this expression.",
+        reason: "`print` writes a line and produces no value, so it cannot be used where `Int` is required.",
+        help: "keep the `print(...);` as a statement, then supply a value of type `Int` here.",
     },
     Case {
         name: "assignment_unit",
@@ -146,8 +146,8 @@ const CASES: &[Case] = &[
         line: 4,
         column: 9,
         message: "expression produces no value",
-        reason: "the expression has type `()`, so it cannot be used where a value is required.",
-        help: "call a function that returns a value here, or use this expression as a statement instead.",
+        reason: "the expression has type `()`, so it cannot be used where `Int` is required.",
+        help: "call the function as a statement first, then supply an expression of type `Int` here.",
     },
     Case {
         name: "assignment_unknown_variable",
@@ -607,7 +607,7 @@ const CASES: &[Case] = &[
         column: 1,
         message: "expected `}` to close the block, found end of file",
         reason: "the grammar of Reef does not allow this token here.",
-        help: "write `}` to close the block at this position, or remove the unexpected token.",
+        help: "write `}` to close the block at the end of the file.",
     },
     Case {
         name: "missing_closing_paren",
@@ -617,7 +617,7 @@ const CASES: &[Case] = &[
         column: 12,
         message: "expected `,` or `)` after an argument, found `;`",
         reason: "the grammar of Reef does not allow this token here.",
-        help: "write `,` or `)` after an argument at this position, or remove the unexpected token.",
+        help: "add `)` to close the argument list, or add `,` and another argument.",
     },
     Case {
         name: "missing_expression",
@@ -667,7 +667,7 @@ const CASES: &[Case] = &[
         column: 13,
         message: "operator `-` cannot be applied to `Bool`",
         reason: "the `-` operator requires an operand of type `Int`.",
-        help: "change the operand to `Int`, or use an operator that accepts `Bool`.",
+        help: "replace the operand with the `Int` value to negate, such as a variable or a literal, because a `Bool` has no negated form.",
     },
     Case {
         name: "nested_function",
@@ -707,7 +707,7 @@ const CASES: &[Case] = &[
         column: 13,
         message: "operator `!` cannot be applied to `Int`",
         reason: "the `!` operator requires an operand of type `Bool`.",
-        help: "change the operand to `Bool`, or use an operator that accepts `Int`.",
+        help: "change the operand to `Bool`, because `!` is defined only on `Bool`.",
     },
     Case {
         name: "or_short_circuit_types",
@@ -776,8 +776,8 @@ const CASES: &[Case] = &[
         line: 3,
         column: 7,
         message: "`print` cannot be used where a value is required",
-        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
-        help: "move the `print` to statement position, or remove it from this expression.",
+        reason: "`print` writes a line and produces no value, so it cannot be used where `Int` is required.",
+        help: "keep the `print(...);` as a statement, then supply a value of type `Int` here.",
     },
     Case {
         name: "print_as_if_condition",
@@ -806,8 +806,8 @@ const CASES: &[Case] = &[
         line: 2,
         column: 12,
         message: "`print` cannot be used where a value is required",
-        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
-        help: "move the `print` to statement position, or remove it from this expression.",
+        reason: "`print` writes a line and produces no value, so it cannot be used where `Int` is required.",
+        help: "keep the `print(...);` as a statement, then return a value of type `Int`.",
     },
     Case {
         name: "print_as_return_unit_function",
@@ -816,8 +816,8 @@ const CASES: &[Case] = &[
         line: 2,
         column: 12,
         message: "`print` cannot be used where a value is required",
-        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
-        help: "move the `print` to statement position, or remove it from this expression.",
+        reason: "`print` writes a line and produces no value, so it cannot be used as the operand of `return`.",
+        help: "keep the `print(...);` as a statement, then write `return;` without a value.",
     },
     Case {
         name: "print_as_tail",
@@ -946,8 +946,8 @@ const CASES: &[Case] = &[
         line: 3,
         column: 12,
         message: "expression produces no value",
-        reason: "the expression has type `()`, so it cannot be used where a value is required.",
-        help: "call a function that returns a value here, or use this expression as a statement instead.",
+        reason: "the expression has type `()`, so it cannot be used where `Int` is required.",
+        help: "call the function as a statement first, then return a value of type `Int`.",
     },
     Case {
         name: "return_unit_call_in_unit_function",
@@ -997,7 +997,7 @@ const CASES: &[Case] = &[
         column: 7,
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
-        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+        help: "a string is not a value; print the text with `print(\"...\");` as a statement, then supply a value of type `Int` here.",
     },
     Case {
         name: "string_as_print_nested",
@@ -1017,7 +1017,7 @@ const CASES: &[Case] = &[
         column: 9,
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
-        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+        help: "a string is not a value; print the text with `print(\"...\");` as a statement, then supply a value of type `Int` here.",
     },
     Case {
         name: "string_condition",
@@ -1047,7 +1047,7 @@ const CASES: &[Case] = &[
         column: 12,
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
-        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+        help: "a string is not a value; print the text with `print(\"...\");` as a statement, then return a value of type `Int`.",
     },
     Case {
         name: "subtract_bools",
@@ -1057,7 +1057,7 @@ const CASES: &[Case] = &[
         column: 18,
         message: "operator `-` cannot be applied to `Bool` and `Bool`",
         reason: "the `-` operator requires two operands of type `Int`.",
-        help: "change both operands to `Int`; arithmetic is defined on `Int` only.",
+        help: "write `==` or `!=` to compare the two `Bool` values, or replace both operands with `Int` values to do arithmetic.",
     },
     Case {
         name: "tab_in_string_error",
@@ -1137,7 +1137,7 @@ const CASES: &[Case] = &[
         column: 13,
         message: "operator `-` cannot be applied to `Bool`",
         reason: "the `-` operator requires an operand of type `Int`.",
-        help: "change the operand to `Int`, or use an operator that accepts `Bool`.",
+        help: "replace the operand with the `Int` value to negate, such as a variable or a literal, because a `Bool` has no negated form.",
     },
     Case {
         name: "undefined_variable",
