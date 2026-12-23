@@ -1,5 +1,10 @@
 # Reef: initial design proposal
 
+> This draft predates the [frozen M1 specification](../spec/README.md).
+> The `REQ` numbers below belong to this proposal alone. For current host
+> support and commands see the [M1 CLI](../spec/cli.md). For the proposed
+> order of work after the freeze see the [delivery plan](../development/roadmap.md).
+
 - **Document:** 0001
 - **Status:** Draft for review
 - **Author:** Reef maintainers

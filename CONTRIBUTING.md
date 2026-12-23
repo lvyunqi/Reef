@@ -20,6 +20,10 @@ process, read [GOVERNANCE.md](GOVERNANCE.md).
 
 ## Development model
 
+The [development guide](docs/development/README.md) maps changes to compiler
+stages, examples, review evidence and release work. See the
+[build guide](docs/development/builds.md) to interpret CI measurements.
+
 Reef is built and tested **only in CI**. Do not add instructions that ask
 contributors to compile or run tests on their local machine for this
 repository, and do not rely on local results when asking for a review. GitHub
@@ -154,9 +158,9 @@ assistance in the pull request description.
 ## Repository checks
 
 The `repo-checks` job runs `scripts/check_repo.py`. It validates required
-governance files, UTF-8 and LF formatting, relative Markdown links, YAML
-syntax, pinned action versions, and the pull request title. Run nothing locally
-to verify a pull request: push and read the check result.
+files, UTF-8 and LF formatting, relative Markdown links, M1 guide requirement
+references, RFC index coverage, YAML syntax, pinned action versions, and the
+pull request title. Use the checks on the pull request head for verification.
 
 ## Questions
 

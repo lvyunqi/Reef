@@ -16,6 +16,7 @@
 #![warn(missing_docs)]
 
 pub mod ast;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 pub mod codegen;
 pub mod diag;
 pub mod driver;

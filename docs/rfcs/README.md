@@ -4,6 +4,18 @@ An RFC is the project's mechanism for deciding significant changes. Read
 [GOVERNANCE.md](../../GOVERNANCE.md) for which changes need one and how the
 decision is made.
 
+## Decision index
+
+| RFC | Status | Scope |
+| --- | --- | --- |
+| [0001](0001-nesting-limit.md) | Accepted | Expression and block nesting limits |
+| [0002](0002-parameter-limit.md) | Accepted | Function parameter limit |
+| [0003](0003-text-path-escapes.md) | Accepted | Escaping paths in text output |
+| [0004](0004-print-write-contract.md) | Accepted | Observable bytes and ordering of print writes |
+
+The [design index](../design/README.md) uses a separate numbering sequence.
+Add a row here when opening an RFC and update its status with the decision.
+
 ## Lifecycle
 
 | Status | Meaning |

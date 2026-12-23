@@ -1,17 +1,38 @@
 # Reef
 
-Reef (pronounced /riːf/) is a programming language project. The design is
-being worked out in the open. The repository holds the M1 specification under
-[docs/spec/](docs/spec/README.md), the `reef` compiler under
-[compiler/](compiler/), and the project's governance documents and templates.
+Reef (pronounced /riːf/) is a general-purpose programming language in
+development for people and coding agents. The goal is to make a change easy
+to review from the affected code, the language rules and compiler feedback.
 
 ## Status
 
-Pre-alpha. M1 is the first vertical slice of the compiler and its
-specification is frozen in [docs/spec/](docs/spec/README.md). Nothing is
-stable, and nothing here is a released artifact. See
-[GOVERNANCE.md](GOVERNANCE.md) for how decisions are made and how the project
-is run.
+**Pre-alpha.** M1 compiles one source file to a Linux x86-64 executable.
+It supports functions, recursion, local bindings, control flow, checked
+integer arithmetic, booleans and `print`. Source diagnostics have text and
+JSON forms. The [M1 specification](docs/spec/README.md) is frozen for this
+milestone. There is no stable release.
+
+```reef
+fn main() {
+    print("hello");
+}
+```
+
+The [hello fixture](compiler/tests/fixtures/hello.rf) exercises this program.
+The M1 command is `reef build <file.rf> [-o <output>] [--error-format=text|json]`.
+
+## Documentation
+
+Start with the [documentation index](docs/README.md).
+
+| Task | Where to start |
+| --- | --- |
+| Write or repair an M1 program | [Guide for people and agents](docs/guide.md) |
+| Check a rule against the implementation | [Specification](docs/spec/README.md) and [conformance](docs/spec/conformance.md) |
+| Change the compiler | [Development workflow and source map](docs/development/README.md) |
+| Investigate build time or disk use | [Rust builds and performance measurements](docs/development/builds.md) |
+| Evaluate future language features | [Design proposals](docs/design/README.md) and [delivery plan](docs/development/roadmap.md) |
+| Find or propose a decision | [RFC index](docs/rfcs/README.md) |
 
 ## Repository rules
 
@@ -24,19 +45,11 @@ is run.
 
 ## Building and testing
 
-The only supported way to build and test Reef is the `compiler` job of the
-GitHub Actions workflow in `.github/workflows/ci.yml`. It builds the workspace
-and runs the full test suite on `ubuntu-latest`: the unit tests, the command
-line tests in `compiler/tests/cli.rs`, the diagnostic tests in
-`compiler/tests/diagnostics.rs` (a 129-case corpus with text and JSON
-goldens), and the end-to-end suite in `compiler/tests/e2e.rs`, which
-compiles, links, and executes real programs for the language semantics,
-checked arithmetic traps, and print output.
-
-To see the result of a run, open the Checks tab of the pull request, or run
-`gh run view <run-id>`. Local builds are not part of the project's evidence.
-The specification lives in [docs/spec/README.md](docs/spec/README.md); the M1
-command line is `reef build <file.rf> [-o <output>] [--error-format=text|json]`.
+Builds and tests run only in [GitHub Actions](.github/workflows/ci.yml).
+The `compiler` job builds the Rust workspace and runs unit, CLI, diagnostic
+and end-to-end tests. The `repo-checks` job validates repository conventions.
+Read the Checks tab for the pull request head. The run summary reports
+Rust test build time and disk use.
 
 ## License
 

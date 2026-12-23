@@ -1,6 +1,7 @@
 name: CI
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
   pull_request:
@@ -11,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -37,6 +38,8 @@ jobs:
     name: compiler
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CARGO_INCREMENTAL: "0"
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -49,5 +52,82 @@ jobs:
           rustc --version
       - name: Check formatting
         run: cargo fmt --all -- --check
-      - name: Build and run the test suite
+      - name: Isolate Cargo outputs on the runner
+        run: |
+          echo "CARGO_TARGET_DIR=$RUNNER_TEMP/reef-target" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$RUNNER_TEMP/reef-cargo" >> "$GITHUB_ENV"
+      - name: Restore Rust dependencies
+        id: deps
+        if: github.event_name != 'workflow_dispatch'
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/reef-target
+            ${{ runner.temp }}/reef-cargo/registry/cache
+            ${{ runner.temp }}/reef-cargo/registry/index
+          key: reef-v1-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'compiler/Cargo.toml', '.cargo/config.toml', '.github/workflows/ci.yml') }}
+      - name: Fetch locked sources
+        run: cargo fetch --locked --target x86_64-unknown-linux-gnu
+      - name: Build tests and report time and disk use
+        shell: bash
+        env:
+          CACHE_HIT: ${{ steps.deps.outputs.cache-hit }}
+        run: |
+          measure_build() {
+            local label="$1" start elapsed size
+            start=$(date +%s%3N)
+            cargo test --locked --workspace --no-run
+            elapsed=$(( $(date +%s%3N) - start ))
+            size=$(du -sm "$CARGO_TARGET_DIR" | cut -f1)
+            echo "| $label | $elapsed | $size |" >> "$GITHUB_STEP_SUMMARY"
+          }
+          echo '| Test build | Time (ms) | Target (MiB) |' >> "$GITHUB_STEP_SUMMARY"
+          echo '| --- | ---: | ---: |' >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            (
+              export CARGO_TARGET_DIR="$RUNNER_TEMP/reef-baseline"
+              export CARGO_PROFILE_DEV_DEBUG=2 CARGO_PROFILE_TEST_DEBUG=2 CARGO_INCREMENTAL=1
+              measure_build "Full debug, cold"
+              measure_build "Full debug, unchanged"
+            )
+            measure_build "CI, cold"
+            measure_build "CI, unchanged"
+          elif [[ "$CACHE_HIT" == true ]]; then
+            measure_build "CI, dependency cache hit"
+          else
+            measure_build "CI, dependency cache miss"
+          fi
+      - name: Run the full test suite
         run: cargo test --locked --workspace
+      - name: Check the Rust front end without the Linux backend
+        if: github.event_name == 'workflow_dispatch'
+        shell: bash
+        run: |
+          target=x86_64-pc-windows-msvc
+          rustup target add "$target"
+          cargo tree --locked --target "$target" --prefix none --edges normal,build > "$RUNNER_TEMP/reef-tree"
+          if grep -E '^cranelift(-| )' "$RUNNER_TEMP/reef-tree"; then
+            echo "::error::Unexpected backend dependency for $target"
+            exit 1
+          fi
+          cargo check --locked --workspace --lib --bins --target "$target"
+      - name: Remove Reef outputs and limit the dependency archive
+        id: budget
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.deps.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          cargo clean -p reef
+          size=$(du -scm "$CARGO_TARGET_DIR" "$CARGO_HOME/registry/cache" "$CARGO_HOME/registry/index" | tail -1 | cut -f1)
+          echo "Dependency cache input uses $size MiB (limit 512 MiB)." >> "$GITHUB_STEP_SUMMARY"
+          if (( size <= 512 )); then
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Save Rust dependencies
+        if: steps.budget.outputs.save == 'true' && steps.deps.outputs.cache-primary-key != ''
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/reef-target
+            ${{ runner.temp }}/reef-cargo/registry/cache
+            ${{ runner.temp }}/reef-cargo/registry/index
+          key: ${{ steps.deps.outputs.cache-primary-key }}

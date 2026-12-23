@@ -38,5 +38,7 @@ issue, pull request description, RFC, or design document.
 
 Rules that can be checked mechanically are enforced by `repo-checks` in
 [.github/workflows/ci.yml](../.github/workflows/ci.yml): required files, file
-encoding and line endings, Markdown links, YAML syntax, pinned CI action
-versions, and pull request title format. Everything else is checked in review.
+encoding and line endings, Markdown links, M1 guide requirement references,
+RFC index coverage, YAML syntax, pinned CI action versions, and pull request
+title format. Reviewers check that each link and cited rule supports the
+claim made in the text.

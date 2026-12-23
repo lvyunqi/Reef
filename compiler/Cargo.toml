@@ -16,5 +16,5 @@ path = "src/lib.rs"
 name = "reef"
 path = "src/main.rs"
 
-[dependencies]
+[target.'cfg(all(target_os = "linux", target_arch = "x86_64"))'.dependencies]
 cranelift = { version = "0.138", features = ["module", "native", "object"] }

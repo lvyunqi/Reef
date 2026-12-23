@@ -10,6 +10,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- Documentation index, M1 programming guide, design 0002, compiler
+  development workflow, delivery plan and build measurement guide.
+  Repository checks cover requirement references in the M1 guide and
+  links to RFC records in the decision index.
+- CI summaries for Rust test build time and disk use. Manual CI runs
+  compare two profiles and check the Rust front end for Windows x86-64.
+
 - Design document `docs/design/0001-initial-proposal.md`: goals, principles,
   open design questions with recommendations, development roadmap M0-M4,
   verification strategy, and review record for the initial design.
@@ -298,6 +305,11 @@ states the new limits and the cleanup rule.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
 ### Changed
+
+- Rust development and test builds default to no debug information.
+  Cranelift and the Rust `codegen` module are built only for Linux x86-64.
+  CI disables incremental compilation and reuses bounded dependency
+  archives from successful compiler jobs on `main`.
 
 - `docs/spec/conformance.md`: record the `E1108` unreachability gap and name
   the `REQ-084` end-to-end test.

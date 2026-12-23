@@ -3,3 +3,7 @@
 [workspace]
 members = ["compiler"]
 resolver = "3"
+
+# The test profile inherits this setting. Keep assertions and overflow checks.
+[profile.dev]
+debug = 0

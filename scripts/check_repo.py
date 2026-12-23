@@ -34,6 +34,8 @@ REQUIRED = [
     "CHANGELOG.md",
     ".editorconfig",
     ".gitattributes",
+    "docs/README.md",
+    "docs/guide.md",
     "docs/STANDARDS.md",
     "docs/rfcs/README.md",
     "docs/rfcs/0000-template.md",
@@ -94,6 +96,37 @@ for path in files:
         resolved = (path.parent / target).resolve()
         if not resolved.exists():
             fail(f"{rel}: broken relative link: {match.group(1)}")
+
+# Limit this check to the M1 guide. Early proposals reuse these numbers.
+guide = ROOT / "docs/guide.md"
+if guide.is_file():
+    definitions = {
+        number
+        for chapter in files
+        if chapter.parent == ROOT / "docs/spec" and chapter.suffix == ".md"
+        for number in re.findall(
+            r"^\*\*(REQ-[0-9]{3})\.\*\*", chapter.read_text(encoding="utf-8"), re.M
+        )
+    }
+    references = set(re.findall(r"\bREQ-[0-9]+\b", guide.read_text(encoding="utf-8")))
+    for number in sorted(references - definitions):
+        fail(f"docs/guide.md: undefined M1 requirement {number}")
+
+# Require a link for each RFC record, including drafts.
+rfc_index = ROOT / "docs/rfcs/README.md"
+if rfc_index.is_file():
+    indexed = {
+        link.group(1).split("#", 1)[0]
+        for link in LINK.finditer(rfc_index.read_text(encoding="utf-8"))
+    }
+    for record in files:
+        if (
+            record.parent == rfc_index.parent
+            and re.fullmatch(r"[0-9]{4}-.+\.md", record.name)
+            and record.name != "0000-template.md"
+            and record.name not in indexed
+        ):
+            fail(f"docs/rfcs/README.md: missing link to {record.name}")
 
 # YAML syntax.
 try:
