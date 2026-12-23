@@ -46,6 +46,11 @@ expression's own shape:
   operators, so `if missing * 2 + 1 {}` and `if -missing + 1 {}` keep it
   two levels deep, and the step names the operator that produced the
   value (for example `the `!` expression`);
+- an `E1103` whose call, after its argument count is fixed, would still
+  not satisfy the position (a unit callee where a value is required, or a
+  callee returning another type) names that second step too: compare the
+  result for a condition, call it as a statement before supplying the value,
+  or supply an expression of the needed type;
 - a `print` used as an `if` or `while` condition is told to move the call to a
   statement first and give the condition a `Bool` expression, rather than only to move
   it, which would leave an empty condition;

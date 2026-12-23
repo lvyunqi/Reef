@@ -38,6 +38,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck11 A5: fixing a call's argument count can still leave a call rejected
+  at the same position when the callee returns unit or another type. The
+  E1103 help now names the second step for a condition, annotated `let`,
+  operand, or comparison operand (compare the result, call as a statement
+  first, or supply an expression of the needed type), and says nothing extra
+  when the result already fits. An annotated `let` with a unit initializer
+  keeps its expected type in the E1105 help.
 - recheck11 A4: end-of-file help now counts every open closer instead of
   de-duplicating by kind. `fn main() { print((1` names both `)` and `}`
   (only the innermost `)` the message already asks for is dropped), and

@@ -279,8 +279,13 @@ impl Checker<'_> {
                                 // initializer itself is rewritten into the
                                 // annotated-let help; an E1105 raised inside
                                 // a subexpression keeps its own position and
-                                // help (recheck8 A3).
-                                return Err(unit_where_value_for_init(diagnostic.location, init));
+                                // help (recheck8 A3). The annotated help
+                                // keeps the expected type (recheck11 A5).
+                                return Err(unit_where_value_parenthesised(
+                                    diagnostic.location,
+                                    Context::Expected(annotation),
+                                    init,
+                                ));
                             }
                             Err(diagnostic) => return Err(diagnostic),
                         };
@@ -1668,6 +1673,77 @@ fn wrong_argument_count(
                 )
             }
         }
+        // A position that needs a value type can still reject the call after
+        // its argument count is fixed, when the callee returns another type
+        // (or unit); name that second step too (recheck11 A5).
+        Context::Condition => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == HType::Bool {
+                format!("{call}.")
+            } else if callee_return == HType::Unit {
+                format!(
+                    "{call} and compare a value such as `0 < 1`, because the function returns no value."
+                )
+            } else {
+                format!(
+                    "{call} and compare its `{}` result, as in `{name}(...) > 0`, because a condition needs a `Bool`.",
+                    callee_return.name()
+                )
+            }
+        }
+        Context::Expected(needed) if needed != HType::Unit => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == needed {
+                format!("{call}.")
+            } else if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then supply a value of type `{}` here, because the function returns no value.",
+                    needed.name()
+                )
+            } else {
+                format!(
+                    "{call}, then supply an expression of type `{}` instead, because `{name}(...)` returns `{}`.",
+                    needed.name(),
+                    callee_return.name()
+                )
+            }
+        }
+        Context::Operand(wanted) => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == wanted {
+                format!("{call}.")
+            } else if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then use a `{}` operand, because the function returns no value.",
+                    wanted.name()
+                )
+            } else {
+                format!(
+                    "{call}, then use an operand of type `{}` instead, because `{name}(...)` returns `{}`.",
+                    wanted.name(),
+                    callee_return.name()
+                )
+            }
+        }
+        Context::OperandSame(Some(ty)) if ty != HType::Unit => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == ty {
+                format!("{call}.")
+            } else if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then compare a `{}` value, because the function returns no value.",
+                    ty.name()
+                )
+            } else {
+                format!(
+                    "{call}, then compare its `{}` result with another `{}` expression, because both operands must have the same type.",
+                    callee_return.name(),
+                    callee_return.name()
+                )
+            }
+        }
+        // A discarded statement and an unconstrained value position accept
+        // any return type, so fixing the count is enough.
         _ => format!("pass exactly {expected} argument{plural} to `{name}`."),
     };
     Diagnostic::new(
@@ -2293,9 +2369,11 @@ fn print_where_value_in(location: Location, context: Context) -> Diagnostic {
     }
 }
 
-/// E1105 for a unit-valued `let` initializer. A parenthesised expression
-/// moved to a statement as `(g());` would be E0202, so the help says to
-/// drop the parentheses first (recheck6 A3).
+/// E1105 for a unit-valued unannotated `let` initializer. A parenthesised
+/// expression moved to a statement as `(g());` would be E0202, so the help
+/// says to drop the parentheses first (recheck6 A3). An annotated `let`
+/// goes through `unit_where_value_parenthesised` with `Expected`, which
+/// keeps the expected type in the help (recheck11 A5).
 fn unit_where_value_for_init(location: Location, init: &ast::Expr) -> Diagnostic {
     if is_parenthesised(init) {
         return Diagnostic::new(
@@ -3889,5 +3967,49 @@ fn main() { }"
             )
             .is_ok()
         );
+        // recheck11 A5: after the argument count is fixed, a call whose
+        // result still cannot satisfy the position names the second step.
+        let d = err("fn log(n: Int) { }\nfn main() { let x: Int = log(); }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("pass exactly 1 argument to `log`")
+                && d.help.contains("supply a value of type `Int`")
+                && d.help.contains("returns no value"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn log(n: Int) { }\nfn main() { log(1); let x: Int = 0; }").is_ok());
+        let d = err("fn n(x: Int) -> Int { x }\nfn main() { if n() { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(d.help.contains("compare its `Int` result"), "{}", d.help);
+        assert!(checked("fn n(x: Int) -> Int { x }\nfn main() { if n(1) > 0 { } }").is_ok());
+        // Positive controls: a result type that already satisfies the
+        // position adds no second step.
+        let d = err("fn p(x: Int) -> Bool { true }\nfn main() { if p() { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(d.help == "pass exactly 1 argument to `p`.", "{}", d.help);
+        assert!(checked("fn p(x: Int) -> Bool { true }\nfn main() { if p(1) { } }").is_ok());
+        let d = err("fn m(x: Int) -> Int { x }\nfn main() { let y: Int = m(); }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(d.help == "pass exactly 1 argument to `m`.", "{}", d.help);
+        assert!(checked("fn m(x: Int) -> Int { x }\nfn main() { let y: Int = m(1); }").is_ok());
+        // An annotated `let` whose initializer is a unit call keeps the
+        // expected type in the E1105 help too (recheck11 A5).
+        let d = err("fn g() { }\nfn main() { let x: Int = g(); }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(
+            d.help.contains("statement first") && d.help.contains("type `Int` here"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn g() { }\nfn main() { g(); let x: Int = 0; }").is_ok());
+        let d = err("fn g() { }\nfn main() { let x: Int = (g()); }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(
+            d.help.contains("remove the parentheses") && d.help.contains("`Int`"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn g() { }\nfn main() { g(); let x: Int = 0; }").is_ok());
     }
 }
