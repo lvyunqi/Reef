@@ -32,7 +32,7 @@ that job is green.
 | `REQ-013` | `parser::tests::assignment_is_a_statement` |
 | `REQ-014` | `parser::tests::expression_statements`; `tests/e2e.rs::req_060_parenthesised_print_tail` |
 | `REQ-015` | `parser::tests::precedence_and_associativity`; `tests/e2e.rs::req_015_precedence` |
-| `REQ-016` | `tests/e2e.rs::req_016_short_circuit`; `tests/e2e.rs::req_016_short_circuit_skips_a_trapping_operand`; `tests/e2e.rs::req_057_evaluation_order`; `tests/e2e.rs::req_057_trap_competition_and_argument_order` |
+| `REQ-016` | `tests/e2e.rs::req_016_short_circuit`; `tests/e2e.rs::req_016_short_circuit_skips_a_trapping_operand`; `tests/e2e.rs::req_016_short_circuit_nested_operand_order`; `tests/e2e.rs::req_057_evaluation_order`; `tests/e2e.rs::req_057_trap_competition_and_argument_order` |
 | `REQ-017` | `parser::tests::call_syntax` |
 | `REQ-018` | `parser::tests::literals`; `tests/diagnostics.rs::string_outside_print` |
 | `REQ-019` | `parser::tests::tail_expressions`; `tests/e2e.rs::req_019_tail_expressions` |
@@ -72,8 +72,8 @@ that job is green.
 | `REQ-051` | `tests/e2e.rs::req_051_checked_arithmetic` (inline overflow sources for +, -, *); `tests/e2e.rs::req_051_overflow_directions` (both overflow directions of +, -, * and the boundary products); `tests/e2e.rs::req_052_unary_negation_traps_at_min` (`overflow_neg.rf`); `tests/e2e.rs::req_054_division_truncates_towards_zero` (`overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_055_remainder_sign` (`overflow_rem.rf`, `rem_zero.rf`) |
 | `REQ-052` | `tests/e2e.rs::req_052_unary_negation_traps_at_min` (`overflow_neg.rf`) |
 | `REQ-053` | `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`); `tests/e2e.rs::req_051_checked_arithmetic` (inline overflow sources for +, -, *) |
-| `REQ-054` | `tests/e2e.rs::req_054_division_truncates_towards_zero` (`overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds`; `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`, which includes division and remainder) |
-| `REQ-055` | `tests/e2e.rs::req_055_remainder_sign` (`overflow_rem.rf`, `rem_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds`; `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`) |
+| `REQ-054` | `tests/e2e.rs::req_054_division_truncates_towards_zero` (`overflow_div.rf`, `div_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds`; `tests/e2e.rs::req_054_min_as_divisor_succeeds`; `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`, which includes division and remainder) |
+| `REQ-055` | `tests/e2e.rs::req_055_remainder_sign` (`overflow_rem.rf`, `rem_zero.rf`); `tests/e2e.rs::req_054_division_near_the_extremes_succeeds`; `tests/e2e.rs::req_054_min_as_divisor_succeeds`; `tests/e2e.rs::req_053_add_sub_mul` (`arith.rf`) |
 | `REQ-056` | `tests/e2e.rs::req_056_trap_diagnostic` (all trap fixtures); `tests/e2e.rs::req_056_trap_diagnostic_write_failure_keeps_status_70`; `tests/e2e.rs::req_056_trap_diagnostic_to_a_closed_pipe_still_exits_70`; `tests/e2e.rs::req_056_trap_diagnostic_short_write_on_stderr_is_retried` |
 | `REQ-057` | `tests/e2e.rs::req_057_evaluation_order` (`order.rf`) |
 | `REQ-058` | `tests/e2e.rs::req_058_traps_are_unrecoverable` |

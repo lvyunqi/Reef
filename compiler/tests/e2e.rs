@@ -239,6 +239,35 @@ fn req_016_short_circuit_skips_a_trapping_operand() {
     );
 }
 
+// REQ-016, REQ-057: nested short-circuit operators evaluate their operands
+// left to right, skip the right operand that cannot change the result, and
+// keep earlier results in place across the skipped branch. trace(n) prints
+// then returns n, and mark(n, b) prints then returns b (recheck12 T6).
+
+#[test]
+fn req_016_short_circuit_nested_operand_order() {
+    require_linux!();
+    let source = concat!(
+        "fn trace(n: Int) -> Int {\n",
+        "    print(n);\n",
+        "    return n;\n",
+        "}\n",
+        "\n",
+        "fn mark(n: Int, b: Bool) -> Bool {\n",
+        "    print(n);\n",
+        "    return b;\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    print(trace(1) < trace(2));\n",
+        "    print(mark(1, true) && (mark(2, false) && mark(3, true)));\n",
+        "    print(mark(1, false) || (mark(2, true) || mark(3, false)));\n",
+        "}\n",
+    );
+    let run = run_source("req016-nested-order", source);
+    assert_ran(&run, 0, "1\n2\ntrue\n1\n2\nfalse\n1\n2\ntrue\n");
+}
+
 // REQ-019: tail expressions are the value of a block.
 
 #[test]
@@ -1270,6 +1299,33 @@ fn req_054_division_near_the_extremes_succeeds() {
             "0\n",
             "0\n",
         ),
+    );
+}
+
+// REQ-054, REQ-055: Int::MIN is a valid divisor. Only `Int::MIN / -1` and
+// `Int::MIN % -1` trap; every operation whose divisor is Int::MIN succeeds,
+// including `Int::MAX / Int::MIN`, `Int::MAX % Int::MIN`, `Int::MIN /
+// Int::MIN`, `Int::MIN % Int::MIN`, and `-1 % Int::MIN` (recheck12 T6).
+
+#[test]
+fn req_054_min_as_divisor_succeeds() {
+    require_linux!();
+    let source = concat!(
+        "fn main() {\n",
+        "    let min: Int = -9223372036854775807 - 1;\n",
+        "    let max: Int = 9223372036854775807;\n",
+        "    print(max / min);\n",
+        "    print(max % min);\n",
+        "    print(min / min);\n",
+        "    print(min % min);\n",
+        "    print(-1 % min);\n",
+        "}\n",
+    );
+    let run = run_source("req054-min-divisor", source);
+    assert_ran(
+        &run,
+        0,
+        concat!("0\n", "9223372036854775807\n", "1\n", "0\n", "-1\n",),
     );
 }
 

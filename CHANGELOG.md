@@ -38,6 +38,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 T6: two e2e tests cover arithmetic extremes and observable
+  evaluation order. `req_054_min_as_divisor_succeeds` checks the success
+  path with `Int::MIN` as the divisor (`max / min` is 0, `max % min` is
+  `max`, `min / min` is 1, `min % min` is 0, `-1 % min` is -1), and
+  `req_016_short_circuit_nested_operand_order` prints through `trace` and
+  `mark` to pin left-to-right order, skipped right operands, and the value
+  kept across the skipped branch for nested `&&` and `||`.
 - recheck12 T5: the traceability checks in `compiler/tests/diagnostics.rs`
   now tokenize the scanned Rust sources and skip comments, so a `#[test]`
   or `fn` inside a line comment, a nested block comment, or a multi-line
