@@ -31,6 +31,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck8 C7: the fixture-ownership check used to accept a fixture named
+only in a comment, because it scanned the raw body text. The body scan now
+strips line comments first (`fixture_mentions`), and a new test pins the
+negative cases: a comment does not count, a string literal does, and a
+`#[test]` inside a plain or raw string or after `//` is not a declaration.
 - recheck8 C5: end-to-end write-shim tests now cover a partial write whose
 remaining bytes then fail (the accepted prefix of the line is kept and the
 next `print` still writes; a trap message keeps its accepted prefix and

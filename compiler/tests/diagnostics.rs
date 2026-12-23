@@ -3065,26 +3065,9 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
         fs::read_to_string(root.join("docs/spec/conformance.md")).expect("read conformance.md");
     let e2e = fs::read_to_string(root.join("compiler/tests/e2e.rs")).expect("read e2e.rs");
     // Split e2e.rs into test functions and record which fixture names each
-    // body mentions as a string literal.
-    let mut bodies: HashMap<String, String> = HashMap::new();
-    let mut current = String::new();
-    let mut body = String::new();
-    for line in e2e.lines() {
-        if let Some(rest) = line.strip_prefix("fn ") {
-            if !current.is_empty() {
-                bodies.insert(current.clone(), body.clone());
-            }
-            current = rest.split('(').next().unwrap_or("").to_string();
-            body.clear();
-        }
-        if !current.is_empty() {
-            body.push_str(line);
-            body.push('\n');
-        }
-    }
-    if !current.is_empty() {
-        bodies.insert(current, body);
-    }
+    // body mentions as a string literal. Comments are dropped first, so a
+    // fixture named only in a comment cannot satisfy the check (recheck8 C7).
+    let bodies = fixture_mentions(&e2e);
     assert!(
         bodies.contains_key("req_053_add_sub_mul"),
         "the scan must find req_053_add_sub_mul"
@@ -3128,6 +3111,38 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
         checked_rows >= 10,
         "the check must see the labeled fixtures: {checked_rows}"
     );
+}
+
+/// Records, for each `fn` in `text`, the lines of its body with comments
+/// removed: a fixture name is loaded only when it appears in a string
+/// literal of the body, not in a comment that describes it.
+fn fixture_mentions(text: &str) -> HashMap<String, String> {
+    let mut bodies: HashMap<String, String> = HashMap::new();
+    let mut current = String::new();
+    let mut body = String::new();
+    for line in text.lines() {
+        // A line comment starts at `//`; the test sources never put `//`
+        // inside a string that names a fixture, so a simple scan is enough.
+        let code = match line.find("//") {
+            Some(index) => &line[..index],
+            None => line,
+        };
+        if let Some(rest) = code.strip_prefix("fn ") {
+            if !current.is_empty() {
+                bodies.insert(current.clone(), body.clone());
+            }
+            current = rest.split('(').next().unwrap_or("").to_string();
+            body.clear();
+        }
+        if !current.is_empty() {
+            body.push_str(code);
+            body.push('\n');
+        }
+    }
+    if !current.is_empty() {
+        bodies.insert(current, body);
+    }
+    bodies
 }
 
 /// Returns whether `text` declares a test function named exactly `name`.
@@ -3179,4 +3194,35 @@ fn declares_test_rejects_literals_and_plain_functions() {
         "real_two"
     ));
     assert!(!declares_test("#[test]\nfn real_three() {}\n", "real_thre"));
+}
+
+// recheck8 C7: the fixture ownership check must not accept a mention in a
+// comment, and a `#[test]` inside a string is not a declaration.
+#[test]
+fn fixture_ownership_ignores_comments_and_strings() {
+    // A fixture named only in a comment has not been loaded.
+    let commented =
+        "#[test]\nfn loads() {\n    // \"arith.rf\"\n    build_ok(&dir, &input, \"prog\");\n}\n";
+    let bodies = fixture_mentions(commented);
+    let body = bodies.get("loads").expect("the function is recorded");
+    assert!(
+        !body.contains("arith.rf"),
+        "a fixture named only in a comment must not count: {body:?}"
+    );
+    // A fixture loaded as a string literal has been loaded.
+    let loaded = "#[test]\nfn loads() {\n    build_and_run_fixture(\"arith.rf\");\n}\n";
+    let bodies = fixture_mentions(loaded);
+    let body = bodies.get("loads").expect("the function is recorded");
+    assert!(
+        body.contains("\"arith.rf\""),
+        "a fixture loaded as a string literal must count: {body:?}"
+    );
+    // A plain string that looks like a test declaration is not a test.
+    let sample = "const SAMPLE: &str = \"#[test]\nfn phantom() {}\n\";\n";
+    assert!(!declares_test(sample, "phantom"));
+    // A commented-out declaration is not a declaration either.
+    assert!(!declares_test(
+        "// #[test]\n// fn phantom() {}\n",
+        "phantom"
+    ));
 }
