@@ -38,6 +38,11 @@ expression's own shape:
   instead of an edit that would fail there again;
 - a unit operand of `==` or `!=` is replaced by a value of a comparable
   type, because `()` is never a comparable operand;
+- a name inside an operator operand whose operator result cannot satisfy
+  the surrounding condition, `return`, function tail, or expected type
+  names both steps: the declaration that satisfies the operator and the
+  edit that satisfies the position (for example comparing the result to get
+  a `Bool` condition);
 - an `E0201` at the end of the file asks for the missing text alone, because
   there is no token to remove.
 

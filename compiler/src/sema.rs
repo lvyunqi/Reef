@@ -67,6 +67,20 @@ struct Binding {
     mutable: bool,
 }
 
+/// Which surrounding position requires a value type, for the help of an
+/// undefined name inside an operator operand (recheck9 item 1).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NeedKind {
+    /// An `if` or `while` condition, which must be `Bool`.
+    Condition,
+    /// The operand of `return`, which must have the function's return type.
+    Return,
+    /// The tail of a function body, which must have the declared return type.
+    Tail,
+    /// An expression checked against an explicit expected type.
+    Expected,
+}
+
 /// Where the expression being checked is used, so diagnostic help can name
 /// an edit that is valid at that position (REQ-072).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,6 +110,17 @@ enum Context {
     /// the same type (`Int` or `Bool`); the other operand's type when it is
     /// already known.
     OperandSame(Option<HType>),
+    /// An operand of an operator whose own result type cannot satisfy the
+    /// surrounding position (a condition, `return`, tail, or expected type).
+    /// `wanted` is the operand type the operator requires when it is known,
+    /// `needed` is the type the position needs, and `kind` names the
+    /// position so the help can say how to satisfy it (recheck9 item 1).
+    OperandCut {
+        wanted: Option<HType>,
+        result: HType,
+        needed: HType,
+        kind: NeedKind,
+    },
     /// An expression with no type expectation of its own: an unannotated
     /// `let` initializer, a `print` argument, or an untyped operand.
     Value,
@@ -696,7 +721,23 @@ impl Checker<'_> {
                 // its context, so a name-resolution help does not suggest an
                 // edit the operator would reject (REQ-072); the type error
                 // itself is still reported at the operator, after the operand.
-                let operand = self.value_in(operand, Context::Operand(wanted))?;
+                // When the unary result cannot satisfy the surrounding
+                // position (`if -x`), an undefined name inside the operand is
+                // told the position's need too (recheck9 item 1).
+                let conflict =
+                    outer_value_need(self.context).is_some_and(|(needed, _)| needed != result);
+                let operand_context = if conflict {
+                    let (needed, kind) = outer_value_need(self.context).expect("conflict");
+                    Context::OperandCut {
+                        wanted: Some(wanted),
+                        result,
+                        needed,
+                        kind,
+                    }
+                } else {
+                    Context::Operand(wanted)
+                };
+                let operand = self.value_in(operand, operand_context)?;
                 if operand.ty != wanted {
                     return Err(bad_unary_operand(
                         *op_loc,
@@ -724,15 +765,20 @@ impl Checker<'_> {
                 // Each operand is checked with the operator's requirement as
                 // its context (REQ-072); the type error is still reported at
                 // the operator after both operands, in source order.
+                let result_type = binary_result_type(*op);
+                let _conflict =
+                    outer_value_need(self.context).is_some_and(|(needed, _)| needed != result_type);
                 let (lhs, rhs) = match op {
                     BinOp::Eq | BinOp::Ne => {
-                        let lhs = self.value_in(lhs, Context::OperandSame(None))?;
+                        let lhs_context = comparison_operand_context(self.context, None);
+                        let lhs = self.value_in(lhs, lhs_context)?;
                         // The right operand sees the left operand's type,
                         // including unit: unit can never be an operand of
                         // `==` or `!=`, so the help must say to replace the
                         // unit side instead of speaking of "the other side's
                         // type" as if it could be matched (recheck8 A7).
-                        let rhs = self.value_in(rhs, Context::OperandSame(Some(lhs.ty)))?;
+                        let rhs_context = comparison_operand_context(self.context, Some(lhs.ty));
+                        let rhs = self.value_in(rhs, rhs_context)?;
                         (lhs, rhs)
                     }
                     _ => {
@@ -748,8 +794,12 @@ impl Checker<'_> {
                             | BinOp::Ge => HType::Int,
                             BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne => HType::Bool,
                         };
-                        let lhs = self.value_in(lhs, Context::Operand(wanted))?;
-                        let rhs = self.value_in(rhs, Context::Operand(wanted))?;
+                        let lhs_context =
+                            operand_context(self.context, wanted, result_type, _conflict);
+                        let lhs = self.value_in(lhs, lhs_context)?;
+                        let rhs_context =
+                            operand_context(self.context, wanted, result_type, _conflict);
+                        let rhs = self.value_in(rhs, rhs_context)?;
                         (lhs, rhs)
                     }
                 };
@@ -1015,6 +1065,51 @@ fn too_many_parameters(location: &Location, name: &str, found: usize) -> Diagnos
     )
 }
 
+/// The second half of a help for a name inside an operator operand whose
+/// result cannot satisfy the surrounding position: how to make the position
+/// valid as well as the operand (recheck9 item 1).
+fn outer_need_step(kind: NeedKind, needed: HType, result: HType) -> String {
+    match (needed, result) {
+        (HType::Bool, HType::Int) => match kind {
+            NeedKind::Condition => {
+                "and compare the result because a condition needs a `Bool`".to_string()
+            }
+            NeedKind::Expected => {
+                "and compare the result because `Bool` is required here".to_string()
+            }
+            NeedKind::Return => {
+                "and return a value of type `Bool` by comparing the result".to_string()
+            }
+            NeedKind::Tail => {
+                "and give the function a tail value of type `Bool` by comparing the result"
+                    .to_string()
+            }
+        },
+        (HType::Int, HType::Bool) => match kind {
+            NeedKind::Expected => {
+                "and write an `Int` expression instead of the comparison, because a comparison produces a `Bool`"
+                    .to_string()
+            }
+            NeedKind::Return => {
+                "and return a value of type `Int` instead of the comparison, because a comparison produces a `Bool`"
+                    .to_string()
+            }
+            NeedKind::Tail => {
+                "and give the function a tail value of type `Int` instead of the comparison, because a comparison produces a `Bool`"
+                    .to_string()
+            }
+            NeedKind::Condition => {
+                "and write a `Bool` expression instead".to_string()
+            }
+        },
+        _ => format!(
+            "and make the expression produce `{}` instead of `{}`",
+            needed.name(),
+            result.name()
+        ),
+    }
+}
+
 fn undefined_variable(location: &Location, name: &str, context: Context) -> Diagnostic {
     let reason =
         "no visible `let` binding or parameter has this name at this point in the program.";
@@ -1051,6 +1146,28 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                 "declare the variable with `let {name}: {} = ...;` before this return, or fix the spelling.",
                 needed.name()
             ),
+            Context::OperandCut {
+                wanted,
+                result,
+                needed,
+                kind,
+            } => {
+                // The operand's type alone cannot make the surrounding
+                // expression valid: the operator produces `result`, but the
+                // position needs `needed`, so the help names both steps
+                // (recheck9 item 1).
+                let declared = match wanted {
+                    Some(ty) => format!(
+                        "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling",
+                        ty.name()
+                    ),
+                    None => format!(
+                        "declare the variable with `let {name} = ...;` before this use, or fix the spelling"
+                    ),
+                };
+                let step = outer_need_step(kind, needed, result);
+                format!("{declared}, {step}.")
+            }
             _ => format!(
                 "declare the variable with `let {name} = ...;` before this use, or fix the spelling."
             ),
@@ -1268,6 +1385,35 @@ fn function_used_as_value(
                 )
             }
         }
+        Context::OperandCut {
+            wanted,
+            result,
+            needed,
+            kind,
+        } => {
+            let step = outer_need_step(kind, needed, result);
+            match wanted {
+                Some(wanted) if function_type == wanted => format!(
+                    "call the function as `{name}(...)` to produce the `{}` operand, {step}.",
+                    wanted.name()
+                ),
+                _ if function_type == HType::Unit => {
+                    format!(
+                        "call the function as a statement `{name}(...);`; it returns no value, {step}."
+                    )
+                }
+                Some(wanted) => format!(
+                    "the operator needs an operand of type `{}` and `{name}(...)` returns `{}`, so use an expression of type `{}` instead, {step}.",
+                    wanted.name(),
+                    function_type.name(),
+                    wanted.name()
+                ),
+                None => format!(
+                    "call the function as `{name}(...)` to use its `{}` result, {step}.",
+                    function_type.name()
+                ),
+            }
+        }
     };
     Diagnostic::new(
         codes::E1008,
@@ -1411,6 +1557,29 @@ fn variable_called_as_function(
         Context::Value => format!(
             "remove the argument list after `{name}`, or rename the call to the function you meant."
         ),
+        Context::OperandCut {
+            wanted,
+            result,
+            needed,
+            kind,
+        } => {
+            let step = outer_need_step(kind, needed, result);
+            match wanted {
+                Some(wanted) if variable_type == wanted => format!(
+                    "remove the argument list after `{name}` to use its `{}` value as the operand, {step}.",
+                    wanted.name()
+                ),
+                Some(wanted) => format!(
+                    "the operator needs an operand of type `{}` and `{name}` has type `{}`, so use an expression of type `{}` instead, {step}.",
+                    wanted.name(),
+                    variable_type.name(),
+                    wanted.name()
+                ),
+                None => format!(
+                    "remove the argument list after `{name}`, or rename the call to the function you meant, {step}."
+                ),
+            }
+        },
     };
     Diagnostic::new(
         codes::E1007,
@@ -1499,6 +1668,52 @@ fn wrong_argument_count(
         "the number of arguments in a call must equal the number of parameters in the declaration.",
         help,
     )
+}
+
+/// The type a surrounding position requires, when it requires a value type,
+/// with the kind of position for the help of an undefined name inside an
+/// operator operand.
+fn outer_value_need(context: Context) -> Option<(HType, NeedKind)> {
+    match context {
+        Context::Condition => Some((HType::Bool, NeedKind::Condition)),
+        Context::Return(ty) if ty != HType::Unit => Some((ty, NeedKind::Return)),
+        Context::Tail(ty) if ty != HType::Unit => Some((ty, NeedKind::Tail)),
+        Context::Expected(ty) if ty != HType::Unit => Some((ty, NeedKind::Expected)),
+        _ => None,
+    }
+}
+
+/// The operand context for an operator whose operands must have `wanted`
+/// and whose own result is `result`: when the surrounding position needs a
+/// different type, the operand carries that fact so an undefined name is
+/// not told to declare a type that would still fail at the position
+/// (recheck9 item 1).
+fn operand_context(outer: Context, wanted: HType, result: HType, conflict: bool) -> Context {
+    if conflict {
+        let (needed, kind) = outer_value_need(outer).expect("a conflict needs an outer type");
+        return Context::OperandCut {
+            wanted: Some(wanted),
+            result,
+            needed,
+            kind,
+        };
+    }
+    Context::Operand(wanted)
+}
+
+fn comparison_operand_context(outer: Context, other: Option<HType>) -> Context {
+    let result = HType::Bool;
+    if let Some((needed, kind)) = outer_value_need(outer)
+        && needed != result
+    {
+        return Context::OperandCut {
+            wanted: None,
+            result,
+            needed,
+            kind,
+        };
+    }
+    Context::OperandSame(other)
 }
 
 /// The type a surrounding position requires, when it requires a value type.
@@ -3200,6 +3415,92 @@ mod tests {
         assert_eq!(d.code, codes::E1007);
         assert_eq!(d.help.matches('.').count(), 1, "{}", d.help);
         assert!(d.help.ends_with('.'), "{}", d.help);
+        // recheck9 item 1: a name inside an operator operand whose result
+        // cannot satisfy the surrounding position names both steps in its
+        // help: the declaration that makes the operand valid and the edit
+        // that makes the position valid. Each suggested fix checks.
+        let d = err("fn main() { if missing + 1 { } }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("let missing: Int = ...;") && d.help.contains("compare the result"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { let missing: Int = 1; if missing + 1 > 0 { } }").is_ok());
+        let d = err("fn main() { let b: Bool = missing + 1; }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("let missing: Int = ...;") && d.help.contains("required here"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn main() { let missing: Int = 1; let b: Bool = missing + 1 > 0; }").is_ok()
+        );
+        let d = err("fn f() -> Int { return missing && true; }
+fn main() { }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("let missing: Bool = ...;")
+                && d.help.contains("return a value of type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn f() -> Int { let missing: Bool = true; return 0; }
+fn main() { }"
+            )
+            .is_ok()
+        );
+        let d = err("fn f() -> Int { missing + 1 }
+fn main() { }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(d.help.contains("let missing: Int = ...;"), "{}", d.help);
+        assert!(!d.help.contains("instead of"), "{}", d.help);
+        assert!(
+            checked(
+                "fn f() -> Int { let missing: Int = 1; missing + 1 }
+fn main() { }"
+            )
+            .is_ok()
+        );
+        let d = err("fn f() -> Bool { missing + 1 }
+fn main() { }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("tail value of type `Bool`") && d.help.contains("comparing the result"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn f() -> Bool { let missing: Int = 1; missing + 1 > 0 }
+fn main() { }"
+            )
+            .is_ok()
+        );
+        let d = err("fn f() -> Int { missing < 1 }
+fn main() { }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("tail value of type `Int`") && d.help.contains("comparison"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn f() -> Int { let missing: Int = 1; missing }
+fn main() { }"
+            )
+            .is_ok()
+        );
+        // A name inside the operand of an operator whose result matches the
+        // position keeps the ordinary single-step help.
+        let d = err("fn f() -> Int { missing + 1 }
+fn main() { }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(!d.help.contains("instead of"));
 
         // review-9a99154 3: when the operator's own result type cannot satisfy
         // the position, the help names the type the position needs, and the

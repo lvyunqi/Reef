@@ -31,6 +31,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck9: an undefined name inside an operator operand whose result
+cannot satisfy the surrounding condition, `return`, tail, or expected type
+now gets a two-step help (declare the name for the operator and make the
+position valid, for example compare the result). Previously `if missing + 1
+{}` suggested declaring `missing: Int`, which still failed with E1102.
+`Context::OperandCut` carries the operator's operand type, its result
+type, the needed type, and the position kind; REQ-072 lists the rule and
+`sema::tests::diagnostic_help_suggestions_check` applies each suggested
+fix.
 - recheck8 C7: the fixture-ownership check used to accept a fixture named
 only in a comment, because it scanned the raw body text. The body scan now
 strips line comments first (`fixture_mentions`), and a new test pins the
