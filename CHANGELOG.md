@@ -38,6 +38,17 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 T2: the REQ-064 chunked-write tests now pin the retry range and
+  the newline boundary. The middle-chunk test uses a cycling byte pattern,
+  asserts the exact shim log `short 1024 1024 3` then `fail 1027 1021 -1`,
+  and has the shim check that the retry buffer starts at the fourth byte of
+  the middle chunk. `req_064_newline_belongs_to_its_chunk` compares a
+  1024-byte string (the newline lands in a later chunk and is written) with
+  a 1023-byte one (the newline travels inside the failed chunk and is
+  dropped); both exit 0 with empty stderr.
+  `req_064_zero_progress_middle_chunk_keeps_later_chunks` returns zero from
+  the middle chunk and asserts that the later chunk, the newline, and the
+  next print are still written.
 - recheck12 T1: the diagnostic corpus now pins the stable location of a
   parenthesised binary result in an annotated `let`, an assignment, and a
   call argument (`let_parenthesised_binary_result`,

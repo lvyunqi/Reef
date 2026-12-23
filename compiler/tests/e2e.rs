@@ -2242,20 +2242,36 @@ fn req_064_poll_interrupted_is_retried() {
     }
 }
 
+/// Returns `len` bytes that cycle through the alphabet from `start`, so the
+/// chunks of a long printed line and the bytes kept from a partially written
+/// chunk are distinguishable in the output (recheck12 T2).
+#[cfg(target_os = "linux")]
+fn cycling_letters(start: u8, len: usize) -> String {
+    (0..len)
+        .map(|index| (start + (index % 26) as u8) as char)
+        .collect()
+}
+
 // REQ-064: a short write in the middle chunk of a long line whose remaining
 // bytes then fail keeps the accepted prefix, drops the rest of that chunk,
 // and still writes later chunks of the same line, the newline, and the next
 // print (recheck11). The shim accepts three bytes of the second 1 KiB chunk
-// and then fails every write until the third chunk begins.
+// and then fails every write until the third chunk begins; the shim log pins
+// the exact requests and verifies that the retry buffer starts at the fourth
+// byte of the middle chunk (recheck12 T2).
 
 #[cfg(target_os = "linux")]
 #[test]
 fn req_064_short_write_then_failure_across_chunks_keeps_prefix() {
     require_linux!();
     let dir = TempDir::new("req064-chunk-fail");
-    let a = "A".repeat(1024);
-    let b = "B".repeat(1024);
-    let c = "C".repeat(8);
+    // Each chunk cycles the alphabet from its own start (`A`, `M`, `a`), so
+    // the three chunks and the three surviving bytes of the middle chunk are
+    // distinguishable in the output. The middle chunk starts with `M`, so a
+    // retry of the remaining bytes must start with `P`.
+    let a = cycling_letters(b'A', 1024);
+    let b = cycling_letters(b'M', 1024);
+    let c = cycling_letters(b'a', 8);
     let source = format!("fn main() {{\n    print(\"{a}{b}{c}\");\n    print(\"next\");\n}}\n");
     let input = write_source(&dir, "case.rf", &source);
     build_ok(&dir, &input, "prog");
@@ -2297,7 +2313,8 @@ fn req_064_short_write_then_failure_across_chunks_keeps_prefix() {
             "        }\n",
             "        if (stage == 1) {\n",
             "            stage = 2;\n",
-            "            note(\"fail\", total, count, -1);\n",
+            "            int advanced = (((const unsigned char *)buf)[0] == 'P');\n",
+            "            note(advanced ? \"fail\" : \"badbuf\", total, count, -1);\n",
             "            errno = EIO;\n",
             "            return -1;\n",
             "        }\n",
@@ -2331,10 +2348,15 @@ fn req_064_short_write_then_failure_across_chunks_keeps_prefix() {
         "stderr: {}",
         String::from_utf8_lossy(&output.stderr)
     );
-    // The first chunk (1024 A) is complete, the second keeps only the 3
-    // bytes accepted before the failure, the rest of that chunk is dropped,
-    // and the third chunk (8 C), the newline, and the next print are written.
-    let want = format!("{a}BBB{c}\nnext\n");
+    // The first chunk is complete, the second keeps only the 3 bytes
+    // accepted before the failure (`MNO`), the rest of that chunk is dropped,
+    // and the third chunk, the newline, and the next print are written. The
+    // log pins the exact requests: the 1024-byte write at offset 1024 that
+    // accepted 3 bytes, then the retry of the remaining 1021 bytes at
+    // cumulative offset 1027 that failed with -1. `badbuf` instead of `fail`
+    // would mean the retry did not start at the fourth byte of the middle
+    // chunk, so a retry that resent the whole chunk could not pass.
+    let want = format!("{a}MNO{c}\\nnext\\n");
     assert_eq!(
         String::from_utf8_lossy(&output.stdout),
         want,
@@ -2342,11 +2364,154 @@ fn req_064_short_write_then_failure_across_chunks_keeps_prefix() {
     );
     assert!(output.stderr.is_empty());
     let log = fs::read_to_string(dir.join("shim.log")).expect("read the shim log");
-    assert!(
-        log.contains("short 1024"),
-        "the shim did not short-write: {log:?}"
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(
+        lines,
+        vec!["short 1024 1024 3", "fail 1027 1021 -1"],
+        "unexpected shim log: {log:?}"
     );
-    assert!(log.contains("fail"), "the shim did not fail: {log:?}");
+}
+
+// REQ-064: the newline belongs to the chunk that holds it (recheck12 C1,
+// T2). A 1024-byte string fills the 1 KiB print buffer, so the newline is
+// flushed in a later, separate write: the chunk that fails loses only the
+// bytes of the string, and the newline and the next print are still written.
+// A 1023-byte string plus its newline fits the buffer, so the newline is
+// inside the failed chunk and is not written on its own.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_newline_belongs_to_its_chunk() {
+    require_linux!();
+    // The shim accepts three bytes of the first write to standard output,
+    // then fails the retry with EIO; every later write passes through.
+    let shim = concat!(
+        "#define _GNU_SOURCE\n",
+        "#include <dlfcn.h>\n",
+        "#include <unistd.h>\n",
+        "#include <fcntl.h>\n",
+        "#include <errno.h>\n",
+        "#include <stdlib.h>\n",
+        "#include <string.h>\n",
+        "#include <stdio.h>\n",
+        "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
+        "static size_t total = 0;\n",
+        "static int stage = 0;\n",
+        "static void note(const char *what, size_t offset, size_t req, ssize_t ret) {\n",
+        "    const char *path = getenv(\"REEF_WRITE_SHIM_LOG\");\n",
+        "    if (!path) return;\n",
+        "    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);\n",
+        "    if (fd >= 0) {\n",
+        "        char line[160];\n",
+        "        int len = snprintf(line, sizeof(line), \"%s %zu %zu %zd\\n\", what, offset, req, ret);\n",
+        "        if (len > 0) { real_write(fd, line, (size_t)len); }\n",
+        "        close(fd);\n",
+        "    }\n",
+        "}\n",
+        "ssize_t write(int fd, const void *buf, size_t count) {\n",
+        "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
+        "    if (fd == 1 && stage == 0) {\n",
+        "        stage = 1;\n",
+        "        ssize_t done = real_write(fd, buf, 3);\n",
+        "        if (done > 0) { note(\"short\", total, count, done); total += (size_t)done; }\n",
+        "        return done;\n",
+        "    }\n",
+        "    if (fd == 1 && stage == 1) {\n",
+        "        stage = 2;\n",
+        "        note(\"fail\", total, count, -1);\n",
+        "        errno = EIO;\n",
+        "        return -1;\n",
+        "    }\n",
+        "    ssize_t done = real_write(fd, buf, count);\n",
+        "    if (fd == 1 && done > 0) total += (size_t)done;\n",
+        "    return done;\n",
+        "}\n",
+    );
+    // The first write is 1024 bytes in both cases: the whole string chunk
+    // for 1024 bytes, and the string plus its newline for 1023 bytes. Both
+    // therefore log the same two requests.
+    for (tag, len, want) in [
+        ("req064-newline-1024", 1024usize, "ABC\nnext\n"),
+        ("req064-newline-1023", 1023usize, "ABCnext\n"),
+    ] {
+        let text = cycling_letters(b'A', len);
+        let source = format!("fn main() {{\n    print(\"{text}\");\n    print(\"next\");\n}}\n");
+        let (run, log) = run_with_write_shim(tag, &source, shim);
+        assert_eq!(run.status, 0, "{tag}: stderr: {}", run.err());
+        assert_eq!(run.out(), want, "{tag}: unexpected output");
+        assert!(run.err().is_empty(), "{tag}: stderr: {}", run.err());
+        let lines: Vec<&str> = log.lines().collect();
+        assert_eq!(
+            lines,
+            vec!["short 0 1024 3", "fail 3 1021 -1"],
+            "{tag}: unexpected shim log: {log:?}"
+        );
+    }
+}
+
+// REQ-064: a middle chunk whose write returns zero bytes ends that chunk
+// without a diagnostic, and the later chunks of the same line, the newline,
+// and the next print are still written (recheck12 T2). The shim reports
+// success with zero bytes for the second 1 KiB chunk and passes every other
+// write through.
+
+#[cfg(target_os = "linux")]
+#[test]
+fn req_064_zero_progress_middle_chunk_keeps_later_chunks() {
+    require_linux!();
+    let a = cycling_letters(b'A', 1024);
+    let b = cycling_letters(b'M', 1024);
+    let c = cycling_letters(b'a', 8);
+    let source = format!("fn main() {{\n    print(\"{a}{b}{c}\");\n    print(\"next\");\n}}\n");
+    let shim = concat!(
+        "#define _GNU_SOURCE\n",
+        "#include <dlfcn.h>\n",
+        "#include <unistd.h>\n",
+        "#include <fcntl.h>\n",
+        "#include <stdlib.h>\n",
+        "#include <string.h>\n",
+        "#include <stdio.h>\n",
+        "static ssize_t (*real_write)(int, const void *, size_t) = 0;\n",
+        "static size_t total = 0;\n",
+        "static int stage = 0;\n",
+        "static void note(const char *what, size_t offset, size_t req, ssize_t ret) {\n",
+        "    const char *path = getenv(\"REEF_WRITE_SHIM_LOG\");\n",
+        "    if (!path) return;\n",
+        "    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND, 0666);\n",
+        "    if (fd >= 0) {\n",
+        "        char line[160];\n",
+        "        int len = snprintf(line, sizeof(line), \"%s %zu %zu %zd\\n\", what, offset, req, ret);\n",
+        "        if (len > 0) { real_write(fd, line, (size_t)len); }\n",
+        "        close(fd);\n",
+        "    }\n",
+        "}\n",
+        "ssize_t write(int fd, const void *buf, size_t count) {\n",
+        "    if (!real_write) real_write = (ssize_t (*)(int, const void *, size_t))dlsym(RTLD_NEXT, \"write\");\n",
+        "    if (fd == 1 && stage == 0 && total >= 1024 && total < 2048) {\n",
+        "        stage = 1;\n",
+        "        note(\"zero\", total, count, 0);\n",
+        "        return 0;\n",
+        "    }\n",
+        "    ssize_t done = real_write(fd, buf, count);\n",
+        "    if (fd == 1 && done > 0) total += (size_t)done;\n",
+        "    return done;\n",
+        "}\n",
+    );
+    let (run, log) = run_with_write_shim("req064-zero-middle", &source, shim);
+    assert_eq!(run.status, 0, "stderr: {}", run.err());
+    let want = format!("{a}{c}\nnext\n");
+    assert_eq!(
+        run.out(),
+        want,
+        "the zero-progress middle chunk was dropped whole"
+    );
+    assert!(run.err().is_empty());
+    let lines: Vec<&str> = log.lines().collect();
+    assert_eq!(
+        lines,
+        vec!["zero 1024 1024 0"],
+        "unexpected shim log: {log:?}"
+    );
 }
 
 // REQ-064: when `poll` fails with an errno other than EINTR after a write
