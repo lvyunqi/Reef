@@ -55,6 +55,10 @@ expression's own shape:
 - a `print` used as an `if` or `while` condition is told to move the call to a
   statement first and give the condition a `Bool` expression, rather than only to move
   it, which would leave an empty condition;
+- a name used as a comparison operand before the other side's type is known
+  names both comparable types, never "the other side's type" when that side
+  could be unit, and an `E1002` unknown callee names the return type or
+  statement step its position needs;
 - an `E0201` at the end of the file asks for the missing text alone (there
   is no token to remove) and, when the file still has open blocks, function
   parameter lists, or parentheses, names every closing token still owed —

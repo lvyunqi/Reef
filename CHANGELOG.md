@@ -38,6 +38,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 A5: a unit function used as the unknown left side of `==`/`!=`
+  no longer says "the other side's type" (it names `Int` or `Bool` and
+  compare the other operand); a unit function in a condition keeps the
+  `Bool` condition; and an `E1002` unknown callee in a condition, operand,
+  tail, value, return or comparison position names the return type or
+  statement step too.
 - recheck12 A4: an `E1111` in an operand position now names the operand
   type (`an `Int` expression`, a `Bool` expression) and the comparable types
   for `==`/`!=`, a nested operand names the operand type plus the outer

@@ -1257,7 +1257,7 @@ fn function_used_as_value(
                 "call the function as `{name}(...)` and compare the result, as in `{name}(...) > 0`."
             ),
             HType::Unit => format!(
-                "call the function as a statement, `{name}(...);`, before the condition; it returns no value."
+                "call the function as a statement `{name}(...);` before the condition, then write a `Bool` condition such as `true`; it returns no value."
             ),
         },
         Context::Return(needed) => {
@@ -1378,7 +1378,7 @@ fn function_used_as_value(
                 // A unit function can never be an operand (recheck6 A2).
                 if function_type == HType::Unit {
                     format!(
-                        "call the function as a statement `{name}(...);` and compare an operand of the other side's type, because the function returns no value and cannot be an operand of `==` or `!=`."
+                        "call the function as a statement `{name}(...);`, then compare the other operand with a value of its own type, either `Int` or `Bool`, because the function returns no value and neither side may be `()`."
                     )
                 } else {
                     format!(
@@ -1627,16 +1627,86 @@ fn variable_called_as_function(
 }
 
 fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnostic {
-    let help = if context == Context::Return(HType::Unit) {
-        // In a function that returns nothing, no user function's result can
-        // be returned directly: a unit callee is E1105 and a value callee is
-        // E1101, so declaring the function and dropping the return value are
-        // both needed (review-9a99154 3, recheck8 A6).
-        format!(
-            "declare the function at the top level and call it as a statement `{name}(...);` before a bare `return;`, or remove the unused call and write `return;`."
-        )
-    } else {
-        "declare the function at the top level, or fix the spelling of the name.".to_string()
+    // Declaring the function or fixing the name is the first step; when the
+    // position needs a particular type or the callee cannot satisfy it, the
+    // help names the second step too: a return type plus a comparison for a
+    // condition (recheck12 A5), a statement form where a value is needed
+    // without a type, and the bare `return;` in a unit function.
+    let declare = format!("declare the function at the top level with a return type of");
+    let help = match context {
+        Context::Return(HType::Unit) => {
+            // In a function that returns nothing, no user function's result
+            // can be returned directly: a unit callee is E1105 and a value
+            // callee is E1101, so declaring the function and dropping the
+            // return value are both needed (review-9a99154 3, recheck8 A6).
+            format!(
+                "declare the function at the top level and call it as a statement `{name}(...);` before a bare `return;`, or remove the unused call and write `return;`."
+            )
+        }
+        Context::Return(needed) => format!(
+            "{declare} `{}` and call it as `{name}(...);` after the return, or pass it as the value of `return`.",
+            needed.name()
+        ),
+        Context::Tail(expected) if expected != HType::Unit => format!(
+            "{declare} `{}` and call it as `{name}(...)`, or call it as a statement and give a tail value of type `{}`.",
+            expected.name(),
+            expected.name()
+        ),
+        Context::Expected(expected) if expected != HType::Unit => format!(
+            "{declare} `{}` and call it as `{name}(...)`, or declare it to return nothing and use a value of type `{}` instead.",
+            expected.name(),
+            expected.name()
+        ),
+        Context::Condition => format!(
+            "{declare} `Bool` and call it as `{name}(...)`, or `Int` and compare the result as in `{name}(...) > 0`, because a condition needs a `Bool`."
+        ),
+        Context::Operand(wanted) => format!(
+            "{declare} `{}` and call it as `{name}(...)` to produce the operand, because the operator needs `{}`.",
+            wanted.name(),
+            wanted.name()
+        ),
+        Context::OperandSame(Some(ty)) if ty != HType::Unit => format!(
+            "{declare} `{}` and call it as `{name}(...)`, because the other operand has type `{}`.",
+            ty.name(),
+            ty.name()
+        ),
+        Context::OperandSame(Some(HType::Unit)) => format!(
+            "{declare} `Int` or `Bool` and call it as `{name}(...)`, and replace the `()` operand, because unit cannot be an operand of `==` or `!=`."
+        ),
+        Context::OperandSame(None) => format!(
+            "{declare} `Int` or `Bool` and call it as `{name}(...)` so both operands have the same type."
+        ),
+        Context::OperandCut {
+            wanted,
+            result,
+            needed,
+            kind,
+            source,
+            produces,
+        } => {
+            let step = outer_need_step(kind, needed, result, source, produces);
+            match wanted {
+                Some(wanted) => format!(
+                    "{declare} `{}` and call it as `{name}(...)`, {step}.",
+                    wanted.name()
+                ),
+                None => {
+                    format!("{declare} `Int` or `Bool` and call it as `{name}(...)`, then {step}.")
+                }
+            }
+        }
+        Context::Value => format!(
+            "{declare} a value type and call it as `{name}(...)`, or call it as a statement `{name}(...);`."
+        ),
+        Context::Expected(HType::Unit) | Context::Tail(HType::Unit) => format!(
+            "{declare} a value type and call it as `{name}(...)`, or declare it to return nothing and call it as a statement `{name}(...);`."
+        ),
+        Context::Expected(_)
+        | Context::Tail(_)
+        | Context::OperandSame(Some(_))
+        | Context::Discarded => {
+            "declare the function at the top level, or fix the spelling of the name.".to_string()
+        }
     };
     Diagnostic::new(
         codes::E1002,
@@ -3702,7 +3772,9 @@ fn main() { }");
         let d = err("fn g() {} fn main() { print(g == true); }");
         assert_eq!(d.code, codes::E1008);
         assert!(
-            d.help.contains("statement") && d.help.contains("cannot be an operand"),
+            d.help.contains("statement")
+                && d.help.contains("compare the other operand")
+                && d.help.contains("`Int` or `Bool`"),
             "{}",
             d.help
         );
@@ -3714,7 +3786,7 @@ fn main() { }");
             "help is more than one sentence: {}",
             d.help
         );
-        assert!(d.help.contains("other side's type"), "{}", d.help);
+        assert!(d.help.contains("`Int` or `Bool`"), "{}", d.help);
         assert!(checked("fn g() {} fn main() { g(); print(false == true); }").is_ok());
         let d = err("fn g() -> Int { 1 } fn main() { print(g != true); }");
         assert_eq!(d.code, codes::E1008);
@@ -4563,5 +4635,91 @@ fn main() { log(1); if 0 < 1 { } }"
             d.help
         );
         assert!(checked("fn main() { print(1); if true { } }").is_ok());
+        // recheck12 A5: name help in a comparison before the other side's
+        // type is known never says "the other side's type" when the function
+        // is unit; a unit function in a condition keeps the Bool condition;
+        // and an unknown callee in any position names the second step.
+        let d = err("fn g() { }
+fn main() { print(g == g()); }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(
+            d.help.contains("compare the other operand") && d.help.contains("`Int` or `Bool`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn g() { }
+fn main() { g(); print(true == false); }"
+            )
+            .is_ok()
+        );
+        let d = err("fn log() { }
+fn main() { if log { } }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(
+            d.help.contains("statement") && d.help.contains("`Bool` condition"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn log() { }
+fn main() { log(); if true { } }"
+            )
+            .is_ok()
+        );
+        let d = err("fn main() { if unknown() { } }");
+        assert_eq!(d.code, codes::E1002);
+        assert!(
+            d.help.contains("return type of `Bool`") && d.help.contains("needs a `Bool`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn unknown() -> Bool { true }
+fn main() { if unknown() { } }"
+            )
+            .is_ok()
+        );
+        let d = err("fn main() { if unknown() + 1 { } }");
+        assert_eq!(d.code, codes::E1002);
+        assert!(
+            d.help.contains("return type of `Int`")
+                && d.help
+                    .contains("compare the result because a condition needs a `Bool`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn unknown() -> Int { 1 }
+fn main() { if unknown() + 1 > 0 { } }"
+            )
+            .is_ok()
+        );
+        let d = err("fn f() -> Int { unknown() }
+fn main() { }");
+        assert_eq!(d.code, codes::E1002);
+        assert!(
+            d.help.contains("return type of `Int`") && d.help.contains("tail value of type `Int`"),
+            "{}",
+            d.help
+        );
+        let d = err("fn main() { let x = unknown(); }");
+        assert_eq!(d.code, codes::E1002);
+        assert!(
+            d.help.contains("value type") && d.help.contains("statement"),
+            "{}",
+            d.help
+        );
+        let d = err("fn main() { return unknown(); }");
+        assert_eq!(d.code, codes::E1002);
+        assert!(
+            d.help.contains("statement") && d.help.contains("return;"),
+            "{}",
+            d.help
+        );
     }
 }
