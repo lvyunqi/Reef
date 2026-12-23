@@ -459,7 +459,13 @@ impl Parser<'_> {
     fn assignment_statement(&mut self) -> Result<Stmt, Diagnostic> {
         let (name, name_loc) = self.identifier("an assignment target")?;
         self.expect(&TokenKind::Eq, "`=` after the assignment target")?;
-        let value = self.expression()?;
+        // While the value expression is parsed, its closing `;` is owed, so
+        // an end-of-file error inside it lists `;` before the enclosing `}`
+        // (recheck13 R13-01: `x = (1` needs `);}`).
+        self.open_closers.push("`;`");
+        let value = self.expression();
+        self.open_closers.pop();
+        let value = value?;
         self.expect(&TokenKind::Semicolon, "`;` after the assignment")?;
         Ok(Stmt::Assign {
             name,
@@ -1682,5 +1688,40 @@ mod tests {
             d.help
         );
         assert!(parse(&lex("fn main() { }").unwrap()).is_ok());
+        // recheck13 R13-01: an assignment whose value expression ends the
+        // file owes the statement's `;` after the value's own closers and
+        // before the enclosing `}`.
+        let d = parse_err("fn main() { let mut x = 0; x = (1");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("with `;` and `}"),
+            "the assignment's `;` comes before the block's `}}`: {}",
+            d.help
+        );
+        assert!(
+            parse(&lex("fn main() { let mut x = 0; x = (1); }").unwrap()).is_ok(),
+            "adding the closers to the source parses"
+        );
+        let d = parse_err("fn main() { let mut x = 0; x = ((1");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("with `)`, `;` and `}"),
+            "two groups then `;` then `}}`: {}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { let mut x = 0; x = ((1)); }").unwrap()).is_ok());
+        // A complete value reaches the explicit semicolon check: the `;` is
+        // named once, not repeated as still owed.
+        let d = parse_err("fn main() { let mut x = 0; x = 1");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("write `;` after the assignment at the end of the file")
+                && d.help.contains("with `}`")
+                && !d.help.contains("with `;`"),
+            "a complete value names the `;` once and only the block stays owed: {}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { let mut x = 0; x = 1; }").unwrap()).is_ok());
     }
 }

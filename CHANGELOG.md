@@ -38,6 +38,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck13 R13-01: an assignment whose value expression reaches the end of
+  the file now lists the statement's `;` between the value's own closers and
+  the enclosing `}` (for example `x = (1` owes `);}`), matching a `let`
+  initializer; a complete value names the `;` once from the explicit check.
 - recheck12 A6: end-of-file help now keeps every open closer when the
   message offers two alternatives (`fn main() { print(1)` still owes `}`),
   lists the `;` of a `let` before the block's `}`, adds the `}` a completion
