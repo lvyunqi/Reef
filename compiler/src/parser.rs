@@ -13,6 +13,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
     let mut parser = Parser {
         tokens,
         position: 0,
+        open_closers: Vec::new(),
         depth: 0,
         block_depth: 0,
     };
@@ -31,6 +32,11 @@ pub const MAX_NESTING_DEPTH: u32 = 512;
 struct Parser<'a> {
     tokens: &'a [Token],
     position: usize,
+    /// The closing tokens still owed at the current point: a @{@ for each
+    /// open block and a @)@ for each open call or group. Used only to make
+    /// the end-of-file help name what still has to be closed (recheck9
+    /// item 2).
+    open_closers: Vec<&'static str>,
     /// Current nesting depth of expressions and blocks.
     depth: u32,
     /// How many of the open levels are blocks. Used to choose the E0204
@@ -56,15 +62,50 @@ impl Parser<'_> {
         &self.tokens[index]
     }
 
+    /// The help for a missing piece of syntax at the end of the file.
+    ///
+    /// At the end of the file there is no token to remove, so the help asks
+    /// for the missing text and names the open blocks or parentheses that
+    /// still need their closing tokens (recheck9 item 2). The closer that
+    /// `what` itself requests is not repeated in the owed list.
+    fn eof_help(&self, what: &str, ordinary_suffix: &str) -> String {
+        let mut owed: Vec<&'static str> = Vec::new();
+        for closer in self.open_closers.iter().rev() {
+            // `what` names a closer as "`}` to close the block" or "`)` to
+            // close ..."; if it is the same closer, it is not repeated.
+            let named = what.starts_with(closer) || what.contains(closer);
+            if named || owed.contains(closer) {
+                continue;
+            }
+            owed.push(closer);
+        }
+        if owed.is_empty() {
+            return format!("{ordinary_suffix} at the end of the file.");
+        }
+        let list = if owed.len() == 1 {
+            owed[0].to_string()
+        } else {
+            format!(
+                "{}, and {}",
+                owed[..owed.len() - 1].join(", "),
+                owed[owed.len() - 1]
+            )
+        };
+        format!(
+            "{ordinary_suffix} at the end of the file, and close the remaining open blocks or parentheses with {list}."
+        )
+    }
+
     /// Reports `expected <what>` at the current token.
     ///
     /// At the end of the file there is no unexpected token to remove, so the
-    /// help asks for the missing text alone; a real token gets the ordinary
-    /// write-or-remove help (review-9a99154 3).
+    /// help asks for the missing text alone (and any still-open closers); a
+    /// real token gets the ordinary write-or-remove help (review-9a99154 3,
+    /// recheck9 item 2).
     fn unexpected(&self, what: &str) -> Diagnostic {
         let token = self.peek();
         let help = if token.kind == TokenKind::Eof {
-            format!("write {what} at the end of the file.")
+            self.eof_help(what, &format!("write {what}"))
         } else {
             format!("write {what} at this position, or remove the unexpected token.")
         };
@@ -187,7 +228,9 @@ impl Parser<'_> {
         }
         self.enter_nesting_at(location)?;
         self.block_depth += 1;
+        self.open_closers.push("`}`");
         let block = self.block_inner(location);
+        self.open_closers.pop();
         self.block_depth -= 1;
         self.depth -= 1;
         block
@@ -628,11 +671,20 @@ impl Parser<'_> {
             }
             TokenKind::LParen => {
                 self.bump();
-                let (inner, inner_height) = self.expression_at(location)?;
-                self.expect(
-                    &TokenKind::RParen,
-                    "`)` to close the parenthesised expression",
-                )?;
+                self.open_closers.push("`)`");
+                let parsed = self.expression_at(location);
+                let closed = match parsed {
+                    Ok((inner, inner_height)) => match self.expect(
+                        &TokenKind::RParen,
+                        "`)` to close the parenthesised expression",
+                    ) {
+                        Ok(_) => Ok((inner, inner_height)),
+                        Err(diagnostic) => Err(diagnostic),
+                    },
+                    Err(diagnostic) => Err(diagnostic),
+                };
+                self.open_closers.pop();
+                let (inner, inner_height) = closed?;
                 Ok((
                     Expr {
                         location,
@@ -653,13 +705,21 @@ impl Parser<'_> {
     /// with arguments adds one above its tallest argument.
     fn arguments(&mut self) -> Result<(Vec<Expr>, u32), Diagnostic> {
         let mut args = Vec::new();
+        self.open_closers.push("`)`");
         if self.peek().kind == TokenKind::RParen {
             self.bump();
+            self.open_closers.pop();
             return Ok((args, 0));
         }
         let mut tallest = 0u32;
         loop {
-            let (arg, height) = self.expression_height()?;
+            let (arg, height) = match self.expression_height() {
+                Ok(found) => found,
+                Err(diagnostic) => {
+                    self.open_closers.pop();
+                    return Err(diagnostic);
+                }
+            };
             tallest = tallest.max(height);
             args.push(arg);
             match self.peek().kind {
@@ -671,7 +731,14 @@ impl Parser<'_> {
                     break;
                 }
                 _ => {
-                    let token = self.peek();
+                    let token = self.peek().clone();
+                    let help = if token.kind == TokenKind::Eof {
+                        self.eof_help("`)`", "add `)` to close the argument list")
+                    } else {
+                        "add `)` to close the argument list, or add `,` and another argument."
+                            .to_string()
+                    };
+                    self.open_closers.pop();
                     return Err(Diagnostic::new(
                         codes::E0201,
                         token.location,
@@ -680,11 +747,12 @@ impl Parser<'_> {
                             describe(&token.kind)
                         ),
                         "the grammar of Reef does not allow this token here.",
-                        "add `)` to close the argument list, or add `,` and another argument.",
+                        help,
                     ));
                 }
             }
         }
+        self.open_closers.pop();
         Ok((args, 1 + tallest))
     }
 }
@@ -1273,5 +1341,49 @@ mod tests {
         assert_eq!(d.code, codes::E0201);
         assert!(d.help.contains("or remove"), "{}", d.help);
         assert!(parse(&lex("fn main() { let x = 1; }").unwrap()).is_ok());
+    }
+
+    // recheck9 item 2: at end of file the help for a missing piece names the
+    // still-open blocks or parentheses as well, so a fix for the reported
+    // token does not leave the file rejected for a missing closer.
+    #[test]
+    fn end_of_file_help_names_remaining_closers() {
+        // A `let` whose initializer is complete but whose `;` and `}` are both
+        // missing.
+        let d = parse_err("fn main() { let x = 1");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("write `;` after the `let` initializer at the end of the file"),
+            "{}",
+            d.help
+        );
+        assert!(d.help.contains("`}`"), "{}", d.help);
+        assert!(parse(&lex("fn main() { let x = 1; }").unwrap()).is_ok());
+        // A call whose argument list and block are both unclosed.
+        let d = parse_err("fn main() { print(1");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("add `)` to close the argument list at the end of the file"),
+            "{}",
+            d.help
+        );
+        assert!(d.help.contains("`}`"), "{}", d.help);
+        assert!(parse(&lex("fn main() { print(1); }").unwrap()).is_ok());
+        // A missing `}` alone has nothing else to close.
+        let d = parse_err(
+            "fn main() {
+    print(1);
+",
+        );
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("write `}` to close the block at the end of the file."),
+            "{}",
+            d.help
+        );
+        assert!(!d.help.contains("remaining open"), "{}", d.help);
     }
 }

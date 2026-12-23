@@ -43,8 +43,10 @@ expression's own shape:
   names both steps: the declaration that satisfies the operator and the
   edit that satisfies the position (for example comparing the result to get
   a `Bool` condition);
-- an `E0201` at the end of the file asks for the missing text alone, because
-  there is no token to remove.
+- an `E0201` at the end of the file asks for the missing text alone (there
+  is no token to remove) and, when the file still has open blocks or
+  parentheses, names their closing tokens, so a fix for the reported token
+  does not leave the file rejected for a missing closer;
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a

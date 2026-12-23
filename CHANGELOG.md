@@ -31,6 +31,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck9: a syntax error at the end of the file now names the open blocks
+or parentheses whose closing tokens are still missing, so a fix for the
+reported token does not leave the file rejected for a missing `}` or `)`.
+The parser tracks open blocks and parentheses; REQ-072 states the EOF rule
+and `parser::tests::end_of_file_help_names_remaining_closers` checks a
+missing `;` and `}` together, an unclosed call argument list with its block,
+and a bare missing `}`.
 - recheck9: an undefined name inside an operator operand whose result
 cannot satisfy the surrounding condition, `return`, tail, or expected type
 now gets a two-step help (declare the name for the operator and make the
