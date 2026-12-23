@@ -32,7 +32,7 @@ that job is green.
 | `REQ-013` | `parser::tests::assignment_is_a_statement` |
 | `REQ-014` | `parser::tests::expression_statements`; `tests/e2e.rs::req_060_parenthesised_print_tail` |
 | `REQ-015` | `parser::tests::precedence_and_associativity`; `tests/e2e.rs::req_015_precedence` |
-| `REQ-016` | `tests/e2e.rs::req_016_short_circuit`; `tests/e2e.rs::req_016_short_circuit_skips_a_trapping_operand`; `tests/e2e.rs::req_057_evaluation_order` |
+| `REQ-016` | `tests/e2e.rs::req_016_short_circuit`; `tests/e2e.rs::req_016_short_circuit_skips_a_trapping_operand`; `tests/e2e.rs::req_057_evaluation_order`; `tests/e2e.rs::req_057_trap_competition_and_argument_order` |
 | `REQ-017` | `parser::tests::call_syntax` |
 | `REQ-018` | `parser::tests::literals`; `tests/diagnostics.rs::string_outside_print` |
 | `REQ-019` | `parser::tests::tail_expressions`; `tests/e2e.rs::req_019_tail_expressions` |
@@ -55,10 +55,10 @@ that job is green.
 | `REQ-030` | `sema::tests::loop_rules`; `tests/e2e.rs::req_030_loop` |
 | `REQ-031` | `sema::tests::return_rules`; `tests/diagnostics.rs::return_errors`; `tests/e2e.rs::req_031_returns` |
 | `REQ-032` | `sema::tests::function_declaration_rules`; `tests/diagnostics.rs::declaration_errors`; `tests/e2e.rs::req_032_functions` |
-| `REQ-033` | `sema::tests::call_rules`; `tests/diagnostics.rs::wrong_arg_count_golden`; `tests/diagnostics.rs::call_errors`; `tests/diagnostics.rs::parenthesised_unit_calls_report_the_outer_expression_start`; `tests/e2e.rs::req_033_calls` |
+| `REQ-033` | `sema::tests::call_rules`; `tests/diagnostics.rs::wrong_arg_count_golden`; `tests/diagnostics.rs::call_errors`; `tests/diagnostics.rs::parenthesised_unit_calls_report_the_outer_expression_start`; `tests/e2e.rs::req_033_calls`; `tests/e2e.rs::req_057_trap_competition_and_argument_order` |
 | `REQ-034` | `sema::tests::main_rules`; `tests/diagnostics.rs::main_errors`; `tests/e2e.rs::req_034_main_exit_zero` |
-| `REQ-035` | `sema::tests::break_and_continue`; `tests/diagnostics.rs::loop_control_errors`; `tests/e2e.rs::req_035_break_continue` |
-| `REQ-036` | `sema::tests::flow_analysis`; `tests/e2e.rs::req_036_unreachable_code` |
+| `REQ-035` | `sema::tests::break_and_continue`; `tests/diagnostics.rs::loop_control_errors`; `tests/e2e.rs::req_035_break_continue`; `tests/e2e.rs::req_035_inner_continue_targets_inner_loop` |
+| `REQ-036` | `sema::tests::flow_analysis`; `tests/e2e.rs::req_036_unreachable_code`; `tests/e2e.rs::req_036_nested_loop_reachability` |
 | `REQ-037` | `sema::tests::declaration_order_and_recursion`; `tests/e2e.rs::req_037_mutual_recursion` |
 | `REQ-038` | `sema::tests::local_inference` |
 | `REQ-039` | `sema::tests::predefined_names`; `tests/diagnostics.rs::declaration_errors` |

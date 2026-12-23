@@ -698,6 +698,97 @@ fn req_035_break_continue() {
     assert_ran(&run, 0, "16\nloop 1\nloop 3\nloop 4\na=0 b=1\na=1 b=1\n");
 }
 
+// REQ-035: an inner `continue` targets the inner loop, not the outer one. The
+// outer loop counts 1 and 2; the inner loop counts a local variable, prints
+// and breaks at 2, and prints `end` after each outer iteration (recheck8 C4).
+
+#[test]
+fn req_035_inner_continue_targets_inner_loop() {
+    require_linux!();
+    let source = concat!(
+        "fn main() {\n",
+        "    let mut outer: Int = 0;\n",
+        "    while outer < 2 {\n",
+        "        outer = outer + 1;\n",
+        "        print(outer);\n",
+        "        let mut inner: Int = 0;\n",
+        "        loop {\n",
+        "            inner = inner + 1;\n",
+        "            if inner == 1 {\n",
+        "                continue;\n",
+        "            }\n",
+        "            if inner == 2 {\n",
+        "                print(outer, inner);\n",
+        "                break;\n",
+        "            }\n",
+        "        }\n",
+        "        print(\"end\");\n",
+        "    }\n",
+        "}\n",
+    );
+    let run = run_source("req035-continue-target", source);
+    assert_ran(&run, 0, "1\n12\nend\n2\n22\nend\n");
+}
+
+// REQ-016, REQ-033, REQ-057, REQ-058: when two candidates in one expression
+// would trap, the left one is evaluated first and only its trap is reported;
+// a call evaluates its arguments left to right and enters the callee only
+// after all arguments have been evaluated (recheck8 C3).
+
+#[test]
+fn req_057_trap_competition_and_argument_order() {
+    require_linux!();
+
+    // `(1 / 0) + (max + 1)`: only the left division is reported.
+    let left = concat!(
+        "fn main() {\n",
+        "    print((1 / 0) + (9223372036854775807 + 1));\n",
+        "}\n",
+    );
+    let run = run_source("req057-left-trap", left);
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: division by zero at case.rf:2:14\n",
+    );
+
+    // Swapping the operands reports the overflow at its own plus sign.
+    let right = concat!(
+        "fn main() {\n",
+        "    print((9223372036854775807 + 1) + (1 / 0));\n",
+        "}\n",
+    );
+    let run = run_source("req057-right-trap", right);
+    assert_trapped(
+        &run,
+        "",
+        "error: runtime trap: integer overflow at case.rf:2:32\n",
+    );
+
+    // A call evaluates its arguments left to right. The first argument prints
+    // `1`, the second traps, so the third argument and the callee body never
+    // run: stdout has only `1`, and the trap points at the second argument.
+    let call = concat!(
+        "fn trace(n: Int) -> Int {\n",
+        "    print(n);\n",
+        "    return n;\n",
+        "}\n",
+        "fn combine(a: Int, b: Int, c: Int) -> Int {\n",
+        "    print(\"body\");\n",
+        "    return a + b + c;\n",
+        "}\n",
+        "fn main() {\n",
+        "    combine(trace(1), 1 / 0, trace(3));\n",
+        "}\n",
+    );
+    let run = run_source("req057-call-order", call);
+    assert_trapped(
+        &run,
+        "1\n",
+        "error: runtime trap: division by zero at case.rf:10:25\n",
+    );
+}
+
 // REQ-027, REQ-028: a block whose value is discarded still evaluates its
 // tail, so a trap in the tail of a bare block fires; and an else-if
 // condition after a taken branch is never evaluated (recheck7 C2). The
@@ -828,6 +919,65 @@ fn req_036_unreachable_code() {
     );
     let run = run_source("req036", source);
     assert_ran(&run, 0, "7\nonce\nend\n");
+}
+
+// REQ-035, REQ-036: a nested loop's break targets the inner loop only, and a
+// `continue` or a dead `break` after it still counts correctly in the flow
+// analysis (recheck8 C4). The programs are accepted statically; adding a
+// reachable `break;` to the outer loop makes the non-unit function fall
+// through and report E1107 at the function name.
+
+#[test]
+fn req_036_nested_loop_reachability() {
+    require_linux!();
+    let accepted = [
+        concat!(
+            "fn f() -> Int {\n",
+            "    loop {\n",
+            "        loop {\n",
+            "            break;\n",
+            "        }\n",
+            "    }\n",
+            "}\n",
+            "fn main() { }\n",
+        ),
+        concat!(
+            "fn f() -> Int {\n",
+            "    loop {\n",
+            "        continue;\n",
+            "        break;\n",
+            "    }\n",
+            "}\n",
+            "fn main() { }\n",
+        ),
+    ];
+    let dir = TempDir::new("req036-nested");
+    for (index, source) in accepted.iter().enumerate() {
+        let input = write_source(&dir, &format!("ok{index}.rf"), source);
+        build_ok(&dir, &input, &format!("ok{index}"));
+    }
+    // After the inner loop completes, the outer `break;` is reachable, so the
+    // outer loop can complete without a value: E1107 at `f` (line 1, column 4).
+    let rejected = concat!(
+        "fn f() -> Int {\n",
+        "    loop {\n",
+        "        loop {\n",
+        "            break;\n",
+        "        }\n",
+        "        break;\n",
+        "    }\n",
+        "}\n",
+        "fn main() { }\n",
+    );
+    let input = write_source(&dir, "bad.rf", rejected);
+    let run = reef(&dir, &["build", &input, "-o", "bad"]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert!(
+        run.err().starts_with("bad.rf:1:4: error[E1107]: "),
+        "unexpected diagnostic: {}",
+        run.err()
+    );
+    assert!(!dir.join("bad").exists());
 }
 
 // REQ-037: mutually recursive functions.

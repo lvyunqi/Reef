@@ -31,6 +31,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck8 C3/C4: end-to-end tests now cover a nested loop whose inner
+`continue` must target the inner loop (`12`/`22` output and an `end` after
+each outer iteration), the static reachability of a `break` after an inner
+loop (two accepted programs and the `E1107` when the outer break becomes
+reachable), two trapping candidates in one expression (the left one is
+reported, and swapping the operands changes the trap and its position), and
+a call whose second argument traps (the first argument's output is the only
+stdout and the callee body never runs).
 - recheck8 C1/C2: end-to-end tests now check that names are case-sensitive
 and may use Unicode letters across the lexer, name resolution, emitted
 symbols, and entry-point choice (`Reef`, `REEF`, `reef`, and a name ending
