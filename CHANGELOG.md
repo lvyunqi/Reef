@@ -38,6 +38,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 A3: an `E1104` reason now states the operator's own rule
+  (`&&`/'||' require `Bool`, `==`/`!=` require both operands to have the
+  same type), and a result-type conflict no longer suggests an edit that
+  changes the result type wrongly (`true + false` in an `Int` position no longer suggests
+  `==`). An `E1101` from `&&` or `||` names the logical operator instead
+  of calling it a comparison.
 - recheck11: clarified the `PT_INTERP` rule (the last byte must be NUL; internal
   bytes are ignored by the kernel, so zero padding and `/lib/ld.so\x00X\x00` are
   accepted; link tests pin all three shapes); documented the non-Unix

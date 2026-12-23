@@ -1941,11 +1941,31 @@ fn bad_binary_operands(
     let both_bool = lhs == HType::Bool && rhs == HType::Bool;
     let both_int = lhs == HType::Int && rhs == HType::Int;
     let result = binary_result_type(op);
+    // The reason is the operator's own rule, never a type the operator does
+    // not require (recheck12 A3): `&&` and `||` require two `Bool` operands,
+    // arithmetic and ordering require two `Int` operands, and `==` / `!=`
+    // require both operands to have the same type.
+    let reason = match op {
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+            format!("the `{symbol}` operator requires two operands of type `Int`.")
+        }
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            format!("the `{symbol}` operator compares two operands of type `Int`.")
+        }
+        BinOp::And | BinOp::Or => {
+            format!("the `{symbol}` operator requires two operands of type `Bool`.")
+        }
+        BinOp::Eq | BinOp::Ne => {
+            format!(
+                "the `{symbol}` operator requires both operands to have the same type, either `Int` or `Bool`."
+            )
+        }
+    };
     // When the operator's own result cannot satisfy the surrounding
     // position (`if true + false {}`, `fn f() -> Int { true && false }`),
-    // changing the operands alone would produce the next error at the
-    // position; the help must name the type the position needs and how to
-    // get it (review-9a99154 3).
+    // fixing only the operands would still fail at the position; the help
+    // names the type the position needs instead of a replacement that would
+    // change the result type to the wrong one (recheck12 A3).
     if let Some(needed) = required {
         if needed != result {
             let help = if result == HType::Bool {
@@ -1968,10 +1988,9 @@ fn bad_binary_operands(
                 "replace the `()` operand with an `Int` expression and compare the result, as in `1 + 0 > 0`, or call the function as a separate statement instead."
                     .to_string()
             } else {
-                "make both operands `Int` and compare the result, as in `1 + 0 > 0`; no operator in M1 accepts an `Int` and a `Bool` together."
+                "make both operands `Int` and compare the result, as in `1 + 0 > 0`; `{symbol}` produces an `Int`, so compare it to get a `Bool`."
                     .to_string()
             };
-            let reason = format!("the `{symbol}` operator requires two operands of type `Int`.");
             return Diagnostic::new(
                 codes::E1104,
                 location,
@@ -1985,15 +2004,11 @@ fn bad_binary_operands(
             );
         }
     }
-    // For arithmetic, ordering, and logical operators the non-unit operand
-    // may itself have the wrong type: `g() + true` has a unit operand and a
-    // Bool operand, and replacing only the unit one would still fail, so the
-    // help must name both operands (REQ-072). A Bool operand of an
-    // arithmetic operator is often a comparison; the help names `==` or an
-    // Int edit that checks.
-    let (reason, help) = match op {
-        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => (
-            format!("the `{symbol}` operator requires two operands of type `Int`."),
+    // The operands do not match the operator's own rule and the result type
+    // is fine for the position: the help names an edit that fixes the
+    // operands and keeps the result type (recheck12 A3).
+    let help = match op {
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
             if both_unit {
                 "the operator needs two `Int` operands: replace both `()` operands with `Int` expressions, or call the functions as separate statements instead.".to_string()
             } else if unit_operand
@@ -2003,38 +2018,36 @@ fn bad_binary_operands(
                 "the operator needs two `Int` operands: replace the `()` operand with an `Int` expression and the other operand with an `Int` expression, or call the function as a separate statement instead.".to_string()
             } else if unit_operand {
                 "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.".to_string()
-            } else if both_bool {
-                "write `==` or `!=` to compare the two `Bool` values, or replace both operands with `Int` values to do arithmetic.".to_string()
             } else if mixed {
                 format!(
                     "make both operands `Int`; no operator in M1 accepts an `Int` and a `Bool` together."
                 )
+            } else if both_bool {
+                // Comparing two Bool values with `==` would produce a Bool,
+                // so it is only a valid edit when the position needs no
+                // particular type; in an `Int` position only the arithmetic
+                // edit keeps the result type (recheck12 A3).
+                if required.is_none() {
+                    "write `==` or `!=` to compare the two `Bool` values, or replace both operands with `Int` values to do arithmetic."
+                        .to_string()
+                } else {
+                    "replace both operands with `Int` values; arithmetic produces an `Int`, not a `Bool`."
+                        .to_string()
+                }
             } else {
                 "change both operands to `Int`; arithmetic is defined on `Int` only.".to_string()
-            },
-        ),
-        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => (
-            format!("the `{symbol}` operator compares two operands of type `Int`."),
-            if both_unit {
-                "the comparison needs two `Int` operands: replace both `()` operands with `Int` expressions, or call the functions as separate statements instead.".to_string()
-            } else if unit_operand
-                && (lhs != HType::Unit && lhs != HType::Int
-                    || rhs != HType::Unit && rhs != HType::Int)
-            {
-                "the comparison needs two `Int` operands: replace the `()` operand with an `Int` expression and the other operand with an `Int` expression, or call the function as a separate statement instead.".to_string()
-            } else if unit_operand {
+            }
+        }
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            if unit_operand {
                 "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.".to_string()
             } else if mixed {
                 "make both operands `Int`; no operator in M1 accepts an `Int` and a `Bool` together.".to_string()
-            } else if both_bool {
-                "compare two `Int` values instead, or use `==` and `!=` to compare the two `Bool` values.".to_string()
             } else {
-                "compare two `Int` values, or use `==` and `!=` to compare two `Bool` values."
-                    .to_string()
-            },
-        ),
-        BinOp::And | BinOp::Or => (
-            format!("the `{symbol}` operator requires two operands of type `Bool`."),
+                "change both operands to `Int`; a comparison compares two `Int` values.".to_string()
+            }
+        }
+        BinOp::And | BinOp::Or => {
             if both_unit {
                 "the operator needs two `Bool` operands: replace both `()` operands with `Bool` expressions, or call the functions as separate statements instead.".to_string()
             } else if unit_operand
@@ -2046,18 +2059,12 @@ fn bad_binary_operands(
                 "replace the `()` operand with a `Bool` expression, or call the function as a separate statement instead.".to_string()
             } else if both_int {
                 "compare the two `Int` values, as in `0 < 1`, to produce the `Bool` operands instead.".to_string()
-            } else if mixed {
+            } else {
                 "make both operands `Bool`; a comparison such as `x < 0` produces a `Bool` from an `Int`."
                     .to_string()
-            } else {
-                "change both operands to `Bool`, or use a comparison to produce a `Bool`."
-                    .to_string()
-            },
-        ),
-        BinOp::Eq | BinOp::Ne => (
-            format!(
-                "the `{symbol}` operator requires both operands to have the same type, either `Int` or `Bool`."
-            ),
+            }
+        }
+        BinOp::Eq | BinOp::Ne => {
             if unit_operand && (lhs == HType::Int || lhs == HType::Bool) {
                 format!(
                     "replace the `()` operand with an `{}` expression, or call the function as a separate statement instead.",
@@ -2076,8 +2083,8 @@ fn bad_binary_operands(
                 "make both operands the same type, either `Int` or `Bool`; no operator in M1 accepts an `Int` and a `Bool` together.".to_string()
             } else {
                 "change both operands to the same type, either `Int` or `Bool`.".to_string()
-            },
-        ),
+            }
+        }
     };
     Diagnostic::new(
         codes::E1104,
@@ -2103,25 +2110,21 @@ fn mismatch_in_operator_position(
     op: BinOp,
     context: Context,
 ) -> Diagnostic {
-    let value = if op_is_comparison(op) || op == BinOp::And || op == BinOp::Or {
-        "a comparison produces a `Bool`"
-    } else {
-        "arithmetic produces an `Int`"
-    };
+    let (_, produces) = binary_source(op);
     // The position decides how the fix is described: a function tail wants
     // the tail replaced, a `return` operand wants a returned value, and any
     // other position wants an expression of the needed type.
     let help = match context {
         Context::Tail(_) => format!(
-            "give the function a tail value of type `{}` or an explicit `return`, because {value}.",
+            "give the function a tail value of type `{}` or an explicit `return`, because {produces}.",
             expected.name()
         ),
         Context::Return(_) => format!(
-            "return a value of type `{}`, because {value}.",
+            "return a value of type `{}`, because {produces}.",
             expected.name()
         ),
         _ => format!(
-            "write a `{}` expression here, or change the expected type to `{}`, because {value}.",
+            "write a `{}` expression here, or change the expected type to `{}`, because {produces}.",
             expected.name(),
             found.name()
         ),
@@ -2140,14 +2143,6 @@ fn mismatch_in_operator_position(
             expected.name()
         ),
         help,
-    )
-}
-
-/// Returns whether `op` is one of `==`, `!=`, `<`, `<=`, `>`, `>=`.
-fn op_is_comparison(op: BinOp) -> bool {
-    matches!(
-        op,
-        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
     )
 }
 
@@ -4011,5 +4006,44 @@ fn main() { }"
             d.help
         );
         assert!(checked("fn g() { }\nfn main() { g(); let x: Int = 0; }").is_ok());
+        // recheck12 A3: an operator's reason states its own rule, not a
+        // type it does not require, and a result-type conflict never
+        // suggests a replacement that produces the wrong result type.
+        let d = err("fn main() { let n: Int = 1 && 2; }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.reason.contains("requires two operands of type `Bool`"),
+            "{}",
+            d.reason
+        );
+        assert!(d.help.contains("produces a `Bool`"), "{}", d.help);
+        let d = err("fn main() { let n: Int = 1 == true; }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.reason.contains("both operands to have the same type"),
+            "{}",
+            d.reason
+        );
+        let d = err("fn main() { let n: Int = true + false; }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help.contains("replace both operands with `Int` values")
+                && !d.help.contains("write `==`"),
+            "{}",
+            d.help
+        );
+        // Without an outer requirement the comparison edit is offered.
+        let d = err("fn main() { let n = true + false; }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(d.help.contains("write `==` or `!=`"), "{}", d.help);
+        // A logical result in an Int tail names the logical operator.
+        let d = err("fn f() -> Int { (true && false) }
+fn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        assert!(
+            d.help.contains("`&&` produces a `Bool`") && !d.help.contains("comparison"),
+            "{}",
+            d.help
+        );
     }
 }

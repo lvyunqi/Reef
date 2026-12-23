@@ -1019,7 +1019,7 @@ fn main() { }
         column: 5,
         message: "type mismatch: expected `Int`, found `Bool`",
         reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
-        help: "give the function a tail value of type `Int` or an explicit `return`, because a comparison produces a `Bool`.",
+        help: "give the function a tail value of type `Int` or an explicit `return`, because `&&` produces a `Bool`.",
     },
     Case {
         name: "return_call_wrong_type",
