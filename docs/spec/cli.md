@@ -119,8 +119,13 @@ Elf64_Ehdr for Linux x86-64: the ELF magic, 64-bit little-endian class,
 ident version 1, `e_version` 1, `e_ehsize` 64, `e_machine` x86-64, and
 `e_type` `ET_EXEC` or `ET_DYN`. The file MUST have a program header
 table of at least one 56-byte entry that lies inside the file, and the table
-MUST NOT exceed 65536 bytes (the largest table Linux accepts). Every segment
-with a non-zero `p_filesz` (any program header, not only `PT_LOAD`) MUST
+MUST NOT exceed 65536 bytes (the largest table Linux accepts). The table MUST
+start at or after the end of the 64-byte ELF header (`e_phoff` of at least 64),
+so it cannot overlap the file header: this is Reef's own static screening
+condition, not a kernel requirement, and a table that starts at offset 0 or
+otherwise inside the header is refused even when it would fit in the file.
+Every segment with a non-zero `p_filesz` (any program header, not only
+`PT_LOAD`) MUST
 lie inside the file: `p_offset + p_filesz` must not overflow and must not
 exceed the file size. At least one `PT_LOAD` MUST have a non-zero file size
 that does not exceed `p_memsz`. The entry point `e_entry` MUST lie inside an
@@ -137,8 +142,9 @@ to the segment size, and `/lib/ld.so\x00X\x00`). A
 program header table longer than 65536 bytes, a `PT_LOAD` whose file size
 exceeds its memory size, an entry point outside every executable loadable
 segment, a `PT_INTERP` that is empty, shorter than 2 bytes, longer than 4096
-bytes, starts with NUL, or does not end with NUL, or any segment that points
-past its end therefore fails. A linker that reports success without such a file is a link
+bytes, starts with NUL, or does not end with NUL, a program header table that
+starts inside the ELF header or lies outside the file, or any segment that
+points past its end therefore fails. A linker that reports success without such a file is a link
 failure (REQ-077): the build exits with status 1 and the previous output
 keeps its bytes and permissions, so an empty or obviously invalid product
 never replaces a working program. The intermediate object file is removed

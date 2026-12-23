@@ -633,7 +633,8 @@ const MAX_INTERPRETER_SIZE: u64 = 4096;
 /// only `PT_LOAD`) must lie inside the file and its offset plus size must
 /// not overflow; a `PT_LOAD` with `p_filesz > p_memsz`, and an `e_entry` that
 /// does not lie in an executable `PT_LOAD` segment are refused too. The
-/// program header table may not exceed 65536 bytes; a `PT_INTERP` segment
+/// program header table may not exceed 65536 bytes and must start at or after
+/// the end of the 64-byte ELF header (recheck12 C3); a `PT_INTERP` segment
 /// must be between 2 and 4096 bytes long, start with a non-NUL byte, and end
 /// with the NUL terminator (the loader rejects a trailing byte after the
 /// terminator or a segment longer than `PATH_MAX`). A 20-byte prefix, a
@@ -1764,6 +1765,36 @@ mod tests {
         assert!(
             message.contains("too large"),
             "unexpected message: {message}"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // recheck12 C3: Reef refuses a program header table that overlaps the
+    // 64-byte ELF header, independently of whether the table would fit in the
+    // file. On the 128-byte fixture a table of one 56-byte entry fits from
+    // any offset up to 72, so `e_phoff` 63 and `e_phoff` 0 fail only the
+    // overlap rule, while `e_phoff` 64 is the ordinary layout and accepted.
+    #[test]
+    fn check_linked_requires_the_program_header_table_after_the_elf_header() {
+        let base = test_base("phoff");
+        let valid = elf_bytes(2, 1, 0x3e);
+        let at = write_elf_raw(&base, "phoff-64", &valid);
+        assert!(check_linked(&at).is_ok(), "e_phoff 64 was refused");
+        // One byte below the end of the header: the table's first byte
+        // overlaps the header's last byte, and 63 + 56 = 119 is still
+        // inside the file, so only the overlap rule refuses it.
+        let below = write_elf_mutated(&base, "phoff-63", 32, &63u64.to_le_bytes());
+        let message = check_linked(&below).expect_err("e_phoff 63 was accepted");
+        assert!(
+            message.contains("invalid program header table"),
+            "unexpected message for e_phoff 63: {message}"
+        );
+        // The table would start at the file header itself.
+        let zero = write_elf_mutated(&base, "phoff-0", 32, &0u64.to_le_bytes());
+        let message = check_linked(&zero).expect_err("e_phoff 0 was accepted");
+        assert!(
+            message.contains("invalid program header table"),
+            "unexpected message for e_phoff 0: {message}"
         );
         let _ = fs::remove_dir_all(&base);
     }

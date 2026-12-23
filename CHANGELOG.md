@@ -38,6 +38,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 C3: REQ-087 now states that a linked ELF program header
+  table must start at or after the end of the 64-byte header (`e_phoff`
+  at least 64), as Reef's own static screening condition rather than a
+  kernel requirement. `check_linked` already refused a table inside the
+  header; `check_linked_requires_the_program_header_table_after_the_elf_header`
+  now pins `e_phoff` 63 and 0 as refused by the overlap rule alone and
+  64 as accepted.
 - recheck12 C2: the E0204 help that names nested blocks now says which
   count it reports. It is one more than the open blocks past the bound,
   and the compiler refuses the next block before more than 512 are open,
