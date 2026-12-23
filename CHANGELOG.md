@@ -38,6 +38,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck12 A1: nested operators keep the outermost mismatch, so an undefined
+  name inside `missing + 1 < 2` as an `Int` tail, `!(missing && true)` in an
+  `Int` tail, `!(missing + 1)` as a condition, and `return missing + 1;` in a unit
+  function now names the operator the position rejects; a compatible
+  control like `if missing * 2 < 1 {}` is unchanged. Direct operand
+  requirements also propagate (Kind::Operand).
 - recheck12 A3: an `E1104` reason now states the operator's own rule
   (`&&`/'||' require `Bool`, `==`/`!=` require both operands to have the
   same type), and a result-type conflict no longer suggests an edit that
