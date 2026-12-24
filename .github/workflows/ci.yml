@@ -143,6 +143,9 @@ jobs:
           def nonempty_str(value):
               return isinstance(value, str) and value != ""
 
+          def exact_int(value, expected):
+              return type(value) is int and value == expected
+
           # The record set must be exactly the attempts this step ran, and
           # each record must carry the identity of its own attempt: the
           # measurement index, the expected workload list, the revision,
@@ -167,7 +170,7 @@ jobs:
           for path in reports:
               attempt = int(path.parent.name.split("-", 1)[1])
               data = json.loads(path.read_text(encoding="utf-8"))
-              if data.get("measurement_index") != attempt:
+              if not exact_int(data.get("measurement_index"), attempt):
                   fail(
                       "%s records measurement_index %r, expected %d"
                       % (path, data.get("measurement_index"), attempt),
@@ -187,7 +190,7 @@ jobs:
               ):
                   if not nonempty_str(environment.get(field)):
                       fail("%s environment field %s is missing" % (path, field))
-              if environment.get("measurement_index") != attempt:
+              if not exact_int(environment.get("measurement_index"), attempt):
                   fail(
                       "%s environment measurement_index is %r"
                       % (path, environment.get("measurement_index")),
@@ -216,7 +219,7 @@ jobs:
               aggregate = data.get("aggregate")
               if not isinstance(aggregate, dict):
                   fail("%s has no aggregate block" % path)
-              if aggregate.get("measurement_index") != attempt:
+              if not exact_int(aggregate.get("measurement_index"), attempt):
                   fail(
                       "%s aggregate measurement_index is %r"
                       % (path, aggregate.get("measurement_index")),
@@ -226,15 +229,15 @@ jobs:
                       "%s aggregate expected_workloads is %r"
                       % (path, aggregate.get("expected_workloads")),
                   )
-              if (
-                  aggregate.get("runs_per_workload") != 1
-                  or aggregate.get("workload_count") != 4
+              if not (
+                  exact_int(aggregate.get("runs_per_workload"), 1)
+                  and exact_int(aggregate.get("workload_count"), 4)
               ):
                   fail("%s aggregate counts disagree with one run per workload" % path)
               runs_flat = []
               for workload in workloads:
                   name = workload["name"]
-                  if workload.get("measurement_index") != attempt:
+                  if not exact_int(workload.get("measurement_index"), attempt):
                       fail(
                           "%s workload %s measurement_index is %r"
                           % (path, name, workload.get("measurement_index")),
@@ -252,16 +255,19 @@ jobs:
                   run = runs[0]
                   if not isinstance(run, dict):
                       fail("%s run for %s is not a record" % (path, name))
-                  if run.get("workload") != name or run.get("run") != 1:
+                  if run.get("workload") != name or not exact_int(run.get("run"), 1):
                       fail("%s run identity disagrees with workload %s" % (path, name))
-                  if run.get("measurement_index") != attempt:
+                  if not exact_int(run.get("measurement_index"), attempt):
                       fail(
                           "%s run for %s has measurement_index %r"
                           % (path, name, run.get("measurement_index")),
                       )
                   if run.get("program_output_matches") is not True:
                       fail("%s did not match the expected stdout for %s" % (path, name))
-                  if run.get("program_exit") != 0 or run.get("compiler_exit") != 0:
+                  if not (
+                      exact_int(run.get("program_exit"), 0)
+                      and exact_int(run.get("compiler_exit"), 0)
+                  ):
                       fail("%s records a failed build or program for %s" % (path, name))
                   if workload.get("program_output_matches") is not True:
                       fail("%s workload %s is not marked as matching" % (path, name))
@@ -287,9 +293,9 @@ jobs:
                   )
                   bucket["attempts"].append(workload)
                   bucket["runs"].append(run)
-              if (
-                  aggregate.get("build_count") != len(runs_flat)
-                  or aggregate.get("program_run_count") != len(runs_flat)
+              if not (
+                  exact_int(aggregate.get("build_count"), len(runs_flat))
+                  and exact_int(aggregate.get("program_run_count"), len(runs_flat))
               ):
                   fail("%s aggregate build/program counts disagree with its runs" % path)
               if aggregate.get("total_output_size_bytes") != sum(

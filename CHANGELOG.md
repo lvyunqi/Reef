@@ -52,6 +52,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck20: the CI aggregation validator compares exact JSON types. A
+  measurement index written as `2.0` or `true`, an aggregate count of `4.0`,
+  a build or program exit recorded as `0.0` or `false`, and a run number of
+  `true` no longer pass as the expected integer; `exact_int` requires a
+  Python `int` (not a `bool` or `float`). The `--measurement-index` help
+  text now matches its default: CI passes the 1-based attempt number and a
+  local run keeps 0.
 - recheck20: `asserted_outputs` in `scripts/check_repo.py` now skips nested
   `fn` items, closures and inert macro token trees in the test body. A
   binding or `assert_ran` literal written inside an uncalled nested function,
