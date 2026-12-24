@@ -52,6 +52,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck20: `wrong_argument_count` now has an `OperandSame(Some(HType::Unit))`
+  arm. When the other operand of `==` or `!=` is unit, the argument-count
+  help names the replacement step as well, because fixing only the count
+  still leaves the comparison rejected as E1104. `comparison_count_help_`
+  `names_the_matching_type_step` covers both a unit callee and an `Int`
+  callee on the right of a unit operand.
 - recheck17 R17-P3-05 remaining item: `scripts/measure_reef_build.py` now
   compares the working directory's entry list before and after each build.
   The build runs with `cwd` set to the input directory, and REQ-087 also says
