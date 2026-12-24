@@ -56,6 +56,18 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck22 P2-01 (partial) and P3-01: the E1103 help for an `==` or
+  `!=` operand under an outer cut now names the right operand edit in each
+  branch. A known `Bool` peer beside an `Int` callee says to replace the
+  `Bool` operand with an `Int` expression (no more `Bool` expression
+  expression), a known `Int` peer beside a unit callee says to compare
+  the `Int` operand with another `Int` expression, and an unknown peer
+  names the replacement condition. `OperandCut` and `OperandSame` carry
+  whether the sibling operand sits directly inside parentheses, so
+  `(g()) == log()` says to remove the parentheses around the `()` operand
+  before moving both calls, and `(take(print(1)))` no longer tells the
+  reader to remove parentheses around an ungrouped `print`
+  (`comparison_cut_names_each_operand_repair`).
 - recheck21 follow-up (advisor review of the P2-10..P2-12 fix): the
   listing step now validates the complete record set before copying
   anything, so a failed listing leaves no file in the upload directory the
