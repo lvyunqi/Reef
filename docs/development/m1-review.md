@@ -87,7 +87,11 @@ revision.
   `No stdout` row whose named test loads its fixture. The traceability
   checks in `compiler/tests/diagnostics.rs` also verify that every cited
   test is declared and that a fixture is attributed only to a test whose
-  body loads it.
+  body loads it. Both scans read a supported source pattern, not a proof
+  of execution: they skip nested `fn` items, closures, `async` futures,
+  `if false` branches and macro token trees, and a loader whose name slot
+  is not a whole literal makes the body untrusted. That a test builds and
+  runs at all is established by the test run, not by these scans.
 - The diagnostic corpus has grown since the baseline; its count is asserted
   in the same test, so the current number is read from there rather than
   from this page.
