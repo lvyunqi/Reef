@@ -5028,13 +5028,38 @@ fn main() { if 0 == n(1) { } }"
         for bad in wrong {
             assert!(!d.help.contains(bad), "{bad} in {}", d.help);
         }
-        // A declared tail that must supply an Int value.
-        let d = err("fn f() -> Int { }\nfn main() { f(); }");
+        // An undefined variable in a function tail hits the `Context::Tail`
+        // branch, whose phrase must carry the declared type's article: an
+        // `Int` tail, a `Bool` tail. A positive assertion pins that the
+        // branch renders, not only that it omits the wrong article.
+        let d = err("fn f() -> Int { missing }\nfn main() { f(); }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("give the function an `Int` tail value"),
+            "{}",
+            d.help
+        );
         for bad in wrong {
             assert!(!d.help.contains(bad), "{bad} in {}", d.help);
         }
         assert!(
-            checked("fn f() -> Int { 1 }\nfn main() { f(); }").is_ok(),
+            checked("fn f() -> Int { let missing: Int = 1; missing }\nfn main() { f(); }").is_ok(),
+            "the named edit checks"
+        );
+        // The same branch against a `Bool` tail must read "a `Bool`".
+        let d = err("fn f() -> Bool { missing }\nfn main() { f(); }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("give the function a `Bool` tail value"),
+            "{}",
+            d.help
+        );
+        for bad in wrong {
+            assert!(!d.help.contains(bad), "{bad} in {}", d.help);
+        }
+        assert!(
+            checked("fn f() -> Bool { let missing: Bool = true; missing }\nfn main() { f(); }")
+                .is_ok(),
             "the named edit checks"
         );
     }

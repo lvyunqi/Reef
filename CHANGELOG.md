@@ -59,11 +59,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - recheck20: semantic help text no longer reads "a `Int`" or
   "an `Bool`". The article now follows the type it names: `type_article`
   returns "an `Int`", "a `Bool`" and "a `()`", and every help template
-  that interpolates a type name goes through it or through the existing
-  `operand_article` instead of hard-coding one article before the
-  placeholder. `operand_help_articles_match_the_type_name` pins both
-  directions across the operand, comparison, call-arity and
-  string-literal help branches.
+  that put an indefinite article in front of an interpolated type name
+  now goes through `type_article` (or the existing `operand_article`
+  when the phrase ends in "expression") instead of hard-coding the
+  article. Templates that name a type without an article ("of type
+  `{}`", "its `{}` result") keep their direct interpolation. The new
+  `operand_help_articles_match_the_type_name` test asserts the correct
+  rendering and rejects the wrong-article strings across the operand,
+  comparison, call-arity, tail-value and string-literal help branches.
 - recheck17 R17-P3-05 remaining item: `docs/development/builds.md` said the
   confirmation step fails when there is "no artifact id and no digest"; it
   fails when either one is missing. The same paragraph now also names a
