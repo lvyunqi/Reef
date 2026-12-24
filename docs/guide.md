@@ -60,11 +60,13 @@ variable until it is rebound, so a trap fixture cannot borrow the stdout of
 a later successful run. It decodes the test's literal with the M1 escapes
 only and requires the row to match it byte for byte, so a wrong value, a
 missing line, an extra byte or an unsupported escape fails the job. A
-`No stdout` row must name the test that actually loads its fixture, counted
-by an assertion. It also fails when a named fixture or test stops existing,
-when a named test is no longer declared, when fewer than eight rows remain,
-or when a row is malformed. It does not build anything; the named tests do
-that in the `compiler` job.
+`No stdout` row must name a test whose own body passes its fixture to a
+loader helper (`build_and_run_fixture`, `copy_fixture` or `check_golden`) at
+its name slot. It does not require an assertion on that load, because the
+row's test defines what happens instead. It also fails when a named fixture
+or test stops existing, when a named test is no longer declared, when fewer
+than eight rows remain, or when a row is malformed. It does not build
+anything; the named tests do that in the `compiler` job.
 
 ## Classify a failure
 
