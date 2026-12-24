@@ -52,6 +52,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck20: the aggregation validator also requires the run metrics and the
+  aggregate totals to be integers (`peak_resident_kib`,
+  `filesystem_output_blocks`, `bytes_written`, `output_size_bytes`,
+  `output_allocated_bytes`, the three totals) and the timing metrics to be
+  real numbers rather than bools; `input_sha256` must be a non-empty string
+  on every workload, so a report can no longer blank or drop it in every
+  attempt. The confirmation step rejects a manifest whose
+  `expected_attempts` is not the integer it was passed or whose entries are
+  not objects with non-empty path and sha256 strings, or that is not a
+  JSON object; an unparseable manifest gives the same explicit error.
 - recheck20: the CI aggregation validator compares exact JSON types. A
   measurement index written as `2.0` or `true`, an aggregate count of `4.0`,
   a build or program exit recorded as `0.0` or `false`, and a run number of
