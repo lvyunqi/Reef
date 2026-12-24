@@ -1839,6 +1839,28 @@ fn wrong_argument_count(
                 )
             }
         }
+        // The other operand of `==` or `!=` is unit: unit can never be an
+        // operand, so fixing the count alone still leaves the comparison
+        // rejected (E1104). The help names both steps, because following
+        // only the first one leaves the program rejected (REQ-072, recheck20).
+        Context::OperandSame(Some(HType::Unit)) => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == HType::Unit {
+                format!(
+                    "{call}, call both it and the `()` operand as statements first, and compare two values of the same type, because unit cannot be an operand of `==` or `!=`."
+                )
+            } else {
+                let value = if callee_return == HType::Int {
+                    "an `Int` value"
+                } else {
+                    "a `Bool` value"
+                };
+                format!(
+                    "{call} to produce {value}, and replace the `()` operand with {}, because unit cannot be an operand of `==` or `!=`.",
+                    operand_article(callee_return)
+                )
+            }
+        }
         // An unconstrained value position (an unannotated `let` initializer
         // or a `print` argument) accepts any value type, but not unit: after
         // the count is fixed, a unit callee still fails as a value
@@ -4877,6 +4899,49 @@ fn main() { if n() == missing { } }");
 fn main() { let missing: Bool = false; if n(1) == missing { } }"
             )
             .is_ok()
+        );
+        // The other operand is unit: fixing only the count would still leave
+        // the comparison rejected as E1104, so the help names both steps.
+        let d = err("fn g() { }
+fn log(x: Int) { }
+fn main() { if g() == log() { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("pass exactly 1 argument to `log`")
+                && d.help
+                    .contains("call both it and the `()` operand as statements first")
+                && d.help.contains("unit cannot be an operand of `==` or `!=`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn g() { }
+fn log(x: Int) { }
+fn main() { g(); log(1); if 0 == 0 { } }"
+            )
+            .is_ok()
+        );
+        let d = err("fn g() { }
+fn n(x: Int) -> Int { x }
+fn main() { if g() == n() { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help
+                .contains("pass exactly 1 argument to `n` to produce an `Int` value")
+                && d.help
+                    .contains("replace the `()` operand with an `Int` expression"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn g() { }
+fn n(x: Int) -> Int { x }
+fn main() { if 0 == n(1) { } }"
+            )
+            .is_ok(),
+            "the named edit checks"
         );
     }
 
