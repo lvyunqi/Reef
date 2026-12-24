@@ -56,6 +56,21 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck21 P3-04 through P3-06: `parser::parse` now validates its public
+  precondition before parsing: the slice must be non-empty and its only
+  end-of-file token must be the last one, so a missing or early `Eof` gets
+  an `E0201` at the start of the file instead of a panic or a silently
+  truncated program (`empty_token_stream_is_rejected_without_panicking`
+  covers both malformed streams). The `main` parameter-list EOF help is
+  pinned for `fn main(x:` and `fn main(x: Int,` as well, with the location
+  and message of each prefix, and REQ-072 no longer says an end-of-file
+  diagnostic asks for missing text alone: it now states that a prefix which
+  cannot be completed by appending text names the removal, and the repeated
+  initializer clause is gone. `link.rs` cleanup now takes its directory
+  readers as an injected `ScratchEntries` trait, so
+  `cleanup_entry_read_errors_are_failures` fails an entry in the first pass
+  and in the re-scan after a successful open and checks that either failure
+  fails the cleanup instead of formatting a message.
 - recheck21 P2-10 through P2-12: the three embedded validators in
   `.github/workflows/ci.yml` now bind a record to the run that made it and
   reject impossible or contradictory observations. The aggregation compares

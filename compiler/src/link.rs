@@ -154,6 +154,65 @@ fn entry_read_error_message(error: &std::io::Error, during_rescan: bool) -> Stri
     }
 }
 
+/// One item read from the scratch directory during cleanup: an entry path
+/// or a read failure.
+type ScratchItem = std::io::Result<PathBuf>;
+
+/// Iterates the entries of a scratch directory.
+///
+/// Production wraps `std::fs::read_dir`; tests supply a scripted reader so
+/// a per-entry failure in the first pass and in the re-scan is exercised
+/// directly instead of through a message formatter (recheck21 P3-06).
+trait ScratchEntries {
+    fn next_entry(&mut self) -> Option<ScratchItem>;
+}
+
+/// The production reader over `std::fs::read_dir`.
+struct FsEntries {
+    entries: std::fs::ReadDir,
+}
+
+impl ScratchEntries for FsEntries {
+    fn next_entry(&mut self) -> Option<ScratchItem> {
+        self.entries
+            .next()
+            .map(|item| item.map(|entry| entry.path()))
+    }
+}
+
+/// Opens a reader over `directory`.
+fn open_scratch_entries(directory: &Path) -> std::io::Result<Box<dyn ScratchEntries>> {
+    Ok(Box::new(FsEntries {
+        entries: fs::read_dir(directory)?,
+    }))
+}
+
+/// Lists the entries a reader yields apart from `partial_path`.
+///
+/// An entry that cannot be read is kept as a placeholder so the caller still
+/// reports a leftover.
+fn remaining_entries_from(reader: &mut dyn ScratchEntries, partial_path: &Path) -> Vec<String> {
+    let mut remaining = Vec::new();
+    while let Some(item) = reader.next_entry() {
+        match item {
+            Ok(path) => {
+                if path != partial_path {
+                    let name = path
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| path.to_string_lossy().into_owned());
+                    remaining.push(name);
+                }
+            }
+            Err(_error) => {
+                remaining.push("<unreadable entry>".to_string());
+                return remaining;
+            }
+        }
+    }
+    remaining
+}
+
 /// Lists the entries a scratch directory still holds apart from
 /// `partial_path`.
 ///
@@ -164,26 +223,12 @@ fn entry_read_error_message(error: &std::io::Error, during_rescan: bool) -> Stri
 /// (recheck18 conditional item). An entry that cannot be read is kept as a
 /// placeholder so the caller still reports a leftover.
 fn remaining_entries(directory: &Path, partial_path: &Path) -> std::io::Result<Vec<String>> {
-    let mut remaining = Vec::new();
-    let entries = match fs::read_dir(directory) {
-        Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(remaining),
+    let mut reader = match open_scratch_entries(directory) {
+        Ok(reader) => reader,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(error),
     };
-    for entry in entries {
-        match entry {
-            Ok(entry) => {
-                if entry.path() != partial_path {
-                    remaining.push(entry.file_name().to_string_lossy().into_owned());
-                }
-            }
-            Err(_error) => {
-                remaining.push("<unreadable entry>".to_string());
-                return Ok(remaining);
-            }
-        }
-    }
-    Ok(remaining)
+    Ok(remaining_entries_from(reader.as_mut(), partial_path))
 }
 
 /// Removes every entry of the scratch directory other than the candidate
@@ -196,21 +241,38 @@ fn remaining_entries(directory: &Path, partial_path: &Path) -> std::io::Result<V
 /// and the build fails before the rename, so the previous output keeps its
 /// bytes and permissions. An entry the re-scan cannot even read is the same
 /// kind of failure: the re-scan is the evidence that nothing remains
-/// (recheck18 conditional item).
+/// (recheck18 conditional item). The two readers are injected so the
+/// fallible iteration can be tested without a filesystem that fails
+/// mid-listing (recheck21 P3-06).
 fn remove_scratch_leftovers(scratch: &ScratchDir, partial_path: &Path) -> Result<(), String> {
-    let entries = match fs::read_dir(scratch.path()) {
+    let path = scratch.path();
+    remove_scratch_leftovers_with(
+        &mut || open_scratch_entries(path),
+        &mut || open_scratch_entries(path),
+        partial_path,
+    )
+}
+
+/// The cleanup core over two injected readers: the first pass removes, the
+/// second re-scans for what remains.
+fn remove_scratch_leftovers_with(
+    open_first: &mut dyn FnMut() -> std::io::Result<Box<dyn ScratchEntries>>,
+    open_rescan: &mut dyn FnMut() -> std::io::Result<Box<dyn ScratchEntries>>,
+    partial_path: &Path,
+) -> Result<(), String> {
+    let mut entries = match open_first() {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("cannot read temporary directory: {error}")),
     };
     let mut first_error: Option<String> = None;
-    for entry in entries {
+    while let Some(item) = entries.next_entry() {
         // A directory entry that cannot be read is a cleanup failure, not an
         // empty directory: ignoring it would let the later re-scan report
         // "nothing remains" and commit the output over a leftover
         // (recheck18 conditional item).
-        let entry = match entry {
-            Ok(entry) => entry,
+        let path = match item {
+            Ok(path) => path,
             Err(error) => {
                 if first_error.is_none() {
                     first_error = Some(entry_read_error_message(&error, false));
@@ -218,7 +280,6 @@ fn remove_scratch_leftovers(scratch: &ScratchDir, partial_path: &Path) -> Result
                 continue;
             }
         };
-        let path = entry.path();
         if path == partial_path {
             continue;
         }
@@ -241,8 +302,9 @@ fn remove_scratch_leftovers(scratch: &ScratchDir, partial_path: &Path) -> Result
         }
     }
     // The re-scan is the evidence that nothing was left behind.
-    let mut remaining = match remaining_entries(scratch.path(), partial_path) {
-        Ok(remaining) => remaining,
+    let mut remaining = match open_rescan() {
+        Ok(mut reader) => remaining_entries_from(reader.as_mut(), partial_path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
         Err(error) => {
             if first_error.is_none() {
                 first_error = Some(entry_read_error_message(&error, true));
@@ -2093,22 +2155,67 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
+    /// A reader that yields scripted items, then stops.
+    struct ScriptedEntries {
+        items: std::collections::VecDeque<ScratchItem>,
+    }
+
+    impl ScratchEntries for ScriptedEntries {
+        fn next_entry(&mut self) -> Option<ScratchItem> {
+            self.items.pop_front()
+        }
+    }
+
+    fn scripted(items: Vec<ScratchItem>) -> std::io::Result<Box<dyn ScratchEntries>> {
+        Ok(Box::new(ScriptedEntries {
+            items: items.into(),
+        }))
+    }
+
     // A directory entry that cannot be read while cleaning the scratch
-    // directory is reported as a cleanup failure on both passes, never
-    // skipped as if the directory were empty (recheck18 conditional item).
+    // directory is a cleanup failure on both passes, never skipped as if the
+    // directory were empty (recheck18 conditional item, recheck21 P3-06).
+    // The injected readers fail mid-iteration, after a successful open, so
+    // the fallible iteration itself is exercised instead of a message helper.
     #[test]
     fn cleanup_entry_read_errors_are_failures() {
-        let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        let partial = PathBuf::from("/scratch/output");
+        let denied = || std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+
+        // The first pass fails on an entry; the re-scan is clean.
+        let mut first =
+            || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![Err(denied())]) };
+        let mut rescan = || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![]) };
+        let error = remove_scratch_leftovers_with(&mut first, &mut rescan, &partial)
+            .expect_err("a first-pass entry read failure is a cleanup failure");
+        assert!(
+            error.contains("cannot read a temporary directory entry") && error.contains("denied"),
+            "{error}"
+        );
+
+        // A clean first pass, then the re-scan fails on an entry.
+        let mut first = || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![]) };
+        let mut rescan =
+            || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![Err(denied())]) };
+        let error = remove_scratch_leftovers_with(&mut first, &mut rescan, &partial)
+            .expect_err("a re-scan entry read failure is a cleanup failure");
+        assert!(
+            error.contains("temporary directory still contains")
+                && error.contains("<unreadable entry>"),
+            "{error}"
+        );
+
+        // A clean control: no entries at all, and only the candidate output.
+        let mut first =
+            || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![Ok(partial.clone())]) };
+        let mut rescan = || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![]) };
+        remove_scratch_leftovers_with(&mut first, &mut rescan, &partial)
+            .expect("a clean scratch directory is not a failure");
+
+        // The two passes are distinguishable in the message formatter.
+        let error = denied();
         let first = entry_read_error_message(&error, false);
-        assert!(
-            first.contains("cannot read a temporary directory entry") && first.contains("denied"),
-            "{first}"
-        );
         let rescan = entry_read_error_message(&error, true);
-        assert!(
-            rescan.contains("cannot re-read the temporary directory") && rescan.contains("denied"),
-            "{rescan}"
-        );
         assert_ne!(first, rescan, "the two passes are distinguishable");
     }
 
