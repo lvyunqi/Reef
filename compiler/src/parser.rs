@@ -406,12 +406,24 @@ impl Parser<'_> {
 
     /// E0201 for a `let` whose name (and optional type) is followed by
     /// something other than `=`: M1 requires an initializer, so adding only
-    /// `=` would leave an empty initializer (recheck12 A6).
+    /// `=` would leave an empty initializer (recheck12 A6). At the end of the
+    /// file the help also names the `;` and every still-open block closer
+    /// (REQ-072, recheck17 R17-P2-01).
     fn let_equals_expected(&mut self) -> Diagnostic {
         let token = self.peek().clone();
         let help = if token.kind == TokenKind::Eof {
-            "write `=` and an initializer, then `;` at the end of the file; a `let` binding must have a value."
-                .to_string()
+            // At the end of the file the missing `=` is not the only thing the
+            // reader has to add: the initializer and its `;` are still owed,
+            // and every block opened before this `let` still needs its `}`.
+            // Leaving those out sends the reader back for another E0201
+            // (REQ-072, recheck17 R17-P2-01).
+            // The `;` is asked for in the sentence itself, so the owed list
+            // carries only the blocks still open around this `let`.
+            self.eof_help(
+                "",
+                "write `=` and an initializer, then `;` for this `let`",
+                &[],
+            )
         } else {
             "write `=` and an initializer here; a `let` binding must have a value, or remove the declaration."
                 .to_string()
@@ -1723,5 +1735,52 @@ mod tests {
             d.help
         );
         assert!(parse(&lex("fn main() { let mut x = 0; x = 1; }").unwrap()).is_ok());
+    }
+
+    // recheck17 R17-P2-01: a `let` cut off at end of file owes more than
+    // `=`: the initializer, its `;` and every still-open `}`. Naming only
+    // `=` leads the reader to another E0201 for the missing brace.
+    #[test]
+    fn end_of_file_let_help_names_every_owed_closer() {
+        let d = parse_err("fn main() { let x");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains(
+                "write `=` and an initializer, then `;` for this `let` at the end of the file"
+            ),
+            "{}",
+            d.help
+        );
+        assert!(d.help.contains("with `}`"), "{}", d.help);
+        assert_eq!(
+            d.help.matches("at the end of the file").count(),
+            1,
+            "the phrase is not duplicated: {}",
+            d.help
+        );
+        let fixed = "fn main() { let x = 0; }";
+        assert!(
+            parse(&lex(fixed).unwrap()).is_ok(),
+            "the named completion parses"
+        );
+
+        // Two open blocks: both closing braces are named, innermost first.
+        let d = parse_err("fn main() { { let x: Int");
+        assert_eq!(d.code, codes::E0201);
+        assert!(d.help.contains("with `}` and `}`"), "{}", d.help);
+        let fixed = "fn main() { { let x: Int = 0; } }";
+        assert!(
+            parse(&lex(fixed).unwrap()).is_ok(),
+            "the two-block completion parses"
+        );
+
+        // A real token after the name keeps the ordinary remove-or-write help.
+        let d = parse_err("fn main() { let x: Int; }");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("write `=` and an initializer here") && d.help.contains("or remove"),
+            "{}",
+            d.help
+        );
     }
 }
