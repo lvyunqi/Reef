@@ -99,6 +99,136 @@ jobs:
           fi
       - name: Run the full test suite
         run: cargo test --locked --workspace
+      - name: Measure the AOT build of the reef compiler
+        shell: bash
+        env:
+          MEASURE_REVISIONS: ${{ github.event_name == 'workflow_dispatch' && 5 || 3 }}
+        run: |
+          set -euo pipefail
+          cargo build --locked --workspace --bin reef
+          install -D -m 0755 "$CARGO_TARGET_DIR/debug/reef" "$RUNNER_TEMP/reef-measure/bin/reef"
+          for attempt in $(seq 1 "$MEASURE_REVISIONS"); do
+            python3 scripts/measure_reef_build.py \
+              --compiler "$RUNNER_TEMP/reef-measure/bin/reef" \
+              --work-dir "$RUNNER_TEMP/reef-measure/attempt-$attempt" \
+              --runs 1 \
+              --summary "$RUNNER_TEMP/reef-measure/attempt-$attempt/summary.md" \
+              --json "$RUNNER_TEMP/reef-measure/attempt-$attempt/report.json"
+          done
+          python3 - "$RUNNER_TEMP/reef-measure" "$GITHUB_STEP_SUMMARY" <<'PY'
+          import json
+          import statistics
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          summary = Path(sys.argv[2])
+          reports = sorted(root.glob("attempt-*/report.json"))
+
+          # Group the run records by workload across every attempt, so each
+          # row aggregates that workload's own runs instead of mixing them.
+          by_name = {}
+          for path in reports:
+              data = json.loads(path.read_text(encoding="utf-8"))
+              for workload in data["workloads"]:
+                  bucket = by_name.setdefault(
+                      workload["name"], {"runs": [], "attempts": []}
+                  )
+                  bucket["attempts"].append(workload)
+                  bucket["runs"].extend(workload["runs"])
+          names = list(by_name)
+          lines = [
+              "",
+              "### Reef compiler AOT build",
+              "",
+              "Observations only; this table is not a performance gate.",
+              "",
+              "| Workload | Builds | Wall ms median (min-max) | Peak RSS KiB median "
+              "(max) | Bytes written median (max) | Output bytes per attempt "
+              "| stdout matches |",
+              "| --- | ---: | ---: | ---: | ---: | --- | --- |",
+          ]
+          for name in names:
+              bucket = by_name[name]
+              subset = bucket["runs"]
+              wall = [run["wall_time_ms"] for run in subset]
+              peak = [run["peak_resident_kib"] for run in subset]
+              written = [run["bytes_written"] for run in subset]
+              # One value per attempt, in attempt order, so a difference in
+              # output size between attempts stays visible.
+              sizes = [run["output_size_bytes"] for run in subset]
+              sizes_text = ", ".join(str(size) for size in sizes)
+              if len(set(sizes)) > 1:
+                  sizes_text = "%s (range %d)" % (
+                      sizes_text,
+                      max(sizes) - min(sizes),
+                  )
+              # A workload matches only when every one of its own runs, in
+              # every attempt, matched the expected stdout.
+              matched = all(
+                  run["program_output_matches"] for run in subset
+              )
+              lines.append(
+                  "| %s | %d | %.1f (%.1f-%.1f) | %d (%d) | %d (%d) | %s | %s |"
+                  % (
+                      name,
+                      len(subset),
+                      statistics.median(wall),
+                      min(wall),
+                      max(wall),
+                      statistics.median(peak),
+                      max(peak),
+                      statistics.median(written),
+                      max(written),
+                      sizes_text,
+                      "yes" if matched else "NO",
+                  )
+              )
+          lines.append("")
+          lines.append(
+              "Bytes written is ru_oublock * 512 reported by GNU time: block "
+              "accounting, not the size of the produced artifact. See "
+              "docs/development/builds.md."
+          )
+          lines.append("")
+          with summary.open("a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines))
+          PY
+          cat "$RUNNER_TEMP/reef-measure/attempt-1/summary.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: List the measurement records that exist
+        if: always()
+        shell: bash
+        run: |
+          root="$RUNNER_TEMP/reef-measure"
+          {
+            echo ""
+            echo "#### Measurement records"
+            echo ""
+            if [ -d "$root" ]; then
+              found=$(find "$root" -type f \( -name report.json -o -name summary.md \) | sort)
+              if [ -n "$found" ]; then
+                echo "Retained for this revision:"
+                echo ""
+                printf -- '- `%s`\n' $found
+              else
+                echo "No report.json or summary.md was produced by this run."
+              fi
+            else
+              echo "The measurement directory was never created."
+            fi
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the measurement record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: reef-aot-build-measurement
+          path: |
+            ${{ runner.temp }}/reef-measure/**/report.json
+            ${{ runner.temp }}/reef-measure/**/summary.md
+          if-no-files-found: ignore
+          retention-days: 90
+
       - name: Check the Rust front end without the Linux backend
         if: github.event_name == 'workflow_dispatch'
         shell: bash

@@ -101,6 +101,159 @@ calls, [print cases](../../compiler/tests/fixtures/print_cases.rf) for output
 lowering and a versioned generated workload for scale. Record wall time,
 peak resident memory, bytes written, output size and observable behavior.
 
+### The measurement implemented in CI
+
+The `compiler` job of the [CI workflow](../../.github/workflows/ci.yml) runs
+[`scripts/measure_reef_build.py`](../../scripts/measure_reef_build.py) after
+the full suite. The step builds `reef` once, installs that executable outside
+the workspace, then runs the script for three fresh attempts on a pull request
+or a push to `main` and for five on a manual run. Every attempt gets its own
+empty inputs and output directories, so a run never reuses an earlier
+artifact.
+
+The step has no event or branch condition: every run that reaches the
+`compiler` job runs it, on a pull request, a push to `main` or a manual run.
+Whether a job starts at all depends on repository workflow permissions, and a
+pull request from a first-time contributor can wait for maintainer approval
+before any job runs. When that happens the run reports `action_required` with
+no jobs and no measurements; it is not a pass and not a failure.
+
+The script writes `report.json` before it builds the Markdown summary, so the
+per-run evidence survives a defect in summary generation. If the summary
+fails after the raw report was written, the script prints the error, exits
+nonzero and leaves the report in place; it does not claim a complete summary.
+Without `--json` there is nothing to fall back on, so a summary failure then
+fails the step with no record.
+
+A following step lists every `report.json` and `summary.md` that exists under
+the scratch directory, and states plainly when there is none. A final step
+uploads those files as the `reef-aot-build-measurement` artifact with
+`if-no-files-found: ignore`, because a run that failed before the first
+measurement produced nothing to upload and must not fail again while reporting
+that. What remains after a failure is therefore exactly what the listing
+step names: the reports of the attempts that completed. Partial attempts,
+other files in the scratch directory and the step summary itself are not part
+of the artifact.
+
+That artifact is the citable record for one revision. Link the run and the
+artifact instead of quoting numbers from a step summary, which the next run
+overwrites.
+
+The job's own summary table groups the run records by workload across every
+attempt. A row therefore covers only that workload's runs: its build count is
+the number of those runs, its medians and ranges are computed from them, the
+output sizes are listed once per attempt so a difference between attempts
+stays visible, and `stdout matches` reads `yes` only when every one of that
+workload's runs matched its expected stdout.
+
+Each attempt builds the four inputs in the table below once and executes the
+resulting program once. The inputs live in a directory private to the attempt,
+the output of a build goes to its own empty directory, and the GNU `time`
+report is written outside the measured output directory so it cannot inflate
+the recorded bytes.
+
+| Workload | What it exercises | Expected stdout |
+| --- | --- | --- |
+| [`hello.rf`](../../compiler/tests/fixtures/hello.rf) | Startup and linking | `hello` |
+| [`fib.rf`](../../compiler/tests/fixtures/fib.rf) | Calls and recursion | `fib(30) = 832040` |
+| [`print_cases.rf`](../../compiler/tests/fixtures/print_cases.rf) | Output lowering for every printable form | One line per `print` case, including the empty call |
+| `generated_workload_v1.rf` | Scale: 64 functions and 6 conditional statements per function | `generated_workload_v1 total=7519 checksum=7455` |
+
+The script generates the scale workload itself from constants recorded in the
+summary, so the input carries no hand-written file to drift. It computes the
+expected stdout independently of the compiler instead of reading a stored
+golden file.
+
+Recorded per build:
+
+| Field | Source | Reading |
+| --- | --- | --- |
+| `wall_time_ms` | Python monotonic clock around the whole `time` invocation | End-to-end build wall time, including linker process start |
+| `time_tool_elapsed_s` | GNU `time` `%e` | Independent check of the same interval |
+| `peak_resident_kib` | GNU `time` `%M` | Peak resident set of the largest traced process, KiB |
+| `bytes_written` | GNU `time` `%O` (`ru_oublock`) multiplied by 512 | I/O-accounting estimate of bytes the child wrote. Not the artifact size |
+| `output_size_bytes` | `stat` of the produced executable | Exact size of the artifact |
+| `output_allocated_bytes` | `du -sk` of the output directory | Allocated space, rounded up the way `du` reports it |
+| `program_wall_time_ms` | Python monotonic clock around the program | Execution time of the produced executable, kept separate from the build |
+
+Both `peak_resident_kib` and `bytes_written` are block and resident-set
+accounting. They are comparable between runs of this workflow on the same
+runner image, and they are not a measurement of compression ratio, cache
+traffic or the size of the artifact. Never substitute `output_size_bytes` for
+`bytes_written`: a compiler that writes an object file, links it and removes
+temporary files writes far more than the executable it leaves behind.
+
+The Markdown summary and `report.json` report the same fields from the same
+records: the environment block first, then one entry per workload with its
+input path, input digest, expected stdout and run list, and inside each run
+the build metrics, the compiler exit status and the program's own exit
+status, stdout size and wall time. The run URL is present only when the runner
+exposes the repository, server and run identifiers; otherwise the field reads
+`unavailable` rather than breaking the summary. An input path lives on the
+run records, so the summary reads it there through one helper that refuses to
+report a workload whose runs disagree or whose run list is empty, instead of
+reading a path the workload record does not hold.
+
+The payload ends with an aggregate block derived from those same run records:
+`build_count` counts builds, `program_run_count` counts the produced
+programs that were executed, `total_bytes_written` sums the per-run
+`ru_oublock` estimates and `total_output_size_bytes` sums the exact artifact
+sizes. None of those totals is a disk figure and none is a performance
+threshold.
+
+Behavior checks, which the script enforces and the metrics do not replace:
+
+1. Every build must exit 0, write nothing to stdout or stderr, and leave
+exactly the one expected file in its output directory.
+2. Every produced program must exit 0, write nothing to stderr, and print
+   exactly the expected stdout for its workload.
+3. A failed check ends the step with a nonzero status. A slow build does not:
+   the recorded numbers are observations, not a threshold.
+
+The expected stdout is derived from [`REQ-087`](../spec/cli.md), not copied
+from a recording of current behavior, so the same table pins output the
+contract requires. Two entries cover behavior a future change to the build
+path could quietly break:
+
+| Contract clause | What the measurement would catch |
+| --- | --- |
+| [`REQ-087`](../spec/cli.md): a successful build is silent | A compiler that starts printing progress, a summary or a warning on a successful build |
+| [`REQ-087`](../spec/cli.md): the object file is removed and nothing else is left behind | An intermediate object file, a temporary link script or any extra entry in the output directory |
+| [`REQ-084`](../spec/cli.md): the compiler never executes the program during a build | A build that reports the program's output, or a program that fails only when it never ran |
+
+Recorded once per attempt, not per build: the runner image variables, runner
+OS and architecture, CPU model and count, kernel release, `rustc`, `cargo`,
+`cc`, `ld` and GNU `time` versions, the SHA-256 of the measured `reef`
+binary, a digest over `Cargo.lock` and both manifests, the workload generator
+version plus the SHA-256 of the generated source, and the filesystem and
+device holding the output directory. The summary also carries the revisions
+and attempt numbers that identify the run. It does not carry the runner host
+name.
+
+### Limits of these numbers
+
+A runner is not a quiet machine. Treat each build as one sample, keep the
+median and range across the attempts, and keep pull-request runs separate from
+manual runs and from earlier revisions. A link step, a cold page cache and a
+shared runner CPU can all dominate a small workload. `hello` therefore
+measures process startup and the linker, not the compiler's own throughput,
+and `fib` spends its time in the produced program, which the build metrics
+exclude on purpose.
+
+The summary never claims a regression from a single pair of builds. Before
+making a performance claim, compare at least five runs of the same workflow on
+comparable runner images, at the same revision for a repeatability baseline
+and at the two revisions being compared for a change, and report the median
+and the range. Group pull-request runs, pushes to `main` and manual runs
+separately, and state the cache state of each. Keep the behavior checks in
+both cases: a smaller or faster artifact is worthless if the program no longer
+prints the expected output.
+
+The measurement does not cover reproducibility of the executable, split
+compilation, an incremental rebuild, or any host other than Linux x86-64. It
+says nothing about the Rust workspace build, which the earlier section of
+this page measures separately.
+
 For future separate compilation, first record an uncached reference result.
 Then measure no change, a private body edit, a public type change and a
 changed dependency. Give each stage the smallest complete set of inputs.
