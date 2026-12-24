@@ -580,6 +580,26 @@ const CASES: &[Case] = &[
         help: "write `=` and an initializer here; a `let` binding must have a value, or remove the declaration.",
     },
     Case {
+        name: "let_without_equals_at_end_of_file",
+        source: "fn main() { let x",
+        code: "E0201",
+        line: 1,
+        column: 18,
+        message: "expected `=` after the variable name, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write `=` and an initializer, then `;` for this `let` at the end of the file, and close the remaining open blocks or parentheses with `}`.",
+    },
+    Case {
+        name: "nested_let_without_equals_at_end_of_file",
+        source: "fn main() { { let x: Int",
+        code: "E0201",
+        line: 1,
+        column: 25,
+        message: "expected `=` after the variable name, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write `=` and an initializer, then `;` for this `let` at the end of the file, and close the remaining open blocks or parentheses with `}` and `}`.",
+    },
+    Case {
         name: "main_return_value",
         source: "fn main() {\n    return 1;\n}\n",
         code: "E1101",
@@ -1520,6 +1540,8 @@ const LET_ERRORS: &[&str] = &[
     "let_string",
     "let_unit_call",
     "let_without_initializer",
+    "let_without_equals_at_end_of_file",
+    "nested_let_without_equals_at_end_of_file",
 ];
 
 /// Case names exercised by one grouped diagnostic test.
@@ -2703,8 +2725,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 137, "the diagnostic corpus has 137 cases");
-    assert_eq!(CASES.len(), 137, "the case table has 137 rows");
+    assert_eq!(names.len(), 139, "the diagnostic corpus has 139 cases");
+    assert_eq!(CASES.len(), 139, "the case table has 139 rows");
 }
 
 /// Returns the diagnostic code shown on the first standard error line, such

@@ -52,6 +52,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck17 R17-P2-01: a `let` whose `=` is missing at end of file now names
+  the `;` and every still-open block in its help, not just `=` alone. The
+  diagnostic corpus gains `let_without_equals_at_end_of_file` and
+  `nested_let_without_equals_at_end_of_file`; the corpus count is now 139.
 - recheck12 T6: two e2e tests cover arithmetic extremes and observable
   evaluation order. `req_054_min_as_divisor_succeeds` checks the success
   path with `Int::MIN` as the divisor (`max / min` is 0, `max % min` is
