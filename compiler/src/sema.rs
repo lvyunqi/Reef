@@ -1211,22 +1211,26 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
             ),
             Context::OperandCut {
                 wanted,
-                peer: _,
-                peer_wrapped: _,
+                peer,
                 result,
                 needed,
                 kind,
                 source,
                 produces,
+                ..
             } => {
                 // The operand's type alone cannot make the surrounding
                 // expression valid: the operator produces `result`, but the
                 // position needs `needed`, so the help names both steps
-                // (recheck9 item 1).
+                // (recheck9 item 1). A unit peer also needs its own
+                // replacement (recheck22 P2-02).
                 let declared = match wanted {
                     Some(ty) => format!(
                         "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling",
                         ty.name()
+                    ),
+                    None if peer == Some(HType::Unit) => format!(
+                        "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, and replace the `()` operand with a value of the same type"
                     ),
                     None => format!(
                         "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type"
@@ -1454,13 +1458,13 @@ fn function_used_as_value(
         }
         Context::OperandCut {
             wanted,
-            peer: _,
-            peer_wrapped: _,
+            peer,
             result,
             needed,
             kind,
             source,
             produces,
+            ..
         } => {
             let step = outer_need_step(kind, needed, result, source, produces);
             match wanted {
@@ -1478,6 +1482,10 @@ fn function_used_as_value(
                     wanted.name(),
                     function_type.name(),
                     wanted.name()
+                ),
+                None if peer == Some(HType::Unit) => format!(
+                    "call the function as `{name}(...)` to use its `{}` result, and replace the `()` operand with a value of the same type, {step}.",
+                    function_type.name()
                 ),
                 None => format!(
                     "call the function as `{name}(...)` to use its `{}` result, {step}.",
@@ -1630,13 +1638,13 @@ fn variable_called_as_function(
         ),
         Context::OperandCut {
             wanted,
-            peer: _,
-            peer_wrapped: _,
+            peer,
             result,
             needed,
             kind,
             source,
             produces,
+            ..
         } => {
             let step = outer_need_step(kind, needed, result, source, produces);
             match wanted {
@@ -1649,6 +1657,9 @@ fn variable_called_as_function(
                     wanted.name(),
                     variable_type.name(),
                     wanted.name()
+                ),
+                None if peer == Some(HType::Unit) => format!(
+                    "remove the argument list after `{name}`, rename the call to the function you meant, and replace the `()` operand with a value of the same type, {step}."
                 ),
                 None => format!(
                     "remove the argument list after `{name}`, or rename the call to the function you meant, {step}."
@@ -1717,19 +1728,22 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
         ),
         Context::OperandCut {
             wanted,
-            peer: _,
-            peer_wrapped: _,
+            peer,
             result,
             needed,
             kind,
             source,
             produces,
+            ..
         } => {
             let step = outer_need_step(kind, needed, result, source, produces);
             match wanted {
                 Some(wanted) => format!(
                     "{declare} `{}` and call it as `{name}(...)`, {step}.",
                     wanted.name()
+                ),
+                None if peer == Some(HType::Unit) => format!(
+                    "{declare} `Int` or `Bool` and call it as `{name}(...)`, and replace the `()` operand with a value of the same type, {step}."
                 ),
                 None => {
                     format!("{declare} `Int` or `Bool` and call it as `{name}(...)`, {step}.")
@@ -2848,17 +2862,20 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
         // and how to make the position valid (recheck12 A4).
         Context::OperandCut {
             wanted,
-            peer: _,
-            peer_wrapped: _,
+            peer,
             result,
             needed,
             kind,
             source,
             produces,
+            ..
         } => {
             let step = outer_need_step(kind, needed, result, source, produces);
             let operand_text = match wanted {
                 Some(ty) => operand_article(ty),
+                None if peer == Some(HType::Unit) => {
+                    "a comparable value after calling the unit function as a statement".to_string()
+                }
                 None => "a comparable expression".to_string(),
             };
             let reason = match wanted {
@@ -3054,6 +3071,7 @@ fn string_outside_print(location: Location, context: Context) -> Diagnostic {
                 "a string is not a value; use {} operand, or print the text with `print(...);` instead.",
                 type_article(ty)
             ),
+            Context::OperandSame(None, _) => "a string is not a value; print the text with `print(\"...\");` as a statement, then compare two values of the same type, either `Int` or `Bool`.".to_string(),
             Context::Expected(expected) => format!(
                 "{print_text} then supply a value of type `{}` here.",
                 expected.name()
@@ -3064,25 +3082,36 @@ fn string_outside_print(location: Location, context: Context) -> Diagnostic {
             ),
             Context::OperandCut {
                 wanted,
-                peer: _,
-                peer_wrapped: _,
+                peer,
                 result,
                 needed,
                 kind,
                 source,
                 produces,
+                ..
             } => {
                 // The operand's type alone cannot fix the surrounding
                 // position: the operator produces `result` while the
                 // position needs `needed`, so the help names both edits.
-                let operand_text = match wanted {
-                    Some(ty) => format!("use {} here", operand_article(ty)),
-                    None => "use an `Int` or `Bool` value here".to_string(),
-                };
+                // A unit or value peer still needs its own replacement
+                // (recheck22 P2-02).
                 let step = outer_need_step(kind, needed, result, source, produces);
-                format!(
-                    "a string is not a value; print the text with `print(\"...\");` as a statement, then {operand_text}, {step}."
-                )
+                match (wanted, peer) {
+                    (None, Some(HType::Unit)) => format!(
+                        "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`, {step}."
+                    ),
+                    (None, Some(ty)) => format!(
+                        "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} instead and compare the two values, {step}.",
+                        operand_article(ty)
+                    ),
+                    (Some(ty), _) => format!(
+                        "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} here, {step}.",
+                        operand_article(ty)
+                    ),
+                    (None, None) => format!(
+                        "a string is not a value; print the text with `print(\"...\");` as a statement, then use an `Int` or `Bool` value here and compare the two values, {step}."
+                    ),
+                }
             }
             _ => {
                 "move the string into a `print` argument, or use an `Int` or `Bool` value here."
@@ -5429,6 +5458,75 @@ fn main() { if 0 == n(1) { } }"
         assert!(
             d.help.contains("keep the `print(...);` as a statement")
                 && !d.help.contains("remove the parentheses"),
+            "{}",
+            d.help
+        );
+    }
+
+    // recheck22 P2-02: every comparison diagnostic names the unit peer's
+    // replacement as well, not only the current operand's edit.
+    #[test]
+    fn comparison_unit_peer_names_both_repairs() {
+        // A string on one side with a unit callee on the other.
+        let d = err("fn g() { }\nfn main() { g() == \"s\" }");
+        assert_eq!(d.code, codes::E1109);
+        assert!(
+            d.help.contains("call the unit function as a statement too")
+                && d.help.contains("compare two values of the same type"),
+            "{}",
+            d.help
+        );
+        // The string on the left with a unit callee on the right.
+        let d = err("fn g() { }\nfn main() { if \"s\" == g() { } }");
+        assert_eq!(d.code, codes::E1109);
+        assert!(
+            d.help.contains("compare two values of the same type")
+                && d.help.contains("print the text with"),
+            "{}",
+            d.help
+        );
+        // An undefined name on the right with a unit callee on the left.
+        let d = err("fn g() { }\nfn main() { g() == missing }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help
+                .contains("replace the `()` operand with a value of the same type"),
+            "{}",
+            d.help
+        );
+        // An unknown callee on the right with a unit callee on the left.
+        let d = err("fn g() { }\nfn main() { g() == missing() }");
+        assert_eq!(d.code, codes::E1002);
+        assert!(
+            d.help
+                .contains("replace the `()` operand with a value of the same type"),
+            "{}",
+            d.help
+        );
+        // A called variable on the right with a unit callee on the left.
+        let d = err("fn g() { }\nfn main() { let x = 1; g() == x() }");
+        assert_eq!(d.code, codes::E1007);
+        assert!(
+            d.help
+                .contains("replace the `()` operand with a value of the same type"),
+            "{}",
+            d.help
+        );
+        // A function name on the right with a unit callee on the left.
+        let d = err("fn g() { }\nfn n() -> Int { 1 }\nfn main() { g() == n }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(
+            d.help
+                .contains("replace the `()` operand with a value of the same type"),
+            "{}",
+            d.help
+        );
+        // A print on the right with a unit callee on the left.
+        let d = err("fn g() { }\nfn main() { g() == print(1) }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help
+                .contains("after calling the unit function as a statement"),
             "{}",
             d.help
         );
