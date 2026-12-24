@@ -142,14 +142,18 @@ uses a fresh directory per attempt.
 
 A following step selects the record files from a strict pattern:
 `attempt-<digits>/report.json` and `attempt-<digits>/summary.md` only, and only
-for the attempts this run planned (`1..MEASURE_REVISIONS`): an `attempt-04`
-staged in a three-attempt run never reaches the upload. It copies them into a
-separate upload directory, writes a manifest of their paths, sizes and SHA-256
-digests, and states plainly when there are none. When the measurement step
-succeeded, the staged set must be exactly the expected two files per attempt
-and every file must be non-empty; otherwise the step fails without writing a
-manifest. Other paths — a nested lookalike, a `report.json.x.tmp`, a
-differently spelled attempt directory — never reach the upload. A further step uploads the manifest
+for the attempts this run planned (`1..MEASURE_REVISIONS`, written without a
+leading zero, so an `attempt-01` or `attempt-04` in a three-attempt run is an
+unexpected record and is never staged). The complete set is validated *before*
+anything is copied, so a step that fails for an unexpected path leaves no
+uploaded file behind. The manifest of their paths, sizes and SHA-256 digests
+is written only when the set is accepted, and the step states plainly when
+there are none. When the measurement step succeeded, the staged set must be
+exactly the expected two files per attempt, every file must be non-empty, and
+a `summary.md` must name its own attempt in its first lines; otherwise the
+step fails without writing a manifest. Other paths — a nested lookalike, a
+`report.json.x.tmp`, a differently spelled attempt directory — never reach
+the upload. A further step uploads the manifest
 and that directory as the `reef-aot-build-measurement` artifact with
 `if-no-files-found: ignore`: a run that failed before the first measurement
 produced nothing to upload and must not fail again while reporting that. A last
@@ -193,8 +197,10 @@ digest, and the aggregate block repeats the attempt index, the workload list
 and counts derived from those runs. The step also compares `github_run_id`, `github_run_attempt` and `github_sha`
 with the workflow run it is executing in, so a record copied from another run
 of the same inputs and index is rejected, requires the digests to be 40- or
-64-character lowercase hex and the generated workload's input digest to equal
-the environment's `generated_workload_sha256`, and requires the stored
+64-character lowercase hex, requires the generated workload's input digest to
+equal the environment's `generated_workload_sha256`, and checks that digest
+against the generator source in the checked-out `scripts/measure_reef_build.py`
+so a record cannot substitute its own digest pair, and requires the stored
 derived numbers to agree with the raw runs: timings finite and non-negative,
 counts non-negative integers, `bytes_written` equal to `filesystem_output_blocks`
 times 512, the compiler's stdout and stderr sizes zero, `program_stderr_bytes`

@@ -56,6 +56,25 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck21 follow-up (advisor review of the P2-10..P2-12 fix): the
+  listing step now validates the complete record set before copying
+  anything, so a failed listing leaves no file in the upload directory the
+  `always()` upload step would still pick up. A non-canonical attempt
+  directory (`attempt-01`), an extra attempt beyond `MEASURE_REVISIONS`, an
+  empty `summary.md`, or a `summary.md` whose first lines do not name its
+  own attempt is rejected. The aggregation loads the generator from the
+  checked-out `scripts/measure_reef_build.py` and requires the recorded
+  `generated_workload_sha256` to equal it, so a record cannot substitute a
+  consistent self-chosen digest pair. `check_repo.py`'s scan self-check now
+  also covers block shadowing, a literal prefix in the assertion slot,
+  unsupported siblings in both orders and an assertion inside a match arm.
+  A new CLI test drives the production link path with a linker that makes
+  the scratch directory read-only: the cleanup failure must keep the
+  previous output bytes and leave nothing behind. The CLI tests now write
+  their fake `cc` script through a temp file plus rename instead of in
+  place: a concurrent test thread's fork could inherit the writable fd of
+  an in-place rewrite and fail its exec with ETXTBSY (os error 26), which
+  the new test made more likely to hit.
 - recheck21 P3-04 through P3-06: `parser::parse` now validates its public
   precondition before parsing: the slice must be non-empty and its only
   end-of-file token must be the last one, so a missing or early `Eof` gets
