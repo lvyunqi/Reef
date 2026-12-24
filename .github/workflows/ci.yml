@@ -113,6 +113,7 @@ jobs:
               --compiler "$RUNNER_TEMP/reef-measure/bin/reef" \
               --work-dir "$RUNNER_TEMP/reef-measure/attempt-$attempt" \
               --runs 1 \
+              --measurement-index "$attempt" \
               --summary "$RUNNER_TEMP/reef-measure/attempt-$attempt/summary.md" \
               --json "$RUNNER_TEMP/reef-measure/attempt-$attempt/report.json"
           done
@@ -125,57 +126,188 @@ jobs:
           root = Path(sys.argv[1])
           summary = Path(sys.argv[2])
           expected_attempts = int(sys.argv[3])
-          reports = sorted(root.glob("attempt-*/report.json"))
+          expected_names = [
+              "hello.rf",
+              "fib.rf",
+              "print_cases.rf",
+              "generated_workload_v1.rf",
+          ]
           expected_dirs = [
               "attempt-%d" % n for n in range(1, expected_attempts + 1)
           ]
           expected_set = set(expected_dirs)
 
-          # The record set must be exactly the attempts this step ran: one
-          # report per attempt 1..N, nothing extra and no renamed copy, each
-          # holding four distinct workloads with one run each whose stdout
-          # matched. A missing, substituted or failed record would otherwise
-          # yield a smaller or mixed table that still reads "yes"
-          # (recheck16 P3-01).
+          def fail(message):
+              raise SystemExit(message)
+
+          def nonempty_str(value):
+              return isinstance(value, str) and value != ""
+
+          # The record set must be exactly the attempts this step ran, and
+          # each record must carry the identity of its own attempt: the
+          # measurement index, the expected workload list, the revision,
+          # the compiler digest and the inputs digest, matching the inner
+          # run records and the aggregate (recheck17 P3-01).
+          reports = sorted(root.glob("attempt-*/report.json"))
           seen = []
           for path in reports:
               name = path.parent.name
               if name not in expected_set:
-                  raise SystemExit("unexpected measurement record: %s" % path)
+                  fail("unexpected measurement record: %s" % path)
+              if name in seen:
+                  fail("duplicate measurement record: %s" % path)
               seen.append(name)
           missing = [name for name in expected_dirs if name not in seen]
           if missing:
-              raise SystemExit("missing measurement records for: %s" % missing)
+              fail("missing measurement records for: %s" % missing)
+
           by_name = {}
+          common = None
+          input_digests = {}
           for path in reports:
+              attempt = int(path.parent.name.split("-", 1)[1])
               data = json.loads(path.read_text(encoding="utf-8"))
-              workloads = data["workloads"]
-              names_in_report = [w["name"] for w in workloads]
-              if len(workloads) != 4 or len(set(names_in_report)) != 4:
-                  raise SystemExit(
-                      "%s must hold four distinct workloads: %s"
-                      % (path, names_in_report)
+              if data.get("measurement_index") != attempt:
+                  fail(
+                      "%s records measurement_index %r, expected %d"
+                      % (path, data.get("measurement_index"), attempt),
                   )
+              if data.get("expected_workloads") != expected_names:
+                  fail(
+                      "%s lists expected workloads %r"
+                      % (path, data.get("expected_workloads")),
+                  )
+              environment = data.get("environment")
+              if not isinstance(environment, dict):
+                  fail("%s has no environment record" % path)
+              for field in (
+                  "github_sha",
+                  "compiler_sha256",
+                  "inputs_lock_manifest_digest",
+              ):
+                  if not nonempty_str(environment.get(field)):
+                      fail("%s environment field %s is missing" % (path, field))
+              if environment.get("measurement_index") != attempt:
+                  fail(
+                      "%s environment measurement_index is %r"
+                      % (path, environment.get("measurement_index")),
+                  )
+              identity = (
+                  environment["github_sha"],
+                  environment["compiler_sha256"],
+                  environment["inputs_lock_manifest_digest"],
+              )
+              if common is None:
+                  common = identity
+              elif identity != common:
+                  fail(
+                      "%s records a different revision or compiler/input digest"
+                      % path
+                  )
+              workloads = data.get("workloads")
+              if not isinstance(workloads, list):
+                  fail("%s has no workload list" % path)
+              names_in_report = [w.get("name") for w in workloads]
+              if names_in_report != expected_names:
+                  fail(
+                      "%s must hold workloads %s, found %s"
+                      % (path, expected_names, names_in_report),
+                  )
+              aggregate = data.get("aggregate")
+              if not isinstance(aggregate, dict):
+                  fail("%s has no aggregate block" % path)
+              if aggregate.get("measurement_index") != attempt:
+                  fail(
+                      "%s aggregate measurement_index is %r"
+                      % (path, aggregate.get("measurement_index")),
+                  )
+              if aggregate.get("expected_workloads") != expected_names:
+                  fail(
+                      "%s aggregate expected_workloads is %r"
+                      % (path, aggregate.get("expected_workloads")),
+                  )
+              if (
+                  aggregate.get("runs_per_workload") != 1
+                  or aggregate.get("workload_count") != 4
+              ):
+                  fail("%s aggregate counts disagree with one run per workload" % path)
+              runs_flat = []
               for workload in workloads:
-                  if len(workload["runs"]) != 1:
-                      raise SystemExit(
-                          "%s has %d runs for %s, expected 1"
-                          % (path, len(workload["runs"]), workload["name"])
+                  name = workload["name"]
+                  if workload.get("measurement_index") != attempt:
+                      fail(
+                          "%s workload %s measurement_index is %r"
+                          % (path, name, workload.get("measurement_index")),
                       )
-                  if workload["runs"][0].get("program_output_matches") is not True:
-                      raise SystemExit(
-                          "%s did not match the expected stdout for %s"
-                          % (path, workload["name"])
+                  runs = workload.get("runs")
+                  if not isinstance(runs, list) or len(runs) != 1:
+                      fail(
+                          "%s has %r runs for %s, expected 1"
+                          % (
+                              path,
+                              len(runs) if isinstance(runs, list) else runs,
+                              name,
+                          ),
                       )
+                  run = runs[0]
+                  if not isinstance(run, dict):
+                      fail("%s run for %s is not a record" % (path, name))
+                  if run.get("workload") != name or run.get("run") != 1:
+                      fail("%s run identity disagrees with workload %s" % (path, name))
+                  if run.get("measurement_index") != attempt:
+                      fail(
+                          "%s run for %s has measurement_index %r"
+                          % (path, name, run.get("measurement_index")),
+                      )
+                  if run.get("program_output_matches") is not True:
+                      fail("%s did not match the expected stdout for %s" % (path, name))
+                  if run.get("program_exit") != 0 or run.get("compiler_exit") != 0:
+                      fail("%s records a failed build or program for %s" % (path, name))
+                  if workload.get("program_output_matches") is not True:
+                      fail("%s workload %s is not marked as matching" % (path, name))
+                  if run.get("compiler_sha256") != environment["compiler_sha256"]:
+                      fail("%s run for %s records another compiler" % (path, name))
+                  if run.get("github_sha") != environment["github_sha"]:
+                      fail("%s run for %s records another revision" % (path, name))
+                  if (
+                      run.get("inputs_lock_manifest_digest")
+                      != environment["inputs_lock_manifest_digest"]
+                  ):
+                      fail("%s run for %s records another inputs digest" % (path, name))
+                  if run.get("input_sha256") != workload.get("input_sha256"):
+                      fail("%s run for %s records another input digest" % (path, name))
+                  previous = input_digests.setdefault(
+                      name, workload.get("input_sha256")
+                  )
+                  if previous != workload.get("input_sha256"):
+                      fail("input digest for %s changed between attempts" % name)
+                  runs_flat.append(run)
                   bucket = by_name.setdefault(
-                      workload["name"], {"runs": [], "attempts": []}
+                      name, {"runs": [], "attempts": []}
                   )
                   bucket["attempts"].append(workload)
-                  bucket["runs"].extend(workload["runs"])
+                  bucket["runs"].append(run)
+              if (
+                  aggregate.get("build_count") != len(runs_flat)
+                  or aggregate.get("program_run_count") != len(runs_flat)
+              ):
+                  fail("%s aggregate build/program counts disagree with its runs" % path)
+              if aggregate.get("total_output_size_bytes") != sum(
+                  r["output_size_bytes"] for r in runs_flat
+              ):
+                  fail("%s aggregate output size disagrees with its runs" % path)
+              if aggregate.get("total_bytes_written") != sum(
+                  r["bytes_written"] for r in runs_flat
+              ):
+                  fail("%s aggregate bytes written disagrees with its runs" % path)
+              if aggregate.get("total_peak_resident_kib_sum") != sum(
+                  r["peak_resident_kib"] for r in runs_flat
+              ):
+                  fail("%s aggregate peak RSS sum disagrees with its runs" % path)
           if len(by_name) != 4:
-              raise SystemExit(
+              fail(
                   "expected four workloads across the records, found %s"
-                  % sorted(by_name)
+                  % sorted(by_name),
               )
           names = list(by_name)
           lines = [
@@ -195,8 +327,6 @@ jobs:
               wall = [run["wall_time_ms"] for run in subset]
               peak = [run["peak_resident_kib"] for run in subset]
               written = [run["bytes_written"] for run in subset]
-              # One value per attempt, in attempt order, so a difference in
-              # output size between attempts stays visible.
               sizes = [run["output_size_bytes"] for run in subset]
               sizes_text = ", ".join(str(size) for size in sizes)
               if len(set(sizes)) > 1:
@@ -204,8 +334,6 @@ jobs:
                       sizes_text,
                       max(sizes) - min(sizes),
                   )
-              # A workload matches only when every one of its own runs, in
-              # every attempt, matched the expected stdout.
               matched = all(
                   run["program_output_matches"] for run in subset
               )
@@ -239,29 +367,71 @@ jobs:
       - name: List the measurement records that exist
         if: always()
         shell: bash
+        env:
+          MEASURE_REVISIONS: ${{ github.event_name == 'workflow_dispatch' && 5 || 3 }}
         run: |
-          root="$RUNNER_TEMP/reef-measure"
-          {
-            echo ""
-            echo "#### Measurement records"
-            echo ""
-            if [ -d "$root" ]; then
-              pattern="$root/attempt-*/report.json"
-              summaries="$root/attempt-*/summary.md"
-              if find "$root" -type f \( -path "$pattern" -o -path "$summaries" \) -print0 | grep -qz .; then
-                echo "Retained for this revision:"
-                echo ""
-                while IFS= read -r -d '' found; do
-                  printf -- '- `%s`\n' "$found"
-                done < <(find "$root" -type f \( -path "$pattern" -o -path "$summaries" \) -print0 | sort -z)
-              else
-                echo "No report.json or summary.md was produced by this run."
-              fi
-            else
-              echo "The measurement directory was never created."
-            fi
-            echo ""
-          } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/reef-measure" "$RUNNER_TEMP/reef-measure-manifest.json" "$RUNNER_TEMP/reef-measure-upload" "$GITHUB_STEP_SUMMARY" "$MEASURE_REVISIONS" <<'PY'
+          import hashlib
+          import json
+          import re
+          import shutil
+          import sys
+          from pathlib import Path
+
+          root = Path(sys.argv[1])
+          manifest_path = Path(sys.argv[2])
+          upload_root = Path(sys.argv[3])
+          summary_path = Path(sys.argv[4])
+          expected_attempts = int(sys.argv[5])
+          pattern = re.compile(r"^attempt-(\d+)/(report\.json|summary\.md)$")
+          manifest_path.unlink(missing_ok=True)
+          if upload_root.exists():
+              shutil.rmtree(upload_root)
+          entries = []
+          if root.is_dir():
+              for path in sorted(root.rglob("*")):
+                  if not path.is_file():
+                      continue
+                  relative = path.relative_to(root).as_posix()
+                  match = pattern.fullmatch(relative)
+                  if match is None:
+                      continue
+                  target = upload_root / relative
+                  target.parent.mkdir(parents=True, exist_ok=True)
+                  shutil.copy2(path, target)
+                  entries.append(
+                      {
+                          "path": relative,
+                          "size": target.stat().st_size,
+                          "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+                      }
+                  )
+          lines = ["", "#### Measurement records", ""]
+          if not entries:
+              if root.is_dir():
+                  lines.append("No report.json or summary.md was produced by this run.")
+              else:
+                  lines.append("The measurement directory was never created.")
+          else:
+              manifest = {
+                  "expected_attempts": expected_attempts,
+                  "files": entries,
+              }
+              manifest_path.write_text(
+                  json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+                  encoding="utf-8",
+              )
+              lines.append("Retained for this revision:")
+              lines.append("")
+              for entry in entries:
+                  lines.append(
+                      "- `%s` (sha256 `%s`)" % (entry["path"], entry["sha256"])
+                  )
+          lines.append("")
+          with summary_path.open("a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines))
+          PY
       - name: Keep the measurement record
         id: measurement
         if: always()
@@ -269,8 +439,9 @@ jobs:
         with:
           name: reef-aot-build-measurement
           path: |
-            ${{ runner.temp }}/reef-measure/attempt-*/report.json
-            ${{ runner.temp }}/reef-measure/attempt-*/summary.md
+            ${{ runner.temp }}/reef-measure-manifest.json
+            ${{ runner.temp }}/reef-measure-upload/attempt-*/report.json
+            ${{ runner.temp }}/reef-measure-upload/attempt-*/summary.md
           if-no-files-found: ignore
           retention-days: 90
       - name: Confirm the measurement record upload
@@ -280,31 +451,66 @@ jobs:
           ARTIFACT_ID: ${{ steps.measurement.outputs.artifact-id }}
           ARTIFACT_DIGEST: ${{ steps.measurement.outputs.artifact-digest }}
           MEASURE_OUTCOME: ${{ steps.measure.outcome }}
+          MEASURE_REVISIONS: ${{ github.event_name == 'workflow_dispatch' && 5 || 3 }}
         run: |
-          root="$RUNNER_TEMP/reef-measure"
-          found=0
-          if [ -d "$root" ]; then
-            found=$(find "$root" -type f \( -path "$root/attempt-*/report.json" -o -path "$root/attempt-*/summary.md" \) -print0 | grep -cz . || true)
-          fi
-          {
-            echo ""
-            echo "#### Measurement record upload"
-            echo ""
-            if [ "$found" -eq 0 ]; then
-              if [ "$MEASURE_OUTCOME" = "success" ]; then
-                echo "::error::The measurement step succeeded but produced no report.json or summary.md to upload."
-                exit 1
-              fi
-              echo "No measurement record existed on the runner; nothing was uploaded."
-            elif [ -n "$ARTIFACT_ID" ] && [ -n "$ARTIFACT_DIGEST" ]; then
-              echo "Uploaded reef-aot-build-measurement: artifact id $ARTIFACT_ID, sha256 $ARTIFACT_DIGEST."
-            else
-              echo "::error::Measurement records exist on the runner but the upload produced no artifact id or digest."
-              exit 1
-            fi
-            echo ""
-          } >> "$GITHUB_STEP_SUMMARY"
+          set -euo pipefail
+          python3 - "$RUNNER_TEMP/reef-measure-manifest.json" "$GITHUB_STEP_SUMMARY" "$MEASURE_OUTCOME" "$MEASURE_REVISIONS" "$ARTIFACT_ID" "$ARTIFACT_DIGEST" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
 
+          manifest_path = Path(sys.argv[1])
+          summary_path = Path(sys.argv[2])
+          outcome = sys.argv[3]
+          expected_attempts = int(sys.argv[4])
+          artifact_id = sys.argv[5]
+          artifact_digest = sys.argv[6]
+          files = []
+          if manifest_path.is_file():
+              manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+              files = manifest.get("files", [])
+          found = sorted(entry.get("path") for entry in files)
+          expected = sorted(
+              "attempt-%d/%s" % (n, name)
+              for n in range(1, expected_attempts + 1)
+              for name in ("report.json", "summary.md")
+          )
+          lines = ["", "#### Measurement record upload", ""]
+          status = 0
+          if outcome == "success" and found != expected:
+              lines.append(
+                  "::error::The measurement step succeeded but the record set is "
+                  "incomplete or has extra files: %s" % found
+              )
+              status = 1
+          elif not files:
+              if outcome == "success":
+                  lines.append(
+                      "::error::The measurement step succeeded but produced no "
+                      "report.json or summary.md to upload."
+                  )
+                  status = 1
+              else:
+                  lines.append(
+                      "No measurement record existed on the runner; nothing was uploaded."
+                  )
+          elif artifact_id and artifact_digest:
+              lines.append(
+                  "Uploaded reef-aot-build-measurement: artifact id %s, sha256 %s "
+                  "(%d files)." % (artifact_id, artifact_digest, len(files))
+              )
+          else:
+              lines.append(
+                  "::error::Measurement records exist on the runner but the upload "
+                  "produced no artifact id or digest."
+              )
+              status = 1
+          lines.append("")
+          with summary_path.open("a", encoding="utf-8") as handle:
+              handle.write("\n".join(lines))
+          if status:
+              raise SystemExit(status)
+          PY
       - name: Check the Rust front end without the Linux backend
         if: github.event_name == 'workflow_dispatch'
         shell: bash

@@ -21,6 +21,9 @@ state, not new decisions. Behavior and rule text remain in the
   such link, so it makes no statement about the current CI result of the
   reviewed revision. Check the run for the exact revision instead of
   trusting this page.
+- Everything above the maintenance note is frozen at that revision. Later
+  changes are recorded only in the note, so a reader can tell frozen evidence
+  from current state.
 
 ## M1 orders against their completion evidence
 
@@ -31,10 +34,16 @@ state, not new decisions. Behavior and rule text remain in the
 | 3. Establish separate Rust and Reef build measurements | Run links, inputs, cold and unchanged results, disk use and known noise sources | The `compiler` job's Rust build summary and the [Reef AOT measurement](builds.md). Cold and unchanged builds are compared only on a manual run; ordinary push and pull-request runs record one cache state. The run and artifact remain the record |
 | 4. Check the guide against fixtures and capture a repeatable task set | A reviewer can trace each sample, diagnostic and result to the relevant CI evidence | The [guide's task set](../guide.md) and the `repo-checks` validation in [check_repo.py](../../scripts/check_repo.py). The check proves that each row has the four-cell shape, that each named fixture and `#[test]` exists, that each row's expected bytes equal one of the literals the named test asserts for that fixture's own loader result, and that each `No stdout` row names a test that loads its fixture; it reads source text only, so whether those tests exercise the rules they cite, and the repair step of the diagnostic row, are checked by reading the tests |
 
-Each order's evidence is produced by CI on every change, so the review does
-not rest on a one-time manual check: breaking a fixture, a test name or a
-listed expected value fails `repo-checks`; breaking behavior fails the
-`compiler` job's suites.
+The checks each order relies on run in CI, so the review does not rest on a
+one-time manual check of the recorded revision: breaking a fixture, a test
+name or a listed expected value fails `repo-checks`, and breaking behavior
+fails the `compiler` job's suites. What runs, and when, is set by the
+workflow: the `compiler` job runs on pushes to `main`, pull requests that
+target it and manual dispatch, a superseded run can be cancelled, and the
+cold/unchanged comparison runs only on a manual dispatch. `repo-checks`
+checks that a named test exists and reads its source text; it does not check
+that the test exercises the rule it is cited for, and it cannot see an
+attached fixture's semantics.
 
 ## Open gaps
 
@@ -46,22 +55,47 @@ it is kept visible.
 | --- | --- | --- |
 | Hosts other than Linux x86-64 | No Reef backend, no end-to-end run, and the non-Unix `REQ-081` same-file branch is never executed | [Conformance](../spec/conformance.md) gap rows for `REQ-083` and `REQ-081`; the driver reports an unsupported-host error on such hosts |
 | Link-time determinism | Final ELF bytes depend on the system linker and may embed timestamps; the object comparison also fixes the target ISA and the input path, so a different CPU or input path is outside the claim | [Conformance](../spec/conformance.md) `REQ-088` gap row; only the object bytes are compared, in `codegen::tests::the_object_is_identical_for_identical_source` and `tests/e2e.rs::req_088_object_bytes_are_identical_across_processes`, both with one input path on one host |
-| `E1108` | Unreachable in M1 because every expression is `Int`, `Bool` or unit, and a unit `print` argument is `E1105` first | [Conformance](../spec/conformance.md) gap row; the code stays registered for future types |
-| Reef build measurement is observational | No performance threshold, no regression gate, no comparison across runner images | [build guide](builds.md) "Limits of these numbers"; the step records numbers and fails only on behavior |
+| `E1108` | Unreachable in M1 because every typed value is `Int`, `Bool` or unit; a direct `print` of a unit call is reported as `E1111` and a unit value in another position as `E1105` first | [Conformance](../spec/conformance.md) gap row; the code stays registered for future types |
+| Reef build measurement is observational | No performance threshold, no regression gate, no comparison across runner images | [build guide](builds.md) "Limits of these numbers"; the step records numbers and fails on behavior, on a summary it cannot render and on a record set its aggregation rejects, not on speed |
 | Report evidence is not maintained by a tool | No check validates every gap explanation, the provenance of each cited source, or the conclusions drawn here | `repo-checks` resolves documentation links, checks the guide's requirement references, and validates the guide's task set; a stale gap paragraph or a wrong conclusion is caught in review |
 | Sources outside the repository | Nothing; the review cites only tracked files and CI runs | The conformance check requires every rule's evidence to name a test that exists |
 
 ## Traceability floor at this revision
 
-`repo-checks` validates the guide's task set: at least eight rows, every
-row in the four-cell shape, every named fixture present, every named `#[test]`
-declared in the named file, and every row's expected bytes equal to one of the
-literals that test asserts for that fixture's loader result. A row that
-starts its expected column with `No stdout` makes no byte claim; it is
-checked for the fixture and the test, and its test must load that fixture.
-The diagnostic corpus count is asserted in
-`tests/diagnostics.rs::every_registered_code_is_exercised`, so adding or
-removing a case without updating the count fails the job.
+The floor below is the one the baseline used. The guide's task set
+check at that revision compared one asserted stdout literal per test with the
+row's expected values by ordered substring search, so a row could name an
+abbreviated value and could not bind a fixture to the test that loads it.
+The corpus count was asserted in
+`tests/diagnostics.rs::every_registered_code_is_exercised`; at that revision
+the corpus table held 137 cases over 26 codes, `E0204` and `E0205` were
+exercised by their own tests, and `E1108` was excluded because it is
+unreachable, so 28 of the 29 registered codes were exercised.
+
+## Maintenance note
+
+This note is not part of the frozen review. It records changes that came
+after the baseline, so a reader can see why a paragraph above may no longer
+describe current behavior, and it makes no claim about the reviewed
+revision.
+
+- `repo-checks` now reads Rust source through one tokenizer and enforces the
+  guide's task set more strictly: at least eight rows, four cells per row,
+  every named fixture present, every named `#[test]` declared in the named
+  file, expected bytes decoded with the M1 escapes and matched exactly
+  against the literal asserted on the same loader result variable, and a
+  `No stdout` row whose named test loads its fixture. The traceability
+  checks in `compiler/tests/diagnostics.rs` also verify that every cited
+  test is declared and that a fixture is attributed only to a test whose
+  body loads it.
+- The diagnostic corpus has grown since the baseline; its count is asserted
+  in the same test, so the current number is read from there rather than
+  from this page.
+- The measurement described in [build guide](builds.md) now binds each
+  `report.json` to its attempt index, revision, compiler digest and inputs
+  digest, lists and uploads exactly the expected `attempt-N` records through
+  a manifest, and decodes `/proc/self/mountinfo` escapes before matching a
+  mount.
 
 ## What this review does not claim
 
