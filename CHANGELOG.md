@@ -52,6 +52,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck17 R17-P2-03 through P2-05: the guide's task-set check now reads
+  Rust source through one tokenizer. Line and nested block comments, string
+  literals and macro token trees are skipped, so a `#[test]` inside any of
+  them is not a declaration and a `/` inside a line comment no longer hides
+  real tests. `No stdout` rows must name the test that loads their fixture,
+  expected bytes must match the literal asserted on the same loader result
+  variable (bound until rebound), and only the M1 escapes are decoded.
 - recheck17 R17-P2-02: an undefined variable inside an operand of a unit tail
   (for example `fn main() { missing + 1 }`) keeps the block's `()` requirement
   in its help, so the suggested edit also prints the result in a statement.

@@ -29,7 +29,7 @@ state, not new decisions. Behavior and rule text remain in the
 | 1. Audit reported diagnostic cases against `REQ-071` and `REQ-072` | Each confirmed defect has a minimal reproducer, a nearby control, text and JSON coverage and a checked repair | The diagnostic corpus in [diagnostics.rs](../../compiler/tests/diagnostics.rs) plus the sema and parser cases named by [conformance](../spec/conformance.md) rows `REQ-031`, `REQ-032`, `REQ-071`, `REQ-072`. The corpus has no control or repair field, so a repaired program is checked where a test builds one; the corpus proves the first diagnostic, not that every confirmed defect carries all four forms |
 | 2. Track coverage exceptions and supported targets | Each rule maps to a concrete test or an explained gap; unsupported hosts, link-time variation and `E1108` stay visible | [Conformance](../spec/conformance.md) maps all 78 rules and its "Gaps" section explains the four exceptions |
 | 3. Establish separate Rust and Reef build measurements | Run links, inputs, cold and unchanged results, disk use and known noise sources | The `compiler` job's Rust build summary and the [Reef AOT measurement](builds.md). Cold and unchanged builds are compared only on a manual run; ordinary push and pull-request runs record one cache state. The run and artifact remain the record |
-| 4. Check the guide against fixtures and capture a repeatable task set | A reviewer can trace each sample, diagnostic and result to the relevant CI evidence | The [guide's task set](../guide.md) and the `repo-checks` validation in [check_repo.py](../../scripts/check_repo.py). The check proves that each row has the four-cell shape, that each named fixture and `#[test]` exists, and that each row's expected bytes equal one of the literals the named test asserts for that fixture's own run; it reads source text only, so whether those tests exercise the rules they cite, and the repair step of the diagnostic row, are checked by reading the tests |
+| 4. Check the guide against fixtures and capture a repeatable task set | A reviewer can trace each sample, diagnostic and result to the relevant CI evidence | The [guide's task set](../guide.md) and the `repo-checks` validation in [check_repo.py](../../scripts/check_repo.py). The check proves that each row has the four-cell shape, that each named fixture and `#[test]` exists, that each row's expected bytes equal one of the literals the named test asserts for that fixture's own loader result, and that each `No stdout` row names a test that loads its fixture; it reads source text only, so whether those tests exercise the rules they cite, and the repair step of the diagnostic row, are checked by reading the tests |
 
 Each order's evidence is produced by CI on every change, so the review does
 not rest on a one-time manual check: breaking a fixture, a test name or a
@@ -56,9 +56,10 @@ it is kept visible.
 `repo-checks` validates the guide's task set: at least eight rows, every
 row in the four-cell shape, every named fixture present, every named `#[test]`
 declared in the named file, and every row's expected bytes equal to one of the
-literals that test asserts for that fixture's run. A row that starts its
-expected column with `No stdout` makes no byte claim and is checked only for
-the fixture and the test. The diagnostic corpus count is asserted in
+literals that test asserts for that fixture's loader result. A row that
+starts its expected column with `No stdout` makes no byte claim; it is
+checked for the fixture and the test, and its test must load that fixture.
+The diagnostic corpus count is asserted in
 `tests/diagnostics.rs::every_registered_code_is_exercised`, so adding or
 removing a case without updating the count fails the job.
 

@@ -53,13 +53,18 @@ bytes the named test asserts for that fixture, with `\n` for a line feed. If
 the two disagree, the test is authoritative and the guide is wrong: report
 it as a defect in the guide rather than changing the test.
 
-`repo-checks` enforces the table. For a row that gives expected bytes, it
-reads the exact literal the named test compares against that fixture's run
-and requires the row to match it byte for byte, so a wrong value, a missing
-line, or an extra byte fails the job. It also fails when a named fixture or
-test stops existing, when a named test is no longer declared, when fewer than
-eight rows remain, or when a row is malformed. It does not build anything;
-the named tests do that in the `compiler` job.
+`repo-checks` enforces the table from the Rust source text. For a row that
+gives expected bytes, it tokenizes the named test, binds the fixture to the
+loader call that passes it, and reads the assertion on that same result
+variable until it is rebound, so a trap fixture cannot borrow the stdout of
+a later successful run. It decodes the test's literal with the M1 escapes
+only and requires the row to match it byte for byte, so a wrong value, a
+missing line, an extra byte or an unsupported escape fails the job. A
+`No stdout` row must name the test that actually loads its fixture, counted
+by an assertion. It also fails when a named fixture or test stops existing,
+when a named test is no longer declared, when fewer than eight rows remain,
+or when a row is malformed. It does not build anything; the named tests do
+that in the `compiler` job.
 
 ## Classify a failure
 
