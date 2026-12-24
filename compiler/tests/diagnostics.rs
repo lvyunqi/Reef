@@ -3383,7 +3383,11 @@ fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
             }
             continue;
         }
-        if ch.is_ascii_alphabetic() || ch == '_' {
+        // A Rust identifier starts with an alphabetic character in any
+        // script or with `_`; treating only ASCII as a start would miss a
+        // nested `fn` named in another script and credit its loader to the
+        // enclosing function (recheck16 P2-04).
+        if ch.is_alphabetic() || ch == '_' {
             let start = index;
             index += 1;
             while index < chars.len() && (chars[index].is_alphanumeric() || chars[index] == '_') {
@@ -3460,6 +3464,44 @@ fn declares_test(text: &str, name: &str) -> bool {
     false
 }
 
+/// Returns the index of the `{` that opens a function item's body, scanning
+/// from `from`, or `None` when the tokens do not describe a body.
+///
+/// Parentheses, square brackets and angle brackets nest, so a `;` inside
+/// `[u8; 4]`, a brace inside a const generic argument such as `Tag<{ 1 + 1 }>`,
+/// and the `>` of a `->` arrow are not taken for the signature's end or the
+/// body's opening brace. A `;` at the top level ends the item instead: that
+/// is a declaration without a body, which has nothing to skip.
+fn signature_body_brace(tokens: &[RustToken], from: usize) -> Option<usize> {
+    let mut parens = 0usize;
+    let mut brackets = 0usize;
+    let mut angles = 0usize;
+    let mut index = from;
+    let mut previous: Option<&RustToken> = None;
+    while index < tokens.len() {
+        let flat = parens == 0 && brackets == 0 && angles == 0;
+        match &tokens[index] {
+            RustToken::Punct('{') if flat => return Some(index),
+            RustToken::Punct('(') => parens += 1,
+            RustToken::Punct(')') => parens = parens.saturating_sub(1),
+            RustToken::Punct('[') => brackets += 1,
+            RustToken::Punct(']') => brackets = brackets.saturating_sub(1),
+            RustToken::Punct('<') => angles += 1,
+            RustToken::Punct('>') => {
+                // `->` is a return arrow, not the end of a generic list.
+                if previous != Some(&RustToken::Punct('-')) {
+                    angles = angles.saturating_sub(1);
+                }
+            }
+            RustToken::Punct(';') if flat => return None,
+            _ => {}
+        }
+        previous = Some(&tokens[index]);
+        index += 1;
+    }
+    None
+}
+
 /// Given the index of a `fn` identifier in `tokens`, returns the index just
 /// past the body's closing brace, or `None` when the tokens do not open a
 /// function item. The body is matched by brace depth, so a nested block or a
@@ -3473,24 +3515,7 @@ fn nested_fn_end(tokens: &[RustToken], start: usize) -> Option<usize> {
     if tokens.get(start + 2).is_none() {
         return None;
     }
-    // Skip the signature: parentheses and brackets nest, so a `;` inside
-    // `[u8; 4]` or a const generic argument is not the end of the signature,
-    // and a brace inside a nested group is not the body's opening brace.
-    let mut open = start + 2;
-    let mut parens = 0usize;
-    let mut brackets = 0usize;
-    while open < tokens.len() {
-        match &tokens[open] {
-            RustToken::Punct('{') if parens == 0 && brackets == 0 => break,
-            RustToken::Punct('(') => parens += 1,
-            RustToken::Punct(')') => parens = parens.saturating_sub(1),
-            RustToken::Punct('[') => brackets += 1,
-            RustToken::Punct(']') => brackets = brackets.saturating_sub(1),
-            RustToken::Punct(';') if parens == 0 && brackets == 0 => return None,
-            _ => {}
-        }
-        open += 1;
-    }
+    let open = signature_body_brace(tokens, start + 2)?;
     if open >= tokens.len() {
         return None;
     }
@@ -3511,6 +3536,146 @@ fn nested_fn_end(tokens: &[RustToken], start: usize) -> Option<usize> {
         k += 1;
     }
     None
+}
+
+/// If `bar` begins a closure's opening `||`, returns the index just past it.
+///
+/// A closure body is code that runs only if the closure is called, so a
+/// loader written in one says nothing about what the enclosing test loads
+/// (recheck16 P2-05). The body is skipped to its end only for the simple
+/// `|| expr;` form the test sources use; the caller keeps scanning otherwise.
+fn closure_pipes_end(tokens: &[RustToken], bar: usize) -> Option<usize> {
+    if tokens.get(bar) != Some(&RustToken::Punct('|'))
+        || tokens.get(bar + 1) != Some(&RustToken::Punct('|'))
+    {
+        return None;
+    }
+    // Skip to the end of the statement that follows the pipes.
+    let mut index = bar + 2;
+    let mut parens = 0usize;
+    let mut braces = 0usize;
+    while index < tokens.len() {
+        match &tokens[index] {
+            RustToken::Punct('(') => parens += 1,
+            RustToken::Punct(')') => {
+                if parens == 0 {
+                    return Some(index);
+                }
+                parens -= 1;
+            }
+            RustToken::Punct('{') => braces += 1,
+            RustToken::Punct('}') => {
+                if braces == 0 {
+                    return Some(index);
+                }
+                braces = braces.saturating_sub(1);
+            }
+            RustToken::Punct(';') if parens == 0 && braces == 0 => return Some(index),
+            _ => {}
+        }
+        index += 1;
+    }
+    Some(index)
+}
+
+/// If `ident` begins a macro invocation (`path ! ...`), returns the index just
+/// past its delimited token tree; otherwise `None`.
+///
+/// A token inside a macro's `( ... )`, `[ ... ]`, or `{ ... }` is text passed
+/// to the macro, not code that runs, so a helper named there is not a call
+/// (recheck16 P2-05).
+fn macro_token_tree_end(tokens: &[RustToken], ident: usize) -> Option<usize> {
+    let mut cursor = ident + 1;
+    // A path like `std::stringify` continues after `::`.
+    while tokens.get(cursor) == Some(&RustToken::Punct(':'))
+        && tokens.get(cursor + 1) == Some(&RustToken::Punct(':'))
+    {
+        cursor += 2;
+        match tokens.get(cursor) {
+            Some(RustToken::Ident(_)) => cursor += 1,
+            _ => return None,
+        }
+    }
+    if tokens.get(cursor) != Some(&RustToken::Punct('!')) {
+        return None;
+    }
+    cursor += 1;
+    let (open, close) = match tokens.get(cursor) {
+        Some(RustToken::Punct('(')) => ('(', ')'),
+        Some(RustToken::Punct('[')) => ('[', ']'),
+        Some(RustToken::Punct('{')) => ('{', '}'),
+        _ => return None,
+    };
+    let mut depth = 0usize;
+    while cursor < tokens.len() {
+        match &tokens[cursor] {
+            RustToken::Punct(ch) if *ch == open => depth += 1,
+            RustToken::Punct(ch) if *ch == close => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(cursor + 1);
+                }
+            }
+            _ => {}
+        }
+        cursor += 1;
+    }
+    None
+}
+
+/// Returns the fixture names passed to the loader call whose identifier is at
+/// `call` and whose `(` is at `call + 1`.
+///
+/// Only an argument position counts: a string inside a nested `fn` item, a
+/// closure body, or a `let` binding inside a block argument is not passed to
+/// the helper, so it is not evidence that the enclosing test loads a fixture
+/// (recheck16 P2-05). Macro invocations and token trees are not calls and are
+/// skipped by the caller.
+fn loader_arguments(tokens: &[RustToken], call: usize) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut index = call + 2;
+    let mut parens = 1usize;
+    let mut braces = 0usize;
+    // Depth at which the current argument started; a string inside a block
+    // that opened inside the argument list is not an argument.
+    let mut block_depths: Vec<usize> = Vec::new();
+    while index < tokens.len() && parens > 0 {
+        if tokens[index] == RustToken::Ident("fn".to_string()) {
+            if let Some(end) = nested_fn_end(tokens, index) {
+                index = end;
+                continue;
+            }
+        }
+        match &tokens[index] {
+            RustToken::Punct('(') => parens += 1,
+            RustToken::Punct(')') => parens -= 1,
+            RustToken::Punct('{') => {
+                braces += 1;
+                block_depths.push(parens);
+            }
+            RustToken::Punct('}') => {
+                braces = braces.saturating_sub(1);
+                block_depths.pop();
+            }
+            RustToken::Str(value) if value.ends_with(".rf") => {
+                // A string is this call's argument when it is not inside a
+                // block, or when it is the block's tail expression: the
+                // value the block evaluates to. A string in an earlier
+                // statement of the block (`let _ = "x";`) is not passed.
+                let tail = match &tokens.get(index + 1) {
+                    Some(RustToken::Punct('}')) => true,
+                    Some(RustToken::Punct(',')) => false,
+                    _ => false,
+                };
+                if braces == 0 || tail {
+                    names.push(format!("\"{value}\""));
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    names
 }
 
 /// Returns, for every top-level function in `text`, the quoted fixture names
@@ -3577,6 +3742,18 @@ fn fixture_mentions(text: &str) -> HashMap<String, String> {
         let mut names: Vec<String> = Vec::new();
         let mut k = open;
         while k < end {
+            if let RustToken::Punct('|') = &tokens[k] {
+                if let Some(after) = closure_pipes_end(&tokens, k) {
+                    k = after;
+                    continue;
+                }
+            }
+            if let RustToken::Ident(_) = &tokens[k] {
+                if let Some(after) = macro_token_tree_end(&tokens, k) {
+                    k = after;
+                    continue;
+                }
+            }
             if k > open && tokens[k] == RustToken::Ident("fn".to_string()) {
                 if let Some(skip) = nested_fn_end(&tokens, k) {
                     k = skip;
@@ -3584,30 +3761,12 @@ fn fixture_mentions(text: &str) -> HashMap<String, String> {
                 }
             }
             if let RustToken::Ident(callee) = &tokens[k] {
-                if callee == "build_and_run_fixture" || callee == "copy_fixture" {
-                    if tokens.get(k + 1) == Some(&RustToken::Punct('(')) {
-                        let mut m = k + 2;
-                        let mut parens = 1usize;
-                        while m < tokens.len() && parens > 0 {
-                            // The argument list is part of this scope: a
-                            // nested `fn` inside it is skipped whole.
-                            if tokens[m] == RustToken::Ident("fn".to_string()) {
-                                if let Some(skip) = nested_fn_end(&tokens, m) {
-                                    m = skip;
-                                    continue;
-                                }
-                            }
-                            match &tokens[m] {
-                                RustToken::Punct('(') => parens += 1,
-                                RustToken::Punct(')') => parens -= 1,
-                                RustToken::Str(value) if value.ends_with(".rf") => {
-                                    names.push(format!("\"{value}\""));
-                                }
-                                _ => {}
-                            }
-                            m += 1;
-                        }
-                    }
+                let macro_argument = k > 0 && tokens[k - 1] == RustToken::Punct('!');
+                if (callee == "build_and_run_fixture" || callee == "copy_fixture")
+                    && !macro_argument
+                    && tokens.get(k + 1) == Some(&RustToken::Punct('('))
+                {
+                    names.extend(loader_arguments(&tokens, k));
                 }
             }
             k += 1;
@@ -3821,6 +3980,59 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
         !outer.contains("arith.rf"),
         "a nested fn inside an argument list must not credit the outer test: {outer:?}"
     );
+    // recheck16 P2-04: a brace inside a const generic argument of the
+    // signature is not the body's opening brace, so the nested item is still
+    // skipped and its loader is not credited to the outer test.
+    let const_generic_brace = "#[test]\nfn outer() {\n    fn hidden() -> Tag<{ 1 + 1 }> {\n        build_and_run_fixture(\"arith.rf\");\n        1\n    }\n}\n";
+    let bodies = fixture_mentions(const_generic_brace);
+    let outer = bodies.get("outer").expect("the outer function is recorded");
+    assert!(
+        !outer.contains("arith.rf"),
+        "a brace in a const generic argument must not end the signature scan: {outer:?}"
+    );
+
+    // A nested function whose name is not ASCII cannot be recognised as an
+    // item, so the outer test must not be credited with its loader either:
+    // the scan stops rather than guessing.
+    let non_ascii_name = "#[test]\nfn outer() {\n    fn \u{03bb}() {\n        build_and_run_fixture(\"arith.rf\");\n    }\n}\n";
+    let bodies = fixture_mentions(non_ascii_name);
+    if let Some(outer) = bodies.get("outer") {
+        assert!(
+            !outer.contains("arith.rf"),
+            "a nested function with a non-ASCII name must not credit the outer test: {outer:?}"
+        );
+    }
+
+    // recheck16 P2-05: inert tokens are not evidence. A macro invocation,
+    // an uncalled closure, and a string discarded in an argument block must
+    // not credit the enclosing test.
+    let macro_text =
+        "#[test]\nfn outer() {\n    let _ = stringify!(build_and_run_fixture(\"arith.rf\"));\n}\n";
+    let bodies = fixture_mentions(macro_text);
+    let outer = bodies.get("outer").expect("the outer function is recorded");
+    assert!(
+        !outer.contains("arith.rf"),
+        "a loader named only inside a macro must not count: {outer:?}"
+    );
+    let closure = "#[test]\nfn outer() {\n    let f = || build_and_run_fixture(\"arith.rf\");\n}\n";
+    let bodies = fixture_mentions(closure);
+    let outer = bodies.get("outer").expect("the outer function is recorded");
+    assert!(
+        !outer.contains("arith.rf"),
+        "a loader inside an uncalled closure must not count: {outer:?}"
+    );
+    let discarded = "#[test]\nfn outer() {\n    build_and_run_fixture({ let _ = \"arith.rf\"; \"hello.rf\" });\n}\n";
+    let bodies = fixture_mentions(discarded);
+    let outer = bodies.get("outer").expect("the outer function is recorded");
+    assert!(
+        outer.contains("\"hello.rf\""),
+        "the block tail expression is the argument: {outer:?}"
+    );
+    assert!(
+        !outer.contains("arith.rf"),
+        "a discarded binding is not the argument: {outer:?}"
+    );
+
     let only_nested_in_argument = "#[test]\nfn outer() {\n    build_and_run_fixture({\n        fn hidden() {\n            build_and_run_fixture(\"arith.rf\");\n        }\n        \"\"\n    });\n}\n";
     let bodies = fixture_mentions(only_nested_in_argument);
     let outer = bodies.get("outer").expect("the outer function is recorded");
