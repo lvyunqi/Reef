@@ -202,12 +202,18 @@ def mount_point_for(path: Path) -> str:
     best_fstype = "unknown"
     target = str(path.resolve())
     try:
-        mounts = Path("/proc/self/mountinfo").read_text(
-            encoding="utf-8"
-        ).splitlines()
+        # Records are separated by LF only: `str.splitlines()` also breaks on
+        # U+2028, U+0085 and vertical tab, which are valid bytes inside a
+        # Linux filename (recheck22 P3-04). Read bytes and split on b"\n",
+        # decoding each field leniently so a non-UTF-8 path byte cannot break
+        # the whole lookup.
+        raw = Path("/proc/self/mountinfo").read_bytes()
     except OSError:
         return "unknown"
-    for line in mounts:
+    for raw_line in raw.split(b"\n"):
+        if not raw_line:
+            continue
+        line = raw_line.decode("utf-8", "surrogateescape")
         left, sep, right = line.partition(" - ")
         # Linux mountinfo separates fields with single ASCII spaces. Using
         # `str.split()` would also split on Unicode whitespace such as a

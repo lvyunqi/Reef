@@ -56,6 +56,23 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck22 P2-09 through P2-11 and P3-04, P3-05: the measurement
+  validators cross-check the records against the checkout and the
+  producer. The aggregation derives the expected stdout, input digests
+  and sizes, generator version and the lock/manifest digest from the
+  checked-out `scripts/measure_reef_build.py` and rejects a record whose
+  rows disagree (a same-length expected-stdout swap, a zero
+  `input_bytes`, a foreign `input_relative_path`, a substituted inputs
+  digest or a wrong generated version fail). The listing now compares
+  each successful `summary.md` byte for byte with a fresh
+  `write_summary` rendering of its own `report.json`, stages files only
+  into a temporary directory renamed on success (a mid-copy I/O failure
+  leaves nothing in the upload tree), and the upload step is gated on
+  the listing outcome so a failed listing cannot ship a partial tree;
+  the confirmation distinguishes a failed listing from no records.
+  `fail` is defined before the aggregation's first use, and
+  `/proc/self/mountinfo` is split into records on the byte LF only, so
+  a U+2028 or U+0085 inside a mount path no longer breaks the line.
 - recheck22 P2-05 through P2-08: the two evidence scanners now treat
   statically disabled code and deferred closures as non-evidence on both
   sides. `#[cfg_attr(all(), cfg(any()))]`, `#[cfg(false,)]`, a disabled

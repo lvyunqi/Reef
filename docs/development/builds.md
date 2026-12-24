@@ -146,7 +146,12 @@ for the attempts this run planned (`1..MEASURE_REVISIONS`, written without a
 leading zero, so an `attempt-01` or `attempt-04` in a three-attempt run is an
 unexpected record and is never staged). The complete set is validated *before*
 anything is copied, so a step that fails for an unexpected path leaves no
-uploaded file behind. The manifest of their paths, sizes and SHA-256 digests
+uploaded file behind: a successful `summary.md` must equal, byte for byte, a
+fresh `write_summary` rendering of its own `report.json`, and files are staged
+in a temporary directory that is renamed into place only once every entry is
+copied and hashed, so a mid-copy failure leaves the upload tree empty. The
+upload step runs only when the listing step succeeded, and a confirmation for a
+failed listing reports the listing failure rather than "no records". The manifest of their paths, sizes and SHA-256 digests
 is written only when the set is accepted, and the step states plainly when
 there are none. When the measurement step succeeded, the staged set must be
 exactly the expected two files per attempt, every file must be non-empty, and
@@ -198,9 +203,12 @@ and counts derived from those runs. The step also compares `github_run_id`, `git
 with the workflow run it is executing in, so a record copied from another run
 of the same inputs and index is rejected, requires the digests to be 40- or
 64-character lowercase hex, requires the generated workload's input digest to
-equal the environment's `generated_workload_sha256`, and checks that digest
-against the generator source in the checked-out `scripts/measure_reef_build.py`
-so a record cannot substitute its own digest pair, and requires the stored
+equal the environment's `generated_workload_sha256`, and checks the
+environment's generator facts (version, source digest, each workload's
+expected stdout, input digest and byte size, and the lock/manifest digest)
+against the checked-out `scripts/measure_reef_build.py`, so a record cannot
+pair its own consistent digests or name a workload a different input, and
+requires the stored
 derived numbers to agree with the raw runs: timings finite and non-negative,
 counts non-negative integers, `bytes_written` equal to `filesystem_output_blocks`
 times 512, the compiler's stdout and stderr sizes zero, `program_stderr_bytes`
