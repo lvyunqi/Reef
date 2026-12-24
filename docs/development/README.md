@@ -3,7 +3,9 @@
 This guide connects the [contribution rules](../../CONTRIBUTING.md) to
 compiler work. [Governance](../../GOVERNANCE.md) controls decisions, reviews
 and releases. The [delivery plan](roadmap.md) proposes future work. The
-[build guide](builds.md) describes the current CI configuration.
+[build guide](builds.md) describes the current CI configuration. The
+[M1 milestone review](m1-review.md) records the baseline, its
+completion evidence and the open gaps.
 
 ## Start with a small, observable change
 

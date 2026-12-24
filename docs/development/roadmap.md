@@ -19,7 +19,8 @@ executable. Keep the [implementation guide](README.md) and
 | 3 | Establish separate Rust and Reef build measurements. | Preserve run links, inputs, cold and unchanged results, disk use and known noise sources using the [measurement plan](builds.md). |
 | 4 | Check the guide against fixtures and capture a repeatable task set. | A reviewer can trace each sample, diagnostic and result to the relevant CI evidence. |
 
-Record open gaps explicitly at milestone review. Propose Windows separately
+Record open gaps explicitly at milestone review: the current M1 record is
+[the M1 milestone review](m1-review.md). Propose Windows separately
 after specifying the object format, calling convention, linker, trap output,
 path behavior, cleanup and CI matrix. Compiling the Rust front end for
 Windows alone does not deliver a Windows Reef backend.
