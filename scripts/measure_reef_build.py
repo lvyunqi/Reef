@@ -125,7 +125,14 @@ def allocated_disk_bytes(path: Path) -> int:
 
 
 def mount_point_for(path: Path) -> str:
-    best = ""
+    """Returns the mount that holds `path`, preferring the longest mount path.
+
+    Mount paths are compared before formatting: comparing the formatted
+    "mount (fstype)" text would let a short mount such as `/mnt` lose to `/`
+    only because ` (overlay)` is longer than `/mnt` (recheck16 P3-02).
+    """
+    best_mount = ""
+    best_fstype = "unknown"
     target = str(path.resolve())
     try:
         mounts = Path("/proc/self/mountinfo").read_text(
@@ -141,9 +148,11 @@ def mount_point_for(path: Path) -> str:
         mount = fields[4]
         fstype = right.split()[0] if right.split() else "unknown"
         prefix = mount if mount.endswith("/") else mount + "/"
-        if (target == mount or target.startswith(prefix)) and len(mount) > len(best):
-            best = "%s (%s)" % (mount, fstype)
-    return best or "unknown"
+        inside = target == mount or target.startswith(prefix)
+        if inside and len(mount) > len(best_mount):
+            best_mount = mount
+            best_fstype = fstype
+    return "%s (%s)" % (best_mount, best_fstype) if best_mount else "unknown"
 
 
 def run_input_path(workload: dict[str, object]) -> str:
@@ -470,7 +479,9 @@ def main(argv: list[str]) -> int:
     parser.add_argument("--compiler", required=True, help="path to the built reef binary")
     parser.add_argument(
         "--work-dir",
-        help="fixed scratch directory; removed before and after the measurement",
+        help=("scratch directory; existing contents are removed before the "
+              "measurement and the directory is kept afterwards so its records "
+              "can be collected"),
     )
     parser.add_argument(
         "--runs", type=int, default=DEFAULT_RUNS, help="repetitions per workload"
@@ -594,19 +605,19 @@ def main(argv: list[str]) -> int:
             ),
         }
         payload["notes"] = [
-            "bytes_written is ru_oublock * 512 as reported by GNU time: a",
-            "block-accounting estimate of bytes the child wrote, not the",
-            "size of the produced artifacts.",
-            "output_allocated_bytes is du -sk style allocated space for the",
+            "bytes_written is ru_oublock * 512 as reported by GNU time: a "
+            "block-accounting estimate of bytes the child wrote, not the size "
+            "of the produced artifacts.",
+            "output_allocated_bytes is du -sk style allocated space for the "
             "run's output directory.",
-            "aggregate counts and totals are derived from the run records",
-            "above: build_count counts builds, total_bytes_written sums the",
-            "per-run ru_oublock estimates and total_output_size_bytes sums the",
+            "aggregate counts and totals are derived from the run records "
+            "above: build_count counts builds, total_bytes_written sums the "
+            "per-run ru_oublock estimates and total_output_size_bytes sums the "
             "exact artifact sizes. Neither total is a disk figure.",
-            "Every build must exit 0 with empty stdout and stderr and leave",
-            "exactly one expected file, and every program's exit status, stderr",
-            "and stdout must match the expected value; those are behavior",
-            "checks, not performance thresholds.",
+            "Every build must exit 0 with empty stdout and stderr and leave "
+            "exactly one expected file, and every program's exit status, "
+            "stderr and stdout must match the expected value; those are "
+            "behavior checks, not performance thresholds.",
         ]
 
         # Write the raw report first: the measurements already happened, so
