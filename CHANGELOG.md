@@ -56,6 +56,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck21 P3-07 and P3-08: `scripts/measure_reef_build.py` now takes
+  each workload's SHA-256 when the input is staged, checks it again just
+  before and just after every build, and records the staged digest in the
+  run and workload records. A build that rewrote its own input is
+  rejected, and the recorded digest can no longer describe bytes written
+  after compilation. `/proc/self/mountinfo` fields are now split on ASCII
+  spaces only, so a non-breaking space (U+00A0) in a mount path stays part
+  of field five instead of splitting it; a mount such as `/mnt/a\u00a0b`
+  now matches instead of falling back to `/` (`builds.md` describes both).
 - recheck21 P2-04 and P2-05: the two evidence scanners now resolve a
   test declaration and its body from the same enabled item. Python's
   `collect_items` walks the item scope once and records the name and the

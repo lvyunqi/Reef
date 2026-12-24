@@ -259,7 +259,11 @@ Behavior checks, which the script enforces and the metrics do not replace:
 
 1. Every build must exit 0, write nothing to stdout or stderr, leave
 exactly the one expected file in its output directory, and leave the working
-directory (where the build runs) with the same entries it had before.
+directory (where the build runs) with the same entries it had before. The
+input digest is taken when the workload is staged and checked again just
+before and just after each build, so a build that rewrote its own input is
+rejected and the recorded digest describes the staged bytes rather than
+whatever was on disk after the build (recheck21 P3-07).
 2. Every produced program must exit 0, write nothing to stderr, and print
    exactly the expected stdout for its workload.
 3. A failed check ends the step with a nonzero status, and a summary that
@@ -284,7 +288,9 @@ variables, runner OS and architecture, CPU model and count, kernel release,
 measured `reef` binary, a digest over `Cargo.lock` and both manifests, the
 workload generator version plus the SHA-256 of the generated source, and the
 filesystem and device holding the output directory. The mount is read from
-`/proc/self/mountinfo` with the kernel's octal escapes decoded before matching.
+`/proc/self/mountinfo` with the kernel's octal escapes decoded before matching;
+fields are split on ASCII spaces only, so a non-breaking space in a mount
+path stays part of field five (recheck21 P3-08).
 The summary also carries the revision, the attempt index and the workflow run
 URL. It does not carry the runner host name, and it does not carry the GitHub
 rerun counter.
