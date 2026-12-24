@@ -45,14 +45,19 @@ lives in `compiler/tests/fixtures/` and every test in
 | Format every printable form | `print_cases.rf` | `text`, `abc`, `0`, `-1`, `1234567890123456789`, `true`, `false`, `n=42 ok=true`, then one empty line | `tests/e2e.rs::req_061_print_formatting` |
 | Read escaped bytes back | `print_bytes.rf` | Tab, line break, carriage return, backslash, quote, NUL and UTF-8 text | `tests/e2e.rs::req_062_print_bytes` |
 | Watch output survive a trap | `div_zero.rf` | `before`, then status 70 and the trap line | `tests/e2e.rs::req_064_output_before_trap` |
-| Repair a rejected program | `err_type_mismatch.rf` | `E1101` at line 3 column 19, then a successful build after the repair | `tests/diagnostics.rs::type_mismatch_golden` |
+| Repair a rejected program | `err_type_mismatch.rf` | Rejected with `E1101` at line 3 column 19 and no program; the repair is an exercise, not a checked build | `tests/diagnostics.rs::type_mismatch_golden` |
 
 A row that names few or no values defers to the named test, which holds the
 exact byte string. When the two disagree, the test is authoritative and the
 guide is wrong: report it as a defect in the guide rather than changing the
-test. The `repo-checks` job fails when a fixture named here stops existing,
-when an expected output line contradicts the fixture's CI test, or when a
-named file does not contain the named test.
+test.
+
+`repo-checks` checks the table, not the behavior. It fails when a named
+fixture or test file stops existing, when a named test is no longer
+declared, when fewer than eight rows remain, or when a listed value does not
+appear in the named test's asserted stdout. It does not compare every byte
+of a row, and it does not build the repaired program below; read the cited
+test for those.
 
 ## Classify a failure
 
@@ -87,6 +92,11 @@ such as `true`. If it needs to print the number `1`, preserve the initializer
 and use `Int`. Both choices can type check. The expected output decides
 between them. Keep the failing fixture intact and test the desired result
 in a separate case.
+
+Repairing this fixture is an exercise for you, not a checked result. The
+table's diagnostic row stops at the rejected build, and no test in the suite
+builds either edit below. Verify your repair with
+`reef build` and run the program you keep.
 
 For a nested error, check the enclosing operator, condition, call or return
 type before accepting a suggested edit. Include a case where the same
