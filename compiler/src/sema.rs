@@ -5048,8 +5048,10 @@ fn main() { if 0 == n(1) { } }"
             "{}",
             d.help
         );
-        // Every corpus case and every other help source is covered by the
-        // check in `tests/diagnostics.rs`; here the branch itself is pinned.
+        // The corpus check in `tests/diagnostics.rs` scans the expected
+        // strings of its own cases; branches absent from the corpus are not
+        // visited there, so this test pins the arithmetic branch and the
+        // renderers below cover the other help sources (recheck21 P3-03).
         assert!(
             checked("fn main() { if 1 + 0 > 0 { } }").is_ok(),
             "the named edit checks"
