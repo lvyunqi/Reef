@@ -237,6 +237,22 @@ def guide_task_rows(text: str) -> tuple[list[tuple[str, str, str, int]], list[st
     return rows, malformed
 
 
+# Rust identifier start characters beyond Python's `str.isalpha()`: the
+# Unicode Other_ID_Start set, which includes U+2118 (SCRIPT CAPITAL P).
+# The Rust scanner in compiler/tests/diagnostics.rs uses the same set, so
+# both agree on a `#[test] fn ℘owner()` declaration (recheck22 P3-03).
+OTHER_ID_START = frozenset("\u1885\u1886\u2118\u212e\u309b\u309c")
+OTHER_ID_CONTINUE = frozenset("\u00b7\u0387\u1369\u136a\u136b\u136c\u136d\u136e\u136f\u1370\u1371\u1885\u1886\u19da\u200c\u200d\u2118\u212e\u309b\u309c\u30fb")
+
+
+def is_rust_ident_start(ch: str) -> bool:
+    return ch.isalpha() or ch == "_" or ch in OTHER_ID_START
+
+
+def is_rust_ident_continue(ch: str) -> bool:
+    return ch.isalnum() or ch == "_" or ch in OTHER_ID_CONTINUE
+
+
 def rust_tokens(text: str) -> list[tuple[str, str]]:
     """Splits Rust source into tokens, dropping comments.
 
@@ -338,10 +354,10 @@ def rust_tokens(text: str) -> list[tuple[str, str]]:
             else:
                 i += 1
             continue
-        if ch.isalpha() or ch == "_":
+        if is_rust_ident_start(ch):
             start = i
             i += 1
-            while i < n and (text[i].isalnum() or text[i] == "_"):
+            while i < n and is_rust_ident_continue(text[i]):
                 i += 1
             tokens.append(("ident", text[start:i]))
             continue
@@ -806,41 +822,6 @@ def call_string_arguments(tokens: list[tuple[str, str]], call: int) -> list[tupl
     for arg in args:
         result.append(bare_string(arg))
     return result
-
-
-INERT_MACROS = frozenset(
-    {
-        "stringify",
-        "concat",
-        "env",
-        "option_env",
-        "line",
-        "column",
-        "file",
-        "module_path",
-        "include",
-        "include_str",
-        "include_bytes",
-        "cfg",
-        "macro_rules",
-    }
-)
-
-
-def inert_macro(tokens: list[tuple[str, str]], index: int) -> bool:
-    """Whether the macro invoked at index is a name-only macro."""
-    if index >= len(tokens) or tokens[index][0] != "ident":
-        return False
-    cursor = index + 1
-    while cursor + 1 < len(tokens) and tokens[cursor] == ("punct", ":") and tokens[cursor + 1] == ("punct", ":"):
-        cursor += 2
-        if cursor < len(tokens) and tokens[cursor][0] == "ident":
-            cursor += 1
-        else:
-            return False
-    if cursor >= len(tokens) or tokens[cursor] != ("punct", "!"):
-        return False
-    return tokens[index][1] in INERT_MACROS
 
 
 def closure_opens(tokens: list[tuple[str, str]], index: int) -> bool:
