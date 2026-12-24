@@ -1132,6 +1132,10 @@ fn outer_need_step(
         (HType::Unit, _) if kind == NeedKind::Return => {
             "and write `return;` without a value after printing the result".to_string()
         }
+        (HType::Unit, _) if matches!(kind, NeedKind::Tail | NeedKind::Expected) => {
+            "and print the result in a statement, because the block's value must be `()`"
+                .to_string()
+        }
         _ => format!(
             "and make the expression produce `{}` instead of `{}`",
             needed.name(),
@@ -1169,6 +1173,9 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                 "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling.",
                 ty.name()
             ),
+            Context::OperandSame(None) => format!(
+                "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type."
+            ),
             Context::Condition => format!(
                 "declare the variable with `let {name}: Bool = ...;` before this use, or write a comparison such as `x < 0`."
             ),
@@ -1194,7 +1201,7 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                         ty.name()
                     ),
                     None => format!(
-                        "declare the variable with `let {name} = ...;` before this use, or fix the spelling"
+                        "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type"
                     ),
                 };
                 let step = outer_need_step(kind, needed, result, source, produces);
@@ -1691,7 +1698,7 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
                     wanted.name()
                 ),
                 None => {
-                    format!("{declare} `Int` or `Bool` and call it as `{name}(...)`, then {step}.")
+                    format!("{declare} `Int` or `Bool` and call it as `{name}(...)`, {step}.")
                 }
             }
         }
@@ -1880,8 +1887,8 @@ fn wrong_argument_count(
                     )
                 }
                 Some(wanted) if callee_return == HType::Unit => format!(
-                    "{call}, then call it as a statement first and use a `{}` operand instead, and {step}, because the function returns no value.",
-                    wanted.name()
+                    "{call}, then call it as a statement first, because the function returns no value, and use {} instead, {step}.",
+                    operand_article(wanted)
                 ),
                 Some(wanted) => format!(
                     "{call} and use a `{}` operand instead, because `{name}(...)` returns `{}`, and {step}.",
@@ -1949,8 +1956,13 @@ fn outer_value_need(context: Context) -> Option<(HType, NeedKind)> {
         // outer need is `()`: an operator's result can never satisfy it
         // (recheck12 A1).
         Context::Return(ty) => Some((ty, NeedKind::Return)),
-        Context::Tail(ty) if ty != HType::Unit => Some((ty, NeedKind::Tail)),
-        Context::Expected(ty) if ty != HType::Unit => Some((ty, NeedKind::Expected)),
+        // A unit function tail (`main` or a function with no return type)
+        // keeps its requirement through an operator: declaring the name alone
+        // leaves `missing + 1` as a value where the block must produce `()`,
+        // so the operand help must also say to print the result in a
+        // statement (recheck17 R17-P2-02).
+        Context::Tail(ty) => Some((ty, NeedKind::Tail)),
+        Context::Expected(ty) => Some((ty, NeedKind::Expected)),
         // An operand position of an enclosing operator requires the
         // operator's operand type, so an inner operator whose result is
         // another type can carry that requirement down (recheck12 A1).
@@ -4718,6 +4730,82 @@ fn main() { }");
         assert_eq!(d.code, codes::E1002);
         assert!(
             d.help.contains("statement") && d.help.contains("return;"),
+            "{}",
+            d.help
+        );
+    }
+
+    // recheck17 R17-P2-02: an undefined name inside an operand of a unit tail
+    // keeps the block's `()` requirement, and a name in the comparison of an
+    // equality check names both comparable types while the other side's type
+    // is still unknown. Each help names an edit that checks.
+    #[test]
+    fn unit_tail_and_comparison_help_name_every_step() {
+        let d = err("fn main() { missing + 1 }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("let missing: Int = ...;")
+                && d.help.contains(
+                    "print the result in a statement, because the block's value must be `()`"
+                ),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { let missing: Int = 0; print(missing + 1); }").is_ok());
+        // Declaring the name alone would still fail in the unit tail: the
+        // help must name the print step too.
+        let d = err("fn main() { let missing: Int = 0; missing + 1 }");
+        assert_eq!(d.code, codes::E1101);
+
+        // A name on either side of `==` in a unit tail gets both steps.
+        let d = err("fn main() { missing == 1 }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("let missing: Int = ...;")
+                && d.help.contains("let missing: Bool = ...;")
+                && d.help.contains(
+                    "print the result in a statement, because the block's value must be `()`"
+                ),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { let missing: Int = 0; print(missing == 1); }").is_ok());
+
+        // Before the other operand's type is known, both comparable types
+        // are named, in a `print` argument and in a value tail alike.
+        let d = err("fn main() { print(missing == 1); }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("let missing: Int = ...;")
+                && d.help.contains("let missing: Bool = ...;"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { let missing: Int = 0; print(missing == 1); }").is_ok());
+        let d = err("fn f() -> Int { missing == 1 }
+fn main() { }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("let missing: Int = ...;")
+                && d.help.contains("let missing: Bool = ...;")
+                && d.help.contains("tail value of type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn f() -> Int { let missing: Int = 0; missing + 1 }
+fn main() { }"
+            )
+            .is_ok()
+        );
+
+        // A known other side still names that one type.
+        let d = err("fn main() { print(1 == missing); }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("let missing: Int = ...;")
+                && !d.help.contains("let missing: Bool = ...;"),
             "{}",
             d.help
         );

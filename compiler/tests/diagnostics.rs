@@ -1262,6 +1262,46 @@ fn main() { }
         help: "declare the variable with `let missing = ...;` before this use, or fix the spelling.",
     },
     Case {
+        name: "undefined_variable_in_unit_tail_arithmetic",
+        source: "fn main() { missing + 1 }\n",
+        code: "E1001",
+        line: 1,
+        column: 13,
+        message: "undefined variable `missing`",
+        reason: "no visible `let` binding or parameter has this name at this point in the program.",
+        help: "declare the variable with `let missing: Int = ...;` before this use, or fix the spelling, and print the result in a statement, because the block's value must be `()`.",
+    },
+    Case {
+        name: "undefined_variable_in_print_comparison",
+        source: "fn main() { print(missing == 1); }\n",
+        code: "E1001",
+        line: 1,
+        column: 19,
+        message: "undefined variable `missing`",
+        reason: "no visible `let` binding or parameter has this name at this point in the program.",
+        help: "declare the variable with `let missing: Int = ...;` or `let missing: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type.",
+    },
+    Case {
+        name: "undefined_variable_in_unit_tail_comparison",
+        source: "fn main() { missing == 1 }\n",
+        code: "E1001",
+        line: 1,
+        column: 13,
+        message: "undefined variable `missing`",
+        reason: "no visible `let` binding or parameter has this name at this point in the program.",
+        help: "declare the variable with `let missing: Int = ...;` or `let missing: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type, and print the result in a statement, because the block's value must be `()`.",
+    },
+    Case {
+        name: "undefined_variable_in_value_tail_comparison",
+        source: "fn f() -> Int { missing == 1 }\nfn main() { }\n",
+        code: "E1001",
+        line: 1,
+        column: 17,
+        message: "undefined variable `missing`",
+        reason: "no visible `let` binding or parameter has this name at this point in the program.",
+        help: "declare the variable with `let missing: Int = ...;` or `let missing: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type, and give the function a tail value of type `Int` instead of the comparison, because a comparison produces a `Bool`.",
+    },
+    Case {
         name: "unexpected_char",
         source: "fn main() {\n    @\n}\n",
         code: "E0101",
@@ -1518,7 +1558,13 @@ const MAIN_ERRORS: &[&str] = &[
 ];
 
 /// Case names exercised by one grouped diagnostic test.
-const UNDEFINED_VARIABLE_CASES: &[&str] = &["undefined_variable"];
+const UNDEFINED_VARIABLE_CASES: &[&str] = &[
+    "undefined_variable",
+    "undefined_variable_in_unit_tail_arithmetic",
+    "undefined_variable_in_print_comparison",
+    "undefined_variable_in_unit_tail_comparison",
+    "undefined_variable_in_value_tail_comparison",
+];
 
 /// Case names exercised by one grouped diagnostic test.
 const NAME_ERRORS: &[&str] = &[
@@ -2725,8 +2771,8 @@ fn every_registered_code_is_exercised() {
             case.name
         );
     }
-    assert_eq!(names.len(), 139, "the diagnostic corpus has 139 cases");
-    assert_eq!(CASES.len(), 139, "the case table has 139 rows");
+    assert_eq!(names.len(), 143, "the diagnostic corpus has 143 cases");
+    assert_eq!(CASES.len(), 143, "the case table has 143 rows");
 }
 
 /// Returns the diagnostic code shown on the first standard error line, such

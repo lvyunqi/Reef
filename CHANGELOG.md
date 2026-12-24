@@ -52,10 +52,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck17 R17-P2-02: an undefined variable inside an operand of a unit tail
+  (for example `fn main() { missing + 1 }`) keeps the block's `()` requirement
+  in its help, so the suggested edit also prints the result in a statement.
+  A name on the unknown side of `==` or `!=` now names both comparable types
+  (`Int` and `Bool`) instead of an untyped `let` that would still fail. The
+  corpus gains four cases, and the help test gains checked repairs.
 - recheck17 R17-P2-01: a `let` whose `=` is missing at end of file now names
   the `;` and every still-open block in its help, not just `=` alone. The
   diagnostic corpus gains `let_without_equals_at_end_of_file` and
-  `nested_let_without_equals_at_end_of_file`; the corpus count is now 139.
+  `nested_let_without_equals_at_end_of_file`; the corpus count is now 143.
 - recheck12 T6: two e2e tests cover arithmetic extremes and observable
   evaluation order. `req_054_min_as_divisor_succeeds` checks the success
   path with `Int::MIN` as the divisor (`max / min` is 0, `max % min` is
