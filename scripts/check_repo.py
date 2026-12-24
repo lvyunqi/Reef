@@ -531,10 +531,41 @@ def cfg_is_false(inner: list[tuple[str, str]]) -> bool:
     return cfg_value(inner) is False
 
 
+def attribute_is_disabled(attr: list[tuple[str, str]]) -> bool:
+    """Whether a `#[cfg(...)]` or `#[cfg_attr(cond, cfg(...))]` removes an item.
+
+    A `cfg_attr` whose condition is statically true applies its attribute,
+    so `cfg_attr(all(), cfg(any()))` disables the item; a condition that is
+    unknown is treated as enabled (recheck22 P2-05).
+    """
+    if not attr or attr[0][0] != "ident":
+        return False
+    if attr[0][1] == "cfg":
+        inner = attribute_list(attr, "cfg")
+        return inner is not None and cfg_is_false(inner)
+    if attr[0][1] == "cfg_attr":
+        inner = attribute_list(attr, "cfg_attr")
+        if inner is None:
+            return False
+        items = split_cfg_items(inner)
+        if len(items) < 2:
+            return False
+        cond = items[0]
+        if cfg_value(cond) is not True:
+            return False
+        return any(attribute_is_disabled(item) for item in items[1:])
+    return False
+
+
 def cfg_value(tokens: list[tuple[str, str]]) -> bool | None:
     """Evaluates a cfg predicate when its truth is known, else None."""
     if not tokens or tokens[0][0] != "ident":
         return None
+    # A single optional trailing comma is valid in a cfg attribute list and
+    # in a bare boolean: `cfg(false,)` is still always false (recheck22
+    # P2-05).
+    if len(tokens) > 1 and tokens[-1] == ("punct", ","):
+        tokens = tokens[:-1]
     word = tokens[0][1]
     rest = tokens[1:]
     if not rest:
@@ -610,10 +641,7 @@ def declared_tests_in(tokens: list[tuple[str, str]], start: int, end: int, names
 
 def cfg_is_false_inner(attr: list[tuple[str, str]]) -> bool:
     """Whether an inner `#![...]` attribute is a cfg that is always false."""
-    if not attr or attr[0] != ("ident", "cfg"):
-        return False
-    cfg_list = attribute_list(attr, "cfg")
-    return cfg_list is not None and cfg_is_false(cfg_list)
+    return attribute_is_disabled(attr)
 
 
 def collect_items(
@@ -659,10 +687,8 @@ def collect_items(
                 inner = tokens[i + 2 : close - 1]
                 if inner == [("ident", "test")]:
                     pending_test = True
-                if inner and inner[0] == ("ident", "cfg"):
-                    cfg_list = attribute_list(inner, "cfg")
-                    if cfg_list is not None and cfg_is_false(cfg_list):
-                        disabled = True
+                if attribute_is_disabled(inner):
+                    disabled = True
                 i = close
                 continue
         if kind == "ident" and value in ("pub", "unsafe", "async"):
@@ -831,9 +857,6 @@ def closure_opens(tokens: list[tuple[str, str]], index: int) -> bool:
         return True
     kind, value = tokens[index - 1]
     if kind == "punct":
-        if value == ">" and index >= 2 and tokens[index - 2] == ("punct", "="):
-            # `=> |pattern|` opens a match arm, not a closure.
-            return False
         if value == "," and match_arm_prefix(tokens, index - 1):
             return False
         return value in "([{,=;!&+-*/%<>:"
@@ -1005,6 +1028,41 @@ def bare_string(argument: list[tuple[str, str]]) -> tuple[str, str] | None:
     return None
 
 
+def disabled_statement_end(tokens: list[tuple[str, str]], index: int) -> int | None:
+    """If a disabled `#[cfg(...)]` attribute starts at index, return the index
+    just past the statement or block it applies to; otherwise None.
+
+    `#[cfg(any())] { ... }` and `#[cfg(any())] let x = ...;` never compile, so
+    their tokens are not evidence (recheck22 P2-05).
+    """
+    if index >= len(tokens) or tokens[index] != ("punct", "#"):
+        return None
+    if index + 1 >= len(tokens) or tokens[index + 1] != ("punct", "["):
+        return None
+    close = group_end(tokens, index + 1)
+    if close is None:
+        return None
+    attr = tokens[index + 2 : close - 1]
+    if not attribute_is_disabled(attr):
+        return None
+    cursor = close
+    if cursor < len(tokens) and tokens[cursor] == ("punct", "{"):
+        return group_end(tokens, cursor)
+    depth = 0
+    while cursor < len(tokens):
+        kind, value = tokens[cursor]
+        if kind == "punct" and value in "([{":
+            depth += 1
+        elif kind == "punct" and value in ")]}":
+            if depth == 0:
+                return cursor
+            depth -= 1
+        elif kind == "punct" and value == ";" and depth == 0:
+            return cursor + 1
+        cursor += 1
+    return cursor
+
+
 def loads_fixture(tokens: list[tuple[str, str]], fixture: str) -> bool:
     """Whether a fixture-loading helper is called with fixture in tokens.
 
@@ -1032,6 +1090,11 @@ def loads_fixture(tokens: list[tuple[str, str]], fixture: str) -> bool:
                 continue
             if body_kind == "unsupported":
                 return False
+        if kind == "punct" and value == "#":
+            after = disabled_statement_end(tokens, index)
+            if after is not None:
+                index = after
+                continue
         if kind == "ident" and deferred_block_end(tokens, index) is not None:
             index = deferred_block_end(tokens, index)
             continue
@@ -1046,16 +1109,20 @@ def loads_fixture(tokens: list[tuple[str, str]], fixture: str) -> bool:
                 index = after
                 continue
         if kind == "ident" and value in ("build_and_run_fixture", "copy_fixture", "check_golden"):
-            args = call_string_arguments(tokens, index)
-            slot = 0 if value in ("build_and_run_fixture", "check_golden") else 1
-            if len(args) <= slot or args[slot] is None:
-                unsupported = True
-            else:
-                try:
-                    if decode_literal(args[slot]) == fixture:
-                        matched = True
-                except ValueError:
+            # A bare function name (`let _helper = build_and_run_fixture;`) is
+            # a reference, not a call, and says nothing about the owner's
+            # fixture (recheck22 P2-08).
+            if index + 1 < len(tokens) and tokens[index + 1] == ("punct", "("):
+                args = call_string_arguments(tokens, index)
+                slot = 0 if value in ("build_and_run_fixture", "check_golden") else 1
+                if len(args) <= slot or args[slot] is None:
                     unsupported = True
+                else:
+                    try:
+                        if decode_literal(args[slot]) == fixture:
+                            matched = True
+                    except ValueError:
+                        unsupported = True
         index += 1
     return matched and not unsupported
 
@@ -1073,8 +1140,21 @@ def deferred_block_end(tokens: list[tuple[str, str]], index: int) -> int | None:
             return group_end(tokens, cursor)
         return None
     if value == "if":
-        if cursor + 1 < len(tokens) and tokens[cursor] == ("ident", "false") and tokens[cursor + 1] == ("punct", "{"):
-            return group_end(tokens, cursor + 1)
+        # `if false { ... }` and redundant parentheses around the literal.
+        while cursor < len(tokens) and tokens[cursor] == ("punct", "("):
+            after = group_end(tokens, cursor)
+            if after is None:
+                return None
+            if after == cursor + 2 and tokens[cursor + 1] == ("punct", ")"):
+                return None
+            cursor += 1
+        if cursor < len(tokens) and tokens[cursor] == ("ident", "false"):
+            cursor += 1
+            # close the redundant parentheses opened around `false`
+            while cursor < len(tokens) and tokens[cursor] == ("punct", ")"):
+                cursor += 1
+            if cursor < len(tokens) and tokens[cursor] == ("punct", "{"):
+                return group_end(tokens, cursor)
     return None
 
 
@@ -1114,6 +1194,46 @@ def assert_call_arguments(
     return args
 
 
+def pattern_binding_names(tokens: list[tuple[str, str]], start: int) -> list[str]:
+    """Names a `let` pattern introduces before its `=` (recheck22 P2-06)."""
+    names: list[str] = []
+    depth = 0
+    index = start
+    keywords = {"mut", "ref", "Some", "None", "Ok", "Err"}
+    while index < len(tokens):
+        kind, value = tokens[index]
+        if kind == "punct" and value in "([{":
+            depth += 1
+        elif kind == "punct" and value in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif kind == "punct" and value == "=" and depth == 0:
+            break
+        elif kind == "ident" and value not in keywords:
+            names.append(value)
+        index += 1
+    return names
+
+
+def statement_end(tokens: list[tuple[str, str]], start: int) -> int:
+    """Index just past the `;` ending the statement that starts at start."""
+    depth = 0
+    index = start
+    while index < len(tokens):
+        kind, value = tokens[index]
+        if kind == "punct" and value in "([{":
+            depth += 1
+        elif kind == "punct" and value in ")]}":
+            if depth == 0:
+                return index
+            depth -= 1
+        elif kind == "punct" and value == ";" and depth == 0:
+            return index + 1
+        index += 1
+    return index
+
+
 def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
     """Returns the stdout literals a test asserts for a fixture's own run.
 
@@ -1151,8 +1271,18 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
         scopes[-1][name] = value
 
     results: list[str] = []
+    # Assignments that take effect only after their initializer is scanned, so
+    # an assertion on the old binding inside the initializer still sees it
+    # (recheck22 P2-06).
+    deferred: list[tuple[int, str, str | None]] = []
+    # Pattern names from an `if let`/`while let` header, bound to None in the
+    # block that follows.
+    pending_scope: list[str] = []
     i = 0
     while i < len(tokens):
+        while deferred and deferred[0][0] <= i:
+            _, dvar, dbound = deferred.pop(0)
+            scopes[-1][dvar] = dbound
         kind, value = tokens[i]
         if kind == "ident" and value == "fn":
             body_kind, open_at = item_body(tokens, i + 2)
@@ -1181,11 +1311,20 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
             if after is not None:
                 i = after
                 continue
+        if kind == "punct" and value == "#":
+            after = disabled_statement_end(tokens, i)
+            if after is not None:
+                i = after
+                continue
         if kind == "punct" and value == "{":
             after = group_end(tokens, i)
             if after is None:
                 break
-            scopes.append({})
+            scope: dict[str, str | None] = {}
+            for name in pending_scope:
+                scope[name] = None
+            pending_scope.clear()
+            scopes.append(scope)
             i += 1
             continue
         if kind == "punct" and value == "}":
@@ -1195,21 +1334,45 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
             continue
         if kind == "ident" and value == "let":
             cursor = i + 1
+            in_condition = i > 0 and tokens[i - 1] == ("ident", "if") or (
+                i > 0 and tokens[i - 1] == ("ident", "while")
+            )
             if cursor < len(tokens) and tokens[cursor] == ("ident", "mut"):
                 cursor += 1
-            # A typed `let NAME: T = ...` is still a binding for NAME; it
-            # breaks any earlier loader association, and a loader in the
-            # initializer then binds NAME only if the annotation is absent
-            # (a typed binding cannot be the Run the loader returns).
+            # A pattern binding (`let (run,) = ...`, `if let Some(run) = ...`)
+            # introduces a new binding: every name in the pattern is
+            # conservatively invalidated, and inside an `if let`/`while let`
+            # header the invalidation applies to the block that follows
+            # (recheck22 P2-06). A plain binding is an identifier followed
+            # directly by `=` or `:`.
+            simple_binding = (
+                cursor + 1 < len(tokens)
+                and tokens[cursor][0] == "ident"
+                and tokens[cursor + 1] in (("punct", "="), ("punct", ":"))
+            )
+            if not simple_binding:
+                pattern_names = pattern_binding_names(tokens, cursor)
+                if in_condition:
+                    pending_scope.extend(pattern_names)
+                else:
+                    for name in pattern_names:
+                        assign(name, None)
+                i = cursor + 1
+                continue
             if cursor < len(tokens) and tokens[cursor][0] == "ident":
                 var = tokens[cursor][1]
                 annotated = False
                 probe = cursor + 1
                 if probe < len(tokens) and tokens[probe] == ("punct", ":"):
-                    annotated = True
+                    type_start = probe + 1
                     probe += 1
                     while probe < len(tokens) and tokens[probe] not in (("punct", "="), ("punct", ";")):
                         probe += 1
+                    # `Run` is the loader's own return type, so `let r: Run =
+                    # build_and_run_fixture(...)` is a normal binding; any
+                    # other annotation ends the loader association.
+                    type_tokens = tokens[type_start:probe]
+                    annotated = not (len(type_tokens) == 1 and type_tokens[0] == ("ident", "Run"))
                 if probe < len(tokens) and tokens[probe] == ("punct", "="):
                     bound: str | None = None
                     rhs = probe + 1
@@ -1233,7 +1396,14 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                                     bound = decode_literal(literal)
                                 except ValueError:
                                     bound = None
-                    scopes[-1][var] = bound
+                    # Install the binding only after its initializer has been
+                    # scanned, so an assertion on the previous binding inside
+                    # the initializer still sees it (recheck22 P2-06).
+                    init_end = statement_end(tokens, rhs)
+                    if init_end > rhs + 1:
+                        deferred.append((init_end, var, bound))
+                    else:
+                        scopes[-1][var] = bound
                     i = cursor + 1
                     continue
         if (
