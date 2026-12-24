@@ -796,12 +796,13 @@ states the new limits and the cleanup rule.
   `reef build --help`. Add Linux CLI checks that open fd 1 read-only on
   `/dev/null` and via `1</dev/null`. REQ-080 names the missing-descriptor
   case.
-- T4: `docs/spec/conformance.md`'s REQ-053 row now trace to
-  `tests/e2e.rs::req_051_checked_arithmetic` (overflow fixtures) instead of
+- T4: `docs/spec/conformance.md`'s REQ-053 row now names
+  `tests/e2e.rs::req_051_checked_arithmetic` (inline overflow sources) instead of
   a nonexistent file; new tests check that every `**REQ-NNN.**` definition in
   `docs/spec/*.md` has exactly one traceability row and vice versa, and that
   the 29 codes in the diagnostics.md registry table equal the compiler's
-  `codes` constants and the covered set.
+  `codes` constants; the corpus and its own tests exercise 28 of them, and
+  `E1108` stays registered but unreachable in M1.
 - Add a CLI test for the commit order in the linker: a cc stand-in links a
   real executable and then removes the temporary object file, so the
   compiler's explicit object removal fails; the build exits 1 with the
