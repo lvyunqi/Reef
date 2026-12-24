@@ -1162,9 +1162,9 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                 expected.name()
             ),
             Context::Tail(expected) => format!(
-                "declare the variable with `let {name}: {} = ...;` before this tail, or give the function a `{}` tail value.",
+                "declare the variable with `let {name}: {} = ...;` before this tail, or give the function {} tail value.",
                 expected.name(),
-                expected.name()
+                type_article(expected)
             ),
             Context::OperandSame(Some(HType::Unit)) => format!(
                 "declare the variable with `let {name}: Int = ...;` before this use, or fix the spelling, and replace the `()` operand with a value of the same type."
@@ -1329,8 +1329,8 @@ fn function_used_as_value(
                 )
             } else if function_type == HType::Unit {
                 format!(
-                    "call the function as a statement `{name}(...);`; it returns no value and cannot supply a `{}` operand.",
-                    wanted.name()
+                    "call the function as a statement `{name}(...);`; it returns no value and cannot supply {} operand.",
+                    type_article(wanted)
                 )
             } else {
                 format!(
@@ -1352,22 +1352,22 @@ fn function_used_as_value(
                     )
                 } else {
                     format!(
-                        "call `{name}(...)` to produce a `{}` value and replace the `()` operand with a `{}` expression, because unit cannot be an operand of `==` or `!=`.",
-                        function_type.name(),
-                        function_type.name()
+                        "call `{name}(...)` to produce {} value and replace the `()` operand with {}, because unit cannot be an operand of `==` or `!=`.",
+                        type_article(function_type),
+                        operand_article(function_type)
                     )
                 }
             }
             Some(ty) => {
                 if function_type == ty {
                     format!(
-                        "call the function as `{name}(...)` to produce a `{}` operand.",
-                        ty.name()
+                        "call the function as `{name}(...)` to produce {} operand.",
+                        type_article(ty)
                     )
                 } else if function_type == HType::Unit {
                     format!(
-                        "call the function as a statement `{name}(...);` and replace this operand with a `{}` expression, because the function returns no value and cannot be an operand of `==` or `!=`.",
-                        ty.name()
+                        "call the function as a statement `{name}(...);` and replace this operand with {}, because the function returns no value and cannot be an operand of `==` or `!=`.",
+                        operand_article(ty)
                     )
                 } else {
                     format!(
@@ -1389,8 +1389,8 @@ fn function_used_as_value(
                     )
                 } else {
                     format!(
-                        "call the function as `{name}(...)` and compare it with an `{}` operand, because both operands of `==` and `!=` must have the same type, either `Int` or `Bool`.",
-                        function_type.name()
+                        "call the function as `{name}(...)` and compare it with {} operand, because both operands of `==` and `!=` must have the same type, either `Int` or `Bool`.",
+                        type_article(function_type)
                     )
                 }
             }
@@ -1408,8 +1408,8 @@ fn function_used_as_value(
                 )
             } else {
                 format!(
-                    "call the function as `{name}(...)` in a statement, and give the function a `{}` tail value, because its result `{}` does not match the declared return type.",
-                    expected.name(),
+                    "call the function as `{name}(...)` in a statement, and give the function {} tail value, because its result `{}` does not match the declared return type.",
+                    type_article(expected),
                     function_type.name()
                 )
             }
@@ -1555,9 +1555,9 @@ fn variable_called_as_function(
         }
         Context::OperandSame(other) => match other {
             Some(HType::Unit) => format!(
-                "remove the argument list after `{name}` to use its `{}` value, and replace the `()` operand with a `{}` expression; unit can never be an operand of `==` or `!=`.",
+                "remove the argument list after `{name}` to use its `{}` value, and replace the `()` operand with {}; unit can never be an operand of `==` or `!=`.",
                 variable_type.name(),
-                variable_type.name()
+                operand_article(variable_type)
             ),
             Some(ty) => {
                 if variable_type == ty {
@@ -1588,10 +1588,10 @@ fn variable_called_as_function(
                 )
             } else {
                 format!(
-                    "this function returns `{}`, `{name}` has type `{}`, so give the function a `{}` tail value or call a declared function that returns it.",
+                    "this function returns `{}`, `{name}` has type `{}`, so give the function {} tail value or call a declared function that returns it.",
                     expected.name(),
                     variable_type.name(),
-                    expected.name()
+                    type_article(expected)
                 )
             }
         }
@@ -1811,8 +1811,8 @@ fn wrong_argument_count(
                 format!("{call}.")
             } else if callee_return == HType::Unit {
                 format!(
-                    "{call} and call it as a statement first, then use a `{}` operand, because the function returns no value.",
-                    wanted.name()
+                    "{call} and call it as a statement first, then use {} operand, because the function returns no value.",
+                    type_article(wanted)
                 )
             } else {
                 format!(
@@ -1828,8 +1828,8 @@ fn wrong_argument_count(
                 format!("{call}.")
             } else if callee_return == HType::Unit {
                 format!(
-                    "{call} and call it as a statement first, then compare a `{}` value, because the function returns no value.",
-                    ty.name()
+                    "{call} and call it as a statement first, then compare {} value, because the function returns no value.",
+                    type_article(ty)
                 )
             } else {
                 format!(
@@ -1920,8 +1920,8 @@ fn wrong_argument_count(
                     operand_article(wanted)
                 ),
                 Some(wanted) => format!(
-                    "{call} and use a `{}` operand instead, because `{name}(...)` returns `{}`, and {step}.",
-                    wanted.name(),
+                    "{call} and use {} operand instead, because `{name}(...)` returns `{}`, and {step}.",
+                    type_article(wanted),
                     callee_return.name()
                 ),
                 None => format!("{call} {step}."),
@@ -2375,13 +2375,13 @@ fn bad_binary_operands(
         BinOp::Eq | BinOp::Ne => {
             if unit_operand && (lhs == HType::Int || lhs == HType::Bool) {
                 format!(
-                    "replace the `()` operand with an `{}` expression, or call the function as a separate statement instead.",
-                    lhs.name()
+                    "replace the `()` operand with {}, or call the function as a separate statement instead.",
+                    operand_article(lhs)
                 )
             } else if unit_operand && (rhs == HType::Int || rhs == HType::Bool) {
                 format!(
-                    "replace the `()` operand with an `{}` expression, or call the function as a separate statement instead.",
-                    rhs.name()
+                    "replace the `()` operand with {}, or call the function as a separate statement instead.",
+                    operand_article(rhs)
                 )
             } else if both_unit {
                 "replace both `()` operands with expressions of the same type, either `Int` or `Bool`, or call the functions as separate statements instead.".to_string()
@@ -2432,8 +2432,8 @@ fn mismatch_in_operator_position(
             expected.name()
         ),
         _ => format!(
-            "write a `{}` expression here, or change the expected type to `{}`, because {produces}.",
-            expected.name(),
+            "write {} here, or change the expected type to `{}`, because {produces}.",
+            operand_article(expected),
             found.name()
         ),
     };
@@ -2585,8 +2585,8 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
                 wanted.name()
             ),
             format!(
-                "call the function as a separate statement first, then use a `{}` expression here.",
-                wanted.name()
+                "call the function as a separate statement first, then use {} here.",
+                operand_article(wanted)
             ),
         ),
         Context::OperandSame(Some(ty)) if ty != HType::Unit => Diagnostic::new(
@@ -2598,8 +2598,8 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
                 ty.name()
             ),
             format!(
-                "call the function as a separate statement first, then use a `{}` expression here.",
-                ty.name()
+                "call the function as a separate statement first, then use {} here.",
+                operand_article(ty)
             ),
         ),
         _ => unit_where_value(location),
@@ -2613,6 +2613,20 @@ fn operand_article(ty: HType) -> String {
         HType::Int => "an `Int` expression".to_string(),
         HType::Bool => "a `Bool` expression".to_string(),
         HType::Unit => "a value".to_string(),
+    }
+}
+
+/// Returns "a `Bool`" or "an `Int`" for a type placeholder followed by a noun.
+///
+/// The article depends on the type name, not on the noun after it: every
+/// type name in M1 starts with a vowel or a consonant that fixes the
+/// article, so a template that hard-codes "a `{}`" reads "a `Int`" or
+/// "an `Bool`" (recheck20).
+fn type_article(ty: HType) -> String {
+    match ty {
+        HType::Int => "an `Int`".to_string(),
+        HType::Bool => "a `Bool`".to_string(),
+        HType::Unit => "a `()`".to_string(),
     }
 }
 
@@ -2926,13 +2940,13 @@ fn string_outside_print(location: Location, context: Context) -> Diagnostic {
                     .to_string()
             }
             Context::Operand(wanted) => format!(
-                "a string is not a value; use an `{}` operand, or print the text with `print(...);` instead.",
-                wanted.name()
+                "a string is not a value; use {} operand, or print the text with `print(...);` instead.",
+                type_article(wanted)
             ),
             Context::OperandSame(Some(HType::Unit)) => "a string is not a value; replace the `()` operand with an `Int` or `Bool` expression, or print the text with `print(...);` instead.".to_string(),
             Context::OperandSame(Some(ty)) => format!(
-                "a string is not a value; use a `{}` operand, or print the text with `print(...);` instead.",
-                ty.name()
+                "a string is not a value; use {} operand, or print the text with `print(...);` instead.",
+                type_article(ty)
             ),
             Context::Expected(expected) => format!(
                 "{print_text} then supply a value of type `{}` here.",
@@ -4963,6 +4977,64 @@ fn main() { if 0 == n(1) { } }"
         // check in `tests/diagnostics.rs`; here the branch itself is pinned.
         assert!(
             checked("fn main() { if 1 + 0 > 0 { } }").is_ok(),
+            "the named edit checks"
+        );
+    }
+
+    // recheck20: help templates must agree with the article the type name
+    // needs. `Int` takes "an" and `Bool` or `()` take "a", so a template
+    // that hard-codes the article reads "a `Int`" or "an `Bool`".
+    #[test]
+    fn operand_help_articles_match_the_type_name() {
+        // The first three are the wrong article for the type name; the
+        // last phrasing is avoided by design, because the compiler says a
+        // unit function "returns no value" instead of "a `()` value".
+        let wrong = ["a `Int`", "an `Bool`", "an `()`", "a `()` value"];
+        // A string literal in a Bool operand slot.
+        let d = err("fn main() { let x = \"s\" && true; }");
+        assert_eq!(d.code, codes::E1109);
+        assert!(d.help.contains("use a `Bool` operand"), "{}", d.help);
+        for bad in wrong {
+            assert!(!d.help.contains(bad), "{bad} in {}", d.help);
+        }
+        // A unit callee whose wanted operand type is Int.
+        let d = err("fn g(x: Int) { }\nfn main() { let x = g() + 1; }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(d.help.contains("use an `Int` operand"), "{}", d.help);
+        for bad in wrong {
+            assert!(!d.help.contains(bad), "{bad} in {}", d.help);
+        }
+        // A unit operand compared with an Int value.
+        let d = err("fn g() { }\nfn main() { let x = g() == 1; }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help
+                .contains("replace the `()` operand with an `Int` expression"),
+            "{}",
+            d.help
+        );
+        for bad in wrong {
+            assert!(!d.help.contains(bad), "{bad} in {}", d.help);
+        }
+        // A unit operand combined with a Bool value.
+        let d = err("fn g() { }\nfn main() { let x = g() && true; }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help
+                .contains("replace the `()` operand with a `Bool` expression"),
+            "{}",
+            d.help
+        );
+        for bad in wrong {
+            assert!(!d.help.contains(bad), "{bad} in {}", d.help);
+        }
+        // A declared tail that must supply an Int value.
+        let d = err("fn f() -> Int { }\nfn main() { f(); }");
+        for bad in wrong {
+            assert!(!d.help.contains(bad), "{bad} in {}", d.help);
+        }
+        assert!(
+            checked("fn f() -> Int { 1 }\nfn main() { f(); }").is_ok(),
             "the named edit checks"
         );
     }
