@@ -5128,29 +5128,46 @@ fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
 
 /// Whether `text` shows an unsubstituted formatting placeholder: a brace pair
 /// around a Rust identifier, which is never Reef prose (the corpus writes code
-/// in backticks). The identifier covers ASCII letters, a leading underscore,
-/// and digits or capitals after the first character, so `{type2}` and `{MAX}`
-/// read as placeholders like `{symbol}` does (recheck21 P3-03).
+/// in backticks).
+///
+/// A brace pair inside a backtick span is a placeholder only when the span
+/// starts with it (`` `{symbol}` `` or `` `{name}(...)` ``): a compact Reef
+/// code sample such as `` `fn f(x: Int) -> Int {x}` `` contains braces too
+/// and must not be flagged (recheck22 P3-02). The identifier follows the Rust
+/// identifier rules, so a Unicode name such as `{π}` is caught like `{type2}`
+/// and `{MAX}` (recheck21 P3-03).
 fn shows_unsubstituted_placeholder(text: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
     let mut index = 0usize;
-    while index + 1 < chars.len() {
-        if chars[index] == '{' {
+    let mut in_backticks = false;
+    while index < chars.len() {
+        if chars[index] == '`' {
+            in_backticks = !in_backticks;
+            index += 1;
+            continue;
+        }
+        if chars[index] == '{' && index + 1 < chars.len() {
             let first = chars[index + 1];
-            if first.is_ascii_alphabetic() || first == '_' {
+            if is_identifier_start(first) {
                 let mut end = index + 1;
-                while end < chars.len() && (chars[end].is_ascii_alphanumeric() || chars[end] == '_')
-                {
+                while end < chars.len() && is_identifier_continue(chars[end]) {
                     end += 1;
                 }
                 if end < chars.len() && chars[end] == '}' {
-                    return true;
+                    if !in_backticks || is_span_start(chars.as_slice(), index) {
+                        return true;
+                    }
                 }
             }
         }
         index += 1;
     }
     false
+}
+
+/// Whether the `{` at index directly follows an opening backtick.
+fn is_span_start(chars: &[char], index: usize) -> bool {
+    index > 0 && chars[index - 1] == '`'
 }
 
 // recheck21 P3-03: the corpus scan must read a whole identifier, not stop at
@@ -5169,6 +5186,16 @@ fn placeholder_scan_reads_full_identifiers() {
     assert!(!shows_unsubstituted_placeholder(
         "empty {} and spaced { } braces"
     ));
+    // recheck22 P3-02: a compact Reef code sample in backticks is not a
+    // placeholder, while a backticked placeholder and a Unicode identifier
+    // still are.
+    assert!(!shows_unsubstituted_placeholder(
+        "call it as `fn f(x: Int) -> Int {x}`"
+    ));
+    assert!(!shows_unsubstituted_placeholder("`fn main() { }`"));
+    assert!(shows_unsubstituted_placeholder("use `{symbol}` here"));
+    assert!(shows_unsubstituted_placeholder("call `{name}(...)`"));
+    assert!(shows_unsubstituted_placeholder("use {π} here"));
 }
 
 // recheck21 P2-04 and P2-05: a test declaration and its fixture record come
