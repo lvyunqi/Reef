@@ -56,6 +56,20 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck21 P2-01, P2-02 and P3-02: the argument-count help for an
+  `==` or `!=` operand no longer stops at the count. `OperandCut` now
+  carries the sibling operand's type (`peer`), so an E1103 on one side
+  names the edit the comparison still needs: produce a value and
+  compare two values for a unit peer, replace the unit side for a
+  value peer, or compare the matching type when the callee returns
+  another. When the sibling's type is not yet known the advice names
+  two comparable values rather than one, because the sibling may be
+  unit (P2-02). The parentheses flag now marks a call or `print` that
+  sits directly inside a group; an operand reached through another
+  expression clears it, so `(n() + 1) * 2` is not told to drop the
+  grouping parentheses and change the precedence (P3-02).
+  `comparison_cut_names_the_operand_and_keeps_the_group` pins each
+  sentence and checks the named repairs.
 - recheck21 P2-03 and P3-01: five semantic help templates no longer
   name a repair that leaves another diagnostic. An unknown callee in a
   unit tail now asks for a unit callee or a statement `print(...)`

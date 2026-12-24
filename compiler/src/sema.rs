@@ -120,6 +120,11 @@ enum Context {
     /// position so the help can say how to satisfy it (recheck9 item 1).
     OperandCut {
         wanted: Option<HType>,
+        /// The other operand's type when this cut records an operand of
+        /// `==` or `!=` and the sibling was already checked; `None` for
+        /// other operators and for a sibling whose type is not yet known
+        /// (recheck21 P2-01).
+        peer: Option<HType>,
         result: HType,
         needed: HType,
         kind: NeedKind,
@@ -444,6 +449,13 @@ impl Checker<'_> {
     fn value_in(&mut self, expr: &ast::Expr, context: Context) -> Result<hir::Expr, Diagnostic> {
         let previous = self.context;
         self.context = context;
+        // The flag marks a call or `print` that sits directly inside a
+        // parenthesis group. A value position reached through another
+        // expression (an operand of `(n() + 1) * 2`) is not wrapped itself,
+        // so its help must not say to drop the surrounding group and change
+        // the precedence (recheck21 P3-02).
+        let was_parenthesised = self.parenthesised;
+        self.parenthesised = false;
         let result = match &expr.kind {
             ExprKind::Print { kw_loc, args } => {
                 // Check the arguments before rejecting the result type.
@@ -454,6 +466,7 @@ impl Checker<'_> {
             _ => self.infer(expr),
         };
         self.context = previous;
+        self.parenthesised = was_parenthesised;
         result
     }
 
@@ -462,8 +475,11 @@ impl Checker<'_> {
     fn infer_in(&mut self, expr: &ast::Expr, context: Context) -> Result<hir::Expr, Diagnostic> {
         let previous = self.context;
         self.context = context;
+        let was_parenthesised = self.parenthesised;
+        self.parenthesised = false;
         let result = self.infer(expr);
         self.context = previous;
+        self.parenthesised = was_parenthesised;
         result
     }
 
@@ -1185,6 +1201,7 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
             ),
             Context::OperandCut {
                 wanted,
+                peer: _,
                 result,
                 needed,
                 kind,
@@ -1426,6 +1443,7 @@ fn function_used_as_value(
         }
         Context::OperandCut {
             wanted,
+            peer: _,
             result,
             needed,
             kind,
@@ -1600,6 +1618,7 @@ fn variable_called_as_function(
         ),
         Context::OperandCut {
             wanted,
+            peer: _,
             result,
             needed,
             kind,
@@ -1685,6 +1704,7 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
         ),
         Context::OperandCut {
             wanted,
+            peer: _,
             result,
             needed,
             kind,
@@ -1884,7 +1904,7 @@ fn wrong_argument_count(
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
                 format!(
-                    "{call} and call it as a statement first, then compare a value such as `0` or `false`, because the function returns no value."
+                    "{call} and call it as a statement first, then compare two values of the same type, either `Int` or `Bool`, because the function returns no value and unit cannot be an operand of `==` or `!=`."
                 )
             } else {
                 format!(
@@ -1900,6 +1920,7 @@ fn wrong_argument_count(
         // still needs its edit (recheck12 A2).
         Context::OperandCut {
             wanted,
+            peer,
             result,
             needed,
             kind,
@@ -1924,7 +1945,29 @@ fn wrong_argument_count(
                     type_article(wanted),
                     callee_return.name()
                 ),
-                None => format!("{call} {step}."),
+                None => match (peer, callee_return) {
+                    // A comparison cut whose sibling was already checked:
+                    // naming only the count would leave the comparison
+                    // rejected, so each arm also names the operand edit
+                    // (recheck21 P2-01).
+                    (Some(HType::Unit), HType::Unit) => format!(
+                        "{call}, call both it and the `()` operand as statements first, and compare two values of the same type, {step}."
+                    ),
+                    (Some(HType::Unit), ret) => format!(
+                        "{call} to produce {}, call the `()` operand as a statement too, and compare the two values, {step}.",
+                        type_article(ret)
+                    ),
+                    (Some(ty), HType::Unit) => format!(
+                        "{call}, then call it as a statement first, because the function returns no value, and replace the `()` operand with {} instead, {step}.",
+                        operand_article(ty)
+                    ),
+                    (Some(ty), ret) if ret != ty => format!(
+                        "{call}, then compare its `{}` result with {} expression, {step}.",
+                        ret.name(),
+                        operand_article(ty)
+                    ),
+                    (_, _) => format!("{call}, {step}."),
+                },
             }
         }
         // A unit position (a unit function tail or a `main` tail): a callee
@@ -2021,6 +2064,7 @@ fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType)
     } = outer
     {
         return Context::OperandCut {
+            peer: None,
             wanted: Some(wanted),
             result: outer_result,
             needed,
@@ -2034,6 +2078,7 @@ fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType)
     {
         let (source, produces) = unary_source(op);
         return Context::OperandCut {
+            peer: None,
             wanted: Some(wanted),
             result,
             needed,
@@ -2085,6 +2130,7 @@ fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> C
     } = outer
     {
         return Context::OperandCut {
+            peer: None,
             wanted: Some(wanted),
             result: outer_result,
             needed,
@@ -2098,6 +2144,7 @@ fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> C
     {
         let (source, produces) = binary_source(op);
         return Context::OperandCut {
+            peer: None,
             wanted: Some(wanted),
             result,
             needed,
@@ -2124,6 +2171,7 @@ fn comparison_operand_context(outer: Context, other: Option<HType>) -> Context {
     {
         return Context::OperandCut {
             wanted: None,
+            peer: other,
             result: outer_result,
             needed,
             kind,
@@ -2137,6 +2185,7 @@ fn comparison_operand_context(outer: Context, other: Option<HType>) -> Context {
     {
         return Context::OperandCut {
             wanted: None,
+            peer: other,
             result,
             needed,
             kind,
@@ -2748,6 +2797,7 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
         // and how to make the position valid (recheck12 A4).
         Context::OperandCut {
             wanted,
+            peer: _,
             result,
             needed,
             kind,
@@ -2962,6 +3012,7 @@ fn string_outside_print(location: Location, context: Context) -> Diagnostic {
             ),
             Context::OperandCut {
                 wanted,
+                peer: _,
                 result,
                 needed,
                 kind,
@@ -4583,7 +4634,7 @@ fn main() { if log() == 1 { } }");
         assert!(
             d.help.contains("pass exactly 1 argument to `log`")
                 && d.help.contains("call it as a statement first")
-                && d.help.contains("compare a value"),
+                && d.help.contains("compare two values of the same type"),
             "{}",
             d.help
         );
@@ -4909,7 +4960,7 @@ fn main() { if log() == true { } }");
         assert_eq!(d.code, codes::E1103);
         assert!(
             d.help.contains("call it as a statement first")
-                && d.help.contains("compare a value such as `0` or `false`"),
+                && d.help.contains("compare two values of the same type"),
             "{}",
             d.help
         );
@@ -5178,5 +5229,81 @@ fn main() { if 0 == n(1) { } }"
             d.help
         );
         assert!(checked("fn main() { print(\"s\"); if 1 + 1 > 0 { } }").is_ok());
+    }
+
+    // recheck21 P2-01, P2-02 and P3-02: a comparison cut keeps the sibling
+    // operand's type, so an E1103 help names the operand edit as well, and
+    // the parentheses advice follows the call that sits inside the group.
+    #[test]
+    fn comparison_cut_names_the_operand_and_keeps_the_group() {
+        // P2-01: a value callee beside a unit operand in a discarded tail.
+        let d = err("fn g() { }\nfn n(x: Int) -> Int { x }\nfn main() { g() == n() }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help
+                .contains("pass exactly 1 argument to `n` to produce an `Int`")
+                && d.help.contains("call the `()` operand as a statement too")
+                && d.help.contains("compare the two values")
+                && d.help.contains("print the result in a statement"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn g() { }\nfn n(x: Int) -> Int { x }\nfn main() { g(); print(0 == n(1)); }")
+                .is_ok(),
+            "the named edit checks"
+        );
+        // Two unit operands in a cut name the statement path for both sides.
+        let d = err("fn g() { }\nfn g2() { }\nfn main() { g() == g2() }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(d.help.contains("replace both `()` operands"), "{}", d.help);
+        // P2-02: an arity error on one side while the sibling is still
+        // unknown: the advice cannot promise one comparable value, because
+        // the sibling may itself be unit.
+        let d = err("fn log(x: Int) { }\nfn g() { }\nfn main() { if log() == g() { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("call it as a statement first")
+                && d.help.contains("compare two values of the same type")
+                && d.help.contains("unit cannot be an operand of `==` or `!=`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn log(x: Int) { }\nfn g() { }\nfn main() { log(1); g(); if 0 == 0 { } }")
+                .is_ok(),
+            "the named edit checks"
+        );
+        // P3-02: the group wraps the addition, so its parentheses must
+        // survive; dropping them would change the precedence.
+        let d = err("fn n(x: Int) -> Int { x }\nfn main() { let a = (n() + 1) * 2; print(a); }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(!d.help.contains("remove the parentheses"), "{}", d.help);
+        assert!(
+            checked("fn n(x: Int) -> Int { x }\nfn main() { let a = (n(1) + 1) * 2; print(a); }")
+                .is_ok(),
+            "the named edit checks"
+        );
+        // A call wrapped directly keeps the parentheses advice.
+        let d = err("fn log(x: Int) { }\nfn main() { let x = (log()); }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(d.help.contains("remove the parentheses"), "{}", d.help);
+        // The parenthesised unit side of a comparison: the moving advice
+        // belongs to the call inside the group, not to the peer.
+        let d = err("fn g() { }\nfn log(x: Int) { }\nfn main() { if (g()) == log() { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(!d.help.contains("remove the parentheses"), "{}", d.help);
+        assert!(
+            d.help
+                .contains("call both it and the `()` operand as statements first")
+                && d.help.contains("compare two values of the same type"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn g() { }\nfn log(x: Int) { }\nfn main() { g(); log(1); if 0 == 0 { } }")
+                .is_ok(),
+            "the named edit checks"
+        );
     }
 }
