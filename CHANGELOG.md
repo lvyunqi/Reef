@@ -56,6 +56,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck22 P2-02: every comparison diagnostic now names the unit
+  peer's replacement as well as the current operand's edit. A string
+  literal compared with a unit callee (`g() == "s"` in a tail or
+  `"s" == g()` in a condition), an undefined name, an unknown callee, a
+  called variable, a function name used as a value, or a `print` on the
+  other side of a unit callee all name replacing the `()` operand with a
+  value of the same type (`comparison_unit_peer_names_both_repairs`).
 - recheck22 P2-01 (partial) and P3-01: the E1103 help for an `==` or
   `!=` operand under an outer cut now names the right operand edit in each
   branch. A known `Bool` peer beside an `Int` callee says to replace the
