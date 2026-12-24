@@ -392,36 +392,305 @@ def skip_macro_tree(tokens: list[tuple[str, str]], index: int) -> int | None:
 
 
 def function_body(tokens: list[tuple[str, str]], name: str) -> list[tuple[str, str]] | None:
-    """Returns the token list of the body of the fn named name, or None."""
-    i = 0
-    while i + 2 < len(tokens):
-        if (
-            tokens[i] == ("ident", "fn")
-            and tokens[i + 1] == ("ident", name)
-            and tokens[i + 2] == ("punct", "(")
-        ):
-            cursor = i + 2
-            depth = 0
-            while cursor < len(tokens):
-                if tokens[cursor] == ("punct", "("):
-                    depth += 1
-                elif tokens[cursor] == ("punct", ")"):
-                    depth -= 1
-                elif depth == 0 and tokens[cursor] == ("punct", "{"):
-                    start = cursor
-                    braces = 0
-                    while cursor < len(tokens):
-                        if tokens[cursor] == ("punct", "{"):
-                            braces += 1
-                        elif tokens[cursor] == ("punct", "}"):
-                            braces -= 1
-                            if braces == 0:
-                                return tokens[start : cursor + 1]
-                        cursor += 1
-                    return tokens[start:]
-                cursor += 1
+    """Returns the body tokens of the item-scope fn named name, or None.
+
+    Only a fn in item scope counts: the walk descends into mod blocks and
+    skips every other function body, so a nested fn with the same name is not
+    taken for the test and an inner item cannot supply the body. The body is
+    the token slice between the opening brace and its matching closing brace.
+    """
+    return _find_function_body(tokens, 0, len(tokens), name)
+
+
+def _find_function_body(
+    tokens: list[tuple[str, str]], start: int, end: int, name: str
+) -> list[tuple[str, str]] | None:
+    i = start
+    while i < end:
+        kind, value = tokens[i]
+        if kind == "ident" and value == "mod" and i + 2 < end and tokens[i + 1][0] == "ident" and tokens[i + 2] == ("punct", "{"):
+            after = group_end(tokens, i + 2)
+            if after is not None:
+                found = _find_function_body(tokens, i + 3, after - 1, name)
+                if found is not None:
+                    return found
+                i = after
+                continue
+        if kind == "ident" and value == "fn" and i + 1 < end and tokens[i + 1][0] == "ident":
+            body_kind, open_at = item_body(tokens, i + 2)
+            if body_kind == "brace" and open_at is not None:
+                after = group_end(tokens, open_at)
+                if after is None:
+                    return None
+                if tokens[i + 1][1] == name:
+                    return tokens[open_at : after]
+                i = after
+                continue
+            if body_kind == "unsupported":
+                return None
+            i += 1
+            continue
+        if kind == "ident":
+            after = skip_macro_tree(tokens, i)
+            if after is not None:
+                i = after
+                continue
+        if kind == "punct" and value in "([{":
+            after = group_end(tokens, i)
+            if after is not None:
+                i = after
+                continue
         i += 1
     return None
+
+
+def group_end(tokens: list[tuple[str, str]], open_at: int) -> int | None:
+    """Returns the index just past the group that opens at open_at, or None.
+
+    Parentheses, brackets and braces are matched separately, so an unbalanced
+    delimiter of another kind inside the group cannot end it early.
+    """
+    if open_at >= len(tokens) or tokens[open_at][0] != "punct":
+        return None
+    opener = tokens[open_at][1]
+    closer = {"(": ")", "[": "]", "{": "}"}.get(opener)
+    if closer is None:
+        return None
+    depth = 0
+    index = open_at
+    while index < len(tokens):
+        kind, value = tokens[index]
+        if kind == "punct" and value == opener:
+            depth += 1
+        elif kind == "punct" and value == closer:
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return None
+
+
+def item_body(tokens: list[tuple[str, str]], start: int) -> tuple[str, int | None]:
+    """Reads the signature of the fn whose name sits at start.
+
+    Returns (kind, index) where kind is "brace" with the index of the body's
+    opening brace, "declaration" for a signature that ends in a semicolon, or
+    "unsupported" when the signature cannot be read by groups alone.
+
+    Parameters, generic parameters and any delimited group in a type are
+    skipped whole, so operators in an array length or a return type cannot
+    open or close the body.
+    """
+    index = start
+    while index < len(tokens):
+        kind, value = tokens[index]
+        if kind == "punct" and value == "{":
+            return "brace", index
+        if kind == "punct" and value == ";":
+            return "declaration", None
+        if kind == "punct" and value in "([":
+            after = group_end(tokens, index)
+            if after is None:
+                return "unsupported", None
+            index = after
+            continue
+        if kind == "punct" and value == "<":
+            index += 1
+            angles = 1
+            while index < len(tokens) and angles:
+                kind2, value2 = tokens[index]
+                if kind2 == "punct" and value2 in "([{":
+                    after = group_end(tokens, index)
+                    if after is None:
+                        return "unsupported", None
+                    index = after
+                    continue
+                if kind2 == "punct" and value2 == "-" and index + 1 < len(tokens) and tokens[index + 1] == ("punct", ">"):
+                    index += 2
+                    continue
+                if kind2 == "punct" and value2 == "<":
+                    angles += 1
+                elif kind2 == "punct" and value2 == ">":
+                    angles -= 1
+                index += 1
+            if angles:
+                return "unsupported", None
+            continue
+        if kind == "ident" and index > start and index + 1 < len(tokens) and tokens[index + 1] == ("punct", "!"):
+            after = skip_macro_tree(tokens, index)
+            if after is None:
+                return "unsupported", None
+            index = after
+            continue
+        index += 1
+    return "unsupported", None
+
+
+def attribute_list(tokens: list[tuple[str, str]], name: str) -> list[tuple[str, str]] | None:
+    """Returns the token list inside name(...) of an attribute, or None.
+
+    `#[cfg(any())]` gives the tokens of `any()`; a form without a parenthesised
+    argument such as `#[test]` returns None.
+    """
+    if len(tokens) < 3 or tokens[0] != ("ident", name) or tokens[1] != ("punct", "("):
+        return None
+    close = group_end(tokens, 1)
+    if close is None or close != len(tokens):
+        return None
+    return tokens[2:-1]
+
+
+def cfg_is_false(inner: list[tuple[str, str]]) -> bool:
+    """Whether a cfg attribute is always false, so its item never compiles.
+
+    all(), any(), not(), true and false are evaluated; any other predicate
+    depends on the target or the build configuration and is treated as
+    enabled.
+    """
+    return cfg_value(inner) is False
+
+
+def cfg_value(tokens: list[tuple[str, str]]) -> bool | None:
+    """Evaluates a cfg predicate when its truth is known, else None."""
+    if not tokens or tokens[0][0] != "ident":
+        return None
+    word = tokens[0][1]
+    rest = tokens[1:]
+    if not rest:
+        if word == "true":
+            return True
+        if word == "false":
+            return False
+        return None
+    if rest[0] != ("punct", "("):
+        return None
+    close = group_end(rest, 0)
+    if close != len(rest):
+        return None
+    inner = rest[1:-1]
+    items = split_cfg_items(inner)
+    if word == "all":
+        unknown = False
+        for item in items:
+            if not item:
+                continue
+            value = cfg_value(item)
+            if value is False:
+                return False
+            if value is None:
+                unknown = True
+        return None if unknown else True
+    if word == "any":
+        unknown = False
+        for item in items:
+            if not item:
+                continue
+            value = cfg_value(item)
+            if value is True:
+                return True
+            if value is None:
+                unknown = True
+        return None if unknown else False
+    if word == "not":
+        items = [item for item in items if item]
+        if len(items) != 1:
+            return None
+        value = cfg_value(items[0])
+        return None if value is None else (not value)
+    return None
+
+
+def split_cfg_items(tokens: list[tuple[str, str]]) -> list[list[tuple[str, str]]]:
+    """Splits the inside of a cfg list at its top-level commas."""
+    items: list[list[tuple[str, str]]] = []
+    start = 0
+    index = 0
+    while index < len(tokens):
+        kind, value = tokens[index]
+        if kind == "punct" and value in "([{":
+            after = group_end(tokens, index)
+            if after is not None:
+                index = after
+                continue
+        if kind == "punct" and value == ",":
+            items.append(tokens[start:index])
+            start = index + 1
+        index += 1
+    if start < len(tokens) or items:
+        items.append(tokens[start:])
+    return items
+
+
+def declared_tests_in(tokens: list[tuple[str, str]], start: int, end: int, names: set[str]) -> None:
+    """Collects the #[test] fn names in the item scope tokens[start:end]."""
+    pending_test = False
+    disabled = False
+    i = start
+    while i < end:
+        kind, value = tokens[i]
+        if kind == "punct" and value == "#" and i + 1 < end and tokens[i + 1] == ("punct", "["):
+            close = group_end(tokens, i + 1)
+            if close is not None and close <= end:
+                inner = tokens[i + 2 : close - 1]
+                if inner == [("ident", "test")]:
+                    pending_test = True
+                if inner and inner[0] == ("ident", "cfg"):
+                    cfg_list = attribute_list(inner, "cfg")
+                    if cfg_list is not None and cfg_is_false(cfg_list):
+                        disabled = True
+                i = close
+                continue
+        if kind == "ident" and value in ("pub", "unsafe", "async"):
+            i += 1
+            if value == "pub" and i < end and tokens[i] == ("punct", "("):
+                after = group_end(tokens, i)
+                if after is not None:
+                    i = after
+            continue
+        if kind == "ident" and value == "fn":
+            if pending_test and not disabled and i + 2 < end and tokens[i + 1][0] == "ident" and tokens[i + 2] == ("punct", "("):
+                names.add(tokens[i + 1][1])
+            pending_test = False
+            disabled = False
+            body_kind, open_at = item_body(tokens, i + 2)
+            if body_kind == "brace" and open_at is not None:
+                after = group_end(tokens, open_at)
+                if after is None:
+                    return
+                i = after
+                continue
+            if body_kind == "unsupported":
+                return
+            i += 1
+            continue
+        if kind == "ident" and value == "mod":
+            if i + 2 < end and tokens[i + 1][0] == "ident" and tokens[i + 2] == ("punct", "{"):
+                after = group_end(tokens, i + 2)
+                if after is not None:
+                    if not disabled:
+                        declared_tests_in(tokens, i + 3, after - 1, names)
+                    pending_test = False
+                    disabled = False
+                    i = after
+                    continue
+        if kind == "ident":
+            after = skip_macro_tree(tokens, i)
+            if after is not None:
+                pending_test = False
+                disabled = False
+                i = after
+                continue
+        if kind == "punct" and value in "([{":
+            after = group_end(tokens, i)
+            if after is not None:
+                pending_test = False
+                disabled = False
+                i = after
+                continue
+        if kind != "punct" or value != ";":
+            pending_test = False
+            disabled = False
+        i += 1
 
 
 def test_declarations(path: Path) -> set[str]:
@@ -429,56 +698,16 @@ def test_declarations(path: Path) -> set[str]:
 
     The source is tokenized, so a #[test] inside a line comment, a nested
     block comment, a string literal or a macro token tree is not a
-    declaration. A declaration is fn NAME( preceded by an attribute block
-    containing #[test]; other attributes such as #[cfg(unix)] may appear
-    before or after, and pub, async or unsafe may sit between the attribute
-    and fn (recheck17 P2-05).
+    declaration. Only a fn in item scope counts: the walk descends into mod
+    blocks and skips every function body, so a test written inside another
+    function or a trait body is not a declaration. A test disabled by a cfg
+    that is always false does not compile and is not declared; a target
+    predicate such as cfg(unix) is unknown and keeps the declaration
+    (recheck17 P2-05, recheck20).
     """
     tokens = rust_tokens(path.read_text(encoding="utf-8"))
     names: set[str] = set()
-    pending_test = False
-    i = 0
-    while i < len(tokens):
-        kind, value = tokens[i]
-        if kind == "punct" and value == "{":
-            pending_test = False
-            i += 1
-            continue
-        if kind == "punct" and value == "#" and i + 1 < len(tokens) and tokens[i + 1] == ("punct", "["):
-            cursor = i + 2
-            inner_depth = 1
-            inner: list[tuple[str, str]] = []
-            while cursor < len(tokens) and inner_depth:
-                k2, v2 = tokens[cursor]
-                if k2 == "punct" and v2 == "[":
-                    inner_depth += 1
-                elif k2 == "punct" and v2 == "]":
-                    inner_depth -= 1
-                    if inner_depth == 0:
-                        break
-                inner.append((k2, v2))
-                cursor += 1
-            if inner == [("ident", "test")]:
-                pending_test = True
-            i = cursor + 1
-            continue
-        if pending_test and kind == "ident" and value in ("pub", "unsafe", "async"):
-            i += 1
-            continue
-        if pending_test and kind == "ident" and value == "fn":
-            if i + 2 < len(tokens) and tokens[i + 1][0] == "ident" and tokens[i + 2] == ("punct", "("):
-                names.add(tokens[i + 1][1])
-            pending_test = False
-            i += 1
-            continue
-        macro_end = skip_macro_tree(tokens, i)
-        if macro_end is not None:
-            pending_test = False
-            i = macro_end
-            continue
-        if not (kind == "punct" and value == ";"):
-            pending_test = False
-        i += 1
+    declared_tests_in(tokens, 0, len(tokens), names)
     return names
 
 
@@ -547,26 +776,203 @@ def call_string_arguments(tokens: list[tuple[str, str]], call: int) -> list[tupl
         args.append(current)
     result: list[tuple[str, str] | None] = []
     for arg in args:
-        if len(arg) == 1 and arg[0][0] in ("str", "rawstr"):
-            result.append(arg[0])
-        else:
-            result.append(None)
+        result.append(bare_string(arg))
     return result
+
+
+INERT_MACROS = frozenset(
+    {
+        "stringify",
+        "concat",
+        "env",
+        "option_env",
+        "line",
+        "column",
+        "file",
+        "module_path",
+        "include",
+        "include_str",
+        "include_bytes",
+        "cfg",
+        "macro_rules",
+    }
+)
+
+
+def inert_macro(tokens: list[tuple[str, str]], index: int) -> bool:
+    """Whether the macro invoked at index is a name-only macro."""
+    if index >= len(tokens) or tokens[index][0] != "ident":
+        return False
+    cursor = index + 1
+    while cursor + 1 < len(tokens) and tokens[cursor] == ("punct", ":") and tokens[cursor + 1] == ("punct", ":"):
+        cursor += 2
+        if cursor < len(tokens) and tokens[cursor][0] == "ident":
+            cursor += 1
+        else:
+            return False
+    if cursor >= len(tokens) or tokens[cursor] != ("punct", "!"):
+        return False
+    return tokens[index][1] in INERT_MACROS
+
+
+def closure_opens(tokens: list[tuple[str, str]], index: int) -> bool:
+    """Whether the `|` at index opens a closure rather than standing for OR."""
+    if index == 0:
+        return True
+    kind, value = tokens[index - 1]
+    if kind == "punct":
+        return value in "([{,=;!&+-*/%<>:"
+    if kind == "ident":
+        return value in ("return", "let", "move", "in", "async")
+    return False
+
+
+def closure_end(tokens: list[tuple[str, str]], bar: int) -> int | None:
+    """Index just past the closure whose pipes open at bar, or None."""
+    if bar >= len(tokens) or tokens[bar] != ("punct", "|") or not closure_opens(tokens, bar):
+        return None
+    index = bar + 1
+    if index < len(tokens) and tokens[index] == ("punct", "|"):
+        index += 1
+    else:
+        depth = 0
+        while index < len(tokens):
+            kind, value = tokens[index]
+            if kind == "punct" and value in "([":
+                depth += 1
+            elif kind == "punct" and value in ")]":
+                depth = max(0, depth - 1)
+            elif kind == "punct" and value == "=" and depth == 0 and index + 1 < len(tokens) and tokens[index + 1] == ("punct", ">"):
+                return None
+            elif kind == "punct" and value == "|" and depth == 0:
+                break
+            index += 1
+        if index >= len(tokens) or tokens[index] != ("punct", "|"):
+            return None
+        index += 1
+    if index + 1 < len(tokens) and tokens[index] == ("punct", "-") and tokens[index + 1] == ("punct", ">"):
+        index += 2
+        while index < len(tokens) and tokens[index] not in (("punct", "{"), ("punct", "|")):
+            index += 1
+    if index < len(tokens) and tokens[index] == ("punct", "{"):
+        return group_end(tokens, index)
+    depth = 0
+    while index < len(tokens):
+        kind, value = tokens[index]
+        if kind == "punct" and value in "([{":
+            depth += 1
+        elif kind == "punct" and value in ")]}":
+            if depth == 0:
+                return index
+            depth -= 1
+        elif kind == "punct" and value in ",;" and depth == 0:
+            return index + 1
+        index += 1
+    return index
+
+
+def block_tail(body: list[tuple[str, str]]) -> list[tuple[str, str]] | None:
+    """Returns the tail expression of a block body, or None when it ends in a statement."""
+    index = 0
+    tail_start = 0
+    while index < len(body):
+        kind, value = body[index]
+        if kind == "punct" and value in "([":
+            after = group_end(body, index)
+            if after is None:
+                return None
+            index = after
+            continue
+        if kind == "punct" and value == "{":
+            after = group_end(body, index)
+            if after is None:
+                return None
+            if index == tail_start:
+                tail_start = after
+            index = after
+            continue
+        if kind == "ident" and value == "fn":
+            body_kind, open_at = item_body(body, index + 2)
+            if body_kind == "brace" and open_at is not None:
+                after = group_end(body, open_at)
+                if after is None:
+                    return None
+                tail_start = after
+                index = after
+                continue
+            if body_kind == "unsupported":
+                return None
+        if kind == "ident":
+            after = skip_macro_tree(body, index)
+            if after is not None and value == "macro_rules":
+                tail_start = after
+                index = after
+                continue
+        if kind == "punct" and value == ";":
+            tail_start = index + 1
+        index += 1
+    tail = body[tail_start:]
+    return tail if tail else None
+
+
+def bare_string(argument: list[tuple[str, str]]) -> tuple[str, str] | None:
+    """Returns the string token an argument evaluates to, or None.
+
+    Redundant parentheses are transparent, and a block argument contributes
+    only its tail expression: a `let` binding, a discarded inner block or a
+    nested fn item is not the value the call receives.
+    """
+    if not argument:
+        return None
+    slice_ = argument
+    while True:
+        if len(slice_) >= 2 and slice_[0] == ("punct", "(") and slice_[-1] == ("punct", ")") and group_end(slice_, 0) == len(slice_):
+            slice_ = slice_[1:-1]
+            if not slice_:
+                return None
+            continue
+        break
+    if len(slice_) >= 2 and slice_[0] == ("punct", "{") and slice_[-1] == ("punct", "}") and group_end(slice_, 0) == len(slice_):
+        tail = block_tail(slice_[1:-1])
+        if tail is None:
+            return None
+        return bare_string(tail)
+    if len(slice_) == 1 and slice_[0][0] in ("str", "rawstr"):
+        return slice_[0]
+    return None
 
 
 def loads_fixture(tokens: list[tuple[str, str]], fixture: str) -> bool:
     """Whether a fixture-loading helper is called with fixture in tokens.
 
-    Macro token trees are skipped whole, so a loader name passed to a macro
-    (for example inside `stringify!`) is not a load.
+    Nested fn items, closures and inert macro token trees are skipped, so a
+    loader written inside them is not a load; the name argument is resolved
+    through redundant parentheses and a block tail, and only the helper's own
+    name slot counts (recheck17 P2-08, recheck20).
     """
     index = 0
     while index < len(tokens):
-        macro_end = skip_macro_tree(tokens, index)
-        if macro_end is not None:
-            index = macro_end
-            continue
         kind, value = tokens[index]
+        if kind == "ident" and value == "fn":
+            body_kind, open_at = item_body(tokens, index + 2)
+            if body_kind == "brace" and open_at is not None:
+                after = group_end(tokens, open_at)
+                if after is None:
+                    return False
+                index = after
+                continue
+            if body_kind == "unsupported":
+                return False
+        if kind == "ident" and inert_macro(tokens, index):
+            after = skip_macro_tree(tokens, index)
+            if after is not None:
+                index = after
+                continue
+        if kind == "punct" and value == "|":
+            after = closure_end(tokens, index)
+            if after is not None:
+                index = after
+                continue
         if kind == "ident" and value in ("build_and_run_fixture", "copy_fixture", "check_golden"):
             args = call_string_arguments(tokens, index)
             slot = 0 if value in ("build_and_run_fixture", "check_golden") else 1
