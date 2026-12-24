@@ -11,12 +11,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 ### Added
 
 - `docs/development/m1-review.md`: the M1 milestone review the delivery
-  plan asks for. It names the reviewed revision, checks each M1 order
-  against the CI evidence that now produces it, and lists the open gaps
+  plan asks for. It names the reviewed revision (`f2ae8df`), records each
+  M1 order's evidence as that revision had it, and lists the open gaps
   (other hosts, link-time determinism, the unreachable `E1108`, the
   observational measurement and the prose-only gap record) with what
-  keeps each visible. Linked from the delivery plan and the development
-  index.
+  keeps each visible; later changes are recorded separately in its
+  maintenance note. It cites no CI run link and makes no claim about a
+  run's result, and says which checks run on every push or pull request
+  and which only on manual dispatch. Linked from the delivery plan and
+  the development index.
 - M1 delivery-plan order 4: `docs/guide.md` now carries a repeatable task
   set. Each row names a fixture, the standard output the contract
   requires where the program builds and runs, and the test that produces it
