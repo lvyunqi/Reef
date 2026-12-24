@@ -34,30 +34,32 @@ then read the named test for the rule and its control cases. Every fixture
 lives in `compiler/tests/fixtures/` and every test in
 `compiler/tests/e2e.rs` or `compiler/tests/diagnostics.rs`.
 
-| Task | Fixture | Expected standard output | CI evidence |
+| Task | Fixture | Expected stdout | CI evidence |
 | --- | --- | --- | --- |
-| Print one line | `hello.rf` | `hello` | `tests/e2e.rs::hello_fixture_prints_hello` |
-| Recurse through a call | `fib.rf` | `fib(30) = 832040` | `tests/e2e.rs::fib_fixture_prints_fib_30` |
-| Observe evaluation order across a fold | `order.rf` | `one`, `two`, `three`, `7` | `tests/e2e.rs::req_057_evaluation_order` |
-| Reproduce the whole `Int` arithmetic surface | `arith.rf` | `5`, `-3`, `42`, `3`, `-3`, `-3`, `3`, `1`, `-1`, `1`, `-1` | `tests/e2e.rs::req_053_add_sub_mul` |
-| Print the `Int` extremes and compare them | `int_bounds.rf` | `9223372036854775807`, `-9223372036854775808`, `true`, `true`, `true` | `tests/e2e.rs::req_050_int_representation` |
-| Run the boolean and comparison surface | `bools.rf` | See the twelve lines asserted by the named test | `tests/e2e.rs::req_059_comparisons_never_trap` |
-| Format every printable form | `print_cases.rf` | `text`, `abc`, `0`, `-1`, `1234567890123456789`, `true`, `false`, `n=42 ok=true`, then one empty line | `tests/e2e.rs::req_061_print_formatting` |
-| Read escaped bytes back | `print_bytes.rf` | Tab, line break, carriage return, backslash, quote, NUL and UTF-8 text | `tests/e2e.rs::req_062_print_bytes` |
-| Watch output survive a trap | `div_zero.rf` | `before`, then status 70 and the trap line | `tests/e2e.rs::req_064_output_before_trap` |
-| Repair a rejected program | `err_type_mismatch.rf` | Rejected with `E1101` at line 3 column 19 and no program; the repair is an exercise, not a checked build | `tests/diagnostics.rs::type_mismatch_golden` |
+| Print one line | `hello.rf` | `hello\n` | `tests/e2e.rs::hello_fixture_prints_hello` |
+| Recurse through a call | `fib.rf` | `fib(30) = 832040\n` | `tests/e2e.rs::fib_fixture_prints_fib_30` |
+| Observe evaluation order across a fold | `order.rf` | `one\ntwo\nthree\n7\n` | `tests/e2e.rs::req_057_evaluation_order` |
+| Reproduce the whole `Int` arithmetic surface | `arith.rf` | `5\n-3\n42\n3\n-3\n-3\n3\n1\n-1\n1\n-1\n` | `tests/e2e.rs::req_053_add_sub_mul` |
+| Print the `Int` extremes and compare them | `int_bounds.rf` | `9223372036854775807\n-9223372036854775808\ntrue\ntrue\ntrue\n` | `tests/e2e.rs::req_050_int_representation` |
+| Run the boolean and comparison surface | `bools.rf` | `true\nfalse\ntrue\ntrue\ntrue\nfalse\ntrue\ntrue\nfalse\nfalse\ntrue\ntrue\n` | `tests/e2e.rs::req_059_comparisons_never_trap` |
+| Format every printable form | `print_cases.rf` | `text\nabc\n0\n-1\n1234567890123456789\ntrue\nfalse\nn=42 ok=true\n\n` | `tests/e2e.rs::req_061_print_formatting` |
+| Read escaped bytes back | `print_bytes.rf` | No stdout claim; the test compares the exact bytes | `tests/e2e.rs::req_062_print_bytes` |
+| Watch output survive a trap | `div_zero.rf` | `before\n` | `tests/e2e.rs::req_064_output_before_trap` |
+| Repair a rejected program | `err_type_mismatch.rf` | No stdout; the build is rejected with `E1101` at 3:19 | `tests/diagnostics.rs::type_mismatch_golden` |
 
-A row that names few or no values defers to the named test, which holds the
-exact byte string. When the two disagree, the test is authoritative and the
-guide is wrong: report it as a defect in the guide rather than changing the
-test.
+A row whose expected column starts with `No stdout` makes no stdout claim;
+the named test defines what happens instead. Every other row gives the exact
+bytes the named test asserts for that fixture, with `\n` for a line feed. If
+the two disagree, the test is authoritative and the guide is wrong: report
+it as a defect in the guide rather than changing the test.
 
-`repo-checks` checks the table, not the behavior. It fails when a named
-fixture or test file stops existing, when a named test is no longer
-declared, when fewer than eight rows remain, or when a listed value does not
-appear in the named test's asserted stdout. It does not compare every byte
-of a row, and it does not build the repaired program below; read the cited
-test for those.
+`repo-checks` enforces the table. For a row that gives expected bytes, it
+reads the exact literal the named test compares against that fixture's run
+and requires the row to match it byte for byte, so a wrong value, a missing
+line, or an extra byte fails the job. It also fails when a named fixture or
+test stops existing, when a named test is no longer declared, when fewer than
+eight rows remain, or when a row is malformed. It does not build anything;
+the named tests do that in the `compiler` job.
 
 ## Classify a failure
 
