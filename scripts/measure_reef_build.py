@@ -569,8 +569,9 @@ def main(argv: list[str]) -> int:
         "--measurement-index",
         type=int,
         default=0,
-        help=("1-based index of this measurement attempt; recorded in the "
-              "report so a copied or substituted record is rejected"),
+        help=("index of this measurement attempt: 1-based when CI passes it, "
+              "0 for an unnumbered local run; recorded in the report so a "
+              "copied or substituted record is rejected"),
     )
     parser.add_argument("--summary", help="Markdown summary output path")
     parser.add_argument("--json", help="JSON output path")
