@@ -3161,6 +3161,39 @@ fn is_test_reference(token: &str) -> bool {
     false
 }
 
+/// The source file and function name a traceability reference names.
+struct TestReference<'a> {
+    file: std::path::PathBuf,
+    name: &'a str,
+}
+
+/// Resolves `tests/<file>.rs::<name>` and `<module>::tests::<name>` against
+/// the repository root. A reference in any other form resolves to this file,
+/// which then has to declare the name; `is_test_reference` rejects the form
+/// before this is reached.
+fn test_reference<'a>(root: &Path, token: &'a str) -> TestReference<'a> {
+    let name = token.rsplit("::").next().unwrap_or_default();
+    if let Some((file, _)) = token.split_once("::") {
+        if file.starts_with("tests/") && file.ends_with(".rs") {
+            let mut path = root.join("compiler");
+            for part in file.split('/') {
+                path = path.join(part);
+            }
+            return TestReference { file: path, name };
+        }
+    }
+    if let Some((module, _)) = token.split_once("::tests::") {
+        return TestReference {
+            file: root.join("compiler/src").join(format!("{module}.rs")),
+            name,
+        };
+    }
+    TestReference {
+        file: root.join("compiler").join("tests").join("diagnostics.rs"),
+        name,
+    }
+}
+
 /// Checks the verified-by cell of every traceability row. Each row must name
 /// at least one well-formed test reference, and every backticked token that
 /// contains `::` must be one; returns a description of each problem.
@@ -3234,14 +3267,33 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
     let conformance =
         fs::read_to_string(root.join("docs/spec/conformance.md")).expect("read conformance.md");
     let e2e = fs::read_to_string(root.join("compiler/tests/e2e.rs")).expect("read e2e.rs");
-    // Split e2e.rs into test functions and record which fixture names each
-    // body mentions as a string literal. Comments are dropped first, so a
-    // fixture named only in a comment cannot satisfy the check (recheck8 C7).
-    let bodies = fixture_mentions(&e2e);
+    // Record, for every test file, which fixture names each function body
+    // passes to a fixture-loading helper. Comments and macro token trees are
+    // dropped, so a fixture named only in a comment or inert macro text
+    // cannot satisfy the check (recheck8 C7, recheck17 P2-07).
+    let mut bodies: HashMap<(String, String), String> = HashMap::new();
+    let e2e_key = root
+        .join("compiler")
+        .join("tests")
+        .join("e2e.rs")
+        .to_string_lossy()
+        .into_owned();
+    let e2e_bodies = fixture_mentions(&e2e);
     assert!(
-        bodies.contains_key("req_053_add_sub_mul"),
+        e2e_bodies.contains_key("req_053_add_sub_mul"),
         "the scan must find req_053_add_sub_mul"
     );
+    for (name, body) in e2e_bodies {
+        bodies.insert((e2e_key.clone(), name), body);
+    }
+    for file in ["cli.rs", "diagnostics.rs"] {
+        let path = root.join("compiler/tests").join(file);
+        let text = fs::read_to_string(&path).unwrap_or_else(|error| panic!("read {file}: {error}"));
+        let key = path.to_string_lossy().into_owned();
+        for (name, body) in fixture_mentions(&text) {
+            bodies.insert((key.clone(), name), body);
+        }
+    }
 
     let mut checked_rows = 0;
     for line in conformance.lines() {
@@ -3257,30 +3309,153 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
         let verified = cells.get(2).copied().unwrap_or("");
         // Walk the backticked tokens of the verified-by cell in order: a test
         // reference sets the current owner, and a fixture that follows it
-        // must be loaded by that test's body.
-        let mut last_test: Option<String> = None;
+        // must be loaded by that test's body. The owner is recorded as the
+        // file and the name, so a reference to one test file cannot be
+        // satisfied by a same-named function in another one (recheck17
+        // P2-07).
+        let mut last_test: Option<(String, String)> = None;
         for token in backticked(verified) {
-            if token.contains("::") {
-                let name = token.rsplit("::").next().unwrap_or_default();
-                last_test = Some(name.to_string());
-            } else if token.ends_with(".rf") {
-                let owner = last_test.as_deref().unwrap_or("");
-                let loads = bodies
-                    .get(owner)
-                    .map(|body| body.contains(&format!("\"{token}\"")))
-                    .unwrap_or(false);
+            if token.ends_with(".rf") {
+                let (file, owner) = last_test
+                    .as_ref()
+                    .map(|(file, name)| (file.as_str(), name.as_str()))
+                    .unwrap_or(("", ""));
+                let body = bodies.get(&(file.to_string(), owner.to_string()));
+                let body = body.unwrap_or_else(|| {
+                    panic!("row {id} attributes `{token}` to `{owner}`, which has no record")
+                });
                 assert!(
-                    loads,
-                    "row {id} attributes `{token}` to `{owner}`, which does not load it"
+                    !body.contains(UNSUPPORTED_ITEM),
+                    "row {id} attributes `{token}` to `{owner}`, whose item boundary or name slot is not supported"
+                );
+                assert!(
+                    body.contains(&format!("\"{token}\"")),
+                    "row {id} attributes `{token}` to `{owner}`, which does not load it: {body:?}"
                 );
                 checked_rows += 1;
+            } else if token.contains("::") {
+                let reference = test_reference(&root, token);
+                let file = reference.file.to_string_lossy().into_owned();
+                let name = reference.name.to_string();
+                last_test = Some((file, name.clone()));
+                assert!(
+                    reference.file.is_file(),
+                    "row {id} names `{token}`, whose source does not exist"
+                );
+                let text = fs::read_to_string(&reference.file).expect("read the named test source");
+                assert!(
+                    declares_test(&text, &name),
+                    "row {id} names `{token}`, which is not a declared test"
+                );
             }
         }
     }
+    // The traceability table's own check must fail when a record is missing
+    // or carries the unsupported marker, so a partial scan cannot pass.
+    let missing = checked_record(
+        "| `REQ-003` | `tests/e2e.rs::absent_owner` (`arith.rf`) |",
+        &bodies,
+        &root,
+    );
+    assert!(
+        missing.contains("has no record"),
+        "a missing owner must be reported: {missing:?}"
+    );
+    let mut unsupported_bodies: HashMap<(String, String), String> = HashMap::new();
+    unsupported_bodies.insert(
+        (e2e_key, "req_053_add_sub_mul".to_string()),
+        UNSUPPORTED_ITEM.to_string(),
+    );
+    let unsupported = checked_record(
+        "| `REQ-003` | `tests/e2e.rs::req_053_add_sub_mul` (`hello.rf`) |",
+        &unsupported_bodies,
+        &root,
+    );
+    assert!(
+        unsupported.contains("not supported"),
+        "an unsupported record must be rejected: {unsupported:?}"
+    );
     assert!(
         checked_rows >= 10,
         "the check must see the labeled fixtures: {checked_rows}"
     );
+}
+
+/// Applies the traceability fixture check to one row and returns the panic
+/// message when it rejects the row, or an empty string when it accepts it.
+fn checked_record(row: &str, bodies: &HashMap<(String, String), String>, root: &Path) -> String {
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let cells: Vec<&str> = row.split('|').collect();
+        let verified = cells.get(2).copied().unwrap_or("");
+        let mut last_test: Option<(String, String)> = None;
+        for token in backticked(verified) {
+            if token.ends_with(".rf") {
+                let (file, owner) = last_test
+                    .as_ref()
+                    .map(|(file, name)| (file.as_str(), name.as_str()))
+                    .unwrap_or(("", ""));
+                let body = bodies
+                    .get(&(file.to_string(), owner.to_string()))
+                    .unwrap_or_else(|| {
+                        panic!("attributes `{token}` to `{owner}`, which has no record")
+                    });
+                if body.contains(UNSUPPORTED_ITEM) {
+                    panic!("attributes `{token}` to `{owner}`, whose record is not supported");
+                }
+                if !body.contains(&format!("\"{token}\"")) {
+                    panic!("attributes `{token}` to `{owner}`, which does not load it");
+                }
+            } else if token.contains("::") {
+                let reference = test_reference(root, token);
+                last_test = Some((
+                    reference.file.to_string_lossy().into_owned(),
+                    reference.name.to_string(),
+                ));
+            }
+        }
+    }));
+    match outcome {
+        Ok(()) => String::new(),
+        Err(payload) => payload
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
+            .unwrap_or_default(),
+    }
+}
+
+/// Returns whether `ch` starts a Rust identifier: Unicode XID_Start plus
+/// the underscore. The `Other_ID_Start` characters are not alphabetic but
+/// are valid identifier starts.
+fn is_identifier_start(ch: char) -> bool {
+    ch.is_alphabetic()
+        || ch == '_'
+        || matches!(
+            ch,
+            '\u{1885}' | '\u{1886}' | '\u{2118}' | '\u{212E}' | '\u{309B}' | '\u{309C}'
+        )
+}
+
+/// Returns whether `ch` continues a Rust identifier: Unicode XID_Continue
+/// plus the `Other_ID_Continue` characters.
+fn is_identifier_continue(ch: char) -> bool {
+    ch.is_alphanumeric()
+        || ch == '_'
+        || matches!(
+            ch,
+            '\u{00B7}' | '\u{0387}' | '\u{1369}'
+                ..='\u{1371}'
+                    | '\u{1885}'
+                    | '\u{1886}'
+                    | '\u{19DA}'
+                    | '\u{200C}'
+                    | '\u{200D}'
+                    | '\u{2118}'
+                    | '\u{212E}'
+                    | '\u{309B}'
+                    | '\u{309C}'
+                    | '\u{30FB}'
+        )
 }
 
 /// One token of a lightly lexed Rust source: an identifier, a string
@@ -3451,14 +3626,15 @@ fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
             }
             continue;
         }
-        // A Rust identifier starts with an alphabetic character in any
-        // script or with `_`; treating only ASCII as a start would miss a
-        // nested `fn` named in another script and credit its loader to the
-        // enclosing function (recheck16 P2-04).
-        if ch.is_alphabetic() || ch == '_' {
+        // A Rust identifier starts with a Unicode XID_Start character. That
+        // set includes characters outside the alphabetic property, such as
+        // U+2118 (SCRIPT CAPITAL P); missing them would tokenize a nested
+        // `fn` name as punctuation and credit its loader to the enclosing
+        // function (recheck16 P2-04, recheck17 P2-06).
+        if is_identifier_start(ch) {
             let start = index;
             index += 1;
-            while index < chars.len() && (chars[index].is_alphanumeric() || chars[index] == '_') {
+            while index < chars.len() && is_identifier_continue(chars[index]) {
                 index += 1;
             }
             tokens.push(RustToken::Ident(chars[start..index].iter().collect()));
@@ -3477,173 +3653,379 @@ fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
     tokens
 }
 
+/// Marker stored in a function's fixture list when an item boundary or a
+/// fixture argument cannot be parsed. The conformance check rejects a record
+/// that carries it instead of trusting a partial scan (recheck17 P2-06/08).
+const UNSUPPORTED_ITEM: &str = "<unsupported item>";
+
+/// How an item's body starts after its signature.
+enum BodyScan {
+    Brace(usize),
+    Declaration,
+    Unsupported,
+}
+
 /// Returns whether `text` declares a test function named exactly `name`.
 ///
-/// The tokens of `text` are read without comments or string contents, so a
-/// `#[test] fn <name>` sequence inside a comment or a multi-line string is
-/// not a declaration (recheck12 T5). The declaration is `fn <name>(`
-/// immediately preceded by an attribute block that contains `#[test]`; other
-/// attributes such as `#[cfg(unix)]` may appear before or after `#[test]`.
+/// Only a `fn` item in item scope counts: the walk descends into `mod`
+/// blocks and skips function bodies, other item bodies and macro token
+/// trees, so a `#[test] fn <name>` written inside a string, a comment, a
+/// macro invocation or another function is not a declaration (recheck17
+/// P2-07). Attributes such as `#[cfg(unix)]` may come before or after
+/// `#[test]`, `pub`, `async` or `unsafe` may sit between the attributes and
+/// `fn`, and a test disabled by a `cfg` that is always false does not run
+/// and is not declared.
 fn declares_test(text: &str, name: &str) -> bool {
     let tokens = lex_rust_tokens(text);
+    declares_test_in(&tokens, 0, tokens.len(), name)
+}
+
+/// Walks the item scope `tokens[start..end]` for a test declaration.
+fn declares_test_in(tokens: &[RustToken], start: usize, end: usize, name: &str) -> bool {
     let mut pending_test = false;
-    let mut i = 0usize;
-    while i < tokens.len() {
-        // An outer attribute: `#` followed by a bracketed list.
+    let mut disabled = false;
+    let mut i = start;
+    while i < end {
         if tokens[i] == RustToken::Punct('#') && tokens.get(i + 1) == Some(&RustToken::Punct('[')) {
-            let mut j = i + 2;
-            let mut depth = 1usize;
-            let start = j;
-            while j < tokens.len() && depth > 0 {
-                match &tokens[j] {
-                    RustToken::Punct('[') => depth += 1,
-                    RustToken::Punct(']') => {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    _ => {}
+            if let Some(close) = attribute_end(tokens, i) {
+                let attr = &tokens[i + 2..close];
+                if attr == [RustToken::Ident("test".to_string())] {
+                    pending_test = true;
                 }
-                j += 1;
+                if cfg_definitely_false(attr) {
+                    disabled = true;
+                }
+                i = close + 1;
+                continue;
             }
-            if j > start && j - start == 1 && tokens[start] == RustToken::Ident("test".to_string())
-            {
-                pending_test = true;
+        }
+        if pending_test {
+            match &tokens[i] {
+                RustToken::Ident(word) if word == "pub" => {
+                    i += 1;
+                    if tokens.get(i) == Some(&RustToken::Punct('('))
+                        && let Some(after) = group_end(tokens, i)
+                    {
+                        i = after;
+                    }
+                    continue;
+                }
+                RustToken::Ident(word) if word == "unsafe" || word == "async" => {
+                    i += 1;
+                    continue;
+                }
+                _ => {}
             }
-            i = j + 1;
-            continue;
         }
         if tokens[i] == RustToken::Ident("fn".to_string()) {
-            if pending_test && i + 2 < tokens.len() {
-                if let RustToken::Ident(found) = &tokens[i + 1] {
-                    if found == name && tokens[i + 2] == RustToken::Punct('(') {
-                        return true;
-                    }
-                }
+            let is_declaration = pending_test
+                && !disabled
+                && i + 2 < end
+                && matches!(&tokens[i + 1], RustToken::Ident(found) if found == name)
+                && tokens[i + 2] == RustToken::Punct('(');
+            if is_declaration {
+                return true;
             }
             pending_test = false;
+            disabled = false;
+            if matches!(tokens.get(i + 1), Some(RustToken::Ident(_))) {
+                match item_body_brace(tokens, i + 2) {
+                    BodyScan::Brace(open) => {
+                        if let Some(after) = group_end(tokens, open) {
+                            i = after;
+                            continue;
+                        }
+                        return false;
+                    }
+                    BodyScan::Declaration => {
+                        i += 1;
+                        continue;
+                    }
+                    BodyScan::Unsupported => return false,
+                }
+            }
             i += 1;
             continue;
         }
+        if tokens[i] == RustToken::Ident("mod".to_string()) {
+            if let Some(RustToken::Ident(_)) = tokens.get(i + 1)
+                && tokens.get(i + 2) == Some(&RustToken::Punct('{'))
+                && let Some(after) = group_end(tokens, i + 2)
+            {
+                if !disabled && declares_test_in(tokens, i + 3, after - 1, name) {
+                    return true;
+                }
+                pending_test = false;
+                disabled = false;
+                i = after;
+                continue;
+            }
+        }
+        if let RustToken::Ident(_) = &tokens[i] {
+            if let Some(after) = macro_token_tree_end(tokens, i) {
+                pending_test = false;
+                disabled = false;
+                i = after;
+                continue;
+            }
+        }
+        if matches!(
+            tokens[i],
+            RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{')
+        ) {
+            if let Some(after) = group_end(tokens, i) {
+                // An item body or another group between attributes and a
+                // `fn` means the attributes did not belong to that `fn`.
+                pending_test = false;
+                disabled = false;
+                i = after;
+                continue;
+            }
+        }
         pending_test = false;
+        disabled = false;
         i += 1;
     }
     false
 }
 
-/// Returns the index of the `{` that opens a function item's body, scanning
-/// from `from`, or `None` when the tokens do not describe a body.
-///
-/// Parentheses, square brackets and angle brackets nest, so a `;` inside
-/// `[u8; 4]`, a brace inside a const generic argument such as `Tag<{ 1 + 1 }>`,
-/// and the `>` of a `->` arrow are not taken for the signature's end or the
-/// body's opening brace. A `;` at the top level ends the item instead: that
-/// is a declaration without a body, which has nothing to skip.
-fn signature_body_brace(tokens: &[RustToken], from: usize) -> Option<usize> {
-    let mut parens = 0usize;
-    let mut brackets = 0usize;
-    let mut angles = 0usize;
-    let mut index = from;
-    let mut previous: Option<&RustToken> = None;
-    while index < tokens.len() {
-        let flat = parens == 0 && brackets == 0 && angles == 0;
-        match &tokens[index] {
-            RustToken::Punct('{') if flat => return Some(index),
-            RustToken::Punct('(') => parens += 1,
-            RustToken::Punct(')') => parens = parens.saturating_sub(1),
-            RustToken::Punct('[') => brackets += 1,
-            RustToken::Punct(']') => brackets = brackets.saturating_sub(1),
-            RustToken::Punct('<') => angles += 1,
-            RustToken::Punct('>') => {
-                // `->` is a return arrow, not the end of a generic list.
-                if previous != Some(&RustToken::Punct('-')) {
-                    angles = angles.saturating_sub(1);
-                }
-            }
-            RustToken::Punct(';') if flat => return None,
-            _ => {}
-        }
-        previous = Some(&tokens[index]);
-        index += 1;
-    }
-    None
-}
-
-/// Given the index of a `fn` identifier in `tokens`, returns the index just
-/// past the body's closing brace, or `None` when the tokens do not open a
-/// function item. The body is matched by brace depth, so a nested block or a
-/// nested `fn` cannot end the scan early.
-fn nested_fn_end(tokens: &[RustToken], start: usize) -> Option<usize> {
-    // A `fn` item always carries a name, so a call like `fn()` is not one,
-    // and a signature without a body has nothing to skip.
-    if !matches!(tokens.get(start + 1), Some(RustToken::Ident(_))) {
-        return None;
-    }
-    if tokens.get(start + 2).is_none() {
-        return None;
-    }
-    let open = signature_body_brace(tokens, start + 2)?;
-    if open >= tokens.len() {
-        return None;
-    }
-    let mut depth = 0usize;
-    let mut k = open;
-    while k < tokens.len() {
-        match &tokens[k] {
-            RustToken::Punct('{') => depth += 1,
-            RustToken::Punct('}') => {
+/// Returns the index of the `]` closing the attribute that opens at `hash`.
+fn attribute_end(tokens: &[RustToken], hash: usize) -> Option<usize> {
+    let mut j = hash + 2;
+    let mut depth = 1usize;
+    while j < tokens.len() && depth > 0 {
+        match &tokens[j] {
+            RustToken::Punct('[') => depth += 1,
+            RustToken::Punct(']') => {
                 depth -= 1;
                 if depth == 0 {
-                    k += 1;
-                    return Some(k);
+                    return Some(j);
                 }
             }
             _ => {}
         }
-        k += 1;
+        j += 1;
     }
     None
 }
 
-/// If `bar` begins a closure's opening `||`, returns the index just past it.
+/// Returns whether an attribute is a `cfg` that is always false, such as
+/// `cfg(any())`, `cfg(false)` or `cfg(all(unix, any()))`.
 ///
-/// A closure body is code that runs only if the closure is called, so a
-/// loader written in one says nothing about what the enclosing test loads
-/// (recheck16 P2-05). The body is skipped to its end only for the simple
-/// `|| expr;` form the test sources use; the caller keeps scanning otherwise.
-fn closure_pipes_end(tokens: &[RustToken], bar: usize) -> Option<usize> {
-    if tokens.get(bar) != Some(&RustToken::Punct('|'))
-        || tokens.get(bar + 1) != Some(&RustToken::Punct('|'))
-    {
+/// Predicates that depend on the target or the build configuration are
+/// unknown and treated as enabled: a `#[cfg(unix)] #[test]` is a real test
+/// even though it does not run on every host (recheck17 P2-07).
+fn cfg_definitely_false(attr: &[RustToken]) -> bool {
+    if attr.first() != Some(&RustToken::Ident("cfg".to_string())) {
+        return false;
+    }
+    if attr.get(1) != Some(&RustToken::Punct('(')) {
+        return false;
+    }
+    let Some(close) = group_end(attr, 1) else {
+        return false;
+    };
+    if close != attr.len() {
+        return false;
+    }
+    cfg_expr(&attr[2..attr.len() - 1]) == Some(false)
+}
+
+/// Evaluates a `cfg` predicate when its truth is known: `all()`, `any()`,
+/// `not()`, `true` and `false` are understood; any other predicate is
+/// unknown because it depends on the target or the build configuration.
+fn cfg_expr(tokens: &[RustToken]) -> Option<bool> {
+    let (word, rest) = match tokens.split_first() {
+        Some((RustToken::Ident(word), rest)) => (word.as_str(), rest),
+        _ => return None,
+    };
+    if rest.is_empty() {
+        return match word {
+            "true" => Some(true),
+            "false" => Some(false),
+            _ => None,
+        };
+    }
+    if rest.first() != Some(&RustToken::Punct('(')) {
         return None;
     }
-    // Skip to the end of the statement that follows the pipes.
-    let mut index = bar + 2;
-    let mut parens = 0usize;
-    let mut braces = 0usize;
+    let close = group_end(rest, 0)?;
+    if close != rest.len() {
+        return None;
+    }
+    let inner = &rest[1..rest.len() - 1];
+    match word {
+        "all" => {
+            let mut unknown = false;
+            for item in split_cfg_items(inner) {
+                if item.is_empty() {
+                    continue;
+                }
+                match cfg_expr(item) {
+                    Some(false) => return Some(false),
+                    Some(true) => {}
+                    None => unknown = true,
+                }
+            }
+            if unknown { None } else { Some(true) }
+        }
+        "any" => {
+            let mut unknown = false;
+            for item in split_cfg_items(inner) {
+                if item.is_empty() {
+                    continue;
+                }
+                match cfg_expr(item) {
+                    Some(true) => return Some(true),
+                    Some(false) => {}
+                    None => unknown = true,
+                }
+            }
+            if unknown { None } else { Some(false) }
+        }
+        "not" => {
+            let mut only: Option<&[RustToken]> = None;
+            let mut count = 0usize;
+            for item in split_cfg_items(inner) {
+                if item.is_empty() {
+                    continue;
+                }
+                count += 1;
+                only = Some(item);
+            }
+            if count != 1 {
+                return None;
+            }
+            cfg_expr(only?).map(|value| !value)
+        }
+        _ => None,
+    }
+}
+
+/// Splits the inside of a `cfg` list at its top-level commas.
+fn split_cfg_items(tokens: &[RustToken]) -> Vec<&[RustToken]> {
+    let mut items = Vec::new();
+    let mut start = 0usize;
+    let mut index = 0usize;
     while index < tokens.len() {
         match &tokens[index] {
-            RustToken::Punct('(') => parens += 1,
-            RustToken::Punct(')') => {
-                if parens == 0 {
-                    return Some(index);
+            RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{') => {
+                if let Some(after) = group_end(tokens, index) {
+                    index = after;
+                    continue;
                 }
-                parens -= 1;
             }
-            RustToken::Punct('{') => braces += 1,
-            RustToken::Punct('}') => {
-                if braces == 0 {
-                    return Some(index);
-                }
-                braces = braces.saturating_sub(1);
+            RustToken::Punct(',') => {
+                items.push(&tokens[start..index]);
+                start = index + 1;
             }
-            RustToken::Punct(';') if parens == 0 && braces == 0 => return Some(index),
             _ => {}
         }
         index += 1;
     }
-    Some(index)
+    if start < tokens.len() || !items.is_empty() {
+        items.push(&tokens[start..]);
+    }
+    items
+}
+
+/// Returns the index just past the delimited group that opens at `open`.
+///
+/// `(`/`)`, `[`/`]` and `{`/`}` are matched separately, so an unbalanced
+/// delimiter of another kind inside the group cannot end it early.
+fn group_end(tokens: &[RustToken], open: usize) -> Option<usize> {
+    let opener = match tokens.get(open) {
+        Some(RustToken::Punct(ch)) => *ch,
+        _ => return None,
+    };
+    let closer = match opener {
+        '(' => ')',
+        '[' => ']',
+        '{' => '}',
+        _ => return None,
+    };
+    let mut depth = 0usize;
+    let mut index = open;
+    while index < tokens.len() {
+        match &tokens[index] {
+            RustToken::Punct(ch) if *ch == opener => depth += 1,
+            RustToken::Punct(ch) if *ch == closer => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index + 1);
+                }
+            }
+            _ => {}
+        }
+        index += 1;
+    }
+    None
+}
+
+/// Parses the signature of the `fn` whose name sits at `start - 1` (the `fn`
+/// keyword is at `start - 2`) and reports how its body starts.
+///
+/// The signature is read by groups only: parameters in `( ... )`, generic
+/// parameters in `< ... >` and any delimited group in a type are skipped as
+/// wholes. Operators inside a type (`<<`, `>>`), a macro call in a return
+/// type (`-> unit!{}`) and a const generic argument (`Tag<{ 1 + 1 }>`)
+/// therefore cannot open or close the body (recheck17 P2-06). A signature
+/// that ends without a body brace or a declaration semicolon is reported as
+/// unsupported rather than guessed at.
+fn item_body_brace(tokens: &[RustToken], start: usize) -> BodyScan {
+    let mut index = start;
+    while index < tokens.len() {
+        match &tokens[index] {
+            RustToken::Punct('{') => return BodyScan::Brace(index),
+            RustToken::Punct(';') => return BodyScan::Declaration,
+            RustToken::Punct('(') | RustToken::Punct('[') => match group_end(tokens, index) {
+                Some(after) => index = after,
+                None => return BodyScan::Unsupported,
+            },
+            RustToken::Punct('<') => {
+                index += 1;
+                let mut angles = 1usize;
+                while index < tokens.len() && angles > 0 {
+                    match &tokens[index] {
+                        RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{') => {
+                            match group_end(tokens, index) {
+                                Some(after) => {
+                                    index = after;
+                                    continue;
+                                }
+                                None => return BodyScan::Unsupported,
+                            }
+                        }
+                        RustToken::Punct('-')
+                            if tokens.get(index + 1) == Some(&RustToken::Punct('>')) =>
+                        {
+                            index += 2;
+                            continue;
+                        }
+                        RustToken::Punct('<') => angles += 1,
+                        RustToken::Punct('>') => angles -= 1,
+                        _ => {}
+                    }
+                    index += 1;
+                }
+                if angles > 0 {
+                    return BodyScan::Unsupported;
+                }
+            }
+            RustToken::Ident(_) if index > start => {
+                if tokens.get(index + 1) == Some(&RustToken::Punct('!')) {
+                    match macro_token_tree_end(tokens, index) {
+                        Some(after) => index = after,
+                        None => return BodyScan::Unsupported,
+                    }
+                } else {
+                    index += 1;
+                }
+            }
+            _ => index += 1,
+        }
+    }
+    BodyScan::Unsupported
 }
 
 /// If `ident` begins a macro invocation (`path ! ...`), returns the index just
@@ -3651,10 +4033,10 @@ fn closure_pipes_end(tokens: &[RustToken], bar: usize) -> Option<usize> {
 ///
 /// A token inside a macro's `( ... )`, `[ ... ]`, or `{ ... }` is text passed
 /// to the macro, not code that runs, so a helper named there is not a call
-/// (recheck16 P2-05).
+/// and a `#[test] fn` there is not a declaration (recheck16 P2-05, recheck17
+/// P2-07). `macro_rules! name { ... }` is skipped the same way.
 fn macro_token_tree_end(tokens: &[RustToken], ident: usize) -> Option<usize> {
     let mut cursor = ident + 1;
-    // A path like `std::stringify` continues after `::`.
     while tokens.get(cursor) == Some(&RustToken::Punct(':'))
         && tokens.get(cursor + 1) == Some(&RustToken::Punct(':'))
     {
@@ -3668,181 +4050,467 @@ fn macro_token_tree_end(tokens: &[RustToken], ident: usize) -> Option<usize> {
         return None;
     }
     cursor += 1;
-    let (open, close) = match tokens.get(cursor) {
-        Some(RustToken::Punct('(')) => ('(', ')'),
-        Some(RustToken::Punct('[')) => ('[', ']'),
-        Some(RustToken::Punct('{')) => ('{', '}'),
-        _ => return None,
-    };
-    let mut depth = 0usize;
-    while cursor < tokens.len() {
-        match &tokens[cursor] {
-            RustToken::Punct(ch) if *ch == open => depth += 1,
-            RustToken::Punct(ch) if *ch == close => {
-                depth -= 1;
-                if depth == 0 {
-                    return Some(cursor + 1);
-                }
-            }
-            _ => {}
-        }
+    if let Some(RustToken::Ident(_)) = tokens.get(cursor)
+        && matches!(
+            tokens.get(cursor + 1),
+            Some(RustToken::Punct('(')) | Some(RustToken::Punct('[')) | Some(RustToken::Punct('{'))
+        )
+    {
         cursor += 1;
+    }
+    group_end(tokens, cursor)
+}
+
+/// Returns whether the macro invoked at `ident` is a name-only macro whose
+/// arguments are not evaluated as expressions (`stringify!`, `concat!`,
+/// `macro_rules!` and the like).
+fn inert_macro(tokens: &[RustToken], ident: usize) -> bool {
+    let mut name = match tokens.get(ident) {
+        Some(RustToken::Ident(word)) => word.as_str(),
+        _ => return false,
+    };
+    let mut cursor = ident + 1;
+    while tokens.get(cursor) == Some(&RustToken::Punct(':'))
+        && tokens.get(cursor + 1) == Some(&RustToken::Punct(':'))
+    {
+        cursor += 2;
+        match tokens.get(cursor) {
+            Some(RustToken::Ident(word)) => {
+                name = word.as_str();
+                cursor += 1;
+            }
+            _ => return false,
+        }
+    }
+    if tokens.get(cursor) != Some(&RustToken::Punct('!')) {
+        return false;
+    }
+    matches!(
+        name,
+        "stringify"
+            | "concat"
+            | "env"
+            | "option_env"
+            | "line"
+            | "column"
+            | "file"
+            | "module_path"
+            | "include"
+            | "include_str"
+            | "include_bytes"
+            | "cfg"
+            | "macro_rules"
+    )
+}
+
+/// Returns whether the `|` at `index` opens a closure rather than standing
+/// for the logical OR operator.
+///
+/// A closure's pipes follow directly on an expression position: the previous
+/// token is an operator, an opening delimiter, `=`, `,`, `;` or a keyword
+/// such as `move`. `||` after an expression (`a || f()`) is disjunction and
+/// its right side runs, so the scan must not skip it (recheck17 P2-07).
+fn closure_opens(tokens: &[RustToken], index: usize) -> bool {
+    match index.checked_sub(1).and_then(|i| tokens.get(i)) {
+        None => true,
+        Some(RustToken::Punct(ch)) => matches!(
+            ch,
+            '(' | '['
+                | '{'
+                | ','
+                | '='
+                | ';'
+                | '!'
+                | '&'
+                | '+'
+                | '-'
+                | '*'
+                | '/'
+                | '%'
+                | '<'
+                | '>'
+                | ':'
+        ),
+        Some(RustToken::Ident(word)) => {
+            matches!(word.as_str(), "return" | "let" | "move" | "in" | "async")
+        }
+        _ => false,
+    }
+}
+
+/// Returns the index just past the closure whose pipes open at `bar`, or
+/// `None` when the pipes are not a closure.
+///
+/// The body runs to the end of its expression: a block body ends at its
+/// closing brace, and an expression body ends at the next `,`, `;` or
+/// closing delimiter at the closure's own nesting depth (recheck17 P2-07).
+/// A `match` arm's leading `|` pattern is not a closure: its `=>` is
+/// recognised and the arm is scanned as ordinary code.
+fn closure_end(tokens: &[RustToken], bar: usize) -> Option<usize> {
+    if !closure_opens(tokens, bar) {
+        return None;
+    }
+    let mut index = bar + 1;
+    if tokens.get(index) == Some(&RustToken::Punct('|')) {
+        index += 1;
+    } else {
+        let mut depth = 0usize;
+        while index < tokens.len() {
+            match &tokens[index] {
+                RustToken::Punct('(') | RustToken::Punct('[') => depth += 1,
+                RustToken::Punct(')') | RustToken::Punct(']') => depth = depth.saturating_sub(1),
+                RustToken::Punct('=')
+                    if depth == 0 && tokens.get(index + 1) == Some(&RustToken::Punct('>')) =>
+                {
+                    return None;
+                }
+                RustToken::Punct('|') if depth == 0 => break,
+                _ => {}
+            }
+            index += 1;
+        }
+        if tokens.get(index) != Some(&RustToken::Punct('|')) {
+            return None;
+        }
+        index += 1;
+    }
+    if tokens.get(index) == Some(&RustToken::Punct('-'))
+        && tokens.get(index + 1) == Some(&RustToken::Punct('>'))
+    {
+        index += 2;
+        while index < tokens.len()
+            && !matches!(tokens[index], RustToken::Punct('{') | RustToken::Punct('|'))
+        {
+            index += 1;
+        }
+    }
+    match tokens.get(index) {
+        Some(RustToken::Punct('{')) => group_end(tokens, index),
+        _ => {
+            let mut depth = 0usize;
+            while index < tokens.len() {
+                match &tokens[index] {
+                    RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{') => {
+                        depth += 1
+                    }
+                    RustToken::Punct(')') | RustToken::Punct(']') | RustToken::Punct('}') => {
+                        if depth == 0 {
+                            return Some(index);
+                        }
+                        depth -= 1;
+                    }
+                    RustToken::Punct('=')
+                        if depth == 0 && tokens.get(index + 1) == Some(&RustToken::Punct('>')) =>
+                    {
+                        return None;
+                    }
+                    RustToken::Punct(',') | RustToken::Punct(';') if depth == 0 => {
+                        return Some(index + 1);
+                    }
+                    _ => {}
+                }
+                index += 1;
+            }
+            Some(index)
+        }
+    }
+}
+
+/// Returns the string literal in `slot` of a helper call's argument list.
+///
+/// `slot` selects the name argument: `0` for `build_and_run_fixture` and
+/// `check_golden`, `1` for `copy_fixture`. The argument is used only when
+/// the whole argument is one string literal, optionally wrapped in
+/// redundant parentheses; a tuple element, a `let` binding inside a block
+/// or a macro argument is not the name slot (recheck17 P2-08). An argument
+/// that is some other expression is reported as unsupported so the record
+/// needs manual review instead of being silently accepted.
+fn loader_argument(tokens: &[RustToken], call: usize, slot: usize) -> Option<String> {
+    let open = call + 1;
+    if tokens.get(open) != Some(&RustToken::Punct('(')) {
+        return None;
+    }
+    let mut index = open + 1;
+    let mut current = 0usize;
+    while index < tokens.len() {
+        let argument_start = index;
+        let mut depth = 0usize;
+        while index < tokens.len() {
+            match &tokens[index] {
+                RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{') => depth += 1,
+                RustToken::Punct(')') | RustToken::Punct(']') | RustToken::Punct('}') => {
+                    if depth == 0 {
+                        break;
+                    }
+                    depth -= 1;
+                }
+                RustToken::Punct(',') if depth == 0 => break,
+                _ => {}
+            }
+            index += 1;
+        }
+        if current == slot {
+            return bare_string(&tokens[argument_start..index]);
+        }
+        current += 1;
+        if index >= tokens.len() || tokens.get(index) != Some(&RustToken::Punct(',')) {
+            return None;
+        }
+        index += 1;
     }
     None
 }
 
-/// Returns the fixture names passed to the loader call whose identifier is at
-/// `call` and whose `(` is at `call + 1`.
+/// Returns the value of an argument that evaluates to one string literal.
 ///
-/// Only an argument position counts: a string inside a nested `fn` item, a
-/// closure body, or a `let` binding inside a block argument is not passed to
-/// the helper, so it is not evidence that the enclosing test loads a fixture
-/// (recheck16 P2-05). Macro invocations and token trees are not calls and are
-/// skipped by the caller.
-fn loader_arguments(tokens: &[RustToken], call: usize) -> Vec<String> {
-    let mut names = Vec::new();
-    let mut index = call + 2;
-    let mut parens = 1usize;
-    let mut braces = 0usize;
-    // Depth at which the current argument started; a string inside a block
-    // that opened inside the argument list is not an argument.
-    let mut block_depths: Vec<usize> = Vec::new();
-    while index < tokens.len() && parens > 0 {
-        if tokens[index] == RustToken::Ident("fn".to_string()) {
-            if let Some(end) = nested_fn_end(tokens, index) {
-                index = end;
+/// Redundant parentheses around the argument are transparent. A block
+/// argument contributes only its tail expression: a `let` statement, a
+/// discarded inner block or a nested `fn` item inside the block is not the
+/// value the call receives (recheck17 P2-08). Any other expression yields
+/// the unsupported marker so the conformance check asks for manual review.
+fn bare_string(argument: &[RustToken]) -> Option<String> {
+    if argument.is_empty() {
+        return None;
+    }
+    let mut slice = argument;
+    loop {
+        if slice.first() == Some(&RustToken::Punct('('))
+            && slice.last() == Some(&RustToken::Punct(')'))
+            && group_end(slice, 0) == Some(slice.len())
+        {
+            slice = &slice[1..slice.len() - 1];
+            if slice.is_empty() {
+                return None;
+            }
+            continue;
+        }
+        break;
+    }
+    if slice.first() == Some(&RustToken::Punct('{'))
+        && slice.last() == Some(&RustToken::Punct('}'))
+        && group_end(slice, 0) == Some(slice.len())
+    {
+        return bare_string(block_tail(&slice[1..slice.len() - 1])?);
+    }
+    match slice {
+        [RustToken::Str(value)] => Some(format!("\"{value}\"")),
+        _ => Some(UNSUPPORTED_ITEM.to_string()),
+    }
+}
+
+/// Returns the tail expression of a block body, or `None` when the body ends
+/// in a statement rather than an expression.
+///
+/// A `let` or expression statement ends at its `;`; a nested `fn` item or a
+/// block statement ends at its closing brace without a `;`. Neither is part
+/// of the tail expression that follows (recheck17 P2-08).
+fn block_tail(body: &[RustToken]) -> Option<&[RustToken]> {
+    let mut index = 0usize;
+    let mut tail_start = 0usize;
+    while index < body.len() {
+        match &body[index] {
+            RustToken::Punct('(') | RustToken::Punct('[') => {
+                index = group_end(body, index)?;
                 continue;
             }
-        }
-        match &tokens[index] {
-            RustToken::Punct('(') => parens += 1,
-            RustToken::Punct(')') => parens -= 1,
             RustToken::Punct('{') => {
-                braces += 1;
-                block_depths.push(parens);
+                let after = group_end(body, index)?;
+                if index == tail_start {
+                    if after == body.len() {
+                        return Some(&body[index..]);
+                    }
+                    tail_start = after;
+                }
+                index = after;
+                continue;
             }
-            RustToken::Punct('}') => {
-                braces = braces.saturating_sub(1);
-                block_depths.pop();
-            }
-            RustToken::Str(value) if value.ends_with(".rf") => {
-                // A string is this call's argument when it is not inside a
-                // block, or when it is the block's tail expression: the
-                // value the block evaluates to. A string in an earlier
-                // statement of the block (`let _ = "x";`) is not passed.
-                let tail = match &tokens.get(index + 1) {
-                    Some(RustToken::Punct('}')) => true,
-                    Some(RustToken::Punct(',')) => false,
-                    _ => false,
-                };
-                if braces == 0 || tail {
-                    names.push(format!("\"{value}\""));
+            RustToken::Ident(word) if word == "fn" => {
+                if matches!(body.get(index + 1), Some(RustToken::Ident(_))) {
+                    match item_body_brace(body, index + 2) {
+                        BodyScan::Brace(open) => {
+                            let after = group_end(body, open)?;
+                            tail_start = after;
+                            index = after;
+                            continue;
+                        }
+                        BodyScan::Declaration => {}
+                        BodyScan::Unsupported => return None,
+                    }
                 }
             }
+            RustToken::Ident(_) => {
+                if let Some(after) = macro_token_tree_end(body, index) {
+                    let is_definition =
+                        matches!(&body[index], RustToken::Ident(word) if word == "macro_rules");
+                    if is_definition {
+                        tail_start = after;
+                        index = after;
+                        continue;
+                    }
+                    if index == tail_start {
+                        if after == body.len() {
+                            return Some(&body[index..]);
+                        }
+                        tail_start = after;
+                    }
+                    index = after;
+                    continue;
+                }
+            }
+            RustToken::Punct(';') => tail_start = index + 1,
             _ => {}
         }
         index += 1;
     }
-    names
+    let tail = &body[tail_start..];
+    if tail.is_empty() { None } else { Some(tail) }
 }
 
-/// Returns, for every top-level function in `text`, the quoted fixture names
-/// its body passes to a fixture-loading helper (`build_and_run_fixture` or
-/// `copy_fixture`).
+/// Returns, for every function in item scope of `text`, the quoted fixture
+/// names its body passes to a fixture-loading helper.
 ///
-/// Only a `fn` item at brace depth zero is a function in the returned map: a
-/// nested `fn` is its own scope, so its loader calls are not credited to the
-/// enclosing function and its name cannot overwrite another function's
-/// record (recheck12 T5, #176, #177). An ordinary inner block (`if`, `match`,
-/// a block expression) is still part of the function's body. Both the body
-/// scan and the argument scan skip a nested `fn` item whole, so a loader in a
-/// nested function's body or in an argument list is not credited either.
-/// Comments are not tokens, so a fixture named only in a comment is not
-/// loaded; a fixture name in a string that is not an argument to one of
-/// those calls is not loaded either.
+/// Item scope is the file's top level and the inside of `mod` blocks; a
+/// function body is skipped whole, and macro token trees are skipped in the
+/// file scan too, so a `fn` or a loader written inside a macro invocation
+/// or another function is neither a record nor a load (recheck17 P2-07).
+/// Only the helpers with a name slot count: `build_and_run_fixture`,
+/// `copy_fixture` and `check_golden`. The body comes from the item parser's
+/// own boundaries, so a signature with operators, arrays, const generics or
+/// a macro type cannot drift into the body (recheck17 P2-06). Inside the
+/// body the scan skips nested `fn` items, closures and inert macro token
+/// trees, and only the name slot of an argument list counts (recheck17
+/// P2-07/08).
 fn fixture_mentions(text: &str) -> HashMap<String, String> {
     let tokens = lex_rust_tokens(text);
     let mut bodies: HashMap<String, String> = HashMap::new();
-    let mut i = 0usize;
-    let mut brace_depth = 0usize;
-    while i < tokens.len() {
-        match &tokens[i] {
-            RustToken::Punct('{') => {
-                brace_depth += 1;
-                i += 1;
-                continue;
-            }
-            RustToken::Punct('}') => {
-                brace_depth = brace_depth.saturating_sub(1);
-                i += 1;
-                continue;
-            }
-            _ => {}
-        }
-        if brace_depth != 0 || tokens[i] != RustToken::Ident("fn".to_string()) {
-            i += 1;
-            continue;
-        }
-        let Some(RustToken::Ident(name)) = tokens.get(i + 1) else {
-            i += 1;
-            continue;
-        };
-        let Some(end) = nested_fn_end(&tokens, i) else {
-            i += 1;
-            continue;
-        };
-        // The body opens at the first top-level `{` of the item and ends at
-        // `end - 1`, the matching closing brace.
-        let mut open = i + 2;
-        let mut parens = 0usize;
-        let mut brackets = 0usize;
-        while open < end {
-            match &tokens[open] {
-                RustToken::Punct('{') if parens == 0 && brackets == 0 => break,
-                RustToken::Punct('(') => parens += 1,
-                RustToken::Punct(')') => parens = parens.saturating_sub(1),
-                RustToken::Punct('[') => brackets += 1,
-                RustToken::Punct(']') => brackets = brackets.saturating_sub(1),
-                _ => {}
-            }
-            open += 1;
-        }
-        let mut names: Vec<String> = Vec::new();
-        let mut k = open;
-        while k < end {
-            if let RustToken::Punct('|') = &tokens[k] {
-                if let Some(after) = closure_pipes_end(&tokens, k) {
-                    k = after;
-                    continue;
-                }
-            }
-            if let RustToken::Ident(_) = &tokens[k] {
-                if let Some(after) = macro_token_tree_end(&tokens, k) {
-                    k = after;
-                    continue;
-                }
-            }
-            if k > open && tokens[k] == RustToken::Ident("fn".to_string()) {
-                if let Some(skip) = nested_fn_end(&tokens, k) {
-                    k = skip;
-                    continue;
-                }
-            }
-            if let RustToken::Ident(callee) = &tokens[k] {
-                let macro_argument = k > 0 && tokens[k - 1] == RustToken::Punct('!');
-                if (callee == "build_and_run_fixture" || callee == "copy_fixture")
-                    && !macro_argument
-                    && tokens.get(k + 1) == Some(&RustToken::Punct('('))
-                {
-                    names.extend(loader_arguments(&tokens, k));
-                }
-            }
-            k += 1;
-        }
-        bodies.insert(name.clone(), names.join("\n"));
-        i = end;
-    }
+    collect_fixture_owners(&tokens, 0, tokens.len(), &mut bodies);
     bodies
+}
+
+/// Walks the item scope `tokens[start..end]` and records the fixture names
+/// each `fn` item loads.
+fn collect_fixture_owners(
+    tokens: &[RustToken],
+    start: usize,
+    end: usize,
+    bodies: &mut HashMap<String, String>,
+) {
+    let mut i = start;
+    while i < end {
+        if tokens[i] == RustToken::Ident("mod".to_string())
+            && let Some(RustToken::Ident(_)) = tokens.get(i + 1)
+            && tokens.get(i + 2) == Some(&RustToken::Punct('{'))
+            && let Some(after) = group_end(tokens, i + 2)
+        {
+            collect_fixture_owners(tokens, i + 3, after - 1, bodies);
+            i = after;
+            continue;
+        }
+        if tokens[i] == RustToken::Ident("fn".to_string()) {
+            if let Some(RustToken::Ident(name)) = tokens.get(i + 1) {
+                match item_body_brace(tokens, i + 2) {
+                    BodyScan::Brace(open) => {
+                        if let Some(after) = group_end(tokens, open) {
+                            let names = body_fixture_mentions(tokens, open + 1, after - 1);
+                            bodies.insert(name.clone(), names.join("\n"));
+                            i = after;
+                            continue;
+                        }
+                        bodies.insert(name.clone(), UNSUPPORTED_ITEM.to_string());
+                        return;
+                    }
+                    BodyScan::Declaration => {
+                        i += 1;
+                        continue;
+                    }
+                    BodyScan::Unsupported => {
+                        bodies.insert(name.clone(), UNSUPPORTED_ITEM.to_string());
+                        return;
+                    }
+                }
+            }
+            i += 1;
+            continue;
+        }
+        if let RustToken::Ident(_) = &tokens[i] {
+            if let Some(after) = macro_token_tree_end(tokens, i) {
+                i = after;
+                continue;
+            }
+        }
+        if matches!(
+            tokens[i],
+            RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{')
+        ) {
+            if let Some(after) = group_end(tokens, i) {
+                i = after;
+                continue;
+            }
+        }
+        i += 1;
+    }
+}
+
+/// Returns the quoted fixture names a function body `tokens[start..end]`
+/// passes to a fixture-loading helper.
+fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut k = start;
+    while k < end {
+        if tokens[k] == RustToken::Ident("fn".to_string())
+            && matches!(tokens.get(k + 1), Some(RustToken::Ident(_)))
+        {
+            match item_body_brace(tokens, k + 2) {
+                BodyScan::Brace(open) => {
+                    if let Some(after) = group_end(tokens, open) {
+                        k = after;
+                        continue;
+                    }
+                    names.push(UNSUPPORTED_ITEM.to_string());
+                    return names;
+                }
+                BodyScan::Declaration => {
+                    k += 1;
+                    continue;
+                }
+                BodyScan::Unsupported => {
+                    names.push(UNSUPPORTED_ITEM.to_string());
+                    return names;
+                }
+            }
+        }
+        if let RustToken::Ident(_) = &tokens[k] {
+            if inert_macro(tokens, k) {
+                if let Some(after) = macro_token_tree_end(tokens, k) {
+                    k = after;
+                    continue;
+                }
+            }
+        }
+        if tokens[k] == RustToken::Punct('|') {
+            if let Some(after) = closure_end(tokens, k) {
+                k = after;
+                continue;
+            }
+        }
+        if let RustToken::Ident(callee) = &tokens[k] {
+            let slot = match callee.as_str() {
+                "build_and_run_fixture" | "check_golden" => Some(0usize),
+                "copy_fixture" => Some(1usize),
+                _ => None,
+            };
+            if let Some(slot) = slot
+                && tokens.get(k + 1) == Some(&RustToken::Punct('('))
+                && !(k > 0 && tokens[k - 1] == RustToken::Punct('!'))
+            {
+                let name = loader_argument(tokens, k, slot)
+                    .unwrap_or_else(|| UNSUPPORTED_ITEM.to_string());
+                names.push(name);
+            }
+        }
+        k += 1;
+    }
+    names
 }
 
 // recheck8 C7: the fixture ownership check must not accept a mention in a
@@ -4059,17 +4727,20 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
         "a brace in a const generic argument must not end the signature scan: {outer:?}"
     );
 
-    // A nested function whose name is not ASCII cannot be recognised as an
-    // item, so the outer test must not be credited with its loader either:
-    // the scan stops rather than guessing.
-    let non_ascii_name = "#[test]\nfn outer() {\n    fn \u{03bb}() {\n        build_and_run_fixture(\"arith.rf\");\n    }\n}\n";
+    // A nested function whose name is a non-ASCII identifier is recognised
+    // as an item (Unicode XID_Start), so the nested item is skipped and the
+    // outer test is still recorded without its loader.
+    let non_ascii_name = "#[test]\nfn outer() {\n    fn \u{03bb}() {\n        build_and_run_fixture(\"arith.rf\");\n    }\n    build_and_run_fixture(\"hello.rf\");\n}\n";
     let bodies = fixture_mentions(non_ascii_name);
-    if let Some(outer) = bodies.get("outer") {
-        assert!(
-            !outer.contains("arith.rf"),
-            "a nested function with a non-ASCII name must not credit the outer test: {outer:?}"
-        );
-    }
+    let outer = bodies.get("outer").expect("the outer function is recorded");
+    assert!(
+        outer.contains("\"hello.rf\""),
+        "the outer load survives a nested non-ASCII function: {outer:?}"
+    );
+    assert!(
+        !outer.contains("arith.rf"),
+        "a nested function with a non-ASCII name must not credit the outer test: {outer:?}"
+    );
 
     // recheck16 P2-05: inert tokens are not evidence. A macro invocation,
     // an uncalled closure, and a string discarded in an argument block must
@@ -4107,5 +4778,254 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     assert!(
         !outer.contains("arith.rf"),
         "the only .rf literal inside a nested fn must not be credited: {outer:?}"
+    );
+}
+
+// recheck17 P2-06 through P2-08: the ownership scan must read item
+// boundaries by groups, treat a macro token tree as inert, tell a closure
+// from the OR operator, and use only the helper's name slot. Each block
+// below is one counterexample from the review and its control.
+#[test]
+fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
+    let loads = |source: &str, owner: &str, fixture: &str| {
+        let bodies = fixture_mentions(source);
+        let body = bodies.get(owner).expect("the owner is recorded");
+        body.contains(&format!("\"{fixture}\""))
+    };
+
+    // P2-06: operators inside a parameter list's array length, a return
+    // type and a macro type do not shift the body's opening brace, so the
+    // nested function stays skipped and the outer test keeps its own load.
+    let shift_type = "#[test]\nfn owner() {\n    fn hidden(_: [u8; 1 << 1]) {\n        build_and_run_fixture(\"arith.rf\");\n    }\n    build_and_run_fixture(\"hello.rf\");\n}\n";
+    assert!(
+        loads(shift_type, "owner", "hello.rf"),
+        "the outer load survives a nested function with a shifted array length"
+    );
+    assert!(
+        !loads(shift_type, "owner", "arith.rf"),
+        "a nested function with a shifted array length is still skipped"
+    );
+    let shift_in_argument = "#[test]\nfn owner() {\n    build_and_run_fixture({\n        fn hidden(_: [u8; 1 << 1]) {\n            build_and_run_fixture(\"arith.rf\");\n        }\n        \"hello.rf\"\n    });\n}\n";
+    assert!(
+        loads(shift_in_argument, "owner", "hello.rf"),
+        "the argument block's tail is still the fixture"
+    );
+    assert!(
+        !loads(shift_in_argument, "owner", "arith.rf"),
+        "a nested function inside an argument with a shift is skipped"
+    );
+    let shifted_return = "#[test]\nfn owner() {\n    fn hidden() -> Tag<{ 1 < -1 }> {\n        build_and_run_fixture(\"arith.rf\");\n        Tag::<false>\n    }\n    build_and_run_fixture(\"hello.rf\");\n}\n";
+    assert!(
+        loads(shifted_return, "owner", "hello.rf"),
+        "a comparison inside a const generic argument does not end the signature"
+    );
+    assert!(
+        !loads(shifted_return, "owner", "arith.rf"),
+        "the nested function with a shifted const generic is skipped"
+    );
+    let right_shift = "#[test]\nfn owner() {\n    fn hidden() -> Tag<{ (4 >> 1) + { 0 } }> {\n        build_and_run_fixture(\"arith.rf\");\n        Tag::<2>\n    }\n    build_and_run_fixture(\"hello.rf\");\n}\n";
+    assert!(
+        loads(right_shift, "owner", "hello.rf"),
+        "a right shift and a block in a const generic do not end the signature"
+    );
+    assert!(
+        !loads(right_shift, "owner", "arith.rf"),
+        "the nested function with a right shift is skipped"
+    );
+    let macro_type = "#[test]\nfn owner() {\n    fn hidden() -> unit!{} {\n        build_and_run_fixture(\"arith.rf\");\n    }\n    build_and_run_fixture(\"hello.rf\");\n}\n";
+    assert!(
+        loads(macro_type, "owner", "hello.rf"),
+        "a macro type does not stand in for the body brace"
+    );
+    assert!(
+        !loads(macro_type, "owner", "arith.rf"),
+        "the nested function with a macro return type is skipped"
+    );
+    // The U+2118 identifier is not alphabetic but is a valid Rust
+    // identifier start, so the nested item must still be recognised.
+    let unusual_name = "#[test]\nfn owner() {\n    fn \u{2118}() {\n        build_and_run_fixture(\"arith.rf\");\n    }\n    build_and_run_fixture(\"hello.rf\");\n}\n";
+    assert!(
+        loads(unusual_name, "owner", "hello.rf"),
+        "the outer load survives a nested function named with U+2118"
+    );
+    assert!(
+        !loads(unusual_name, "owner", "arith.rf"),
+        "a nested function named with U+2118 is skipped"
+    );
+
+    // P2-07: a macro token tree at file scope is inert. It cannot add a
+    // phantom test and cannot replace a real function's record.
+    let file_scope_macro = "#[test]\nfn owner() { build_and_run_fixture(\"hello.rf\"); }\nconst _: &str = stringify!(#[test] fn owner() {\n    build_and_run_fixture(\"arith.rf\");\n});\n";
+    let bodies = fixture_mentions(file_scope_macro);
+    assert_eq!(
+        bodies.len(),
+        1,
+        "a macro token tree adds no record: {bodies:?}"
+    );
+    assert!(
+        bodies
+            .get("owner")
+            .is_some_and(|body| body.contains("hello.rf")),
+        "the real function keeps its own record: {bodies:?}"
+    );
+    assert!(
+        !bodies
+            .get("owner")
+            .is_some_and(|body| body.contains("arith.rf")),
+        "the macro text does not replace the record: {bodies:?}"
+    );
+    let phantom_only = "#[test]\nfn owner() {}\nconst _: &str = stringify!(#[test] fn phantom() {\n    build_and_run_fixture(\"arith.rf\");\n});\n";
+    assert!(
+        fixture_mentions(phantom_only).get("phantom").is_none(),
+        "a declaration inside a macro tree is not a function"
+    );
+    assert!(
+        !declares_test(phantom_only, "phantom"),
+        "a declaration inside a macro tree is not a test"
+    );
+    assert!(
+        declares_test("#[test]\nfn owner() {}\n", "owner"),
+        "the control: a real declaration is still found"
+    );
+    // A `cfg` that is always false removes the test; a target predicate is
+    // unknown and keeps it.
+    assert!(
+        !declares_test("#[cfg(any())]\n#[test]\nfn phantom() {}\n", "phantom"),
+        "cfg(any()) disables the test"
+    );
+    assert!(
+        !declares_test("#[test]\n#[cfg(false)]\nfn phantom() {}\n", "phantom"),
+        "cfg(false) after #[test] disables the test"
+    );
+    assert!(
+        !declares_test(
+            "#[cfg(all(unix, any()))]\n#[test]\nfn phantom() {}\n",
+            "phantom"
+        ),
+        "cfg(all(..., any())) disables the test"
+    );
+    assert!(
+        declares_test("#[cfg(unix)]\n#[test]\nfn real() {}\n", "real"),
+        "a target predicate is unknown, not false"
+    );
+    assert!(
+        declares_test(
+            "#[test]\n#[cfg(target_os = \"linux\")]\nfn real() {}\n",
+            "real"
+        ),
+        "a target predicate after #[test] keeps the declaration"
+    );
+    assert!(
+        declares_test("#[test]\npub fn real() {}\n", "real"),
+        "a pub test is still a test"
+    );
+    assert!(
+        declares_test("#[test]\npub(crate) fn real() {}\n", "real"),
+        "a pub(crate) test is still a test"
+    );
+    assert!(
+        declares_test("#[test]\nasync fn real() {}\n", "real"),
+        "an async test is still a test"
+    );
+    assert!(
+        declares_test("#[test]\nunsafe fn real() {}\n", "real"),
+        "an unsafe test is still a test"
+    );
+    assert!(
+        declares_test("mod tests {\n    #[test]\n    fn inner() {}\n}\n", "inner"),
+        "a test inside a module is a real test"
+    );
+    assert!(
+        !declares_test("mod _unused {\n    fn hidden() {}\n}\n", "hidden"),
+        "a plain function inside a module is not a test"
+    );
+    // A parameterised closure is not evaluated, while the right side of
+    // `||` is; a match arm's leading `|` is a pattern, not a closure.
+    let parameterised =
+        "#[test]\nfn owner() {\n    let _f = |_: ()| build_and_run_fixture(\"arith.rf\");\n}\n";
+    assert!(
+        !loads(parameterised, "owner", "arith.rf"),
+        "a loader in a parameterised closure must not count"
+    );
+    let typed_closure = "#[test]\nfn owner() {\n    const _: fn(i32) = |_| { build_and_run_fixture(\"arith.rf\"); };\n}\n";
+    assert!(
+        !loads(typed_closure, "owner", "arith.rf"),
+        "a loader in a typed closure must not count"
+    );
+    let or_side = "#[test]\nfn owner() {\n    let _ = false || build_and_run_fixture(\"hello.rf\").status == 0;\n}\n";
+    assert!(
+        loads(or_side, "owner", "hello.rf"),
+        "the right side of || is evaluated and must count"
+    );
+    let match_arm = "#[test]\nfn owner() {\n    match 1 {\n        | 1 => { build_and_run_fixture(\"hello.rf\"); }\n        | _ => {}\n    }\n}\n";
+    assert!(
+        loads(match_arm, "owner", "hello.rf"),
+        "a match arm's leading pattern bar is not a closure"
+    );
+    let macro_rules_definition = "macro_rules! unused { () => { build_and_run_fixture(\"arith.rf\") } }\n#[test]\nfn owner() { build_and_run_fixture(\"hello.rf\"); }\n";
+    let bodies = fixture_mentions(macro_rules_definition);
+    assert!(
+        bodies
+            .get("owner")
+            .is_some_and(|body| body.contains("hello.rf")),
+        "the real load is still recorded: {bodies:?}"
+    );
+    assert!(
+        !bodies.values().any(|body| body.contains("arith.rf")),
+        "a macro definition never expands: {bodies:?}"
+    );
+
+    // P2-08: only the helper's name slot counts. A tuple element, a
+    // discarded inner block, a `let` binding and a temporary directory tag
+    // are not the fixture the helper receives.
+    let tuple_select = "#[test]\nfn owner() {\n    build_and_run_fixture((\"hello.rf\", stringify!(m!(\"arith.rf\"))).0);\n}\n";
+    let bodies = fixture_mentions(tuple_select);
+    let body = bodies.get("owner").expect("the owner is recorded");
+    assert!(
+        body.contains(&UNSUPPORTED_ITEM.to_string()),
+        "a tuple selection is reported as unsupported: {body:?}"
+    );
+    assert!(
+        !body.contains("\"hello.rf\"") && !body.contains("\"arith.rf\""),
+        "no element of a tuple argument is the name slot: {body:?}"
+    );
+    let directory_tag = "#[test]\nfn owner() {\n    let _ = copy_fixture(&TempDir::new(\"arith.rf\"), \"hello.rf\");\n}\n";
+    assert!(
+        loads(directory_tag, "owner", "hello.rf"),
+        "copy_fixture's own name slot is the second argument"
+    );
+    assert!(
+        !loads(directory_tag, "owner", "arith.rf"),
+        "a temporary directory tag is not a fixture name"
+    );
+    let inner_block = "#[test]\nfn owner() {\n    build_and_run_fixture({ let _ = { \"arith.rf\" }; \"hello.rf\" });\n}\n";
+    assert!(
+        loads(inner_block, "owner", "hello.rf"),
+        "the block's tail is still the fixture"
+    );
+    assert!(
+        !loads(inner_block, "owner", "arith.rf"),
+        "a discarded inner block is not the fixture"
+    );
+    let parenthesised_tail = "#[test]\nfn owner() {\n    build_and_run_fixture({ let _ = \"arith.rf\"; (\"hello.rf\") });\n}\n";
+    assert!(
+        loads(parenthesised_tail, "owner", "hello.rf"),
+        "redundant parentheses around the tail are transparent"
+    );
+    let raw_literal = "#[test]\nfn owner() {\n    build_and_run_fixture(r#\"hello.rf\"#);\n}\n";
+    assert!(
+        loads(raw_literal, "owner", "hello.rf"),
+        "a raw string in the name slot is a fixture name"
+    );
+
+    // A record that carries the unsupported marker must not be trusted by
+    // the conformance check, which requires every attributed fixture to be
+    // named by a supported expression.
+    let unparsable = "#[test]\nfn owner() {\n    build_and_run_fixture(choose());\n}\n";
+    let bodies = fixture_mentions(unparsable);
+    assert_eq!(
+        bodies.get("owner").map(String::as_str),
+        Some(UNSUPPORTED_ITEM),
+        "an unparsable name slot must be recorded as unsupported: {bodies:?}"
     );
 }
