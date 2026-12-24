@@ -280,6 +280,8 @@ jobs:
                       != environment["inputs_lock_manifest_digest"]
                   ):
                       fail("%s run for %s records another inputs digest" % (path, name))
+                  if not nonempty_str(workload.get("input_sha256")):
+                      fail("%s workload %s has no input digest" % (path, name))
                   if run.get("input_sha256") != workload.get("input_sha256"):
                       fail("%s run for %s records another input digest" % (path, name))
                   previous = input_digests.setdefault(
@@ -298,18 +300,36 @@ jobs:
                   and exact_int(aggregate.get("program_run_count"), len(runs_flat))
               ):
                   fail("%s aggregate build/program counts disagree with its runs" % path)
-              if aggregate.get("total_output_size_bytes") != sum(
-                  r["output_size_bytes"] for r in runs_flat
+              # The per-run metrics and the aggregate totals are integer
+              # counts or byte values the producer computes with integer
+              # arithmetic; a float here would compare equal to the integer it
+              # replaced (2048.0 == 2048) and slip past a plain != (recheck20).
+              for metric in (
+                  "wall_time_ms",
+                  "time_tool_elapsed_s",
+                  "program_wall_time_ms",
               ):
-                  fail("%s aggregate output size disagrees with its runs" % path)
-              if aggregate.get("total_bytes_written") != sum(
-                  r["bytes_written"] for r in runs_flat
+                  if any(
+                      type(r.get(metric)) not in (int, float) for r in runs_flat
+                  ):
+                      fail("%s run %s is not a number" % (path, metric))
+              for metric in (
+                  "peak_resident_kib",
+                  "filesystem_output_blocks",
+                  "bytes_written",
+                  "output_size_bytes",
+                  "output_allocated_bytes",
               ):
-                  fail("%s aggregate bytes written disagrees with its runs" % path)
-              if aggregate.get("total_peak_resident_kib_sum") != sum(
-                  r["peak_resident_kib"] for r in runs_flat
+                  if any(type(r.get(metric)) is not int for r in runs_flat):
+                      fail("%s run %s is not an integer" % (path, metric))
+              for metric, field in (
+                  ("output_size_bytes", "total_output_size_bytes"),
+                  ("bytes_written", "total_bytes_written"),
+                  ("peak_resident_kib", "total_peak_resident_kib_sum"),
               ):
-                  fail("%s aggregate peak RSS sum disagrees with its runs" % path)
+                  expected_total = sum(r[metric] for r in runs_flat)
+                  if not exact_int(aggregate.get(field), expected_total):
+                      fail("%s aggregate %s disagrees with its runs" % (path, field))
           if len(by_name) != 4:
               fail(
                   "expected four workloads across the records, found %s"
@@ -472,10 +492,39 @@ jobs:
           artifact_id = sys.argv[5]
           artifact_digest = sys.argv[6]
           files = []
+          manifest_problem = None
           if manifest_path.is_file():
-              manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-              files = manifest.get("files", [])
-          found = sorted(entry.get("path") for entry in files)
+              try:
+                  manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+              except ValueError as error:
+                  manifest = None
+                  manifest_problem = "the manifest is not valid JSON: %s" % error
+              if not isinstance(manifest, dict):
+                  if manifest_problem is None:
+                      manifest_problem = "the manifest is not a JSON object"
+                  files = []
+              else:
+                  files = manifest.get("files", [])
+              if manifest_problem is not None:
+                  files = []
+              elif not isinstance(files, list) or not all(
+                  isinstance(entry, dict)
+                  and isinstance(entry.get("path"), str)
+                  and isinstance(entry.get("sha256"), str)
+                  and entry["sha256"] != ""
+                  for entry in files
+              ):
+                  manifest_problem = "the manifest entries are malformed"
+                  files = []
+              elif (
+                  type(manifest.get("expected_attempts")) is not int
+                  or manifest.get("expected_attempts") != expected_attempts
+              ):
+                  manifest_problem = (
+                      "the manifest expected_attempts is %r, expected %d"
+                      % (manifest.get("expected_attempts"), expected_attempts)
+                  )
+          found = sorted(entry["path"] for entry in files)
           expected = sorted(
               "attempt-%d/%s" % (n, name)
               for n in range(1, expected_attempts + 1)
@@ -483,7 +532,10 @@ jobs:
           )
           lines = ["", "#### Measurement record upload", ""]
           status = 0
-          if outcome == "success" and found != expected:
+          if manifest_problem is not None:
+              lines.append("::error::The measurement manifest is invalid: %s" % manifest_problem)
+              status = 1
+          elif outcome == "success" and found != expected:
               lines.append(
                   "::error::The measurement step succeeded but the record set is "
                   "incomplete or has extra files: %s" % found
