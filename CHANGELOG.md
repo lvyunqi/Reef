@@ -52,6 +52,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck17 R17-P3-05 remaining item: `scripts/measure_reef_build.py` now
+  compares the working directory's entry list before and after each build.
+  The build runs with `cwd` set to the input directory, and REQ-087 also says
+  the compiler leaves no other files in the working directory; previously
+  only the output directory was inventoried, so a leftover in the working
+  directory went unseen. The build guide's contract table names that check.
 - recheck20: `docs/guide.md` no longer says a `No stdout` row's loading test
   is "counted by an assertion". `repo-checks` only requires that the named
   test's own body passes the fixture to a loader helper at its name slot;

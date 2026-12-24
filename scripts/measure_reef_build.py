@@ -338,6 +338,12 @@ def measure_one(
         "-o",
         str(output_path),
     ]
+    # REQ-087 also says the compiler leaves no other files in the working
+    # directory. The build runs with cwd=input_dir, so its entry list must be
+    # unchanged after the build; a leftover there would otherwise go unseen
+    # because output_dir is the only directory the script inventories
+    # (recheck17 P3-05).
+    inputs_before = sorted(entry.name for entry in input_dir.iterdir())
     started = time.perf_counter_ns()
     proc = subprocess.run(
         argv,
@@ -356,6 +362,12 @@ def measure_one(
     if proc.stdout or proc.stderr:
         raise RuntimeError(
             "reef build %s run %d wrote stdout/stderr" % (workload, run_index)
+        )
+    inputs_after = sorted(entry.name for entry in input_dir.iterdir())
+    if inputs_after != inputs_before:
+        raise RuntimeError(
+            "reef build %s run %d changed the working directory: %r -> %r"
+            % (workload, run_index, inputs_before, inputs_after)
         )
     if not output_path.is_file():
         raise RuntimeError(

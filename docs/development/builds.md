@@ -255,8 +255,9 @@ None of those totals is a disk figure and none is a performance threshold.
 
 Behavior checks, which the script enforces and the metrics do not replace:
 
-1. Every build must exit 0, write nothing to stdout or stderr, and leave
-exactly the one expected file in its output directory.
+1. Every build must exit 0, write nothing to stdout or stderr, leave
+exactly the one expected file in its output directory, and leave the working
+directory (where the build runs) with the same entries it had before.
 2. Every produced program must exit 0, write nothing to stderr, and print
    exactly the expected stdout for its workload.
 3. A failed check ends the step with a nonzero status, and a summary that
@@ -272,7 +273,7 @@ path could quietly break:
 | Contract clause | What the measurement would catch |
 | --- | --- |
 | [`REQ-087`](../spec/cli.md): a successful build is silent | A compiler that starts printing progress, a summary or a warning on a successful build |
-| [`REQ-087`](../spec/cli.md): the object file is removed and nothing else is left behind | An intermediate object file, a temporary link script or any extra entry in the output directory |
+| [`REQ-087`](../spec/cli.md): the object file is removed and nothing else is left behind | An intermediate object file, a temporary link script, any extra entry in the output directory, or a new entry left in the working directory the build runs in |
 | [`REQ-084`](../spec/cli.md): the compiler never executes the program during a build | A build that reports the program's output, or a program that fails only when it never ran |
 
 Recorded once per attempt, not per build: the attempt index, the runner image
