@@ -52,6 +52,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck20: `docs/guide.md` no longer says a `No stdout` row's loading test
+  is "counted by an assertion". `repo-checks` only requires that the named
+  test's own body passes the fixture to a loader helper at its name slot;
+  it does not require an assertion on that load.
 - recheck20: `docs/development/m1-review.md` order 4 now states what the
   baseline `repo-checks` actually proved: fixtures and declared tests existed
   and, when the named test had one literal `assert_ran`, each listed value
