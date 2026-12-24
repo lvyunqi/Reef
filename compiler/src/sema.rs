@@ -112,7 +112,7 @@ enum Context {
     /// An operand of `==` or `!=`, which requires both operands to have
     /// the same type (`Int` or `Bool`); the other operand's type when it is
     /// already known.
-    OperandSame(Option<HType>),
+    OperandSame(Option<HType>, bool),
     /// An operand of an operator whose own result type cannot satisfy the
     /// surrounding position (a condition, `return`, tail, or expected type).
     /// `wanted` is the operand type the operator requires when it is known,
@@ -125,6 +125,10 @@ enum Context {
         /// other operators and for a sibling whose type is not yet known
         /// (recheck21 P2-01).
         peer: Option<HType>,
+        /// Whether that sibling call sits directly inside parentheses, so a
+        /// help that moves it to a statement also names the unwrapping
+        /// (recheck22 P3-01).
+        peer_wrapped: bool,
         result: HType,
         needed: HType,
         kind: NeedKind,
@@ -516,10 +520,14 @@ impl Checker<'_> {
             // checked before its result against the expected type.
             let args = self.print_arguments(args)?;
             if expected != HType::Unit {
+                // A `print` passed as an argument of a parenthesised call is
+                // not itself wrapped, so its help must not name the outer
+                // parentheses (recheck22 P3-01).
+                let wrapped = is_parenthesised(expr);
                 return Err(print_where_value_in(
                     *kw_loc,
                     Context::Expected(expected),
-                    self.parenthesised,
+                    wrapped,
                 ));
             }
             return Ok(hir::Expr {
@@ -829,14 +837,16 @@ impl Checker<'_> {
                 let result_type = binary_result_type(*op);
                 let (lhs, rhs) = match op {
                     BinOp::Eq | BinOp::Ne => {
-                        let lhs_context = comparison_operand_context(self.context, None);
+                        let lhs_wrapped = is_parenthesised(lhs);
+                        let lhs_context = comparison_operand_context(self.context, None, false);
                         let lhs = self.value_in(lhs, lhs_context)?;
                         // The right operand sees the left operand's type,
                         // including unit: unit can never be an operand of
                         // `==` or `!=`, so the help must say to replace the
                         // unit side instead of speaking of "the other side's
                         // type" as if it could be matched (recheck8 A7).
-                        let rhs_context = comparison_operand_context(self.context, Some(lhs.ty));
+                        let rhs_context =
+                            comparison_operand_context(self.context, Some(lhs.ty), lhs_wrapped);
                         let rhs = self.value_in(rhs, rhs_context)?;
                         (lhs, rhs)
                     }
@@ -1182,14 +1192,14 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                 expected.name(),
                 type_article(expected)
             ),
-            Context::OperandSame(Some(HType::Unit)) => format!(
+            Context::OperandSame(Some(HType::Unit), _) => format!(
                 "declare the variable with `let {name}: Int = ...;` before this use, or fix the spelling, and replace the `()` operand with a value of the same type."
             ),
-            Context::OperandSame(Some(ty)) => format!(
+            Context::OperandSame(Some(ty), _) => format!(
                 "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling.",
                 ty.name()
             ),
-            Context::OperandSame(None) => format!(
+            Context::OperandSame(None, _) => format!(
                 "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type."
             ),
             Context::Condition => format!(
@@ -1202,6 +1212,7 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
             Context::OperandCut {
                 wanted,
                 peer: _,
+                peer_wrapped: _,
                 result,
                 needed,
                 kind,
@@ -1358,7 +1369,7 @@ fn function_used_as_value(
                 )
             }
         }
-        Context::OperandSame(other) => match other {
+        Context::OperandSame(other, _) => match other {
             Some(HType::Unit) => {
                 // The other operand is unit: both sides need a real value
                 // type, because matching `()` would only produce E1104
@@ -1444,6 +1455,7 @@ fn function_used_as_value(
         Context::OperandCut {
             wanted,
             peer: _,
+            peer_wrapped: _,
             result,
             needed,
             kind,
@@ -1571,7 +1583,7 @@ fn variable_called_as_function(
                 )
             }
         }
-        Context::OperandSame(other) => match other {
+        Context::OperandSame(other, _) => match other {
             Some(HType::Unit) => format!(
                 "remove the argument list after `{name}` to use its `{}` value, and replace the `()` operand with {}; unit can never be an operand of `==` or `!=`.",
                 variable_type.name(),
@@ -1619,6 +1631,7 @@ fn variable_called_as_function(
         Context::OperandCut {
             wanted,
             peer: _,
+            peer_wrapped: _,
             result,
             needed,
             kind,
@@ -1691,20 +1704,21 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
             wanted.name(),
             wanted.name()
         ),
-        Context::OperandSame(Some(ty)) if ty != HType::Unit => format!(
+        Context::OperandSame(Some(ty), _) if ty != HType::Unit => format!(
             "{declare} `{}` and call it as `{name}(...)`, because the other operand has type `{}`.",
             ty.name(),
             ty.name()
         ),
-        Context::OperandSame(Some(HType::Unit)) => format!(
+        Context::OperandSame(Some(HType::Unit), _) => format!(
             "{declare} `Int` or `Bool` and call it as `{name}(...)`, and replace the `()` operand, because unit cannot be an operand of `==` or `!=`."
         ),
-        Context::OperandSame(None) => format!(
+        Context::OperandSame(None, _) => format!(
             "{declare} `Int` or `Bool` and call it as `{name}(...)` so both operands have the same type."
         ),
         Context::OperandCut {
             wanted,
             peer: _,
+            peer_wrapped: _,
             result,
             needed,
             kind,
@@ -1730,7 +1744,7 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
         ),
         Context::Expected(_)
         | Context::Tail(_)
-        | Context::OperandSame(Some(_))
+        | Context::OperandSame(Some(_), _)
         | Context::Discarded => {
             "declare the function at the top level, or fix the spelling of the name.".to_string()
         }
@@ -1842,7 +1856,7 @@ fn wrong_argument_count(
                 )
             }
         }
-        Context::OperandSame(Some(ty)) if ty != HType::Unit => {
+        Context::OperandSame(Some(ty), _) if ty != HType::Unit => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == ty {
                 format!("{call}.")
@@ -1863,12 +1877,18 @@ fn wrong_argument_count(
         // operand, so fixing the count alone still leaves the comparison
         // rejected (E1104). The help names both steps, because following
         // only the first one leaves the program rejected (REQ-072, recheck20).
-        Context::OperandSame(Some(HType::Unit)) => {
+        Context::OperandSame(Some(HType::Unit), peer_wrapped) => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
-                format!(
-                    "{call}, call both it and the `()` operand as statements first, and compare two values of the same type, because unit cannot be an operand of `==` or `!=`."
-                )
+                if peer_wrapped {
+                    format!(
+                        "{call}, remove the parentheses around the `()` operand, call both it and the call as statements first, and compare two values of the same type, because unit cannot be an operand of `==` or `!=`."
+                    )
+                } else {
+                    format!(
+                        "{call}, call both it and the `()` operand as statements first, and compare two values of the same type, because unit cannot be an operand of `==` or `!=`."
+                    )
+                }
             } else {
                 let value = if callee_return == HType::Int {
                     "an `Int` value"
@@ -1900,7 +1920,7 @@ fn wrong_argument_count(
         // does a value callee when the other side has another type. The help
         // names both steps, because following only the count leaves the
         // comparison rejected (REQ-072, recheck18 item 1).
-        Context::OperandSame(None) => {
+        Context::OperandSame(None, _) => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
                 format!(
@@ -1921,6 +1941,7 @@ fn wrong_argument_count(
         Context::OperandCut {
             wanted,
             peer,
+            peer_wrapped,
             result,
             needed,
             kind,
@@ -1949,22 +1970,42 @@ fn wrong_argument_count(
                     // A comparison cut whose sibling was already checked:
                     // naming only the count would leave the comparison
                     // rejected, so each arm also names the operand edit
-                    // (recheck21 P2-01).
+                    // (recheck21 P2-01, recheck22 P2-01).
+                    (Some(HType::Unit), HType::Unit) if peer_wrapped => format!(
+                        "{call}, remove the parentheses around the `()` operand, call both it and the call as statements first, and compare two values of the same type, {step}."
+                    ),
                     (Some(HType::Unit), HType::Unit) => format!(
                         "{call}, call both it and the `()` operand as statements first, and compare two values of the same type, {step}."
                     ),
+                    (Some(HType::Unit), ret) if peer_wrapped => format!(
+                        "{call} to produce {}, remove the parentheses around the `()` operand and call it as a statement too, then compare the result with another `{}` expression, {step}.",
+                        type_article(ret),
+                        ret.name()
+                    ),
                     (Some(HType::Unit), ret) => format!(
-                        "{call} to produce {}, call the `()` operand as a statement too, and compare the two values, {step}.",
-                        type_article(ret)
+                        "{call} to produce {}, call the `()` operand as a statement too, and compare the result with another `{}` expression, {step}.",
+                        type_article(ret),
+                        ret.name()
                     ),
                     (Some(ty), HType::Unit) => format!(
-                        "{call}, then call it as a statement first, because the function returns no value, and replace the `()` operand with {} instead, {step}.",
-                        operand_article(ty)
+                        "{call}, then call it as a statement first, because the function returns no value, and compare the `{}` operand with another `{}` expression, {step}.",
+                        ty.name(),
+                        ty.name()
                     ),
                     (Some(ty), ret) if ret != ty => format!(
-                        "{call}, then compare its `{}` result with {} expression, {step}.",
+                        "{call} to produce {}, and replace the `{}` operand with {} so both operands have type `{}`, {step}.",
+                        type_article(ret),
+                        ty.name(),
+                        operand_article(ret),
+                        ret.name()
+                    ),
+                    (None, HType::Unit) => format!(
+                        "{call}, then call it as a statement first, because the function returns no value, and compare two values of the same type, either `Int` or `Bool`, replacing the other operand if it is not a value, {step}."
+                    ),
+                    (None, ret) => format!(
+                        "{call}, then compare its `{}` result with another `{}` expression, replacing the other operand if it has another type, because both operands must have the same type, {step}.",
                         ret.name(),
-                        operand_article(ty)
+                        ret.name()
                     ),
                     (_, _) => format!("{call}, {step}."),
                 },
@@ -2065,6 +2106,7 @@ fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType)
     {
         return Context::OperandCut {
             peer: None,
+            peer_wrapped: false,
             wanted: Some(wanted),
             result: outer_result,
             needed,
@@ -2079,6 +2121,7 @@ fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType)
         let (source, produces) = unary_source(op);
         return Context::OperandCut {
             peer: None,
+            peer_wrapped: false,
             wanted: Some(wanted),
             result,
             needed,
@@ -2131,6 +2174,7 @@ fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> C
     {
         return Context::OperandCut {
             peer: None,
+            peer_wrapped: false,
             wanted: Some(wanted),
             result: outer_result,
             needed,
@@ -2145,6 +2189,7 @@ fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> C
         let (source, produces) = binary_source(op);
         return Context::OperandCut {
             peer: None,
+            peer_wrapped: false,
             wanted: Some(wanted),
             result,
             needed,
@@ -2156,7 +2201,11 @@ fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> C
     Context::Operand(wanted)
 }
 
-fn comparison_operand_context(outer: Context, other: Option<HType>) -> Context {
+fn comparison_operand_context(
+    outer: Context,
+    other: Option<HType>,
+    other_wrapped: bool,
+) -> Context {
     // Keep an outer mismatch already recorded by an enclosing operator; the
     // comparison operands only know that both sides must share one type
     // (recheck12 A1).
@@ -2172,6 +2221,7 @@ fn comparison_operand_context(outer: Context, other: Option<HType>) -> Context {
         return Context::OperandCut {
             wanted: None,
             peer: other,
+            peer_wrapped: other_wrapped,
             result: outer_result,
             needed,
             kind,
@@ -2186,6 +2236,7 @@ fn comparison_operand_context(outer: Context, other: Option<HType>) -> Context {
         return Context::OperandCut {
             wanted: None,
             peer: other,
+            peer_wrapped: other_wrapped,
             result,
             needed,
             kind,
@@ -2193,7 +2244,7 @@ fn comparison_operand_context(outer: Context, other: Option<HType>) -> Context {
             produces: "a comparison produces a `Bool`",
         };
     }
-    Context::OperandSame(other)
+    Context::OperandSame(other, other_wrapped)
 }
 
 /// The type a surrounding position requires, when it requires a value type.
@@ -2206,7 +2257,7 @@ fn required_type(context: Context) -> Option<HType> {
         Context::Expected(ty) | Context::Tail(ty) | Context::Operand(ty) if ty != HType::Unit => {
             Some(ty)
         }
-        Context::OperandSame(Some(ty)) if ty != HType::Unit => Some(ty),
+        Context::OperandSame(Some(ty), _) if ty != HType::Unit => Some(ty),
         Context::OperandCut { needed, .. } => Some(needed),
         _ => None,
     }
@@ -2642,7 +2693,7 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
                 operand_article(wanted)
             ),
         ),
-        Context::OperandSame(Some(ty)) if ty != HType::Unit => Diagnostic::new(
+        Context::OperandSame(Some(ty), _) if ty != HType::Unit => Diagnostic::new(
             codes::E1105,
             location,
             "expression produces no value",
@@ -2770,7 +2821,7 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
                 operand_article(wanted)
             ),
         ),
-        Context::OperandSame(Some(ty)) if ty != HType::Unit => Diagnostic::new(
+        Context::OperandSame(Some(ty), _) if ty != HType::Unit => Diagnostic::new(
             codes::E1111,
             location,
             "`print` cannot be used where a value is required",
@@ -2783,7 +2834,7 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
                 operand_article(ty)
             ),
         ),
-        Context::OperandSame(_) => Diagnostic::new(
+        Context::OperandSame(_, _) => Diagnostic::new(
             codes::E1111,
             location,
             "`print` cannot be used where a value is required",
@@ -2798,6 +2849,7 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
         Context::OperandCut {
             wanted,
             peer: _,
+            peer_wrapped: _,
             result,
             needed,
             kind,
@@ -2997,8 +3049,8 @@ fn string_outside_print(location: Location, context: Context) -> Diagnostic {
                 "a string is not a value; use {} operand, or print the text with `print(...);` instead.",
                 type_article(wanted)
             ),
-            Context::OperandSame(Some(HType::Unit)) => "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement, and compare two values of the same type, either `Int` or `Bool`.".to_string(),
-            Context::OperandSame(Some(ty)) => format!(
+            Context::OperandSame(Some(HType::Unit), _) => "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement, and compare two values of the same type, either `Int` or `Bool`.".to_string(),
+            Context::OperandSame(Some(ty), _) => format!(
                 "a string is not a value; use {} operand, or print the text with `print(...);` instead.",
                 type_article(ty)
             ),
@@ -3013,6 +3065,7 @@ fn string_outside_print(location: Location, context: Context) -> Diagnostic {
             Context::OperandCut {
                 wanted,
                 peer: _,
+                peer_wrapped: _,
                 result,
                 needed,
                 kind,
@@ -5245,7 +5298,8 @@ fn main() { if 0 == n(1) { } }"
             d.help
                 .contains("pass exactly 1 argument to `n` to produce an `Int`")
                 && d.help.contains("call the `()` operand as a statement too")
-                && d.help.contains("compare the two values")
+                && d.help
+                    .contains("compare the result with another `Int` expression")
                 && d.help.contains("print the result in a statement"),
             "{}",
             d.help
@@ -5290,14 +5344,16 @@ fn main() { if 0 == n(1) { } }"
         let d = err("fn log(x: Int) { }\nfn main() { let x = (log()); }");
         assert_eq!(d.code, codes::E1103);
         assert!(d.help.contains("remove the parentheses"), "{}", d.help);
-        // The parenthesised unit side of a comparison: the moving advice
-        // belongs to the call inside the group, not to the peer.
+        // The parenthesised unit side of a comparison: moving `(g());`
+        // verbatim would be E0202, so the help names the unwrapping
+        // (recheck22 P3-01).
         let d = err("fn g() { }\nfn log(x: Int) { }\nfn main() { if (g()) == log() { } }");
         assert_eq!(d.code, codes::E1103);
-        assert!(!d.help.contains("remove the parentheses"), "{}", d.help);
         assert!(
             d.help
-                .contains("call both it and the `()` operand as statements first")
+                .contains("remove the parentheses around the `()` operand")
+                && d.help
+                    .contains("call both it and the call as statements first")
                 && d.help.contains("compare two values of the same type"),
             "{}",
             d.help
@@ -5306,6 +5362,75 @@ fn main() { if 0 == n(1) { } }"
             checked("fn g() { }\nfn log(x: Int) { }\nfn main() { g(); log(1); if 0 == 0 { } }")
                 .is_ok(),
             "the named edit checks"
+        );
+    }
+
+    // recheck22 P2-01 and P3-01: the comparison cut names the operand edit
+    // for a known mismatched peer, for an unknown peer, and unwraps a
+    // parenthesised operand that has to move to a statement.
+    #[test]
+    fn comparison_cut_names_each_operand_repair() {
+        // A known Bool peer beside an Int callee: the peer is replaced, not
+        // described as a Bool to compare with an Int.
+        let d = err("fn n(x: Int) -> Int { x }\nfn main() { true == n() }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help
+                .contains("pass exactly 1 argument to `n` to produce an `Int`")
+                && d.help
+                    .contains("replace the `Bool` operand with an `Int` expression")
+                && d.help.contains("so both operands have type `Int`")
+                && !d.help.contains("expression expression"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn n(x: Int) -> Int { x }\nfn main() { print(0 == n(1)); }").is_ok(),
+            "the named edit checks"
+        );
+        // A value callee on the left with a known Bool peer: the peer is
+        // named as replaceable when it has another type.
+        let d = err("fn n(x: Int) -> Int { x }\nfn main() { n() == true }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help
+                .contains("compare its `Int` result with another `Int` expression")
+                && d.help
+                    .contains("replacing the other operand if it has another type"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn n(x: Int) -> Int { x }\nfn main() { print(n(1) == 0); }").is_ok(),
+            "the named edit checks"
+        );
+        // A unit callee on the left with an unknown peer: the comparison
+        // still needs two comparable values, and the other operand may not
+        // be one yet.
+        let d = err("fn log(x: Int) { }\nfn g() { }\nfn main() { log() != g() }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("call it as a statement first")
+                && d.help.contains("compare two values of the same type")
+                && d.help
+                    .contains("replacing the other operand if it is not a value"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn log(x: Int) { }\nfn g() { }\nfn main() { log(1); g(); print(0 != 0); }")
+                .is_ok(),
+            "the named edit checks"
+        );
+        // A print argument inside a parenthesised call is not itself
+        // wrapped, so its help must not name the outer parentheses.
+        let d = err("fn take(x: Int) { }\nfn main() { (take(print(1))) }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help.contains("keep the `print(...);` as a statement")
+                && !d.help.contains("remove the parentheses"),
+            "{}",
+            d.help
         );
     }
 }
