@@ -100,6 +100,7 @@ jobs:
       - name: Run the full test suite
         run: cargo test --locked --workspace
       - name: Measure the AOT build of the reef compiler
+        id: measure
         shell: bash
         env:
           MEASURE_REVISIONS: ${{ github.event_name == 'workflow_dispatch' && 5 || 3 }}
@@ -125,34 +126,46 @@ jobs:
           summary = Path(sys.argv[2])
           expected_attempts = int(sys.argv[3])
           reports = sorted(root.glob("attempt-*/report.json"))
+          expected_dirs = [
+              "attempt-%d" % n for n in range(1, expected_attempts + 1)
+          ]
+          expected_set = set(expected_dirs)
 
-          # The record set must be complete: every attempt 1..N with four
-          # distinct workloads and one run per workload. A missing report
-          # would otherwise yield a smaller sample that still reads "yes"
+          # The record set must be exactly the attempts this step ran: one
+          # report per attempt 1..N, nothing extra and no renamed copy, each
+          # holding four distinct workloads with one run each whose stdout
+          # matched. A missing, substituted or failed record would otherwise
+          # yield a smaller or mixed table that still reads "yes"
           # (recheck16 P3-01).
-          seen_attempts = []
+          seen = []
           for path in reports:
               name = path.parent.name
-              if not name.startswith("attempt-") or not name[8:].isdigit():
+              if name not in expected_set:
                   raise SystemExit("unexpected measurement record: %s" % path)
-              seen_attempts.append(int(name[8:]))
-          missing = [n for n in range(1, expected_attempts + 1) if n not in seen_attempts]
+              seen.append(name)
+          missing = [name for name in expected_dirs if name not in seen]
           if missing:
-              raise SystemExit("missing measurement records for attempt(s): %s" % missing)
+              raise SystemExit("missing measurement records for: %s" % missing)
           by_name = {}
           for path in reports:
               data = json.loads(path.read_text(encoding="utf-8"))
-              names_in_report = [w["name"] for w in data["workloads"]]
-              if len(set(names_in_report)) != 4:
+              workloads = data["workloads"]
+              names_in_report = [w["name"] for w in workloads]
+              if len(workloads) != 4 or len(set(names_in_report)) != 4:
                   raise SystemExit(
-                      "%s does not hold four distinct workloads: %s"
+                      "%s must hold four distinct workloads: %s"
                       % (path, names_in_report)
                   )
-              for workload in data["workloads"]:
+              for workload in workloads:
                   if len(workload["runs"]) != 1:
                       raise SystemExit(
                           "%s has %d runs for %s, expected 1"
                           % (path, len(workload["runs"]), workload["name"])
+                      )
+                  if workload["runs"][0].get("program_output_matches") is not True:
+                      raise SystemExit(
+                          "%s did not match the expected stdout for %s"
+                          % (path, workload["name"])
                       )
                   bucket = by_name.setdefault(
                       workload["name"], {"runs": [], "attempts": []}
@@ -233,12 +246,14 @@ jobs:
             echo "#### Measurement records"
             echo ""
             if [ -d "$root" ]; then
-              if find "$root" -type f \( -name report.json -o -name summary.md \) -print0 | grep -qz .; then
+              pattern="$root/attempt-*/report.json"
+              summaries="$root/attempt-*/summary.md"
+              if find "$root" -type f \( -path "$pattern" -o -path "$summaries" \) -print0 | grep -qz .; then
                 echo "Retained for this revision:"
                 echo ""
                 while IFS= read -r -d '' found; do
                   printf -- '- `%s`\n' "$found"
-                done < <(find "$root" -type f \( -name report.json -o -name summary.md \) -print0 | sort -z)
+                done < <(find "$root" -type f \( -path "$pattern" -o -path "$summaries" \) -print0 | sort -z)
               else
                 echo "No report.json or summary.md was produced by this run."
               fi
@@ -248,15 +263,47 @@ jobs:
             echo ""
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Keep the measurement record
+        id: measurement
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: reef-aot-build-measurement
           path: |
-            ${{ runner.temp }}/reef-measure/**/report.json
-            ${{ runner.temp }}/reef-measure/**/summary.md
+            ${{ runner.temp }}/reef-measure/attempt-*/report.json
+            ${{ runner.temp }}/reef-measure/attempt-*/summary.md
           if-no-files-found: ignore
           retention-days: 90
+      - name: Confirm the measurement record upload
+        if: always()
+        shell: bash
+        env:
+          ARTIFACT_ID: ${{ steps.measurement.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ steps.measurement.outputs.artifact-digest }}
+          MEASURE_OUTCOME: ${{ steps.measure.outcome }}
+        run: |
+          root="$RUNNER_TEMP/reef-measure"
+          found=0
+          if [ -d "$root" ]; then
+            found=$(find "$root" -type f \( -path "$root/attempt-*/report.json" -o -path "$root/attempt-*/summary.md" \) -print0 | grep -cz . || true)
+          fi
+          {
+            echo ""
+            echo "#### Measurement record upload"
+            echo ""
+            if [ "$found" -eq 0 ]; then
+              if [ "$MEASURE_OUTCOME" = "success" ]; then
+                echo "::error::The measurement step succeeded but produced no report.json or summary.md to upload."
+                exit 1
+              fi
+              echo "No measurement record existed on the runner; nothing was uploaded."
+            elif [ -n "$ARTIFACT_ID" ] && [ -n "$ARTIFACT_DIGEST" ]; then
+              echo "Uploaded reef-aot-build-measurement: artifact id $ARTIFACT_ID, sha256 $ARTIFACT_DIGEST."
+            else
+              echo "::error::Measurement records exist on the runner but the upload produced no artifact id or digest."
+              exit 1
+            fi
+            echo ""
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the Rust front end without the Linux backend
         if: github.event_name == 'workflow_dispatch'

@@ -101,6 +101,35 @@ def sha256_file(path: Path) -> str:
     return sha256_bytes(path.read_bytes())
 
 
+def write_text_atomic(path: Path, text: str) -> None:
+    """Publish a complete file by renaming it into place.
+
+    A reader of the destination never sees a half-written record, so an
+    interruption during a write cannot leave a partial file that later
+    steps mistake for a finished one (recheck16 P3-01).
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle = tempfile.NamedTemporaryFile(
+        "w",
+        encoding="utf-8",
+        newline="\n",
+        dir=path.parent,
+        prefix=path.name + ".",
+        suffix=".tmp",
+        delete=False,
+    )
+    temp_path = Path(handle.name)
+    try:
+        with handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temp_path, path)
+    except BaseException:
+        temp_path.unlink(missing_ok=True)
+        raise
+
+
 def run_checked(argv: list[str]) -> str:
     proc = subprocess.run(
         argv,
@@ -471,7 +500,7 @@ def write_summary(path: Path, payload: dict[str, object]) -> None:
                 )
             )
         lines.append("")
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    write_text_atomic(path, "\n".join(lines) + "\n")
 
 
 def main(argv: list[str]) -> int:
@@ -624,14 +653,10 @@ def main(argv: list[str]) -> int:
         # a later defect in the human-readable summary must not destroy the
         # per-run evidence this script exists to produce.
         if json_path is not None:
-            json_path.parent.mkdir(parents=True, exist_ok=True)
-            json_path.write_text(
-                json.dumps(payload, indent=2, sort_keys=True) + "\n",
-                encoding="utf-8",
-                newline="\n",
+            write_text_atomic(
+                json_path, json.dumps(payload, indent=2, sort_keys=True) + "\n"
             )
         if summary_path is not None:
-            summary_path.parent.mkdir(parents=True, exist_ok=True)
             try:
                 write_summary(summary_path, payload)
             except Exception as error:  # noqa: BLE001 - report, never hide
