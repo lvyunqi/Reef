@@ -21,8 +21,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   set. Each row names a fixture, the standard output the contract
   requires and the test that produces it in CI. `repo-checks` fails when
   a named fixture or test stops existing, when fewer than eight rows
-  remain, or when a listed expected value does not appear in the named
-  test's asserted stdout.
+  remain, when a row is malformed or repeats a fixture-and-test pair, or
+  when a row's expected bytes differ from every literal the named test
+  asserts for that fixture's run.
 - Documentation index, M1 programming guide, design 0002, compiler
   development workflow, delivery plan and build measurement guide.
   Repository checks cover requirement references in the M1 guide and
