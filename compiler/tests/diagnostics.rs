@@ -3702,6 +3702,22 @@ fn declares_test_in(tokens: &[RustToken], start: usize, end: usize, name: &str) 
     let mut disabled = false;
     let mut i = start;
     while i < end {
+        if tokens[i] == RustToken::Punct('#')
+            && tokens.get(i + 1) == Some(&RustToken::Punct('!'))
+            && tokens.get(i + 2) == Some(&RustToken::Punct('['))
+        {
+            if let Some(close) = attribute_end(tokens, i + 1) {
+                // An inner `#![cfg(...)]` applies to the enclosing module:
+                // a cfg that is always false disables the whole scope
+                // (recheck21 P2-05).
+                let attr = &tokens[i + 3..close];
+                if cfg_definitely_false(attr) {
+                    return false;
+                }
+                i = close + 1;
+                continue;
+            }
+        }
         if tokens[i] == RustToken::Punct('#') && tokens.get(i + 1) == Some(&RustToken::Punct('[')) {
             if let Some(close) = attribute_end(tokens, i) {
                 let attr = &tokens[i + 2..close];
@@ -3715,22 +3731,22 @@ fn declares_test_in(tokens: &[RustToken], start: usize, end: usize, name: &str) 
                 continue;
             }
         }
-        if pending_test {
-            match &tokens[i] {
-                RustToken::Ident(word) if word == "pub" => {
-                    i += 1;
-                    if tokens.get(i) == Some(&RustToken::Punct('('))
-                        && let Some(after) = group_end(tokens, i)
-                    {
-                        i = after;
-                    }
-                    continue;
+        // Visibility and function qualifiers sit between an attribute and
+        // the `fn`, and must not clear a pending `#[cfg]` that disables the
+        // item (recheck21 P2-05).
+        if let RustToken::Ident(word) = &tokens[i] {
+            if word == "pub" {
+                i += 1;
+                if tokens.get(i) == Some(&RustToken::Punct('('))
+                    && let Some(after) = group_end(tokens, i)
+                {
+                    i = after;
                 }
-                RustToken::Ident(word) if word == "unsafe" || word == "async" => {
-                    i += 1;
-                    continue;
-                }
-                _ => {}
+                continue;
+            }
+            if word == "unsafe" || word == "async" {
+                i += 1;
+                continue;
             }
         }
         if tokens[i] == RustToken::Ident("fn".to_string()) {
@@ -3841,10 +3857,13 @@ fn cfg_definitely_false(attr: &[RustToken]) -> bool {
     let Some(close) = group_end(attr, 1) else {
         return false;
     };
-    if close != attr.len() {
+    if attr[close..]
+        .iter()
+        .any(|token| token != &RustToken::Punct(','))
+    {
         return false;
     }
-    cfg_expr(&attr[2..attr.len() - 1]) == Some(false)
+    cfg_expr(&attr[2..close - 1]) == Some(false)
 }
 
 /// Evaluates a `cfg` predicate when its truth is known: `all()`, `any()`,
@@ -3866,10 +3885,13 @@ fn cfg_expr(tokens: &[RustToken]) -> Option<bool> {
         return None;
     }
     let close = group_end(rest, 0)?;
-    if close != rest.len() {
+    if rest[close..]
+        .iter()
+        .any(|token| token != &RustToken::Punct(','))
+    {
         return None;
     }
-    let inner = &rest[1..rest.len() - 1];
+    let inner = &rest[1..close - 1];
     match word {
         "all" => {
             let mut unknown = false;
@@ -4411,28 +4433,88 @@ fn collect_fixture_owners(
     end: usize,
     bodies: &mut HashMap<String, String>,
 ) {
+    let mut disabled = false;
     let mut i = start;
     while i < end {
+        if tokens[i] == RustToken::Punct('#')
+            && tokens.get(i + 1) == Some(&RustToken::Punct('!'))
+            && tokens.get(i + 2) == Some(&RustToken::Punct('['))
+        {
+            if let Some(close) = attribute_end(tokens, i + 1) {
+                // An inner `#![cfg(...)]` that is always false disables the
+                // whole scope, so no item in it contributes (recheck21
+                // P2-05).
+                if cfg_definitely_false(&tokens[i + 3..close]) {
+                    return;
+                }
+                i = close + 1;
+                continue;
+            }
+        }
+        if tokens[i] == RustToken::Punct('#') && tokens.get(i + 1) == Some(&RustToken::Punct('[')) {
+            if let Some(close) = attribute_end(tokens, i) {
+                // An item under a cfg that is always false does not compile,
+                // so it must neither add a record nor overwrite an enabled
+                // item's record (recheck21 P2-04).
+                if cfg_definitely_false(&tokens[i + 2..close]) {
+                    disabled = true;
+                }
+                i = close + 1;
+                continue;
+            }
+        }
+        if let RustToken::Ident(word) = &tokens[i] {
+            if word == "pub" {
+                i += 1;
+                if tokens.get(i) == Some(&RustToken::Punct('('))
+                    && let Some(after) = group_end(tokens, i)
+                {
+                    i = after;
+                }
+                continue;
+            }
+            if word == "unsafe" || word == "async" {
+                i += 1;
+                continue;
+            }
+        }
         if tokens[i] == RustToken::Ident("mod".to_string())
             && let Some(RustToken::Ident(_)) = tokens.get(i + 1)
             && tokens.get(i + 2) == Some(&RustToken::Punct('{'))
             && let Some(after) = group_end(tokens, i + 2)
         {
-            collect_fixture_owners(tokens, i + 3, after - 1, bodies);
+            if !disabled {
+                collect_fixture_owners(tokens, i + 3, after - 1, bodies);
+            }
+            disabled = false;
             i = after;
             continue;
         }
         if tokens[i] == RustToken::Ident("fn".to_string()) {
             if let Some(RustToken::Ident(name)) = tokens.get(i + 1) {
+                let item_disabled = disabled;
+                disabled = false;
                 match item_body_brace(tokens, i + 2) {
                     BodyScan::Brace(open) => {
                         if let Some(after) = group_end(tokens, open) {
-                            let names = body_fixture_mentions(tokens, open + 1, after - 1);
-                            bodies.insert(name.clone(), names.join("\n"));
+                            if !item_disabled {
+                                let names = body_fixture_mentions(tokens, open + 1, after - 1);
+                                // Two enabled items with the same short name
+                                // are ambiguous; no row can rely on either
+                                // until qualified references are supported
+                                // (recheck21 P2-04).
+                                if bodies.contains_key(name) {
+                                    bodies.insert(name.clone(), UNSUPPORTED_ITEM.to_string());
+                                } else {
+                                    bodies.insert(name.clone(), names.join("\n"));
+                                }
+                            }
                             i = after;
                             continue;
                         }
-                        bodies.insert(name.clone(), UNSUPPORTED_ITEM.to_string());
+                        if !item_disabled {
+                            bodies.insert(name.clone(), UNSUPPORTED_ITEM.to_string());
+                        }
                         return;
                     }
                     BodyScan::Declaration => {
@@ -4440,7 +4522,9 @@ fn collect_fixture_owners(
                         continue;
                     }
                     BodyScan::Unsupported => {
-                        bodies.insert(name.clone(), UNSUPPORTED_ITEM.to_string());
+                        if !item_disabled {
+                            bodies.insert(name.clone(), UNSUPPORTED_ITEM.to_string());
+                        }
                         return;
                     }
                 }
@@ -4450,6 +4534,7 @@ fn collect_fixture_owners(
         }
         if let RustToken::Ident(_) = &tokens[i] {
             if let Some(after) = macro_token_tree_end(tokens, i) {
+                disabled = false;
                 i = after;
                 continue;
             }
@@ -4459,9 +4544,13 @@ fn collect_fixture_owners(
             RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{')
         ) {
             if let Some(after) = group_end(tokens, i) {
+                disabled = false;
                 i = after;
                 continue;
             }
+        }
+        if tokens[i] != RustToken::Punct(';') {
+            disabled = false;
         }
         i += 1;
     }
@@ -5089,4 +5178,79 @@ fn placeholder_scan_reads_full_identifiers() {
     assert!(!shows_unsubstituted_placeholder(
         "empty {} and spaced { } braces"
     ));
+}
+
+// recheck21 P2-04 and P2-05: a test declaration and its fixture record come
+// from the same enabled item. A disabled same-named item never contributes
+// its load or assertion, an always-false module hides its tests however the
+// attribute is written, and a visibility word keeps the pending cfg.
+#[test]
+fn disabled_items_do_not_supply_test_evidence() {
+    // P2-04: an enabled declaration with a disabled same-named item in
+    // either order must not borrow the disabled body's fixture.
+    let disabled_first = "#[cfg(any())]\n#[test]\nfn owner() {\n    let r = build_and_run_fixture(\"hello.rf\");\n    assert_ran(&r, 0, \"hello\\n\");\n}\n#[test]\nfn owner() { let _ = build_and_run_fixture(\"div_zero.rf\"); }\n";
+    assert!(declares_test(disabled_first, "owner"));
+    let bodies = fixture_mentions(disabled_first);
+    let body = bodies.get("owner").expect("the enabled owner is recorded");
+    assert!(
+        body.contains("div_zero.rf") && !body.contains("hello.rf"),
+        "the enabled item supplies the record, not the disabled one: {body:?}"
+    );
+    let enabled_first = "#[test]\nfn owner() {\n    let r = build_and_run_fixture(\"hello.rf\");\n    assert_ran(&r, 0, \"hello\\n\");\n}\n#[cfg(any())]\n#[test]\nfn owner() { let _ = build_and_run_fixture(\"div_zero.rf\"); }\n";
+    assert!(declares_test(enabled_first, "owner"));
+    let bodies = fixture_mentions(enabled_first);
+    let body = bodies.get("owner").expect("the enabled owner is recorded");
+    assert!(
+        body.contains("hello.rf") && !body.contains("div_zero.rf"),
+        "the disabled same-named item does not replace the record: {body:?}"
+    );
+    // Two enabled items with the same short name are ambiguous: no row can
+    // rely on either one until qualified references are supported.
+    let ambiguous = "#[test]\nfn owner() { build_and_run_fixture(\"hello.rf\"); }\n#[test]\nfn owner() { build_and_run_fixture(\"div_zero.rf\"); }\n";
+    let bodies = fixture_mentions(ambiguous);
+    assert_eq!(
+        bodies.get("owner").map(String::as_str),
+        Some(UNSUPPORTED_ITEM),
+        "two enabled same-named items must be recorded as unsupported: {bodies:?}"
+    );
+
+    // P2-05: a disabled module hides its tests through `pub`, a trailing
+    // comma in the attribute, and an inner `#![cfg(...)]`.
+    assert!(
+        !declares_test(
+            "#[cfg(any())] pub mod cases {\n    #[test]\n    fn owner() { }\n}\n",
+            "owner"
+        ),
+        "a cfg-disabled pub module declares no test"
+    );
+    assert!(
+        !declares_test("#[cfg(any(),)]\n#[test]\nfn phantom() { }\n", "phantom"),
+        "a trailing comma in the cfg list is still always false"
+    );
+    assert!(
+        !declares_test(
+            "#[test]\nmod cases {\n    #![cfg(any())]\n    #[test]\n    fn owner() { }\n}\n",
+            "owner"
+        ),
+        "an inner always-false cfg hides the module's tests"
+    );
+    assert!(
+        declares_test(
+            "#[test]\nmod cases {\n    #![cfg(unix)]\n    #[test]\n    fn owner() { }\n}\n",
+            "owner"
+        ),
+        "an inner target cfg stays enabled"
+    );
+    let inner_disabled = "#[test]\nmod cases {\n    #![cfg(any())]\n    #[test]\n    fn owner() { build_and_run_fixture(\"hello.rf\"); }\n}\n";
+    assert!(
+        !fixture_mentions(inner_disabled).contains_key("owner"),
+        "a disabled module contributes no fixture record"
+    );
+    assert!(
+        declares_test(
+            "#[cfg(unix)] pub fn real() { }\n#[test]\npub(crate) fn owner() { }\n",
+            "owner"
+        ),
+        "the visibility control still declares a pub test"
+    );
 }

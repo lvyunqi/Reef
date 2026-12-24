@@ -394,54 +394,19 @@ def skip_macro_tree(tokens: list[tuple[str, str]], index: int) -> int | None:
 def function_body(tokens: list[tuple[str, str]], name: str) -> list[tuple[str, str]] | None:
     """Returns the body tokens of the item-scope fn named name, or None.
 
-    Only a fn in item scope counts: the walk descends into mod blocks and
-    skips every other function body, so a nested fn with the same name is not
-    taken for the test and an inner item cannot supply the body. The body is
-    the token slice between the opening brace and its matching closing brace.
+    Declaration and body come from one item walk (`collect_items`): an item
+    under a cfg that is always false contributes nothing, so the body of a
+    disabled same-named item is never paired with an enabled declaration,
+    and two enabled items of the same name yield no body at all
+    (recheck21 P2-04). The walk descends into mod blocks and skips every
+    function body, so a nested fn with the same name is not taken for the
+    test and an inner item cannot supply the body. The body is the token
+    slice between the opening brace and its matching closing brace.
     """
-    return _find_function_body(tokens, 0, len(tokens), name)
-
-
-def _find_function_body(
-    tokens: list[tuple[str, str]], start: int, end: int, name: str
-) -> list[tuple[str, str]] | None:
-    i = start
-    while i < end:
-        kind, value = tokens[i]
-        if kind == "ident" and value == "mod" and i + 2 < end and tokens[i + 1][0] == "ident" and tokens[i + 2] == ("punct", "{"):
-            after = group_end(tokens, i + 2)
-            if after is not None:
-                found = _find_function_body(tokens, i + 3, after - 1, name)
-                if found is not None:
-                    return found
-                i = after
-                continue
-        if kind == "ident" and value == "fn" and i + 1 < end and tokens[i + 1][0] == "ident":
-            body_kind, open_at = item_body(tokens, i + 2)
-            if body_kind == "brace" and open_at is not None:
-                after = group_end(tokens, open_at)
-                if after is None:
-                    return None
-                if tokens[i + 1][1] == name:
-                    return tokens[open_at : after]
-                i = after
-                continue
-            if body_kind == "unsupported":
-                return None
-            i += 1
-            continue
-        if kind == "ident":
-            after = skip_macro_tree(tokens, i)
-            if after is not None:
-                i = after
-                continue
-        if kind == "punct" and value in "([{":
-            after = group_end(tokens, i)
-            if after is not None:
-                i = after
-                continue
-        i += 1
-    return None
+    names: set[str] = set()
+    bodies: dict[str, list[tuple[str, str]] | None] = {}
+    collect_items(tokens, 0, len(tokens), names, bodies)
+    return bodies.get(name)
 
 
 def group_end(tokens: list[tuple[str, str]], open_at: int) -> int | None:
@@ -565,9 +530,9 @@ def cfg_value(tokens: list[tuple[str, str]]) -> bool | None:
     if rest[0] != ("punct", "("):
         return None
     close = group_end(rest, 0)
-    if close != len(rest):
+    if close is None or any(token != ("punct", ",") for token in rest[close:]):
         return None
-    inner = rest[1:-1]
+    inner = rest[1 : close - 1]
     items = split_cfg_items(inner)
     if word == "all":
         unknown = False
@@ -622,12 +587,56 @@ def split_cfg_items(tokens: list[tuple[str, str]]) -> list[list[tuple[str, str]]
 
 
 def declared_tests_in(tokens: list[tuple[str, str]], start: int, end: int, names: set[str]) -> None:
-    """Collects the #[test] fn names in the item scope tokens[start:end]."""
+    """Collects the enabled #[test] fn names in the item scope tokens[start:end]."""
+    bodies: dict[str, list[tuple[str, str]] | None] = {}
+    collect_items(tokens, start, end, names, bodies)
+
+
+def cfg_is_false_inner(attr: list[tuple[str, str]]) -> bool:
+    """Whether an inner `#![...]` attribute is a cfg that is always false."""
+    if not attr or attr[0] != ("ident", "cfg"):
+        return False
+    cfg_list = attribute_list(attr, "cfg")
+    return cfg_list is not None and cfg_is_false(cfg_list)
+
+
+def collect_items(
+    tokens: list[tuple[str, str]],
+    start: int,
+    end: int,
+    names: set[str],
+    bodies: dict[str, list[tuple[str, str]] | None],
+) -> None:
+    """Walks the item scope once for test declarations and fn bodies.
+
+    One pass records a name and its body from the same item, so a guide row
+    can never pair a declaration with another item's evidence. An item under
+    a cfg that is always false, or after an inner `#![cfg(...)]` that is
+    always false, contributes nothing, and visibility words such as `pub`
+    keep the pending cfg (recheck21 P2-04, P2-05). Two enabled items with
+    the same name are ambiguous: no body is credited for that name.
+    """
     pending_test = False
     disabled = False
     i = start
     while i < end:
         kind, value = tokens[i]
+        if (
+            kind == "punct"
+            and value == "#"
+            and i + 2 < end
+            and tokens[i + 1] == ("punct", "!")
+            and tokens[i + 2] == ("punct", "[")
+        ):
+            close = group_end(tokens, i + 2)
+            if close is None:
+                return
+            if cfg_is_false_inner(tokens[i + 3 : close - 1]):
+                return
+            pending_test = False
+            disabled = False
+            i = close
+            continue
         if kind == "punct" and value == "#" and i + 1 < end and tokens[i + 1] == ("punct", "["):
             close = group_end(tokens, i + 1)
             if close is not None and close <= end:
@@ -648,18 +657,37 @@ def declared_tests_in(tokens: list[tuple[str, str]], start: int, end: int, names
                     i = after
             continue
         if kind == "ident" and value == "fn":
-            if pending_test and not disabled and i + 2 < end and tokens[i + 1][0] == "ident" and tokens[i + 2] == ("punct", "("):
-                names.add(tokens[i + 1][1])
+            named = i + 1 < end and tokens[i + 1][0] == "ident"
+            name = tokens[i + 1][1] if named else ""
+            if (
+                named
+                and i + 2 < end
+                and tokens[i + 2] == ("punct", "(")
+                and pending_test
+                and not disabled
+            ):
+                names.add(name)
+            item_disabled = disabled
             pending_test = False
             disabled = False
             body_kind, open_at = item_body(tokens, i + 2)
             if body_kind == "brace" and open_at is not None:
                 after = group_end(tokens, open_at)
+                if not item_disabled and named:
+                    if after is None:
+                        bodies[name] = None
+                        return
+                    if name in bodies:
+                        bodies[name] = None
+                    else:
+                        bodies[name] = tokens[open_at:after]
                 if after is None:
                     return
                 i = after
                 continue
             if body_kind == "unsupported":
+                if not item_disabled and named:
+                    bodies[name] = None
                 return
             i += 1
             continue
@@ -668,7 +696,7 @@ def declared_tests_in(tokens: list[tuple[str, str]], start: int, end: int, names
                 after = group_end(tokens, i + 2)
                 if after is not None:
                     if not disabled:
-                        declared_tests_in(tokens, i + 3, after - 1, names)
+                        collect_items(tokens, i + 3, after - 1, names, bodies)
                     pending_test = False
                     disabled = False
                     i = after
