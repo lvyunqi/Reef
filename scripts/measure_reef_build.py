@@ -209,11 +209,16 @@ def mount_point_for(path: Path) -> str:
         return "unknown"
     for line in mounts:
         left, sep, right = line.partition(" - ")
-        fields = left.split()
+        # Linux mountinfo separates fields with single ASCII spaces. Using
+        # `str.split()` would also split on Unicode whitespace such as a
+        # non-breaking space (U+00A0), which is a valid byte in a Linux
+        # filename and belongs to field five (recheck21 P3-08).
+        fields = left.split(" ")
         if len(fields) < 5 or not sep:
             continue
         mount = unescape_mountinfo_path(fields[4])
-        fstype = right.split()[0] if right.split() else "unknown"
+        right_fields = right.split(" ")
+        fstype = right_fields[0] if right_fields and right_fields[0] else "unknown"
         prefix = mount if mount.endswith("/") else mount + "/"
         inside = target == mount or target.startswith(prefix)
         if inside and len(mount) > len(best_mount):
@@ -321,6 +326,7 @@ def measure_one(
     workload: str,
     run_index: int,
     identity: dict[str, object],
+    input_digests: dict[str, str],
 ) -> dict[str, object]:
     output_dir = output_root / ("%s-%d" % (workload, run_index))
     output_dir.mkdir(parents=True)
@@ -343,7 +349,15 @@ def measure_one(
     # unchanged after the build; a leftover there would otherwise go unseen
     # because output_dir is the only directory the script inventories
     # (recheck17 P3-05).
+    # The digest is taken from the staged bytes and checked again before and
+    # after the build; hashing the input only after the build would record a
+    # digest of bytes the compiler may have rewritten (recheck21 P3-07).
+    input_sha256 = input_digests[workload]
     inputs_before = sorted(entry.name for entry in input_dir.iterdir())
+    if sha256_file(input_dir / workload) != input_sha256:
+        raise RuntimeError(
+            "reef build %s run %d: input changed before the build" % (workload, run_index)
+        )
     started = time.perf_counter_ns()
     proc = subprocess.run(
         argv,
@@ -369,6 +383,10 @@ def measure_one(
             "reef build %s run %d changed the working directory: %r -> %r"
             % (workload, run_index, inputs_before, inputs_after)
         )
+    if sha256_file(input_dir / workload) != input_sha256:
+        raise RuntimeError(
+            "reef build %s run %d rewrote its input" % (workload, run_index)
+        )
     if not output_path.is_file():
         raise RuntimeError(
             "reef build %s run %d did not create %s"
@@ -391,7 +409,7 @@ def measure_one(
         "workload": workload,
         "run": run_index,
         "measurement_index": identity["measurement_index"],
-        "input_sha256": sha256_file(input_dir / workload),
+        "input_sha256": input_sha256,
         "compiler_sha256": identity["compiler_sha256"],
         "github_sha": identity["github_sha"],
         "inputs_lock_manifest_digest": identity["inputs_lock_manifest_digest"],
@@ -623,6 +641,10 @@ def main(argv: list[str]) -> int:
             generated, encoding="utf-8", newline="\n"
         )
         expected_stdout[GENERATED_NAME] = expected_generated_output()
+        input_digests = {
+            name: sha256_file(inputs_dir / name)
+            for name in list(EXPECTED_WORKLOADS)
+        }
 
         payload: dict[str, object] = {
             "measurement_index": args.measurement_index,
@@ -649,6 +671,7 @@ def main(argv: list[str]) -> int:
                     workload,
                     run_index + 1,
                     payload["environment"],
+                    input_digests,
                 )
                 for run_index in range(args.runs)
             ]
@@ -689,7 +712,7 @@ def main(argv: list[str]) -> int:
                 raise RuntimeError(
                     "workload %s has a run whose behavior checks failed" % workload
                 )
-            expected_input_sha = sha256_file(inputs_dir / workload)
+            expected_input_sha = input_digests[workload]
             expected_compiler_sha = payload["environment"]["compiler_sha256"]
             expected_sha = payload["environment"]["github_sha"]
             expected_inputs_digest = payload["environment"]["inputs_lock_manifest_digest"]
@@ -709,7 +732,7 @@ def main(argv: list[str]) -> int:
                 {
                     "name": workload,
                     "measurement_index": args.measurement_index,
-                    "input_sha256": sha256_file(inputs_dir / workload),
+                    "input_sha256": input_digests[workload],
                     "input_bytes": (inputs_dir / workload).stat().st_size,
                     "expected_stdout": expected_stdout[workload],
                     "program_wall_median_ms": statistics.median(program_runs),
