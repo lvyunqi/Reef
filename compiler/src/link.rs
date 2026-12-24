@@ -140,15 +140,6 @@ fn remove_tree_with_owner_access(path: &Path) -> std::io::Result<()> {
     fs::remove_dir_all(path)
 }
 
-/// Removes every entry of the scratch directory other than the candidate
-/// output `partial_path`, so a successful build leaves nothing behind in the
-/// working directory (REQ-087, recheck12 B1).
-///
-/// A `cc` wrapper that reports success can still leave extra files or
-/// directories beside the linked output. They are removed before the output
-/// is committed; when an entry still cannot be removed, the error names it
-/// and the build fails before the rename, so the previous output keeps its
-/// bytes and permissions.
 /// Returns the failure message for a directory entry that cannot be read
 /// while cleaning the scratch directory.
 ///
@@ -163,6 +154,49 @@ fn entry_read_error_message(error: &std::io::Error, during_rescan: bool) -> Stri
     }
 }
 
+/// Lists the entries a scratch directory still holds apart from
+/// `partial_path`.
+///
+/// A directory that no longer exists holds nothing, so `NotFound` is an empty
+/// list. Any other failure to enumerate it is returned as an error: the
+/// re-scan is the evidence that the cleanup left nothing behind, and reading
+/// a failure as an empty list would commit the output over a leftover
+/// (recheck18 conditional item). An entry that cannot be read is kept as a
+/// placeholder so the caller still reports a leftover.
+fn remaining_entries(directory: &Path, partial_path: &Path) -> std::io::Result<Vec<String>> {
+    let mut remaining = Vec::new();
+    let entries = match fs::read_dir(directory) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(remaining),
+        Err(error) => return Err(error),
+    };
+    for entry in entries {
+        match entry {
+            Ok(entry) => {
+                if entry.path() != partial_path {
+                    remaining.push(entry.file_name().to_string_lossy().into_owned());
+                }
+            }
+            Err(_error) => {
+                remaining.push("<unreadable entry>".to_string());
+                return Ok(remaining);
+            }
+        }
+    }
+    Ok(remaining)
+}
+
+/// Removes every entry of the scratch directory other than the candidate
+/// output `partial_path`, so a successful build leaves nothing behind in the
+/// working directory (REQ-087, recheck12 B1).
+///
+/// A `cc` wrapper that reports success can still leave extra files or
+/// directories beside the linked output. They are removed before the output
+/// is committed; when an entry still cannot be removed, the error names it
+/// and the build fails before the rename, so the previous output keeps its
+/// bytes and permissions. An entry the re-scan cannot even read is the same
+/// kind of failure: the re-scan is the evidence that nothing remains
+/// (recheck18 conditional item).
 fn remove_scratch_leftovers(scratch: &ScratchDir, partial_path: &Path) -> Result<(), String> {
     let entries = match fs::read_dir(scratch.path()) {
         Ok(entries) => entries,
@@ -206,27 +240,16 @@ fn remove_scratch_leftovers(scratch: &ScratchDir, partial_path: &Path) -> Result
             ));
         }
     }
-    let mut remaining: Vec<String> = Vec::new();
-    if let Ok(entries) = fs::read_dir(scratch.path()) {
-        for entry in entries {
-            match entry {
-                Ok(entry) => {
-                    if entry.path() != partial_path {
-                        remaining.push(entry.file_name().to_string_lossy().into_owned());
-                    }
-                }
-                Err(error) => {
-                    // The re-scan is the evidence that nothing was left
-                    // behind, so an unreadable entry invalidates it instead
-                    // of being skipped (recheck18 conditional item).
-                    if first_error.is_none() {
-                        first_error = Some(entry_read_error_message(&error, true));
-                    }
-                    remaining.push("<unreadable entry>".to_string());
-                }
+    // The re-scan is the evidence that nothing was left behind.
+    let mut remaining = match remaining_entries(scratch.path(), partial_path) {
+        Ok(remaining) => remaining,
+        Err(error) => {
+            if first_error.is_none() {
+                first_error = Some(entry_read_error_message(&error, true));
             }
+            Vec::new()
         }
-    }
+    };
     if remaining.is_empty() {
         if let Some(message) = first_error {
             return Err(message);
@@ -2037,8 +2060,39 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    // A leftover directory that stays after removal is reported as a link
-    // failure naming the remaining entry instead of being silently ignored.
+    // The re-scan's own enumeration failure must fail the cleanup instead of
+    // reading as an empty directory: a scratch directory that cannot be
+    // enumerated leaves the "nothing remains" evidence unproved
+    // (recheck18 conditional item). The path below is a regular file, so
+    // enumerating it fails with a kind other than NotFound on every host that
+    // can run the backend.
+    #[test]
+    fn remaining_entries_reports_an_enumeration_failure() {
+        let base = test_base("scratch-rescan-error");
+        let file = base.join("not-a-directory");
+        fs::write(&file, b"x").expect("write the file");
+        let error = remaining_entries(&file, &base.join("output"))
+            .expect_err("a regular file cannot be enumerated as a directory");
+        assert_ne!(
+            error.kind(),
+            std::io::ErrorKind::NotFound,
+            "the failure is not reported as a missing directory"
+        );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // A scratch directory that does not exist holds nothing, so the re-scan
+    // succeeds with an empty list rather than failing.
+    #[test]
+    fn remaining_entries_accepts_a_missing_directory() {
+        let base = test_base("scratch-rescan-missing");
+        let missing = base.join("absent");
+        let remaining = remaining_entries(&missing, &base.join("output"))
+            .expect("a missing directory holds nothing");
+        assert!(remaining.is_empty(), "{remaining:?}");
+        let _ = fs::remove_dir_all(&base);
+    }
+
     // A directory entry that cannot be read while cleaning the scratch
     // directory is reported as a cleanup failure on both passes, never
     // skipped as if the directory were empty (recheck18 conditional item).
@@ -2058,6 +2112,8 @@ mod tests {
         assert_ne!(first, rescan, "the two passes are distinguishable");
     }
 
+    // A leftover directory that stays after removal is reported as a link
+    // failure naming the remaining entry instead of being silently ignored.
     #[cfg(unix)]
     #[test]
     fn remove_scratch_leftovers_reports_what_remains() {
