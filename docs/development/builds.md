@@ -141,18 +141,28 @@ records from an earlier run in that directory do not survive a failure; CI
 uses a fresh directory per attempt.
 
 A following step selects the record files from a strict pattern:
-`attempt-<digits>/report.json` and `attempt-<digits>/summary.md` only. It
-copies them into a separate upload directory, writes a manifest of their
-paths, sizes and SHA-256 digests, and states plainly when there are none. Other
-paths — a nested lookalike, a `report.json.x.tmp`, a differently spelled
-attempt directory — never reach the upload. A further step uploads the manifest
+`attempt-<digits>/report.json` and `attempt-<digits>/summary.md` only, and only
+for the attempts this run planned (`1..MEASURE_REVISIONS`): an `attempt-04`
+staged in a three-attempt run never reaches the upload. It copies them into a
+separate upload directory, writes a manifest of their paths, sizes and SHA-256
+digests, and states plainly when there are none. When the measurement step
+succeeded, the staged set must be exactly the expected two files per attempt
+and every file must be non-empty; otherwise the step fails without writing a
+manifest. Other paths — a nested lookalike, a `report.json.x.tmp`, a
+differently spelled attempt directory — never reach the upload. A further step uploads the manifest
 and that directory as the `reef-aot-build-measurement` artifact with
 `if-no-files-found: ignore`: a run that failed before the first measurement
 produced nothing to upload and must not fail again while reporting that. A last
-step reads the manifest back and fails when the manifest is malformed, when
-the measurement step succeeded but the set is not exactly the expected two
-files for every attempt it ran, or when records existed but the upload did
-not report both an artifact id and a digest. On the success path it prints
+step reads the manifest back and fails when the manifest is malformed — not
+JSON, not an object, no `files` list, an entry whose `path` is outside the
+planned set or repeated, a `size` that is not a non-negative integer, a
+`sha256` that is not 64 lowercase hex digits, or an `expected_attempts` that
+is not the integer it was passed — when the measurement step succeeded but
+the set is not exactly the expected two non-empty files for every attempt it
+ran, or when records existed but the upload did not report both an artifact
+id and a digest. A missing manifest is accepted only when the measurement did
+not succeed: a successful run with no manifest is a failure, while a failed
+run that produced nothing has no manifest to read. On the success path it prints
 the artifact id, its recorded SHA-256 and the file count. That confirmation
 covers what the runner handed to the artifact service; the manifest lets a
 later reader check the files once downloaded, but nothing here downloads the
@@ -180,15 +190,26 @@ carries the attempt index at the top level, in its environment block, on every
 workload and on every run, plus the expected workload list; every run also
 carries the revision, the compiler digest, the inputs digest and its own input
 digest, and the aggregate block repeats the attempt index, the workload list
-and counts derived from those runs. The step rejects a record whose index does
-not match its directory, whose workload list or order differs from the four
-expected names, whose revision or compiler or inputs digest differs between
-attempts or between a run and its environment block, whose aggregate counts
-disagree with its runs, or whose run records a failed build, a nonzero program
-exit or a missing stdout match. A copied, substituted, mixed or failed record
-therefore fails the step instead of producing a table that still reads `yes`.
-The digest binding shows the records agree with each other; it is not a
-signature, so a reader still trusts the workflow that produced them.
+and counts derived from those runs. The step also compares `github_run_id`, `github_run_attempt` and `github_sha`
+with the workflow run it is executing in, so a record copied from another run
+of the same inputs and index is rejected, requires the digests to be 40- or
+64-character lowercase hex and the generated workload's input digest to equal
+the environment's `generated_workload_sha256`, and requires the stored
+derived numbers to agree with the raw runs: timings finite and non-negative,
+counts non-negative integers, `bytes_written` equal to `filesystem_output_blocks`
+times 512, the compiler's stdout and stderr sizes zero, `program_stderr_bytes`
+zero, `program_stdout_bytes` equal to the UTF-8 length of the workload's
+expected stdout, and the stored `program_wall_median_ms`, `median_wall_time_ms`
+and `median_peak_resident_kib` equal to the medians recomputed from the runs.
+The step rejects a record whose index does not match its directory, whose
+workload list or order differs from the four expected names, whose revision,
+compiler or inputs digest differs between attempts or between a run and its
+environment block, whose aggregate counts disagree with its runs, or whose
+run records a failed build, a nonzero program exit or a missing stdout match.
+A copied, substituted, mixed or failed record therefore fails the step instead
+of producing a table that still reads `yes`. The digest binding shows the
+records agree with each other and with this run; it is not a signature, so a
+reader still trusts the workflow that produced them.
 
 The detailed Markdown summary appended from attempt 1 describes that attempt
 alone and prints per-workload rows. The aggregate block exists only in

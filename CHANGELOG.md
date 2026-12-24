@@ -56,6 +56,21 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck21 P2-10 through P2-12: the three embedded validators in
+  `.github/workflows/ci.yml` now bind a record to the run that made it and
+  reject impossible or contradictory observations. The aggregation compares
+  `github_run_id`, `github_run_attempt` and `github_sha` with the current
+  workflow run, requires 40-/64-character lowercase hex digests, checks the
+  generated workload digest against the environment, and requires the stored
+  medians, block conversion, quiet streams, stdout byte count and non-negative
+  finite numbers to agree with the runs (an infinite or negative value, a
+  `bytes_written` that is not blocks times 512, or a stale median is now
+  rejected). The listing stages only attempts `1..MEASURE_REVISIONS`, refuses
+  an empty `summary.md` or a missing file on success without writing a
+  manifest, and the confirmation requires a `files` list with unique canonical
+  paths in the planned set, non-negative integer sizes and 64-hex digests; a
+  missing manifest is accepted only when the measurement did not succeed.
+  `docs/development/builds.md` describes the extended checks.
 - recheck21 P3-07 and P3-08: `scripts/measure_reef_build.py` now takes
   each workload's SHA-256 when the input is staged, checks it again just
   before and just after every build, and records the staged digest in the

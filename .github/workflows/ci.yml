@@ -119,6 +119,8 @@ jobs:
           done
           python3 - "$RUNNER_TEMP/reef-measure" "$GITHUB_STEP_SUMMARY" "$MEASURE_REVISIONS" <<'PY'
           import json
+          import math
+          import os
           import statistics
           import sys
           from pathlib import Path
@@ -132,25 +134,66 @@ jobs:
               "print_cases.rf",
               "generated_workload_v1.rf",
           ]
-          expected_dirs = [
-              "attempt-%d" % n for n in range(1, expected_attempts + 1)
-          ]
+          expected_dirs = ["attempt-%d" % n for n in range(1, expected_attempts + 1)]
           expected_set = set(expected_dirs)
+
 
           def fail(message):
               raise SystemExit(message)
 
+
           def nonempty_str(value):
               return isinstance(value, str) and value != ""
+
 
           def exact_int(value, expected):
               return type(value) is int and value == expected
 
-          # The record set must be exactly the attempts this step ran, and
-          # each record must carry the identity of its own attempt: the
-          # measurement index, the expected workload list, the revision,
-          # the compiler digest and the inputs digest, matching the inner
-          # run records and the aggregate (recheck17 P3-01).
+
+          def is_int(value):
+              return type(value) is int
+
+
+          def is_number(value):
+              # An int is always finite; calling math.isfinite on a huge int
+              # would raise OverflowError converting it to a float.
+              if type(value) is int:
+                  return True
+              return type(value) is float and math.isfinite(value)
+
+
+          def hex64(value):
+              return (
+                  isinstance(value, str)
+                  and len(value) == 64
+                  and all(ch in "0123456789abcdef" for ch in value)
+              )
+
+
+          def hex40(value):
+              return (
+                  isinstance(value, str)
+                  and len(value) == 40
+                  and all(ch in "0123456789abcdef" for ch in value)
+              )
+
+
+          # The record must come from this workflow run, not merely from a run of the
+          # same inputs: a same-index record copied from another run satisfies every
+          # cross-field comparison otherwise (recheck21 P2-10).
+          current_run_id = os.environ.get("GITHUB_RUN_ID", "")
+          current_run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
+          current_sha = os.environ.get("GITHUB_SHA", "")
+          if not (current_run_id and current_run_attempt and current_sha):
+              fail(
+                  "this check runs in GitHub Actions with GITHUB_RUN_ID, "
+                  "GITHUB_RUN_ATTEMPT and GITHUB_SHA set"
+              )
+
+          # The record set must be exactly the attempts this step ran, and each record
+          # must carry the identity of its own attempt: the measurement index, the
+          # expected workload list, the revision, the compiler digest and the inputs
+          # digest, matching the inner run records and the aggregate (recheck17 P3-01).
           reports = sorted(root.glob("attempt-*/report.json"))
           seen = []
           for path in reports:
@@ -195,16 +238,40 @@ jobs:
                       "%s environment measurement_index is %r"
                       % (path, environment.get("measurement_index")),
                   )
+              if environment.get("github_run_id") != current_run_id:
+                  fail(
+                      "%s records github_run_id %r, expected %s"
+                      % (path, environment.get("github_run_id"), current_run_id),
+                  )
+              if environment.get("github_run_attempt") != current_run_attempt:
+                  fail(
+                      "%s records github_run_attempt %r, expected %s"
+                      % (path, environment.get("github_run_attempt"), current_run_attempt),
+                  )
+              if environment.get("github_sha") != current_sha:
+                  fail(
+                      "%s records github_sha %r, expected %s"
+                      % (path, environment.get("github_sha"), current_sha),
+                  )
+              if not hex40(environment.get("github_sha")):
+                  fail("%s environment github_sha is not a 40-hex commit id" % path)
+              for field in ("compiler_sha256", "inputs_lock_manifest_digest"):
+                  if not hex64(environment.get(field)):
+                      fail("%s environment field %s is not a 64-hex digest" % (path, field))
+              generated_digest = environment.get("generated_workload_sha256")
+              if not hex64(generated_digest):
+                  fail("%s environment generated_workload_sha256 is not a digest" % path)
               identity = (
                   environment["github_sha"],
                   environment["compiler_sha256"],
                   environment["inputs_lock_manifest_digest"],
+                  environment["generated_workload_sha256"],
               )
               if common is None:
                   common = identity
               elif identity != common:
                   fail(
-                      "%s records a different revision or compiler/input digest"
+                      "%s records a different revision, compiler, inputs or generated digest"
                       % path
                   )
               workloads = data.get("workloads")
@@ -280,19 +347,68 @@ jobs:
                       != environment["inputs_lock_manifest_digest"]
                   ):
                       fail("%s run for %s records another inputs digest" % (path, name))
-                  if not nonempty_str(workload.get("input_sha256")):
-                      fail("%s workload %s has no input digest" % (path, name))
+                  if not hex64(workload.get("input_sha256")):
+                      fail("%s workload %s has no 64-hex input digest" % (path, name))
                   if run.get("input_sha256") != workload.get("input_sha256"):
                       fail("%s run for %s records another input digest" % (path, name))
-                  previous = input_digests.setdefault(
-                      name, workload.get("input_sha256")
-                  )
+                  if name == "generated_workload_v1.rf" and workload.get(
+                      "input_sha256"
+                  ) != generated_digest:
+                      fail(
+                          "%s workload %s input digest does not match the generated "
+                          "source digest" % (path, name),
+                      )
+                  previous = input_digests.setdefault(name, workload.get("input_sha256"))
                   if previous != workload.get("input_sha256"):
                       fail("input digest for %s changed between attempts" % name)
+                  # Values must be finite and non-negative, and the stored derived
+                  # numbers must agree with the raw runs: a negative time, an infinite
+                  # float or a stale median is not an observation (recheck21 P2-11).
+                  for metric in (
+                      "wall_time_ms",
+                      "time_tool_elapsed_s",
+                      "program_wall_time_ms",
+                  ):
+                      if not is_number(run.get(metric)) or run[metric] < 0:
+                          fail(
+                              "%s run %s is not a finite non-negative number"
+                              % (path, metric),
+                          )
+                  for metric in (
+                      "peak_resident_kib",
+                      "filesystem_output_blocks",
+                      "bytes_written",
+                      "output_size_bytes",
+                      "output_allocated_bytes",
+                  ):
+                      if not is_int(run.get(metric)) or run[metric] < 0:
+                          fail("%s run %s is not a non-negative integer" % (path, metric))
+                  if run["bytes_written"] != run["filesystem_output_blocks"] * 512:
+                      fail(
+                          "%s run for %s records bytes_written that does not match its "
+                          "output blocks" % (path, name),
+                      )
+                  if not (
+                      exact_int(run.get("compiler_stdout_bytes"), 0)
+                      and exact_int(run.get("compiler_stderr_bytes"), 0)
+                  ):
+                      fail("%s run for %s records compiler output" % (path, name))
+                  if not exact_int(run.get("program_stderr_bytes"), 0):
+                      fail("%s run for %s records program stderr" % (path, name))
+                  expected_stdout = workload.get("expected_stdout")
+                  if not isinstance(expected_stdout, str) or expected_stdout == "":
+                      fail("%s workload %s has no expected stdout" % (path, name))
+                  if not exact_int(
+                      run.get("program_stdout_bytes"), len(expected_stdout.encode("utf-8"))
+                  ):
+                      fail(
+                          "%s run for %s records program_stdout_bytes that disagrees "
+                          "with the expected stdout" % (path, name),
+                      )
+                  if not is_int(workload.get("input_bytes")) or workload["input_bytes"] < 0:
+                      fail("%s workload %s input_bytes is not a count" % (path, name))
                   runs_flat.append(run)
-                  bucket = by_name.setdefault(
-                      name, {"runs": [], "attempts": []}
-                  )
+                  bucket = by_name.setdefault(name, {"runs": [], "attempts": []})
                   bucket["attempts"].append(workload)
                   bucket["runs"].append(run)
               if not (
@@ -300,28 +416,32 @@ jobs:
                   and exact_int(aggregate.get("program_run_count"), len(runs_flat))
               ):
                   fail("%s aggregate build/program counts disagree with its runs" % path)
-              # The per-run metrics and the aggregate totals are integer
-              # counts or byte values the producer computes with integer
-              # arithmetic; a float here would compare equal to the integer it
-              # replaced (2048.0 == 2048) and slip past a plain != (recheck20).
-              for metric in (
-                  "wall_time_ms",
-                  "time_tool_elapsed_s",
-                  "program_wall_time_ms",
+              for workload in workloads:
+                  name = workload["name"]
+                  stored_median = workload.get("program_wall_median_ms")
+                  recomputed = statistics.median(
+                      run["program_wall_time_ms"] for run in workload["runs"]
+                  )
+                  if not is_number(stored_median) or stored_median != recomputed:
+                      fail(
+                          "%s workload %s program_wall_median_ms disagrees with its runs"
+                          % (path, name),
+                      )
+              for field, recomputed in (
+                  (
+                      "median_wall_time_ms",
+                      statistics.median(run["wall_time_ms"] for run in runs_flat),
+                  ),
+                  (
+                      "median_peak_resident_kib",
+                      statistics.median(run["peak_resident_kib"] for run in runs_flat),
+                  ),
               ):
-                  if any(
-                      type(r.get(metric)) not in (int, float) for r in runs_flat
-                  ):
-                      fail("%s run %s is not a number" % (path, metric))
-              for metric in (
-                  "peak_resident_kib",
-                  "filesystem_output_blocks",
-                  "bytes_written",
-                  "output_size_bytes",
-                  "output_allocated_bytes",
-              ):
-                  if any(type(r.get(metric)) is not int for r in runs_flat):
-                      fail("%s run %s is not an integer" % (path, metric))
+                  stored = aggregate.get(field)
+                  if not is_number(stored) or stored != recomputed:
+                      fail(
+                          "%s aggregate %s disagrees with its runs" % (path, field),
+                      )
               for metric, field in (
                   ("output_size_bytes", "total_output_size_bytes"),
                   ("bytes_written", "total_bytes_written"),
@@ -332,8 +452,7 @@ jobs:
                       fail("%s aggregate %s disagrees with its runs" % (path, field))
           if len(by_name) != 4:
               fail(
-                  "expected four workloads across the records, found %s"
-                  % sorted(by_name),
+                  "expected four workloads across the records, found %s" % sorted(by_name),
               )
           names = list(by_name)
           lines = [
@@ -360,9 +479,7 @@ jobs:
                       sizes_text,
                       max(sizes) - min(sizes),
                   )
-              matched = all(
-                  run["program_output_matches"] for run in subset
-              )
+              matched = all(run["program_output_matches"] for run in subset)
               lines.append(
                   "| %s | %d | %.1f (%.1f-%.1f) | %d (%d) | %d (%d) | %s | %s |"
                   % (
@@ -395,9 +512,10 @@ jobs:
         shell: bash
         env:
           MEASURE_REVISIONS: ${{ github.event_name == 'workflow_dispatch' && 5 || 3 }}
+          MEASURE_OUTCOME: ${{ steps.measure.outcome }}
         run: |
           set -euo pipefail
-          python3 - "$RUNNER_TEMP/reef-measure" "$RUNNER_TEMP/reef-measure-manifest.json" "$RUNNER_TEMP/reef-measure-upload" "$GITHUB_STEP_SUMMARY" "$MEASURE_REVISIONS" <<'PY'
+          python3 - "$RUNNER_TEMP/reef-measure" "$RUNNER_TEMP/reef-measure-manifest.json" "$RUNNER_TEMP/reef-measure-upload" "$GITHUB_STEP_SUMMARY" "$MEASURE_REVISIONS" "$MEASURE_OUTCOME" <<'PY'
           import hashlib
           import json
           import re
@@ -410,6 +528,7 @@ jobs:
           upload_root = Path(sys.argv[3])
           summary_path = Path(sys.argv[4])
           expected_attempts = int(sys.argv[5])
+          outcome = sys.argv[6]
           pattern = re.compile(r"^attempt-(\d+)/(report\.json|summary\.md)$")
           manifest_path.unlink(missing_ok=True)
           if upload_root.exists():
@@ -423,6 +542,10 @@ jobs:
                   match = pattern.fullmatch(relative)
                   if match is None:
                       continue
+                  # Only the attempts this run planned exist: a staged attempt-04 in a
+                  # three-attempt run is not a record to upload (recheck21 P2-12).
+                  if not 1 <= int(match.group(1)) <= expected_attempts:
+                      continue
                   target = upload_root / relative
                   target.parent.mkdir(parents=True, exist_ok=True)
                   shutil.copy2(path, target)
@@ -433,8 +556,28 @@ jobs:
                           "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
                       }
                   )
+          staged = {entry["path"]: entry for entry in entries}
+          expected_paths = sorted(
+              "attempt-%d/%s" % (n, name)
+              for n in range(1, expected_attempts + 1)
+              for name in ("report.json", "summary.md")
+          )
+          problem = None
+          if outcome == "success":
+              if sorted(staged) != expected_paths:
+                  problem = (
+                      "the measurement step succeeded but the record set is incomplete "
+                      "or has extra files: %s" % sorted(staged)
+                  )
+              else:
+                  for path in expected_paths:
+                      if staged[path]["size"] <= 0:
+                          problem = "the measurement step succeeded but %s is empty" % path
+                          break
           lines = ["", "#### Measurement records", ""]
-          if not entries:
+          if problem is not None:
+              lines.append("::error::%s" % problem)
+          elif not entries:
               if root.is_dir():
                   lines.append("No report.json or summary.md was produced by this run.")
               else:
@@ -451,12 +594,12 @@ jobs:
               lines.append("Retained for this revision:")
               lines.append("")
               for entry in entries:
-                  lines.append(
-                      "- `%s` (sha256 `%s`)" % (entry["path"], entry["sha256"])
-                  )
+                  lines.append("- `%s` (sha256 `%s`)" % (entry["path"], entry["sha256"]))
           lines.append("")
           with summary_path.open("a", encoding="utf-8") as handle:
               handle.write("\n".join(lines))
+          if problem is not None:
+              raise SystemExit(1)
           PY
       - name: Keep the measurement record
         id: measurement
@@ -482,6 +625,7 @@ jobs:
           set -euo pipefail
           python3 - "$RUNNER_TEMP/reef-measure-manifest.json" "$GITHUB_STEP_SUMMARY" "$MEASURE_OUTCOME" "$MEASURE_REVISIONS" "$ARTIFACT_ID" "$ARTIFACT_DIGEST" <<'PY'
           import json
+          import re
           import sys
           from pathlib import Path
 
@@ -491,9 +635,25 @@ jobs:
           expected_attempts = int(sys.argv[4])
           artifact_id = sys.argv[5]
           artifact_digest = sys.argv[6]
+          path_pattern = re.compile(r"^attempt-(\d+)/(report\.json|summary\.md)$")
+
+
+          def hex64(value):
+              return (
+                  isinstance(value, str)
+                  and len(value) == 64
+                  and all(ch in "0123456789abcdef" for ch in value)
+              )
+
+
           files = []
           manifest_problem = None
-          if manifest_path.is_file():
+          if not manifest_path.is_file():
+              # A failed measurement that produced nothing leaves no manifest; a
+              # successful one must always have one (recheck21 P2-12).
+              if outcome == "success":
+                  manifest_problem = "the measurement step succeeded but no manifest exists"
+          else:
               try:
                   manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
               except ValueError as error:
@@ -502,28 +662,43 @@ jobs:
               if not isinstance(manifest, dict):
                   if manifest_problem is None:
                       manifest_problem = "the manifest is not a JSON object"
-                  files = []
+              elif "files" not in manifest or not isinstance(manifest.get("files"), list):
+                  manifest_problem = "the manifest has no files list"
               else:
-                  files = manifest.get("files", [])
-              if manifest_problem is not None:
-                  files = []
-              elif not isinstance(files, list) or not all(
-                  isinstance(entry, dict)
-                  and isinstance(entry.get("path"), str)
-                  and isinstance(entry.get("sha256"), str)
-                  and entry["sha256"] != ""
-                  for entry in files
-              ):
-                  manifest_problem = "the manifest entries are malformed"
-                  files = []
-              elif (
-                  type(manifest.get("expected_attempts")) is not int
-                  or manifest.get("expected_attempts") != expected_attempts
-              ):
-                  manifest_problem = (
-                      "the manifest expected_attempts is %r, expected %d"
-                      % (manifest.get("expected_attempts"), expected_attempts)
-                  )
+                  raw_files = manifest["files"]
+                  seen = set()
+                  valid = True
+                  for entry in raw_files:
+                      if not isinstance(entry, dict):
+                          valid = False
+                          break
+                      path = entry.get("path")
+                      size = entry.get("size")
+                      sha = entry.get("sha256")
+                      match = path_pattern.fullmatch(path) if isinstance(path, str) else None
+                      if (
+                          match is None
+                          or not 1 <= int(match.group(1)) <= expected_attempts
+                          or path in seen
+                          or type(size) is not int
+                          or size < 0
+                          or not hex64(sha)
+                      ):
+                          valid = False
+                          break
+                      seen.add(path)
+                  if not valid:
+                      manifest_problem = "the manifest entries are malformed"
+                  elif (
+                      type(manifest.get("expected_attempts")) is not int
+                      or manifest.get("expected_attempts") != expected_attempts
+                  ):
+                      manifest_problem = (
+                          "the manifest expected_attempts is %r, expected %d"
+                          % (manifest.get("expected_attempts"), expected_attempts)
+                      )
+                  else:
+                      files = raw_files
           found = sorted(entry["path"] for entry in files)
           expected = sorted(
               "attempt-%d/%s" % (n, name)
@@ -541,6 +716,13 @@ jobs:
                   "incomplete or has extra files: %s" % found
               )
               status = 1
+          elif outcome == "success" and any(
+              entry["size"] <= 0 for entry in files
+          ):
+              lines.append(
+                  "::error::The measurement step succeeded but a record file is empty."
+              )
+              status = 1
           elif not files:
               if outcome == "success":
                   lines.append(
@@ -552,6 +734,12 @@ jobs:
                   lines.append(
                       "No measurement record existed on the runner; nothing was uploaded."
                   )
+          elif not set(found).issubset(set(expected)):
+              lines.append(
+                  "::error::The measurement record set names files outside the planned "
+                  "attempts: %s" % found
+              )
+              status = 1
           elif artifact_id and artifact_digest:
               lines.append(
                   "Uploaded reef-aot-build-measurement: artifact id %s, sha256 %s "
