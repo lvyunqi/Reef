@@ -56,6 +56,18 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck21 P2-04 and P2-05: the two evidence scanners now resolve a
+  test declaration and its body from the same enabled item. Python's
+  `collect_items` walks the item scope once and records the name and the
+  body together; `declared_tests_in` and `function_body` are thin
+  wrappers over it. Rust's `collect_fixture_owners` skips items under a
+  cfg that is always false and marks a short name shared by two enabled
+  items as unsupported. Both sides read a trailing comma in a cfg list
+  (`cfg(any(),)`) as the same predicate and treat an inner
+  `#![cfg(any())]` as disabling its module. Visibility words such as
+  `pub` no longer clear a pending always-false cfg, so
+  `#[cfg(any())] pub mod cases { #[test] fn owner() {} }` declares no
+  test on either side (`disabled_items_do_not_supply_test_evidence`).
 - recheck21 P3-03: the corpus placeholder scan in
   `compiler/tests/diagnostics.rs` now reads a whole Rust identifier
   inside the braces, so a leftover `{type2}` or `{MAX}` in an expected
