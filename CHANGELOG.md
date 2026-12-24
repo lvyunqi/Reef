@@ -52,6 +52,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck20: `asserted_outputs` in `scripts/check_repo.py` now skips nested
+  `fn` items, closures and inert macro token trees in the test body. A
+  binding or `assert_ran` literal written inside an uncalled nested function,
+  a closure or a `stringify!` argument is no longer credited to the test, so
+  a guide row cannot cite a stdout literal the test never asserts.
 - recheck20: `scripts/check_repo.py` now resolves the guide's evidence the
   same way the Rust traceability checks do. `test_declarations` reads item
   scope only: it skips every function body and trait body and descends into

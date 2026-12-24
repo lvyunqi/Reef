@@ -994,7 +994,9 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
     passes; a later let NAME = ... or NAME = ... ends that binding. An
     assert_ran or assert_trapped on NAME counts only while NAME still holds
     that loader result, so a trap fixture cannot borrow the stdout of a
-    later successful run (recheck17 P2-04).
+    later successful run (recheck17 P2-04). Nested fn items, closures and
+    inert macro token trees are skipped: a binding or assertion written
+    there is not evaluated in the test's own scope (recheck20).
     """
     tokens = function_body(rust_tokens(path.read_text(encoding="utf-8")), test)
     if tokens is None:
@@ -1004,6 +1006,26 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
     i = 0
     while i < len(tokens):
         kind, value = tokens[i]
+        if kind == "ident" and value == "fn":
+            body_kind, open_at = item_body(tokens, i + 2)
+            if body_kind == "brace" and open_at is not None:
+                after = group_end(tokens, open_at)
+                if after is None:
+                    break
+                i = after
+                continue
+            if body_kind == "unsupported":
+                break
+        if kind == "ident" and inert_macro(tokens, i):
+            after = skip_macro_tree(tokens, i)
+            if after is not None:
+                i = after
+                continue
+        if kind == "punct" and value == "|":
+            after = closure_end(tokens, i)
+            if after is not None:
+                i = after
+                continue
         if kind == "ident" and value == "let":
             cursor = i + 1
             if cursor < len(tokens) and tokens[cursor] == ("ident", "mut"):
