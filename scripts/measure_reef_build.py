@@ -25,6 +25,15 @@ ROOT = Path(__file__).resolve().parent.parent
 FIXTURES = ROOT / "compiler" / "tests" / "fixtures"
 GENERATOR_VERSION = 1
 GENERATED_NAME = "generated_workload_v1.rf"
+# The workloads every measurement attempt must contain, in this order. The
+# CI aggregation compares the records against this list so a substituted or
+# missing workload name is rejected (recheck17 P3-01).
+EXPECTED_WORKLOADS = (
+    "hello.rf",
+    "fib.rf",
+    "print_cases.rf",
+    GENERATED_NAME,
+)
 GENERATED_FUNCTIONS = 64
 GENERATED_BODY_STATEMENTS = 6
 DEFAULT_RUNS = 3
@@ -104,9 +113,12 @@ def sha256_file(path: Path) -> str:
 def write_text_atomic(path: Path, text: str) -> None:
     """Publish a complete file by renaming it into place.
 
-    A reader of the destination never sees a half-written record, so an
-    interruption during a write cannot leave a partial file that later
-    steps mistake for a finished one (recheck16 P3-01).
+    A reader of the destination never sees a half-written record: the file is
+    written to a temporary sibling, flushed and synced, then replaced by
+    rename. The temporary file is removed when an ordinary exception occurs
+    before the replacement; a hard termination or a failing cleanup can still
+    leave a `.tmp` sibling, and no directory sync makes the rename durable
+    across power loss (recheck16 P3-01, recheck17 P3-03).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = tempfile.NamedTemporaryFile(
@@ -153,12 +165,38 @@ def allocated_disk_bytes(path: Path) -> int:
     return int(proc.stdout.split("\t", 1)[0]) * 1024
 
 
+def unescape_mountinfo_path(field: str) -> str:
+    """Decodes the octal escapes Linux mountinfo uses for special characters.
+
+    Field five of `/proc/self/mountinfo` writes a space as `\040`, a tab as
+    `\011`, a newline as `\012` and a backslash as `\134`. Comparing the
+    escaped field against a resolved path would miss a mount whose path
+    contains one of those characters (recheck17 P3-04).
+    """
+    out: list[str] = []
+    index = 0
+    while index < len(field):
+        ch = field[index]
+        if ch == "\\" and index + 3 < len(field):
+            digits = field[index + 1 : index + 4]
+            if all(d in "01234567" for d in digits):
+                out.append(chr(int(digits, 8)))
+                index += 4
+                continue
+        out.append(ch)
+        index += 1
+    return "".join(out)
+
+
 def mount_point_for(path: Path) -> str:
     """Returns the mount that holds `path`, preferring the longest mount path.
 
-    Mount paths are compared before formatting: comparing the formatted
-    "mount (fstype)" text would let a short mount such as `/mnt` lose to `/`
-    only because ` (overlay)` is longer than `/mnt` (recheck16 P3-02).
+    Mount paths are decoded from the kernel's octal escapes before matching,
+    so a mount such as `/mnt/a b` (written `/mnt/a\040b`) still matches a
+    resolved target inside it. They are compared before formatting: comparing
+    the formatted "mount (fstype)" text would let a short mount such as
+    `/mnt` lose to `/` only because ` (overlay)` is longer than `/mnt`
+    (recheck16 P3-02, recheck17 P3-04).
     """
     best_mount = ""
     best_fstype = "unknown"
@@ -174,7 +212,7 @@ def mount_point_for(path: Path) -> str:
         fields = left.split()
         if len(fields) < 5 or not sep:
             continue
-        mount = fields[4]
+        mount = unescape_mountinfo_path(fields[4])
         fstype = right.split()[0] if right.split() else "unknown"
         prefix = mount if mount.endswith("/") else mount + "/"
         inside = target == mount or target.startswith(prefix)
@@ -220,7 +258,11 @@ def inputs_digest() -> str:
 
 
 def collect_environment(
-    compiler: Path, work_root: Path, inputs_dir: Path, output_root: Path
+    compiler: Path,
+    work_root: Path,
+    inputs_dir: Path,
+    output_root: Path,
+    measurement_index: int,
 ) -> dict[str, object]:
     image_os = os.environ.get("ImageOS", "unknown")
     image_version = os.environ.get("ImageVersion", "unknown")
@@ -241,6 +283,7 @@ def collect_environment(
         "runner_arch": os.environ.get("RUNNER_ARCH", "unknown"),
         "github_run_id": os.environ.get("GITHUB_RUN_ID", ""),
         "github_run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT", ""),
+        "measurement_index": measurement_index,
         "github_server_url": os.environ.get("GITHUB_SERVER_URL", ""),
         "github_repository": os.environ.get("GITHUB_REPOSITORY", ""),
         "github_sha": os.environ.get("GITHUB_SHA", ""),
@@ -277,6 +320,7 @@ def measure_one(
     reports_dir: Path,
     workload: str,
     run_index: int,
+    identity: dict[str, object],
 ) -> dict[str, object]:
     output_dir = output_root / ("%s-%d" % (workload, run_index))
     output_dir.mkdir(parents=True)
@@ -334,6 +378,11 @@ def measure_one(
     return {
         "workload": workload,
         "run": run_index,
+        "measurement_index": identity["measurement_index"],
+        "input_sha256": sha256_file(input_dir / workload),
+        "compiler_sha256": identity["compiler_sha256"],
+        "github_sha": identity["github_sha"],
+        "inputs_lock_manifest_digest": identity["inputs_lock_manifest_digest"],
         "input_relative_path": workload,
         "input_path": str(input_dir / workload),
         "output_path": str(output_path),
@@ -370,6 +419,7 @@ def write_summary(path: Path, payload: dict[str, object]) -> None:
         "",
         "Observations only; this result is not a performance gate.",
         "",
+        "- Measurement attempt: %s" % env["measurement_index"],
         "- Revision: `%s`" % env["github_sha"],
         "- Workflow sha: `%s`" % env["workflow_sha"],
         "- Workflow run: %s" % env["workflow_run_url"],
@@ -515,11 +565,20 @@ def main(argv: list[str]) -> int:
     parser.add_argument(
         "--runs", type=int, default=DEFAULT_RUNS, help="repetitions per workload"
     )
+    parser.add_argument(
+        "--measurement-index",
+        type=int,
+        default=0,
+        help=("1-based index of this measurement attempt; recorded in the "
+              "report so a copied or substituted record is rejected"),
+    )
     parser.add_argument("--summary", help="Markdown summary output path")
     parser.add_argument("--json", help="JSON output path")
     args = parser.parse_args(argv)
     if args.runs < 1:
         parser.error("--runs must be at least 1")
+    if args.measurement_index < 0:
+        parser.error("--measurement-index must not be negative")
     compiler = Path(args.compiler).resolve()
     if not compiler.is_file():
         parser.error("compiler binary not found: %s" % compiler)
@@ -553,14 +612,20 @@ def main(argv: list[str]) -> int:
         expected_stdout[GENERATED_NAME] = expected_generated_output()
 
         payload: dict[str, object] = {
+            "measurement_index": args.measurement_index,
+            "expected_workloads": list(EXPECTED_WORKLOADS),
             "environment": None,
             "workloads": [],
         }
         payload["environment"] = collect_environment(
-            compiler, work_root, inputs_dir, output_root
+            compiler,
+            work_root,
+            inputs_dir,
+            output_root,
+            args.measurement_index,
         )
 
-        workload_names = list(EXPECTED_FIXTURES) + [GENERATED_NAME]
+        workload_names = list(EXPECTED_WORKLOADS)
         for workload in workload_names:
             runs = [
                 measure_one(
@@ -570,6 +635,7 @@ def main(argv: list[str]) -> int:
                     reports_dir,
                     workload,
                     run_index + 1,
+                    payload["environment"],
                 )
                 for run_index in range(args.runs)
             ]
@@ -597,9 +663,39 @@ def main(argv: list[str]) -> int:
                 run["program_stderr_bytes"] = len(err)
                 run["program_output_matches"] = True
                 program_runs.append(program_ms)
+            if [run["workload"] for run in runs] != [workload] * len(runs):
+                raise RuntimeError(
+                    "workload %s recorded runs for another workload" % workload
+                )
+            if any(
+                run.get("program_output_matches") is not True
+                or run.get("program_exit") != 0
+                or run.get("compiler_exit") != 0
+                for run in runs
+            ):
+                raise RuntimeError(
+                    "workload %s has a run whose behavior checks failed" % workload
+                )
+            expected_input_sha = sha256_file(inputs_dir / workload)
+            expected_compiler_sha = payload["environment"]["compiler_sha256"]
+            expected_sha = payload["environment"]["github_sha"]
+            expected_inputs_digest = payload["environment"]["inputs_lock_manifest_digest"]
+            if any(
+                run.get("measurement_index") != args.measurement_index
+                or run.get("input_sha256") != expected_input_sha
+                or run.get("compiler_sha256") != expected_compiler_sha
+                or run.get("github_sha") != expected_sha
+                or run.get("inputs_lock_manifest_digest") != expected_inputs_digest
+                for run in runs
+            ):
+                raise RuntimeError(
+                    "workload %s has a run whose identity fields disagree with "
+                    "this measurement" % workload
+                )
             payload["workloads"].append(
                 {
                     "name": workload,
+                    "measurement_index": args.measurement_index,
                     "input_sha256": sha256_file(inputs_dir / workload),
                     "input_bytes": (inputs_dir / workload).stat().st_size,
                     "expected_stdout": expected_stdout[workload],
@@ -613,6 +709,8 @@ def main(argv: list[str]) -> int:
             run for row in payload["workloads"] for run in row["runs"]
         ]
         payload["aggregate"] = {
+            "measurement_index": args.measurement_index,
+            "expected_workloads": list(EXPECTED_WORKLOADS),
             "runs_per_workload": args.runs,
             "workload_count": len(workload_names),
             "build_count": len(all_runs),

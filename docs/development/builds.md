@@ -2,7 +2,9 @@
 
 Two different builds matter to Reef. Cargo builds the Rust compiler and its
 tests. The resulting `reef` executable builds a user's program. The
-[CI workflow](../../.github/workflows/ci.yml) measures the first today.
+[CI workflow](../../.github/workflows/ci.yml) measures both: the Rust test
+build in the `compiler` job's summary, and the `reef` AOT build in the
+measurement step described [below](#the-measurement-implemented-in-ci).
 All build and test runs for this project take place in GitHub Actions.
 
 ## Rust workspace settings
@@ -91,15 +93,17 @@ only a storage result.
 
 ## Measuring the Reef compiler itself
 
-The following is a proposed experiment. M1 [`REQ-089`](../spec/cli.md)
-exposes one AOT build path with no incremental mode. Measure that path in
-CI with a fixed compiler binary, host CPU features, system linker, input
-paths and output filesystem. Time the compiler process separately from
-program execution. Include [hello](../../compiler/tests/fixtures/hello.rf)
+M1 [`REQ-089`](../spec/cli.md) exposes one AOT build path with no
+incremental mode. The measurement pins the compiler binary, the input paths
+and the output filesystem, and records the host's CPU model, kernel and tool
+versions with each attempt. It times the compiler process separately from
+program execution and covers [hello](../../compiler/tests/fixtures/hello.rf)
 for startup and linking, [fib](../../compiler/tests/fixtures/fib.rf) for
 calls, [print cases](../../compiler/tests/fixtures/print_cases.rf) for output
-lowering and a versioned generated workload for scale. Record wall time,
+lowering and a versioned generated workload for scale. It records wall time,
 peak resident memory, bytes written, output size and observable behavior.
+The runner's CPU feature set is not pinned across runs, so a comparison across
+runner images is not supported.
 
 ### The measurement implemented in CI
 
@@ -111,43 +115,56 @@ or a push to `main` and for five on a manual run. Every attempt gets its own
 empty inputs and output directories, so a run never reuses an earlier
 artifact.
 
-The step has no event or branch condition: every run that reaches the
-`compiler` job runs it, on a pull request, a push to `main` or a manual run.
-Whether a job starts at all depends on repository workflow permissions, and a
-pull request from a first-time contributor can wait for maintainer approval
-before any job runs. When that happens the run reports `action_required` with
-no jobs and no measurements; it is not a pass and not a failure.
+The step has no event or branch condition: every run that reaches it starts
+the measurement, on a pull request, a push to `main` or a manual run. Reaching
+it is not automatic: formatting, the locked fetch, the test build or the full
+suite run before it, cancellation can stop the job earlier, and a pull request
+from a first-time contributor can wait for maintainer approval before any job
+runs. When approval is pending the run reports `action_required` with no jobs
+and no measurements; it is not a pass and not a failure.
 
-Both files are published by writing a temporary file in the same directory and
-renaming it into place, so a reader never sees a partial record: an
-interruption during a write leaves the previous file, if any, and no temporary
-file behind. The script writes `report.json` before it builds the Markdown
-summary, so the per-run evidence survives a defect in summary generation. If
-the summary fails after the raw report was written, the script prints the
-error, exits nonzero and leaves the report in place; it does not claim a
-complete summary. Without `--json` there is nothing to fall back on, so a
-summary failure then fails the step with no record.
+Both files are published by writing a temporary file in the same directory,
+flushing and syncing it, and renaming it into place. A reader of the
+destination never sees a partial record. Cleanup of the temporary sibling is
+not guaranteed: a hard termination, or a failing unlink during exception
+handling, can leave a `.tmp` file next to the destination, and no directory
+sync makes the rename durable across power loss. The two files are published
+separately, so a failure between them can leave a `report.json` from this
+attempt beside a `summary.md` from an earlier one. The script writes
+`report.json` before it builds the Markdown summary, so the per-run evidence
+survives a defect in summary generation. If the summary fails after the raw
+report was written, the script prints the error, exits nonzero and leaves the
+report in place; it does not claim a complete summary. Without `--json` there
+is nothing to fall back on, so a summary failure then fails the step with no
+record. An explicit `--work-dir` is removed before the measurement starts, so
+records from an earlier run in that directory do not survive a failure; CI
+uses a fresh directory per attempt.
 
-A following step lists every `attempt-N/report.json` and `attempt-N/summary.md`
-that exists under the scratch directory, and states plainly when there is
-none. A further step uploads those files as the `reef-aot-build-measurement`
-artifact with `if-no-files-found: ignore`: a run that failed before the first
-measurement produced nothing to upload and must not fail again while reporting
-that. A last step compares the two: it fails when the measurement step
-succeeded while nothing existed to upload, and it fails when records existed
-but the upload reported no artifact id and no digest. On that path it prints
-the artifact id and its recorded SHA-256, so the step summary names the
-artifact rather than asserting that an upload happened. That confirmation
-covers what the runner handed to the artifact service; it does not download
-the artifact back, and a later retention or permission change is outside it.
-After a failure the artifact carries the reports of the attempts that
-completed, and nothing checks that such a partial set is complete. Partial
-attempts, temporary files, other files in the scratch directory and the step
-summary itself are not part of the artifact.
+A following step selects the record files from a strict pattern:
+`attempt-<digits>/report.json` and `attempt-<digits>/summary.md` only. It
+copies them into a separate upload directory, writes a manifest of their
+paths, sizes and SHA-256 digests, and states plainly when there are none. Other
+paths — a nested lookalike, a `report.json.x.tmp`, a differently spelled
+attempt directory — never reach the upload. A further step uploads the manifest
+and that directory as the `reef-aot-build-measurement` artifact with
+`if-no-files-found: ignore`: a run that failed before the first measurement
+produced nothing to upload and must not fail again while reporting that. A last
+step reads the manifest back and fails when the measurement step succeeded but
+the set is not exactly the expected two files for every attempt it ran, or when
+records existed but the upload reported no artifact id and no digest. On the
+success path it prints the artifact id, its recorded SHA-256 and the file
+count. That confirmation covers what the runner handed to the artifact service;
+the manifest lets a later reader check the files once downloaded, but nothing
+here downloads the artifact back, and a later retention or permission change is
+outside it. After a failure the artifact carries the records of the attempts
+that completed; the listing and upload still use the same manifest, and the
+confirmation step does not require a complete set when the measurement did not
+succeed. Partial attempts, temporary files, other files in the scratch
+directory and the step summary itself are not part of the artifact.
 
 That artifact is the citable record for one revision. Link the run and the
-artifact instead of quoting numbers from a step summary, which the next run
-overwrites.
+artifact instead of quoting numbers from a step summary, which belongs to its
+own run and is not rewritten by a later one.
 
 The job's own summary table groups the run records by workload across every
 attempt. A row therefore covers only that workload's runs: its build count is
@@ -156,16 +173,27 @@ output sizes are listed once per attempt so a difference between attempts
 stays visible, and `stdout matches` reads `yes` only when every one of that
 workload's runs matched its expected stdout. Before rendering, the step
 requires exactly the attempts it ran, one report each, nothing extra and no
-renamed copy; each report must hold four distinct workloads with one run per
-workload whose stdout matched. A missing, substituted or failed record
-therefore fails the step instead of producing a smaller or mixed table that
-still reads `yes`.
+renamed copy, and it binds each record to its own attempt. Each `report.json`
+carries the attempt index at the top level, in its environment block, on every
+workload and on every run, plus the expected workload list; every run also
+carries the revision, the compiler digest, the inputs digest and its own input
+digest, and the aggregate block repeats the attempt index, the workload list
+and counts derived from those runs. The step rejects a record whose index does
+not match its directory, whose workload list or order differs from the four
+expected names, whose revision or compiler or inputs digest differs between
+attempts or between a run and its environment block, whose aggregate counts
+disagree with its runs, or whose run records a failed build, a nonzero program
+exit or a missing stdout match. A copied, substituted, mixed or failed record
+therefore fails the step instead of producing a table that still reads `yes`.
+The digest binding shows the records agree with each other; it is not a
+signature, so a reader still trusts the workflow that produced them.
 
 The detailed Markdown summary appended from attempt 1 describes that attempt
-alone, and its aggregate block pools the four workloads of one attempt: the
-pooled wall and RSS medians mix workloads, `total_peak_resident_kib_sum` adds
-independent peaks rather than measuring a simultaneous peak, and neither
-total is a disk figure. Read the per-workload rows for comparisons.
+alone and prints per-workload rows. Its aggregate block lives only in
+`report.json`: the pooled wall and RSS medians mix workloads,
+`total_peak_resident_kib_sum` adds independent peaks rather than measuring a
+simultaneous peak, and neither total is a disk figure. Read the per-workload
+rows for comparisons.
 
 Each attempt builds the four inputs in the table below once and executes the
 resulting program once. The inputs live in a directory private to the attempt,
@@ -228,8 +256,10 @@ Behavior checks, which the script enforces and the metrics do not replace:
 exactly the one expected file in its output directory.
 2. Every produced program must exit 0, write nothing to stderr, and print
    exactly the expected stdout for its workload.
-3. A failed check ends the step with a nonzero status. A slow build does not:
-   the recorded numbers are observations, not a threshold.
+3. A failed check ends the step with a nonzero status, and a summary that
+   cannot be rendered also ends it nonzero after `report.json` is written, as
+   does a record set the aggregation rejects. A slow build does not: the
+   recorded numbers are observations, not a threshold.
 
 The expected stdout is derived from [`REQ-087`](../spec/cli.md), not copied
 from a recording of current behavior, so the same table pins output the
@@ -242,14 +272,16 @@ path could quietly break:
 | [`REQ-087`](../spec/cli.md): the object file is removed and nothing else is left behind | An intermediate object file, a temporary link script or any extra entry in the output directory |
 | [`REQ-084`](../spec/cli.md): the compiler never executes the program during a build | A build that reports the program's output, or a program that fails only when it never ran |
 
-Recorded once per attempt, not per build: the runner image variables, runner
-OS and architecture, CPU model and count, kernel release, `rustc`, `cargo`,
-`cc`, `ld` and GNU `time` versions, the SHA-256 of the measured `reef`
-binary, a digest over `Cargo.lock` and both manifests, the workload generator
-version plus the SHA-256 of the generated source, and the filesystem and
-device holding the output directory. The summary also carries the revisions
-and attempt numbers that identify the run. It does not carry the runner host
-name.
+Recorded once per attempt, not per build: the attempt index, the runner image
+variables, runner OS and architecture, CPU model and count, kernel release,
+`rustc`, `cargo`, `cc`, `ld` and GNU `time` versions, the SHA-256 of the
+measured `reef` binary, a digest over `Cargo.lock` and both manifests, the
+workload generator version plus the SHA-256 of the generated source, and the
+filesystem and device holding the output directory. The mount is read from
+`/proc/self/mountinfo` with the kernel's octal escapes decoded before matching.
+The summary also carries the revision, the attempt index and the workflow run
+URL. It does not carry the runner host name, and it does not carry the GitHub
+rerun counter.
 
 ### Limits of these numbers
 

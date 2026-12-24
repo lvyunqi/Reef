@@ -52,6 +52,19 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck17 R17-P3-01 through P3-04: the AOT measurement records now bind
+  each attempt to itself. Every `report.json` carries the attempt index at
+  the top level, in its environment block, on each workload and on each run,
+  together with the expected workload list, the revision, the compiler
+  digest, the inputs digest and each run's own input digest. The CI
+  aggregation rejects a record whose index, workload list or digests
+  disagree with its directory or with the other attempts, and a run that
+  records a failed build, a nonzero program exit or a missing stdout match.
+  Listing and upload go through one manifest of `attempt-N/report.json` and
+  `attempt-N/summary.md` files with their sizes and SHA-256 digests, and the
+  confirmation step re-reads that manifest. The atomic-write comment now
+  states what it does not guarantee, and `/proc/self/mountinfo` escapes are
+  decoded before a mount is matched.
 - recheck17 R17-P2-06 through P2-08: the traceability checks in
   `compiler/tests/diagnostics.rs` now read item boundaries by groups, so
   operators in array lengths, return types and const generic arguments
