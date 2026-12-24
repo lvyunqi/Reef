@@ -221,7 +221,10 @@ fn remaining_entries_from(reader: &mut dyn ScratchEntries, partial_path: &Path) 
 /// re-scan is the evidence that the cleanup left nothing behind, and reading
 /// a failure as an empty list would commit the output over a leftover
 /// (recheck18 conditional item). An entry that cannot be read is kept as a
-/// placeholder so the caller still reports a leftover.
+/// placeholder so the caller still reports a leftover. The production cleanup
+/// goes through `remove_scratch_leftovers_with` with injected readers, so this
+/// wrapper is kept for its direct tests (recheck21 P3-06).
+#[cfg(test)]
 fn remaining_entries(directory: &Path, partial_path: &Path) -> std::io::Result<Vec<String>> {
     let mut reader = match open_scratch_entries(directory) {
         Ok(reader) => reader,

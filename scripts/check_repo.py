@@ -1546,6 +1546,61 @@ def self_test() -> None:
         if load_ok(source, owner, fixture) != expected:
             fail(f"scan self-check: {why}")
 
+    def assert_ok(source: str, owner: str, fixture: str) -> list[str]:
+        import pathlib
+
+        real = pathlib.Path.read_text
+        pathlib.Path.read_text = lambda self, *a, **k: source
+        try:
+            return asserted_outputs(pathlib.Path("x.rs"), owner, fixture)
+        finally:
+            pathlib.Path.read_text = real
+
+    shadow = (
+        '#[test]\nfn owner() {\n'
+        '    let r = build_and_run_fixture("hello.rf");\n'
+        '    { let r = build_and_run_fixture("div_zero.rf"); }\n'
+        '    assert_ran(&r, 0, "hello\\n");\n'
+        '}\n'
+    )
+    if assert_ok(shadow, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: a shadow in an inner block must not move the outer assertion")
+    if assert_ok(shadow, "owner", "div_zero.rf") != []:
+        fail("scan self-check: an inner-block binding must not credit the outer fixture")
+    prefix = (
+        '#[test]\nfn owner() {\n'
+        '    let r = build_and_run_fixture("hello.rf");\n'
+        '    assert_ran(&r, 0, "h".strip_suffix("x").unwrap_or("hello\\n"));\n'
+        '}\n'
+    )
+    if assert_ok(prefix, "owner", "hello.rf") != []:
+        fail("scan self-check: a literal prefix of an expression is not the asserted bytes")
+    # Unsupported sibling in both orders.
+    first_unsupported = (
+        '#[test]\nfn owner() { let n = "fib.rf"; build_and_run_fixture(n); '
+        'build_and_run_fixture("hello.rf"); }\n'
+    )
+    second_unsupported = (
+        '#[test]\nfn owner() { build_and_run_fixture("hello.rf"); '
+        'let n = "fib.rf"; build_and_run_fixture(n); }\n'
+    )
+    if load_ok(first_unsupported, "owner", "hello.rf"):
+        fail("scan self-check: an unsupported load before a literal must poison the body")
+    if load_ok(second_unsupported, "owner", "hello.rf"):
+        fail("scan self-check: an unsupported load after a literal must poison the body")
+    # An assertion written directly inside a match arm is evaluated in the
+    # test's own scope.
+    in_match = (
+        '#[test]\nfn owner() {\n'
+        '    let r = build_and_run_fixture("hello.rf");\n'
+        '    match 1 {\n'
+        '        _ => { assert_ran(&r, 0, "hello\\n"); }\n'
+        '    }\n'
+        '}\n'
+    )
+    if assert_ok(in_match, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: an assertion inside a match arm is the test's own")
+
 
 self_test()
 

@@ -128,6 +128,32 @@ jobs:
           root = Path(sys.argv[1])
           summary = Path(sys.argv[2])
           expected_attempts = int(sys.argv[3])
+          # The generated workload's recorded digest must match the generator
+          # source checked out for this commit, so a record cannot substitute
+          # its own digest pair (recheck21 follow-up). A failure to load the
+          # script is itself an error: skipping the comparison silently would
+          # leave the door open.
+          workspace = os.environ.get("GITHUB_WORKSPACE", ".")
+          measure_path = Path(workspace) / "scripts/measure_reef_build.py"
+          if not measure_path.is_file():
+              measure_path = Path("scripts/measure_reef_build.py")
+          if not measure_path.is_file():
+              fail("cannot find scripts/measure_reef_build.py to verify the "
+                   "generated workload digest")
+          try:
+              import importlib.util
+              _spec = importlib.util.spec_from_file_location(
+                  "reef_measure", str(measure_path)
+              )
+              _mb = importlib.util.module_from_spec(_spec)
+              _spec.loader.exec_module(_mb)
+              import hashlib as _hashlib
+              generator_digest = _hashlib.sha256(
+                  _mb.generated_source().encode("utf-8")
+              ).hexdigest()
+          except Exception as _error:
+              fail("cannot load the measurement script to compute the "
+                   "generated digest: %s" % _error)
           expected_names = [
               "hello.rf",
               "fib.rf",
@@ -261,6 +287,12 @@ jobs:
               generated_digest = environment.get("generated_workload_sha256")
               if not hex64(generated_digest):
                   fail("%s environment generated_workload_sha256 is not a digest" % path)
+              if generator_digest is not None and generated_digest != generator_digest:
+                  fail(
+                      "%s generated_workload_sha256 %r does not match the "
+                      "generator source in this checkout %r"
+                      % (path, generated_digest, generator_digest),
+                  )
               identity = (
                   environment["github_sha"],
                   environment["compiler_sha256"],
@@ -529,11 +561,22 @@ jobs:
           summary_path = Path(sys.argv[4])
           expected_attempts = int(sys.argv[5])
           outcome = sys.argv[6]
-          pattern = re.compile(r"^attempt-(\d+)/(report\.json|summary\.md)$")
+          pattern = re.compile(r"^attempt-\d+/(report\.json|summary\.md)$")
+          attempt_pattern = re.compile(r"^attempt-(0|[1-9][0-9]*)$")
           manifest_path.unlink(missing_ok=True)
           if upload_root.exists():
               shutil.rmtree(upload_root)
-          entries = []
+          expected_paths = sorted(
+              "attempt-%d/%s" % (n, name)
+              for n in range(1, expected_attempts + 1)
+              for name in ("report.json", "summary.md")
+          )
+          expected_set = set(expected_paths)
+          problem = None
+          # Validate the complete set BEFORE copying anything: the upload step runs with
+          # always(), so a staged file left in the upload directory would still reach
+          # the artifact even when this step fails (recheck21 follow-up).
+          found = []
           if root.is_dir():
               for path in sorted(root.rglob("*")):
                   if not path.is_file():
@@ -542,10 +585,44 @@ jobs:
                   match = pattern.fullmatch(relative)
                   if match is None:
                       continue
-                  # Only the attempts this run planned exist: a staged attempt-04 in a
-                  # three-attempt run is not a record to upload (recheck21 P2-12).
-                  if not 1 <= int(match.group(1)) <= expected_attempts:
-                      continue
+                  attempt_dir = relative.split("/", 1)[0]
+                  attempt_match = attempt_pattern.fullmatch(attempt_dir)
+                  canonical = (
+                      attempt_match is not None
+                      and attempt_dir == "attempt-%d" % int(attempt_match.group(1))
+                      and 1 <= int(attempt_match.group(1)) <= expected_attempts
+                  )
+                  if not canonical:
+                      problem = "unexpected measurement record: %s" % relative
+                      break
+                  found.append((relative, path))
+          if problem is None and outcome == "success":
+              names_found = sorted(relative for relative, _ in found)
+              if names_found != expected_paths:
+                  problem = (
+                      "the measurement step succeeded but the record set is incomplete "
+                      "or has extra files: %s" % names_found
+                  )
+              else:
+                  for relative, path in found:
+                      if path.stat().st_size <= 0:
+                          problem = "the measurement step succeeded but %s is empty" % relative
+                          break
+                      if relative.endswith("/summary.md"):
+                          expected_header = "- Measurement attempt: %d" % int(
+                              relative.split("/", 1)[0].split("-", 1)[1]
+                          )
+                          if expected_header not in path.read_text(
+                              encoding="utf-8", errors="replace"
+                          ).splitlines()[:8]:
+                              problem = (
+                                  "%s does not name attempt %s"
+                                  % (relative, relative.split("/", 1)[0].split("-", 1)[1])
+                              )
+                              break
+          entries = []
+          if problem is None and found:
+              for relative, path in found:
                   target = upload_root / relative
                   target.parent.mkdir(parents=True, exist_ok=True)
                   shutil.copy2(path, target)
@@ -556,32 +633,14 @@ jobs:
                           "sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
                       }
                   )
-          staged = {entry["path"]: entry for entry in entries}
-          expected_paths = sorted(
-              "attempt-%d/%s" % (n, name)
-              for n in range(1, expected_attempts + 1)
-              for name in ("report.json", "summary.md")
-          )
-          problem = None
-          if outcome == "success":
-              if sorted(staged) != expected_paths:
-                  problem = (
-                      "the measurement step succeeded but the record set is incomplete "
-                      "or has extra files: %s" % sorted(staged)
-                  )
-              else:
-                  for path in expected_paths:
-                      if staged[path]["size"] <= 0:
-                          problem = "the measurement step succeeded but %s is empty" % path
-                          break
-          lines = ["", "#### Measurement records", ""]
+          lines_out = ["", "#### Measurement records", ""]
           if problem is not None:
-              lines.append("::error::%s" % problem)
+              lines_out.append("::error::%s" % problem)
           elif not entries:
               if root.is_dir():
-                  lines.append("No report.json or summary.md was produced by this run.")
+                  lines_out.append("No report.json or summary.md was produced by this run.")
               else:
-                  lines.append("The measurement directory was never created.")
+                  lines_out.append("The measurement directory was never created.")
           else:
               manifest = {
                   "expected_attempts": expected_attempts,
@@ -591,13 +650,13 @@ jobs:
                   json.dumps(manifest, indent=2, sort_keys=True) + "\n",
                   encoding="utf-8",
               )
-              lines.append("Retained for this revision:")
-              lines.append("")
+              lines_out.append("Retained for this revision:")
+              lines_out.append("")
               for entry in entries:
-                  lines.append("- `%s` (sha256 `%s`)" % (entry["path"], entry["sha256"]))
-          lines.append("")
+                  lines_out.append("- `%s` (sha256 `%s`)" % (entry["path"], entry["sha256"]))
+          lines_out.append("")
           with summary_path.open("a", encoding="utf-8") as handle:
-              handle.write("\n".join(lines))
+              handle.write("\n".join(lines_out))
           if problem is not None:
               raise SystemExit(1)
           PY

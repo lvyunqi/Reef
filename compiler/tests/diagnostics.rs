@@ -4099,49 +4099,7 @@ fn macro_token_tree_end(tokens: &[RustToken], ident: usize) -> Option<usize> {
     group_end(tokens, cursor)
 }
 
-/// Returns whether the macro invoked at `ident` is a name-only macro whose
-/// arguments are not evaluated as expressions (`stringify!`, `concat!`,
-/// `macro_rules!` and the like).
-fn inert_macro(tokens: &[RustToken], ident: usize) -> bool {
-    let mut name = match tokens.get(ident) {
-        Some(RustToken::Ident(word)) => word.as_str(),
-        _ => return false,
-    };
-    let mut cursor = ident + 1;
-    while tokens.get(cursor) == Some(&RustToken::Punct(':'))
-        && tokens.get(cursor + 1) == Some(&RustToken::Punct(':'))
-    {
-        cursor += 2;
-        match tokens.get(cursor) {
-            Some(RustToken::Ident(word)) => {
-                name = word.as_str();
-                cursor += 1;
-            }
-            _ => return false,
-        }
-    }
-    if tokens.get(cursor) != Some(&RustToken::Punct('!')) {
-        return false;
-    }
-    matches!(
-        name,
-        "stringify"
-            | "concat"
-            | "env"
-            | "option_env"
-            | "line"
-            | "column"
-            | "file"
-            | "module_path"
-            | "include"
-            | "include_str"
-            | "include_bytes"
-            | "cfg"
-            | "macro_rules"
-    )
-}
-
-/// Index just past an `async { ... }` or `if false { ... }` block whose
+/// Index just past an `async { ... }` or `if false { ... }` block whose/// Index just past an `async { ... }` or `if false { ... }` block whose
 /// body does not run when the enclosing test runs (recheck21 P2-08).
 fn deferred_block_end(tokens: &[RustToken], index: usize) -> Option<usize> {
     match tokens.get(index) {

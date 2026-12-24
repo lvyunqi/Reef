@@ -53,6 +53,19 @@ fn names(path: &Path) -> Vec<String> {
     names
 }
 
+/// Writes an executable shell stand-in atomically: write a temp file, set its
+/// mode, then rename it over `path`. Replacing the inode instead of writing it
+/// in place keeps a concurrent test thread's fork from inheriting a writable
+/// fd for the script and failing its exec with ETXTBSY (os error 26).
+#[cfg(unix)]
+fn write_executable_script(path: &std::path::Path, script: impl AsRef<str>) {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = path.with_extension("tmp");
+    fs::write(&tmp, script.as_ref()).expect("write cc stand-in");
+    fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    fs::rename(&tmp, path).expect("install cc stand-in");
+}
+
 /// Runs `reef` in `dir` with `args` and extra environment variables.
 fn reef_env(dir: &TempDir, args: &[&str], envs: &[(&str, &str)]) -> Run {
     let mut command = Command::new(env!("CARGO_BIN_EXE_reef"));
@@ -556,16 +569,14 @@ fn req_084_build_does_not_execute_the_linked_program() {
         .expect("locate cc");
     let real_cc = String::from_utf8_lossy(&real_cc.stdout).trim().to_string();
     assert!(!real_cc.is_empty(), "no system cc found");
-    fs::write(
+    write_executable_script(
         &cc,
         format!(
             "#!/bin/sh\nexec \"{}\" -o \"$2\" \"{}\"\n",
             real_cc,
             source_c.display()
         ),
-    )
-    .expect("write cc stand-in");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    );
     let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
 
     let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
@@ -1378,12 +1389,10 @@ fn linker_that_writes_and_fails_is_a_clean_link_failure() {
     let bin = dir.join("bin");
     fs::create_dir(&bin).expect("create bin directory");
     let cc = bin.join("cc");
-    fs::write(
+    write_executable_script(
         &cc,
         "#!/bin/sh\nprintf 'partial' > \"$2\"\nprintf 'first line\\nsecond line\\n' >&2\nexit 1\n",
-    )
-    .expect("write cc stand-in");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    );
     let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
 
     let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
@@ -1425,8 +1434,7 @@ fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
     fs::create_dir(&bin).expect("create bin directory");
     let cc = bin.join("cc");
     // $2 is the output path: create an empty file and report success.
-    fs::write(&cc, "#!/bin/sh\n: > \"$2\"\nexit 0\n").expect("write cc stand-in");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    write_executable_script(&cc, "#!/bin/sh\n: > \"$2\"\nexit 0\n");
     let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
 
     let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
@@ -1450,11 +1458,10 @@ fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
 
     // A non-empty file that is not an ELF executable is refused too.
     let text_cc = bin.join("cc");
-    fs::write(
+    write_executable_script(
         &text_cc,
         "#!/bin/sh\nprintf 'not an elf' > \"$2\"\nexit 0\n",
-    )
-    .expect("rewrite cc stand-in");
+    );
     let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
     assert_eq!(run.status, 1, "stderr: {}", run.err());
     assert_eq!(run.out(), "");
@@ -1569,11 +1576,10 @@ fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
         ("interp.elf", "outside the file"),
         ("emptyinterp.elf", "empty interpreter"),
     ] {
-        fs::write(
+        write_executable_script(
             &text_cc,
             format!("#!/bin/sh\ncp ./bin/{sample} \"$2\"\nexit 0\n"),
-        )
-        .expect("rewrite cc stand-in");
+        );
         let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
         assert_eq!(run.status, 1, "{sample}: stderr: {}", run.err());
         assert_eq!(run.out(), "", "{sample}");
@@ -1634,12 +1640,10 @@ fn failed_object_removal_keeps_the_previous_output() {
     // $1 = -o, $2 = partial output, $3 = object file. Link with the system
     // cc, then remove $3 before exiting 0 so the compiler's own explicit
     // removal fails.
-    fs::write(
+    write_executable_script(
         &cc,
         format!("#!/bin/sh\n\"{real_cc}\" \"$@\" || exit 1\nrm -f \"$3\"\nexit 0\n"),
-    )
-    .expect("write cc stand-in");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    );
     let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
 
     let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
@@ -1695,14 +1699,12 @@ fn linker_success_cleans_scratch_leftovers() {
     let cc = bin.join("cc");
     // Link for real, then leave an extra file and a 0500 nested directory
     // holding a file in the scratch directory (the parent of $2).
-    fs::write(
+    write_executable_script(
         &cc,
         format!(
             "#!/bin/sh\n\"{real_cc}\" \"$@\" || exit 1\nprintf 'x' > \"$(dirname \"$2\")/leftover\"\nmkdir \"$(dirname \"$2\")/inner\"\nprintf 'y' > \"$(dirname \"$2\")/inner/kept\"\nchmod 0500 \"$(dirname \"$2\")/inner\"\nexit 0\n"
         ),
-    )
-    .expect("write cc stand-in");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    );
     let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
 
     let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
@@ -1710,6 +1712,77 @@ fn linker_success_cleans_scratch_leftovers() {
     assert_eq!(run.out(), "");
     assert_eq!(dir.entries(), vec!["bin", "hello.rf", "prog"]);
     assert!(dir.join("prog").exists(), "the output must be in place");
+}
+
+// REQ-081, REQ-087: a linker that reports success after making its scratch
+// directory un-writable must fail before the commit step, because the
+// intermediate object file cannot be removed: the previous output keeps its
+// bytes, and the failed cleanup is undone so nothing remains (recheck21
+// follow-up). On a host that can remove inside a 0500 directory (root keeps
+// CAP_DAC_OVERRIDE) the probe is skipped.
+#[cfg(unix)]
+#[test]
+fn linker_read_only_scratch_keeps_the_previous_output() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    // Probe first: this test only means something when the process really
+    // cannot remove a file inside a 0500 directory it owns.
+    {
+        let probe = TempDir::new("cli-probe-ro");
+        let inner = probe.join("ro");
+        fs::create_dir(&inner).expect("create probe");
+        let file = inner.join("f");
+        fs::write(&file, b"x").expect("write probe file");
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o500)).expect("chmod probe");
+        if fs::remove_file(&file).is_ok() {
+            return; // removal cannot be blocked here; nothing to assert
+        }
+        let _ = fs::set_permissions(&inner, fs::Permissions::from_mode(0o700));
+    }
+
+    let dir = TempDir::new("cli-linker-ro-scratch");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let built = build(&dir, &hello, "prog");
+    assert_eq!(built.status, 0, "stderr: {}", built.err());
+    let previous = dir.join("prog");
+    let old_bytes = fs::read(&previous).expect("read old prog");
+    let real_cc = Command::new("sh")
+        .arg("-c")
+        .arg("command -v cc")
+        .output()
+        .expect("locate cc");
+    let real_cc = String::from_utf8_lossy(&real_cc.stdout).trim().to_string();
+    assert!(!real_cc.is_empty(), "no system cc found");
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    // Link for real, then make the scratch directory un-writable while
+    // reporting success: the commit steps below cannot remove the object.
+    write_executable_script(
+        &cc,
+        format!(
+            "#!/bin/sh\n\"{real_cc}\" \"$@\" || exit 1\nchmod 0500 \"$(dirname \"$2\")\"\nexit 0\n"
+        ),
+    );
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert!(
+        run.err()
+            .starts_with("error: cannot remove temporary object file:")
+            && run.err().lines().count() == 1,
+        "unexpected error: {:?}",
+        run.err()
+    );
+    assert_eq!(
+        fs::read(&previous).expect("read previous output"),
+        old_bytes,
+        "a cleanup failure before the commit changed the old output"
+    );
+    assert_eq!(dir.entries(), vec!["bin", "hello.rf", "prog"]);
 }
 
 // REQ-070, REQ-081, REQ-087: a linker that exits 0 after hard-linking the old
@@ -1736,8 +1809,7 @@ fn linker_output_hard_link_to_old_output_keeps_old_mode() {
     let cc = bin.join("cc");
     // $2 is the partial output inside the scratch directory: hard-link the
     // old output there and report success, so the partial output aliases it.
-    fs::write(&cc, "#!/bin/sh\nln ./prog \"$2\" || exit 1\nexit 0\n").expect("write cc stand-in");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    write_executable_script(&cc, "#!/bin/sh\nln ./prog \"$2\" || exit 1\nexit 0\n");
     let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
 
     let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
@@ -1795,8 +1867,7 @@ fn linker_alias_with_unreadable_old_output_keeps_mode_before_chmod() {
     let bin = dir.join("bin");
     fs::create_dir(&bin).expect("create bin directory");
     let cc = bin.join("cc");
-    fs::write(&cc, "#!/bin/sh\nln ./prog \"$2\" || exit 1\nexit 0\n").expect("write cc stand-in");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    write_executable_script(&cc, "#!/bin/sh\nln ./prog \"$2\" || exit 1\nexit 0\n");
     let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
 
     let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
@@ -1856,8 +1927,7 @@ fn linker_output_with_multiple_hard_links_is_refused() {
     let bin = dir.join("bin");
     fs::create_dir(&bin).expect("create bin directory");
     let cc = bin.join("cc");
-    fs::write(&cc, "#!/bin/sh\nln ./other \"$2\" || exit 1\nexit 0\n").expect("write cc stand-in");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    write_executable_script(&cc, "#!/bin/sh\nln ./other \"$2\" || exit 1\nexit 0\n");
     let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
     let other_mode_before = fs::metadata(&other).expect("metadata").permissions().mode() & 0o777;
 
@@ -1897,12 +1967,10 @@ fn linker_failure_detail_escapes_paths() {
     let bin = dir.join("bin");
     fs::create_dir(&bin).expect("create bin directory");
     let cc = bin.join("cc");
-    fs::write(
+    write_executable_script(
         &cc,
         "#!/bin/sh\nprintf 'cannot open %s\n' \"$2\" >&2\nexit 1\n",
-    )
-    .expect("write cc stand-in");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    );
     let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
 
     let run = reef_env(
@@ -1930,12 +1998,10 @@ fn linker_failure_detail_escapes_paths() {
     fs::create_dir(&space_dir).expect("create leading-space directory");
     fs::copy(fixtures().join("hello.rf"), space_dir.join("hello.rf")).expect("copy hello");
     let space_cc = bin.join("cc");
-    fs::write(
+    write_executable_script(
         &space_cc,
         "#!/bin/sh\nprintf '%s: failed\\n' \"$2\" >&2\nexit 1\n",
-    )
-    .expect("rewrite cc stand-in");
-    fs::set_permissions(&space_cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    );
     let run = reef_env(
         &dir,
         &["build", " dir/hello.rf", "-o", " dir/prog"],
@@ -1983,12 +2049,10 @@ fn linker_failure_detail_escapes_paths() {
     )
     .expect("copy hello");
     let dir_cc = bin.join("cc");
-    fs::write(
+    write_executable_script(
         &dir_cc,
         "#!/bin/sh\ndir=\"${2%/*}\"\nprintf 'cannot open %s\\n' \"$dir\" >&2\nexit 1\n",
-    )
-    .expect("rewrite cc stand-in");
-    fs::set_permissions(&dir_cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    );
     let hello_odd = format!("{odd_dir}/hello.rf");
     let out_odd = format!("{odd_dir}/prog");
     let run = reef_env(
@@ -2037,12 +2101,10 @@ fn linker_failure_detail_escapes_its_output_directory() {
     let cc = bin.join("cc");
     // Echo the output directory: the parent of the scratch directory that
     // holds $2.
-    fs::write(
+    write_executable_script(
         &cc,
         "#!/bin/sh\nparent=$(dirname \"$(dirname \"$2\")\")\nprintf 'cannot open %s\\n' \"$parent\" >&2\nexit 1\n",
-    )
-    .expect("write cc stand-in");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    );
     let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
 
     let run = reef_env(
@@ -2071,12 +2133,10 @@ fn linker_failure_detail_escapes_its_output_directory() {
     let slash_dir = dir.join("\\");
     fs::create_dir(&slash_dir).expect("create backslash directory");
     fs::copy(fixtures().join("hello.rf"), slash_dir.join("hello.rf")).expect("copy hello");
-    fs::write(
+    write_executable_script(
         &cc,
         "#!/bin/sh\nprintf 'cannot open %s\\n' \"$2\" >&2\nexit 1\n",
-    )
-    .expect("rewrite cc stand-in");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    );
     let run = reef_env(
         &dir,
         &["build", "\\/hello.rf", "-o", "\\/prog"],
@@ -2119,12 +2179,10 @@ fn linker_failure_restores_scratch_permissions_and_cleans_up() {
     let cc = bin.join("cc");
     // Write a partial output, make the scratch directory (the parent of $2)
     // read-only, and fail.
-    fs::write(
+    write_executable_script(
         &cc,
         "#!/bin/sh\nprintf 'partial' > \"$2\"\nchmod 0500 \"$(dirname \"$2\")\"\nprintf 'cannot link\\n' >&2\nexit 1\n",
-    )
-    .expect("write cc stand-in");
-    fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+    );
     let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
 
     let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
@@ -2192,8 +2250,7 @@ fn linker_symlink_and_directory_products_are_refused_and_cleaned_up() {
         ),
         ("directory", "#!/bin/sh\nmkdir \"$2\" || exit 1\nexit 0\n"),
     ] {
-        fs::write(&cc, script).expect("write cc stand-in");
-        fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+        write_executable_script(&cc, script);
         let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
         assert_eq!(run.status, 1, "{name}: stderr: {}", run.err());
         assert_eq!(run.out(), "", "{name}");
@@ -2316,12 +2373,10 @@ fn linker_refuses_elf_products_the_kernel_would_reject() {
         ("interp-4097.elf", "invalid interpreter segment"),
         ("phdr-1171.elf", "too large"),
     ] {
-        fs::write(
+        write_executable_script(
             &cc,
             format!("#!/bin/sh\ncp ./bin/{sample} \"$2\"\nexit 0\n"),
-        )
-        .expect("rewrite cc stand-in");
-        fs::set_permissions(&cc, fs::Permissions::from_mode(0o755)).expect("make cc executable");
+        );
         let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
         assert_eq!(run.status, 1, "{sample}: stderr: {}", run.err());
         assert_eq!(run.out(), "", "{sample}");
