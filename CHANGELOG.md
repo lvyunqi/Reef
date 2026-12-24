@@ -10,6 +10,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M1 delivery-plan order 4: `docs/guide.md` now carries a repeatable task
+  set. Each row names a fixture, the standard output the contract
+  requires and the test that produces it in CI. `repo-checks` fails when
+  a named fixture or test stops existing, when fewer than eight rows
+  remain, or when a listed expected value does not appear in the named
+  test's asserted stdout.
 - Documentation index, M1 programming guide, design 0002, compiler
   development workflow, delivery plan and build measurement guide.
   Repository checks cover requirement references in the M1 guide and

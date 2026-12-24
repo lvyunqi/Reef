@@ -24,6 +24,36 @@ For [order.rf](../compiler/tests/fixtures/order.rf), predict the lines
 addition. Function calls still happen left to right. Moving a call while
 simplifying an expression can change the output or the first trap.
 
+## Run the guide's task set
+
+The table below is the repeatable task set for this guide. Each row is a
+program you can build and run, the exact standard output the M1 contract
+requires, and the compiler test that produces it in CI. Run the fixture
+with the [build command](spec/cli.md) and compare your output with the row;
+then read the named test for the rule and its control cases. Every fixture
+lives in `compiler/tests/fixtures/` and every test in
+`compiler/tests/e2e.rs` or `compiler/tests/diagnostics.rs`.
+
+| Task | Fixture | Expected standard output | CI evidence |
+| --- | --- | --- | --- |
+| Print one line | `hello.rf` | `hello` | `tests/e2e.rs::hello_fixture_prints_hello` |
+| Recurse through a call | `fib.rf` | `fib(30) = 832040` | `tests/e2e.rs::fib_fixture_prints_fib_30` |
+| Observe evaluation order across a fold | `order.rf` | `one`, `two`, `three`, `7` | `tests/e2e.rs::req_057_evaluation_order` |
+| Reproduce the whole `Int` arithmetic surface | `arith.rf` | `5`, `-3`, `42`, `3`, `-3`, `-3`, `3`, `1`, `-1`, `1`, `-1` | `tests/e2e.rs::req_053_add_sub_mul` |
+| Print the `Int` extremes and compare them | `int_bounds.rf` | `9223372036854775807`, `-9223372036854775808`, `true`, `true`, `true` | `tests/e2e.rs::req_050_int_representation` |
+| Run the boolean and comparison surface | `bools.rf` | See the twelve lines asserted by the named test | `tests/e2e.rs::req_059_comparisons_never_trap` |
+| Format every printable form | `print_cases.rf` | `text`, `abc`, `0`, `-1`, `1234567890123456789`, `true`, `false`, `n=42 ok=true`, then one empty line | `tests/e2e.rs::req_061_print_formatting` |
+| Read escaped bytes back | `print_bytes.rf` | Tab, line break, carriage return, backslash, quote, NUL and UTF-8 text | `tests/e2e.rs::req_062_print_bytes` |
+| Watch output survive a trap | `div_zero.rf` | `before`, then status 70 and the trap line | `tests/e2e.rs::req_064_output_before_trap` |
+| Repair a rejected program | `err_type_mismatch.rf` | `E1101` at line 3 column 19, then a successful build after the repair | `tests/diagnostics.rs::type_mismatch_golden` |
+
+A row that names few or no values defers to the named test, which holds the
+exact byte string. When the two disagree, the test is authoritative and the
+guide is wrong: report it as a defect in the guide rather than changing the
+test. The `repo-checks` job fails when a fixture named here stops existing,
+when an expected output line contradicts the fixture's CI test, or when a
+named file does not contain the named test.
+
 ## Classify a failure
 
 The command surface is [specified here](spec/cli.md). A build and the
