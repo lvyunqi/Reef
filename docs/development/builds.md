@@ -128,12 +128,15 @@ fails the step with no record.
 A following step lists every `report.json` and `summary.md` that exists under
 the scratch directory, and states plainly when there is none. A final step
 uploads those files as the `reef-aot-build-measurement` artifact with
-`if-no-files-found: ignore`, because a run that failed before the first
-measurement produced nothing to upload and must not fail again while reporting
-that. What remains after a failure is therefore exactly what the listing
-step names: the reports of the attempts that completed. Partial attempts,
-other files in the scratch directory and the step summary itself are not part
-of the artifact.
+`if-no-files-found: ignore`: a run that failed before the first measurement
+produced nothing to upload and must not fail again while reporting that, and
+the upload step itself cannot distinguish "nothing was produced" from
+"something was produced and uploaded". The listing step is what names the
+files that exist on the runner; it does not prove the artifact holds them.
+After a failure the artifact therefore carries the reports of the attempts
+that completed, and nothing checks that the set is complete. Partial
+attempts, other files in the scratch directory and the step summary itself
+are not part of the artifact.
 
 That artifact is the citable record for one revision. Link the run and the
 artifact instead of quoting numbers from a step summary, which the next run
@@ -144,7 +147,16 @@ attempt. A row therefore covers only that workload's runs: its build count is
 the number of those runs, its medians and ranges are computed from them, the
 output sizes are listed once per attempt so a difference between attempts
 stays visible, and `stdout matches` reads `yes` only when every one of that
-workload's runs matched its expected stdout.
+workload's runs matched its expected stdout. Before rendering, the step
+requires one report for every attempt it ran, four distinct workloads per
+report and one run per workload, so a missing record fails the step instead
+of producing a smaller table that still reads `yes`.
+
+The detailed Markdown summary appended from attempt 1 describes that attempt
+alone, and its aggregate block pools the four workloads of one attempt: the
+pooled wall and RSS medians mix workloads, `total_peak_resident_kib_sum` adds
+independent peaks rather than measuring a simultaneous peak, and neither
+total is a disk figure. Read the per-workload rows for comparisons.
 
 Each attempt builds the four inputs in the table below once and executes the
 resulting program once. The inputs live in a directory private to the attempt,

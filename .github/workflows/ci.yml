@@ -115,7 +115,7 @@ jobs:
               --summary "$RUNNER_TEMP/reef-measure/attempt-$attempt/summary.md" \
               --json "$RUNNER_TEMP/reef-measure/attempt-$attempt/report.json"
           done
-          python3 - "$RUNNER_TEMP/reef-measure" "$GITHUB_STEP_SUMMARY" <<'PY'
+          python3 - "$RUNNER_TEMP/reef-measure" "$GITHUB_STEP_SUMMARY" "$MEASURE_REVISIONS" <<'PY'
           import json
           import statistics
           import sys
@@ -123,19 +123,47 @@ jobs:
 
           root = Path(sys.argv[1])
           summary = Path(sys.argv[2])
+          expected_attempts = int(sys.argv[3])
           reports = sorted(root.glob("attempt-*/report.json"))
 
-          # Group the run records by workload across every attempt, so each
-          # row aggregates that workload's own runs instead of mixing them.
+          # The record set must be complete: every attempt 1..N with four
+          # distinct workloads and one run per workload. A missing report
+          # would otherwise yield a smaller sample that still reads "yes"
+          # (recheck16 P3-01).
+          seen_attempts = []
+          for path in reports:
+              name = path.parent.name
+              if not name.startswith("attempt-") or not name[8:].isdigit():
+                  raise SystemExit("unexpected measurement record: %s" % path)
+              seen_attempts.append(int(name[8:]))
+          missing = [n for n in range(1, expected_attempts + 1) if n not in seen_attempts]
+          if missing:
+              raise SystemExit("missing measurement records for attempt(s): %s" % missing)
           by_name = {}
           for path in reports:
               data = json.loads(path.read_text(encoding="utf-8"))
+              names_in_report = [w["name"] for w in data["workloads"]]
+              if len(set(names_in_report)) != 4:
+                  raise SystemExit(
+                      "%s does not hold four distinct workloads: %s"
+                      % (path, names_in_report)
+                  )
               for workload in data["workloads"]:
+                  if len(workload["runs"]) != 1:
+                      raise SystemExit(
+                          "%s has %d runs for %s, expected 1"
+                          % (path, len(workload["runs"]), workload["name"])
+                      )
                   bucket = by_name.setdefault(
                       workload["name"], {"runs": [], "attempts": []}
                   )
                   bucket["attempts"].append(workload)
                   bucket["runs"].extend(workload["runs"])
+          if len(by_name) != 4:
+              raise SystemExit(
+                  "expected four workloads across the records, found %s"
+                  % sorted(by_name)
+              )
           names = list(by_name)
           lines = [
               "",
@@ -205,11 +233,12 @@ jobs:
             echo "#### Measurement records"
             echo ""
             if [ -d "$root" ]; then
-              found=$(find "$root" -type f \( -name report.json -o -name summary.md \) | sort)
-              if [ -n "$found" ]; then
+              if find "$root" -type f \( -name report.json -o -name summary.md \) -print0 | grep -qz .; then
                 echo "Retained for this revision:"
                 echo ""
-                printf -- '- `%s`\n' $found
+                while IFS= read -r -d '' found; do
+                  printf -- '- `%s`\n' "$found"
+                done < <(find "$root" -type f \( -name report.json -o -name summary.md \) -print0 | sort -z)
               else
                 echo "No report.json or summary.md was produced by this run."
               fi
