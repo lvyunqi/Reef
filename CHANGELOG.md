@@ -52,6 +52,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck19: the scratch-directory cleanup now has its own doc comment again,
+  and `remaining_entries` reports a re-scan that cannot enumerate the
+  directory instead of letting it read as an empty one, so the output is not
+  committed over a leftover (`remaining_entries_reports_an_enumeration_failure`,
+  `remaining_entries_accepts_a_missing_directory`). The M1 review's `E1108`
+  gap row names the codes that actually reject a unit argument (`E1105`) and a
+  nested `print` (`E1111`), and the changelog entry for the
+  object-determinism test records the single-host, single-path scope of that
+  comparison.
 - recheck18: three diagnostic-help defects and two hardening items. The
   argument-count help for a value callee on the left of `==` or `!=` now
   names the matching-type step, so following it does not leave the
@@ -499,7 +508,8 @@ states the new limits and the cleanup rule.
   cannot inflate a recursive function's frame.
 - Add a test that compiles one source twice and requires byte-identical object
   files, so no emitted order can start depending on a hash map's iteration
-  order (REQ-088).
+  order (REQ-088). The comparison fixes the target ISA and the input path on
+  one host, so it does not establish determinism across CPUs or paths.
 - Add an end-to-end test that deletes the source file and runs the produced
   program from another directory with an empty environment (REQ-083).
 - Add an end-to-end test at the print buffer boundary: lines of exactly the
