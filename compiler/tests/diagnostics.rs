@@ -3848,28 +3848,58 @@ fn attribute_end(tokens: &[RustToken], hash: usize) -> Option<usize> {
 /// unknown and treated as enabled: a `#[cfg(unix)] #[test]` is a real test
 /// even though it does not run on every host (recheck17 P2-07).
 fn cfg_definitely_false(attr: &[RustToken]) -> bool {
-    if attr.first() != Some(&RustToken::Ident("cfg".to_string())) {
-        return false;
+    match attr.first() {
+        Some(RustToken::Ident(word)) if word == "cfg" => {
+            if attr.get(1) != Some(&RustToken::Punct('(')) {
+                return false;
+            }
+            let Some(close) = group_end(attr, 1) else {
+                return false;
+            };
+            if attr[close..]
+                .iter()
+                .any(|token| token != &RustToken::Punct(','))
+            {
+                return false;
+            }
+            cfg_expr(&attr[2..close - 1]) == Some(false)
+        }
+        // `#[cfg_attr(cond, cfg(...))]` applies its attribute when `cond` is
+        // statically true; an unknown condition is treated as enabled
+        // (recheck22 P2-05).
+        Some(RustToken::Ident(word)) if word == "cfg_attr" => {
+            if attr.get(1) != Some(&RustToken::Punct('(')) {
+                return false;
+            }
+            let Some(close) = group_end(attr, 1) else {
+                return false;
+            };
+            if close != attr.len() {
+                return false;
+            }
+            let items = split_cfg_items(&attr[2..close - 1]);
+            if items.len() < 2 {
+                return false;
+            }
+            if cfg_expr(items[0]) != Some(true) {
+                return false;
+            }
+            items[1..].iter().any(|item| cfg_definitely_false(item))
+        }
+        _ => false,
     }
-    if attr.get(1) != Some(&RustToken::Punct('(')) {
-        return false;
-    }
-    let Some(close) = group_end(attr, 1) else {
-        return false;
-    };
-    if attr[close..]
-        .iter()
-        .any(|token| token != &RustToken::Punct(','))
-    {
-        return false;
-    }
-    cfg_expr(&attr[2..close - 1]) == Some(false)
 }
 
 /// Evaluates a `cfg` predicate when its truth is known: `all()`, `any()`,
 /// `not()`, `true` and `false` are understood; any other predicate is
 /// unknown because it depends on the target or the build configuration.
 fn cfg_expr(tokens: &[RustToken]) -> Option<bool> {
+    // A single optional trailing comma is valid in a cfg pattern and in a
+    // bare boolean: `cfg(false,)` is still always false (recheck22 P2-05).
+    let tokens = match tokens.last() {
+        Some(RustToken::Punct(',')) => &tokens[..tokens.len() - 1],
+        _ => tokens,
+    };
     let (word, rest) = match tokens.split_first() {
         Some((RustToken::Ident(word), rest)) => (word.as_str(), rest),
         _ => return None,
@@ -4115,10 +4145,23 @@ fn deferred_block_end(tokens: &[RustToken], index: usize) -> Option<usize> {
             }
         }
         Some(RustToken::Ident(word)) if word == "if" => {
-            if tokens.get(index + 1) == Some(&RustToken::Ident("false".to_string()))
-                && tokens.get(index + 2) == Some(&RustToken::Punct('{'))
-            {
-                group_end(tokens, index + 2)
+            let mut cursor = index + 1;
+            // Redundant parentheses around the literal: `if (false) { ... }`.
+            while tokens.get(cursor) == Some(&RustToken::Punct('(')) {
+                if tokens.get(cursor + 1) == Some(&RustToken::Punct(')')) {
+                    return None;
+                }
+                cursor += 1;
+            }
+            if tokens.get(cursor) != Some(&RustToken::Ident("false".to_string())) {
+                return None;
+            }
+            cursor += 1;
+            while tokens.get(cursor) == Some(&RustToken::Punct(')')) {
+                cursor += 1;
+            }
+            if tokens.get(cursor) == Some(&RustToken::Punct('{')) {
+                group_end(tokens, cursor)
             } else {
                 None
             }
@@ -4544,6 +4587,44 @@ fn collect_fixture_owners(
 
 /// Returns the quoted fixture names a function body `tokens[start..end]`
 /// passes to a fixture-loading helper.
+/// If a disabled `#[cfg(...)]` attribute starts at `index`, return the
+/// index just past the statement or block it applies to; otherwise `None`.
+///
+/// `#[cfg(any())] { ... }` and `#[cfg(any())] let x = ...;` never compile, so
+/// their tokens are not evidence (recheck22 P2-05).
+fn disabled_statement_end(tokens: &[RustToken], index: usize) -> Option<usize> {
+    if tokens.get(index) != Some(&RustToken::Punct('#')) {
+        return None;
+    }
+    if tokens.get(index + 1) != Some(&RustToken::Punct('[')) {
+        return None;
+    }
+    let close = group_end(tokens, index + 1)?;
+    if !cfg_definitely_false(&tokens[index + 2..close - 1]) {
+        return None;
+    }
+    let mut cursor = close + 1;
+    if tokens.get(cursor) == Some(&RustToken::Punct('{')) {
+        return group_end(tokens, cursor);
+    }
+    let mut depth = 0usize;
+    while cursor < tokens.len() {
+        match &tokens[cursor] {
+            RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{') => depth += 1,
+            RustToken::Punct(')') | RustToken::Punct(']') | RustToken::Punct('}') => {
+                if depth == 0 {
+                    return Some(cursor);
+                }
+                depth -= 1;
+            }
+            RustToken::Punct(';') if depth == 0 => return Some(cursor + 1),
+            _ => {}
+        }
+        cursor += 1;
+    }
+    Some(cursor)
+}
+
 fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Vec<String> {
     let mut names = Vec::new();
     let mut k = start;
@@ -4568,6 +4649,12 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Vec<
                     names.push(UNSUPPORTED_ITEM.to_string());
                     return names;
                 }
+            }
+        }
+        if tokens[k] == RustToken::Punct('#') {
+            if let Some(after) = disabled_statement_end(tokens, k) {
+                k = after;
+                continue;
             }
         }
         if let RustToken::Ident(_) = &tokens[k] {
@@ -5333,5 +5420,58 @@ fn deferred_bodies_are_not_evidence_and_scans_agree() {
     assert!(
         body.contains(&UNSUPPORTED_ITEM.to_string()),
         "a loader with an unsupported name slot must poison the body: {body:?}"
+    );
+}
+
+// recheck22 P2-05 and P2-07: a statically disabled cfg_attr or statement
+// block is not evidence, and a closure in a match arm is not executed.
+#[test]
+fn disabled_statements_and_arm_closures_are_not_evidence() {
+    // A cfg_attr whose condition is always true applies its cfg: the test
+    // is disabled.
+    assert!(
+        !declares_test(
+            "#[cfg_attr(all(), cfg(any()))]\n#[test]\nfn owner() { }\n",
+            "owner"
+        ),
+        "a true cfg_attr applying cfg(any()) disables the test"
+    );
+    assert!(
+        !declares_test("#[cfg(false,)]\n#[test]\nfn owner() { }\n", "owner"),
+        "a trailing comma on a bare false cfg is still always false"
+    );
+    assert!(
+        declares_test(
+            "#[cfg_attr(unix, cfg(any()))]\n#[test]\nfn owner() { }\n",
+            "owner"
+        ),
+        "an unknown cfg_attr condition keeps the test"
+    );
+    // A disabled statement block inside a test supplies no evidence.
+    let disabled_block =
+        "#[test]\nfn owner() {\n    #[cfg(any())] { build_and_run_fixture(\"hello.rf\"); }\n}\n";
+    assert!(
+        !loads(disabled_block, "owner", "hello.rf"),
+        "a loader inside a disabled block is not a load"
+    );
+    // A closure in a match arm is built, not called.
+    let arm_closure = "#[test]\nfn owner() {\n    let _f = match 1 { _ => || { build_and_run_fixture(\"hello.rf\"); } };\n}\n";
+    assert!(
+        !loads(arm_closure, "owner", "hello.rf"),
+        "a closure returned by a match arm is not executed"
+    );
+    // `if (false)` is the same deferred branch as `if false`.
+    let if_paren_false =
+        "#[test]\nfn owner() { if (false) { build_and_run_fixture(\"hello.rf\"); } }\n";
+    assert!(
+        !loads(if_paren_false, "owner", "hello.rf"),
+        "a parenthesised false condition does not run"
+    );
+    // A bare function reference beside a real load is not an unsupported
+    // slot (recheck22 P2-08).
+    let fn_reference = "#[test]\nfn owner() { let _h = build_and_run_fixture; build_and_run_fixture(\"hello.rf\"); }\n";
+    assert!(
+        loads(fn_reference, "owner", "hello.rf"),
+        "a function reference is not a call with an unsupported slot"
     );
 }

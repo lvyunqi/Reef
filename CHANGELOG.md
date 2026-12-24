@@ -56,6 +56,17 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck22 P2-05 through P2-08: the two evidence scanners now treat
+  statically disabled code and deferred closures as non-evidence on both
+  sides. `#[cfg_attr(all(), cfg(any()))]`, `#[cfg(false,)]`, a disabled
+  statement block inside a test (`#[cfg(any())] { ... }`), a closure in a
+  match arm and `if (false)` no longer credit a load or stdout; a bare
+  function reference (`let _h = build_and_run_fixture;`) is not a call
+  with an unsupported slot. Python's `asserted_outputs` installs a `let`
+  binding only after scanning its initializer, handles pattern bindings
+  (`let (run,) = ...`, `if let Some(run) = ...`) and accepts the loader's
+  own `Run` annotation. `disabled_statements_and_arm_closures_are_not_evidence`
+  covers the Rust side.
 - recheck22 P3-02 and P3-03: the placeholder scan skips a compact Reef code
   sample inside backticks (`fn f(x: Int) -> Int {x}`) while still catching
   a backticked placeholder such as `{symbol}` and Unicode identifiers such
