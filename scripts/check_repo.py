@@ -121,46 +121,119 @@ TEST_DIR = ROOT / "compiler" / "tests"
 NO_STDOUT = "No stdout"
 
 
+TASK_TABLE_HEADER = [
+    "Task",
+    "Fixture",
+    "Expected stdout",
+    "CI evidence",
+]
+
+
+def table_cells(line: str) -> list[str]:
+    """Splits one pipe-delimited table row into trimmed cells.
+
+    Only the single outer pipe on each side is a delimiter, so a padded row
+    such as `| a | b | c | d ||` keeps its empty trailing cell and fails the
+    shape check instead of being trimmed into a valid one.
+    """
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|"):
+        stripped = stripped[:-1]
+    return [cell.strip() for cell in stripped.split("|")]
+
+
 def guide_task_rows(text: str) -> tuple[list[tuple[str, str, str, int]], list[str]]:
     """Returns the guide's task rows and the line numbers of malformed ones.
 
-    A task row has four cells and names its fixture in backticks:
-    ``| task | `name.rf` | expected | `tests/file.rs::test` |``. A line that
-    starts a table cell with a backticked `.rf` name but does not have this
-    shape is malformed and reported, so a broken row cannot silently drop
-    out of the check.
+    The task set is the table with the `Task | Fixture | Expected stdout |
+    CI evidence` header. Every body row must have four cells, a backticked
+    fixture in the fixture column and a backticked `tests/<file>.rs::<test>`
+    reference in the evidence column; any other shape is reported, so a
+    misplaced or padded row cannot silently drop out of the check. Lines
+    outside that table are not task rows, and a table with no header is
+    reported as missing.
     """
+    lines = text.split("\n")
+    header_at = None
+    for index, line in enumerate(lines):
+        if line.strip().startswith("|") and table_cells(line) == TASK_TABLE_HEADER:
+            header_at = index
+            break
+    if header_at is None:
+        return [], ["missing the | Task | Fixture | Expected stdout | CI evidence | header"]
     rows: list[tuple[str, str, str, int]] = []
     malformed: list[str] = []
-    for number, line in enumerate(text.split("\n"), 1):
-        if ".rf" not in line or "`" not in line:
+    seen_separator = False
+    for index in range(header_at + 1, len(lines)):
+        line = lines[index]
+        if not line.strip().startswith("|"):
+            if "|" in line and (".rf" in line or "`tests/" in line):
+                malformed.append(
+                    f"line {index + 1}: task row must start and end with |"
+                )
+            break
+        number = index + 1
+        cells = table_cells(line)
+        if not seen_separator:
+            separator_cell = all(set(cell) <= {"-", ":"} and cell for cell in cells)
+            if separator_cell and len(cells) == len(TASK_TABLE_HEADER):
+                seen_separator = True
+                continue
+            malformed.append(f"line {number}: expected the table separator row")
+            break
+        if len(cells) != 4:
+            malformed.append(
+                f"line {number}: task row must have four cells, found {len(cells)}"
+            )
             continue
-        stripped = line.strip()
-        if not stripped.startswith("|"):
+        task, fixture_cell, expected, evidence = cells
+        if any(".rf" in cell for cell in (task, expected, evidence)):
+            malformed.append(
+                f"line {number}: a .rf name outside the fixture column means the cells are misplaced"
+            )
             continue
-        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
-        looks_like_task = len(cells) == 4 and cells[1].startswith("`") and cells[1].endswith("`")
-        mentions_fixture_cell = len(cells) >= 2 and cells[1].startswith("`") and cells[1].endswith(".rf`")
-        if not mentions_fixture_cell:
+        if not (
+            fixture_cell.startswith("`")
+            and fixture_cell.endswith("`")
+            and fixture_cell.count("`") == 2
+        ):
+            malformed.append(
+                f"line {number}: fixture cell must be one backticked name"
+            )
             continue
-        if not looks_like_task:
-            malformed.append(f"line {number}: expected four cells with a backticked fixture")
+        fixture = fixture_cell.strip("`")
+        if "/" in fixture or not fixture.endswith(".rf"):
+            malformed.append(
+                f"line {number}: fixture must be a bare .rf file name: {fixture_cell}"
+            )
             continue
-        fixture = cells[1].strip("`")
-        evidence = cells[3]
-        expected = cells[2]
-        if not (evidence.startswith("`") and evidence.endswith("`")):
+        if not (
+            evidence.startswith("`")
+            and evidence.endswith("`")
+            and evidence.count("`") == 2
+        ):
             malformed.append(f"line {number}: CI evidence must be backticked")
             continue
         reference = evidence.strip("`")
-        if not reference.startswith("tests/") or "::" not in reference:
-            malformed.append(f"line {number}: CI evidence must be tests/<file>.rs::<test>")
+        if not reference.startswith("tests/") or reference.count("::") != 1:
+            malformed.append(
+                f"line {number}: CI evidence must be tests/<file>.rs::<test>"
+            )
             continue
         file_part = reference.split("::", 1)[0]
         if not (TEST_DIR / file_part.split("/", 1)[1]).is_file():
-            malformed.append(f"line {number}: CI evidence names a missing test file: {reference}")
+            malformed.append(
+                f"line {number}: CI evidence names a missing test file: {reference}"
+            )
+            continue
+        if not task:
+            malformed.append(f"line {number}: task cell is empty")
             continue
         rows.append((fixture, expected, reference, number))
+    if not seen_separator:
+        malformed.append("missing the task table separator row")
     return rows, malformed
 
 
