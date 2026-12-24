@@ -118,25 +118,32 @@ pull request from a first-time contributor can wait for maintainer approval
 before any job runs. When that happens the run reports `action_required` with
 no jobs and no measurements; it is not a pass and not a failure.
 
-The script writes `report.json` before it builds the Markdown summary, so the
-per-run evidence survives a defect in summary generation. If the summary
-fails after the raw report was written, the script prints the error, exits
-nonzero and leaves the report in place; it does not claim a complete summary.
-Without `--json` there is nothing to fall back on, so a summary failure then
-fails the step with no record.
+Both files are published by writing a temporary file in the same directory and
+renaming it into place, so a reader never sees a partial record: an
+interruption during a write leaves the previous file, if any, and no temporary
+file behind. The script writes `report.json` before it builds the Markdown
+summary, so the per-run evidence survives a defect in summary generation. If
+the summary fails after the raw report was written, the script prints the
+error, exits nonzero and leaves the report in place; it does not claim a
+complete summary. Without `--json` there is nothing to fall back on, so a
+summary failure then fails the step with no record.
 
-A following step lists every `report.json` and `summary.md` that exists under
-the scratch directory, and states plainly when there is none. A final step
-uploads those files as the `reef-aot-build-measurement` artifact with
-`if-no-files-found: ignore`: a run that failed before the first measurement
-produced nothing to upload and must not fail again while reporting that, and
-the upload step itself cannot distinguish "nothing was produced" from
-"something was produced and uploaded". The listing step is what names the
-files that exist on the runner; it does not prove the artifact holds them.
-After a failure the artifact therefore carries the reports of the attempts
-that completed, and nothing checks that the set is complete. Partial
-attempts, other files in the scratch directory and the step summary itself
-are not part of the artifact.
+A following step lists every `attempt-N/report.json` and `attempt-N/summary.md`
+that exists under the scratch directory, and states plainly when there is
+none. A further step uploads those files as the `reef-aot-build-measurement`
+artifact with `if-no-files-found: ignore`: a run that failed before the first
+measurement produced nothing to upload and must not fail again while reporting
+that. A last step compares the two: it fails when the measurement step
+succeeded while nothing existed to upload, and it fails when records existed
+but the upload reported no artifact id and no digest. On that path it prints
+the artifact id and its recorded SHA-256, so the step summary names the
+artifact rather than asserting that an upload happened. That confirmation
+covers what the runner handed to the artifact service; it does not download
+the artifact back, and a later retention or permission change is outside it.
+After a failure the artifact carries the reports of the attempts that
+completed, and nothing checks that such a partial set is complete. Partial
+attempts, temporary files, other files in the scratch directory and the step
+summary itself are not part of the artifact.
 
 That artifact is the citable record for one revision. Link the run and the
 artifact instead of quoting numbers from a step summary, which the next run
@@ -148,9 +155,11 @@ the number of those runs, its medians and ranges are computed from them, the
 output sizes are listed once per attempt so a difference between attempts
 stays visible, and `stdout matches` reads `yes` only when every one of that
 workload's runs matched its expected stdout. Before rendering, the step
-requires one report for every attempt it ran, four distinct workloads per
-report and one run per workload, so a missing record fails the step instead
-of producing a smaller table that still reads `yes`.
+requires exactly the attempts it ran, one report each, nothing extra and no
+renamed copy; each report must hold four distinct workloads with one run per
+workload whose stdout matched. A missing, substituted or failed record
+therefore fails the step instead of producing a smaller or mixed table that
+still reads `yes`.
 
 The detailed Markdown summary appended from attempt 1 describes that attempt
 alone, and its aggregate block pools the four workloads of one attempt: the
