@@ -56,6 +56,17 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck21 P2-03 and P3-01: five semantic help templates no longer
+  name a repair that leaves another diagnostic. An unknown callee in a
+  unit tail now asks for a unit callee or a statement `print(...)`
+  instead of a value-returning tail; an ordering operator with a unit
+  and a `Bool` operand asks for both `Int` replacements and names two
+  unit operands as both sides; a string compared with a unit operand
+  names the print and statement steps plus the comparable values; and
+  a string inside an operator whose result cannot satisfy the
+  surrounding position names the operand edit and the outer step.
+  The mismatched non-unit E1103 join no longer renders "and and"
+  (`help_repairs_leave_the_program_accepted`).
 - recheck20: semantic help text no longer reads "a `Int`" or
   "an `Bool`". The article now follows the type it names: `type_article`
   returns "an `Int`", "a `Bool`" and "a `()`", and every help template

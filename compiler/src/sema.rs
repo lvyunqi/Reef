@@ -1706,7 +1706,7 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
             "{declare} a value type and call it as `{name}(...)`, or call it as a statement `{name}(...);`."
         ),
         Context::Expected(HType::Unit) | Context::Tail(HType::Unit) => format!(
-            "{declare} a value type and call it as `{name}(...)`, or declare it to return nothing and call it as a statement `{name}(...);`."
+            "declare the function at the top level to return nothing and call it as a statement `{name}(...);`, or declare it to return a value type and print the result in a statement."
         ),
         Context::Expected(_)
         | Context::Tail(_)
@@ -1920,7 +1920,7 @@ fn wrong_argument_count(
                     operand_article(wanted)
                 ),
                 Some(wanted) => format!(
-                    "{call} and use {} operand instead, because `{name}(...)` returns `{}`, and {step}.",
+                    "{call} and use {} operand instead, because `{name}(...)` returns `{}`, {step}.",
                     type_article(wanted),
                     callee_return.name()
                 ),
@@ -2347,7 +2347,11 @@ fn bad_binary_operands(
             }
         }
         BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-            if unit_operand {
+            if both_unit {
+                "the operator compares two `Int` operands: replace both `()` operands with `Int` expressions, or call the functions as separate statements instead.".to_string()
+            } else if unit_operand && (lhs == HType::Bool || rhs == HType::Bool) {
+                "replace the `()` operand with an `Int` expression and the other operand with an `Int` expression; a comparison compares two `Int` values, or call the function as a separate statement instead.".to_string()
+            } else if unit_operand {
                 "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.".to_string()
             } else if mixed {
                 "make both operands `Int`; no operator in M1 accepts an `Int` and a `Bool` together.".to_string()
@@ -2943,7 +2947,7 @@ fn string_outside_print(location: Location, context: Context) -> Diagnostic {
                 "a string is not a value; use {} operand, or print the text with `print(...);` instead.",
                 type_article(wanted)
             ),
-            Context::OperandSame(Some(HType::Unit)) => "a string is not a value; replace the `()` operand with an `Int` or `Bool` expression, or print the text with `print(...);` instead.".to_string(),
+            Context::OperandSame(Some(HType::Unit)) => "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement, and compare two values of the same type, either `Int` or `Bool`.".to_string(),
             Context::OperandSame(Some(ty)) => format!(
                 "a string is not a value; use {} operand, or print the text with `print(...);` instead.",
                 type_article(ty)
@@ -2956,6 +2960,26 @@ fn string_outside_print(location: Location, context: Context) -> Diagnostic {
                 "{print_text} then return a value of type `{}`.",
                 needed.name()
             ),
+            Context::OperandCut {
+                wanted,
+                result,
+                needed,
+                kind,
+                source,
+                produces,
+            } => {
+                // The operand's type alone cannot fix the surrounding
+                // position: the operator produces `result` while the
+                // position needs `needed`, so the help names both edits.
+                let operand_text = match wanted {
+                    Some(ty) => format!("use {} here", operand_article(ty)),
+                    None => "use an `Int` or `Bool` value here".to_string(),
+                };
+                let step = outer_need_step(kind, needed, result, source, produces);
+                format!(
+                    "a string is not a value; print the text with `print(\"...\");` as a statement, then {operand_text}, {step}."
+                )
+            }
             _ => {
                 "move the string into a `print` argument, or use an `Int` or `Bool` value here."
                     .to_string()
@@ -5062,5 +5086,97 @@ fn main() { if 0 == n(1) { } }"
                 .is_ok(),
             "the named edit checks"
         );
+    }
+
+    // recheck21 P2-03 and P3-01: a help sentence that names a repair must
+    // leave the program accepted after the repair is applied, and the
+    // mismatched non-unit join must not repeat the conjunction.
+    #[test]
+    fn help_repairs_leave_the_program_accepted() {
+        // P3-01: the `and {step}` join no longer doubles the conjunction.
+        let d = err("fn b(x: Int) -> Bool { true }\nfn main() { if b() + 1 { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help
+                .contains("and compare the result because a condition needs a `Bool`")
+                && !d.help.contains("and and"),
+            "{}",
+            d.help
+        );
+        // The typed-return join uses the same template and also stays single.
+        let d =
+            err("fn b(x: Int) -> Bool { true }\nfn f() -> Bool { return b() + 1; }\nfn main() { }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help
+                .contains("return a value of type `Bool` by comparing the result")
+                && !d.help.contains("and and"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn b(x: Int) -> Bool { true }\nfn main() { if b(1) && true { } }").is_ok(),
+            "the arithmetic condition edit checks"
+        );
+
+        // P2-03(a): an unknown callee in a unit tail keeps a unit callee or
+        // moves the value into a statement; declaring a value-returning
+        // function and calling it unchanged would still fail as a tail.
+        let d = err("fn main() { missing() }");
+        assert_eq!(d.code, codes::E1002);
+        assert!(
+            d.help.contains("return nothing and call it as a statement")
+                && d.help.contains("print the result in a statement"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn missing() { }\nfn main() { missing(); }").is_ok());
+        assert!(checked("fn missing() -> Int { 1 }\nfn main() { print(missing()); }").is_ok());
+
+        // P2-03(b): a unit operand compared with a Bool operand needs both
+        // replacements, not only the unit side.
+        let d = err("fn g() { }\nfn main() { if g() < true { } }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help.contains(
+                "replace the `()` operand with an `Int` expression and the other operand"
+            ) && d.help.contains("a comparison compares two `Int` values"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn g() { }\nfn main() { g(); if 0 < 1 { } }").is_ok());
+        // Two unit operands name both sides.
+        let d = err("fn g() { }\nfn main() { if g() < g() { } }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(d.help.contains("replace both `()` operands"), "{}", d.help);
+
+        // P2-03(c): a string compared with a unit operand names the print and
+        // statement steps together with the comparable values.
+        let d = err("fn g() { }\nfn main() { if g() == \"s\" { } }");
+        assert_eq!(d.code, codes::E1109);
+        assert!(
+            d.help.contains("print the text with")
+                && d.help.contains("call the unit function as a statement")
+                && d.help.contains("compare two values of the same type"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn g() { }\nfn main() { g(); print(\"s\"); if 0 == 0 { } }").is_ok(),
+            "the string comparison edit checks"
+        );
+
+        // P2-03(d): a string inside an operator whose result cannot satisfy
+        // the condition names the operand edit and the comparing step.
+        let d = err("fn main() { if \"s\" + 1 { } }");
+        assert_eq!(d.code, codes::E1109);
+        assert!(
+            d.help.contains("use an `Int` expression here")
+                && d.help
+                    .contains("compare the result because a condition needs a `Bool`"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { print(\"s\"); if 1 + 1 > 0 { } }").is_ok());
     }
 }
