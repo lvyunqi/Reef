@@ -237,21 +237,33 @@ def guide_task_rows(text: str) -> tuple[list[tuple[str, str, str, int]], list[st
     return rows, malformed
 
 
-def test_declarations(path: Path) -> set[str]:
-    """Returns the names of the #[test] functions in one Rust test file.
+def rust_tokens(text: str) -> list[tuple[str, str]]:
+    """Splits Rust source into tokens, dropping comments.
 
-    A declaration is a line starting with `fn NAME(` whose attribute block
-    immediately above contains exactly `#[test]`. Comments are stripped by
-    skipping block comments, so a `#[test]` inside one is not a declaration.
+    Each token is (kind, value) where kind is one of ident, str, rawstr,
+    punct or other. Line comments and nested block comments produce no
+    token; ordinary, byte and C strings are one str token whose value is
+    its raw contents with escapes intact, and r"..." / r#"..."# strings are
+    one rawstr token. Because a comment starts only outside a string and a
+    string starts only outside a comment, a /* inside a line comment or a
+    quote inside a comment cannot corrupt the scan (recheck17 P2-03..05).
     """
-    text = path.read_text(encoding="utf-8")
-    stripped = []
+    tokens: list[tuple[str, str]] = []
     i = 0
-    while i < len(text):
-        if text.startswith("/*", i):
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "/":
+            end = text.find("\n", i)
+            i = n if end < 0 else end + 1
+            continue
+        if ch == "/" and i + 1 < n and text[i + 1] == "*":
             depth = 1
             i += 2
-            while i < len(text) and depth:
+            while i < n and depth:
                 if text.startswith("/*", i):
                     depth += 1
                     i += 2
@@ -260,91 +272,414 @@ def test_declarations(path: Path) -> set[str]:
                     i += 2
                 else:
                     i += 1
-            stripped.append(" ")
             continue
-        stripped.append(text[i])
+        raw_prefix = 0
+        if ch == "r":
+            raw_prefix = 1
+        elif ch in ("b", "c") and i + 1 < n and text[i + 1] == "r":
+            raw_prefix = 2
+        if raw_prefix:
+            cursor = i + raw_prefix
+            hashes = 0
+            while cursor < n and text[cursor] == "#":
+                hashes += 1
+                cursor += 1
+            if cursor < n and text[cursor] == '"':
+                cursor += 1
+                start = cursor
+                closing = '"' + "#" * hashes
+                end = text.find(closing, cursor)
+                if end < 0:
+                    end = n
+                tokens.append(("rawstr", text[start:end]))
+                i = end + len(closing)
+                continue
+        if ch == '"' or (ch in ("b", "c") and i + 1 < n and text[i + 1] == '"'):
+            cursor = i + 1 if ch == '"' else i + 2
+            start = cursor
+            while cursor < n:
+                if text[cursor] == "\\":
+                    cursor += 2
+                    continue
+                if text[cursor] == '"':
+                    break
+                cursor += 1
+            tokens.append(("str", text[start:cursor]))
+            i = min(cursor + 1, n)
+            continue
+        if ch == "b" and i + 1 < n and text[i + 1] == "'":
+            cursor = i + 2
+            if cursor < n and text[cursor] == "\\":
+                cursor += 2
+            else:
+                cursor += 1
+            if cursor < n and text[cursor] == "'":
+                cursor += 1
+            tokens.append(("other", ""))
+            i = cursor
+            continue
+        if ch == "'":
+            cursor = i + 1
+            closed = False
+            if cursor < n and text[cursor] == "\\":
+                cursor += 2
+                limit = min(n, cursor + 8)
+                while cursor < limit and text[cursor] not in ("'", "\n"):
+                    cursor += 1
+                if cursor < n and text[cursor] == "'":
+                    cursor += 1
+                    closed = True
+            elif cursor + 1 < n and text[cursor] != "'" and text[cursor + 1] == "'":
+                cursor += 2
+                closed = True
+            if closed:
+                tokens.append(("other", ""))
+                i = cursor
+            else:
+                i += 1
+            continue
+        if ch.isalpha() or ch == "_":
+            start = i
+            i += 1
+            while i < n and (text[i].isalnum() or text[i] == "_"):
+                i += 1
+            tokens.append(("ident", text[start:i]))
+            continue
+        if ch.isdigit():
+            start = i
+            i += 1
+            while i < n and (text[i].isalnum() or text[i] == "_"):
+                i += 1
+            tokens.append(("other", text[start:i]))
+            continue
+        tokens.append(("punct", ch))
         i += 1
-    lines = "".join(stripped).split("\n")
+    return tokens
+
+
+def skip_macro_tree(tokens: list[tuple[str, str]], index: int) -> int | None:
+    """Index just past a macro call whose ident is at index, or None.
+
+    A macro invocation such as stringify!(...) or macro_rules! name { ... }
+    is one token tree passed to the macro; its contents are not code that
+    runs, so the scans skip it whole (recheck17 P2-07).
+    """
+    if index >= len(tokens) or tokens[index][0] != "ident":
+        return None
+    cursor = index + 1
+    if cursor >= len(tokens) or tokens[cursor] != ("punct", "!"):
+        return None
+    cursor += 1
+    if cursor < len(tokens) and tokens[cursor][0] == "ident":
+        cursor += 1
+    if cursor >= len(tokens) or tokens[cursor][0] != "punct":
+        return None
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    opener = tokens[cursor][1]
+    if opener not in pairs:
+        return None
+    closer = pairs[opener]
+    depth = 0
+    while cursor < len(tokens):
+        if tokens[cursor] == ("punct", opener):
+            depth += 1
+        elif tokens[cursor] == ("punct", closer):
+            depth -= 1
+            if depth == 0:
+                return cursor + 1
+        cursor += 1
+    return None
+
+
+def function_body(tokens: list[tuple[str, str]], name: str) -> list[tuple[str, str]] | None:
+    """Returns the token list of the body of the fn named name, or None."""
+    i = 0
+    while i + 2 < len(tokens):
+        if (
+            tokens[i] == ("ident", "fn")
+            and tokens[i + 1] == ("ident", name)
+            and tokens[i + 2] == ("punct", "(")
+        ):
+            cursor = i + 2
+            depth = 0
+            while cursor < len(tokens):
+                if tokens[cursor] == ("punct", "("):
+                    depth += 1
+                elif tokens[cursor] == ("punct", ")"):
+                    depth -= 1
+                elif depth == 0 and tokens[cursor] == ("punct", "{"):
+                    start = cursor
+                    braces = 0
+                    while cursor < len(tokens):
+                        if tokens[cursor] == ("punct", "{"):
+                            braces += 1
+                        elif tokens[cursor] == ("punct", "}"):
+                            braces -= 1
+                            if braces == 0:
+                                return tokens[start : cursor + 1]
+                        cursor += 1
+                    return tokens[start:]
+                cursor += 1
+        i += 1
+    return None
+
+
+def test_declarations(path: Path) -> set[str]:
+    """Returns the names of the #[test] functions in one Rust test file.
+
+    The source is tokenized, so a #[test] inside a line comment, a nested
+    block comment, a string literal or a macro token tree is not a
+    declaration. A declaration is fn NAME( preceded by an attribute block
+    containing #[test]; other attributes such as #[cfg(unix)] may appear
+    before or after, and pub, async or unsafe may sit between the attribute
+    and fn (recheck17 P2-05).
+    """
+    tokens = rust_tokens(path.read_text(encoding="utf-8"))
     names: set[str] = set()
-    for index, line in enumerate(lines):
-        if not line.startswith("fn ") or "(" not in line:
+    pending_test = False
+    i = 0
+    while i < len(tokens):
+        kind, value = tokens[i]
+        if kind == "punct" and value == "{":
+            pending_test = False
+            i += 1
             continue
-        above = index
-        is_test = False
-        while above > 0:
-            candidate = lines[above - 1].strip()
-            if not candidate.startswith("#["):
-                break
-            if candidate == "#[test]":
-                is_test = True
-            above -= 1
-        if is_test:
-            names.add(line[3 : line.index("(")].strip())
+        if kind == "punct" and value == "#" and i + 1 < len(tokens) and tokens[i + 1] == ("punct", "["):
+            cursor = i + 2
+            inner_depth = 1
+            inner: list[tuple[str, str]] = []
+            while cursor < len(tokens) and inner_depth:
+                k2, v2 = tokens[cursor]
+                if k2 == "punct" and v2 == "[":
+                    inner_depth += 1
+                elif k2 == "punct" and v2 == "]":
+                    inner_depth -= 1
+                    if inner_depth == 0:
+                        break
+                inner.append((k2, v2))
+                cursor += 1
+            if inner == [("ident", "test")]:
+                pending_test = True
+            i = cursor + 1
+            continue
+        if pending_test and kind == "ident" and value in ("pub", "unsafe", "async"):
+            i += 1
+            continue
+        if pending_test and kind == "ident" and value == "fn":
+            if i + 2 < len(tokens) and tokens[i + 1][0] == "ident" and tokens[i + 2] == ("punct", "("):
+                names.add(tokens[i + 1][1])
+            pending_test = False
+            i += 1
+            continue
+        macro_end = skip_macro_tree(tokens, i)
+        if macro_end is not None:
+            pending_test = False
+            i = macro_end
+            continue
+        if not (kind == "punct" and value == ";"):
+            pending_test = False
+        i += 1
     return names
 
 
-def unescape_rust_literal(raw: str) -> str:
-    """Decodes the escapes documented for M1 string literals."""
-    out = []
+def decode_m1_text(raw: str) -> str:
+    """Decodes the M1 string escapes strictly.
+
+    Only \\n, \\t, \\r, \\0, \\\\ and \\" are accepted; any other escape raises
+    ValueError instead of silently dropping the backslash, so a guide value
+    cannot compare equal to different bytes (recheck17 P2-04).
+    """
+    out: list[str] = []
     i = 0
     while i < len(raw):
         ch = raw[i]
-        if ch != "\\" or i + 1 >= len(raw):
+        if ch != "\\":
             out.append(ch)
             i += 1
             continue
+        if i + 1 >= len(raw):
+            raise ValueError("lone backslash at the end of a literal")
         nxt = raw[i + 1]
-        if nxt == "n":
-            out.append("\n")
-        elif nxt == "t":
-            out.append("\t")
-        elif nxt == "r":
-            out.append("\r")
-        elif nxt == "0":
-            out.append("\0")
-        elif nxt == "\\":
-            out.append("\\")
-        elif nxt == '"':
-            out.append('"')
-        else:
-            out.append(nxt)
+        escapes = {"n": "\n", "t": "\t", "r": "\r", "0": "\0", "\\": "\\", '"': '"'}
+        if nxt not in escapes:
+            raise ValueError("unsupported escape \\" + nxt)
+        out.append(escapes[nxt])
         i += 2
     return "".join(out)
 
 
-def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
-    """Returns the stdout literals a test asserts for a fixture's run, in order.
+def decode_literal(token: tuple[str, str]) -> str:
+    """Decodes a string literal token; raises ValueError on an escape
+    outside the M1 set."""
+    kind, raw = token
+    if kind == "rawstr":
+        return raw
+    if kind == "str":
+        return decode_m1_text(raw)
+    raise ValueError("not a string literal")
 
-    A run is bound to the fixture by its literal argument: the helper call
-    passes the fixture name, and the assertion right after it names stdout.
-    Only an `assert_ran(&run, 0, "...")` on that run is read; a test that
-    compares bytes or uses another helper yields an empty list for the fixture.
-    """
-    text = path.read_text(encoding="utf-8")
-    start = text.find("fn " + test + "(")
-    if start < 0:
+
+def call_string_arguments(tokens: list[tuple[str, str]], call: int) -> list[tuple[str, str] | None]:
+    """Returns each top-level argument of the call at call as a string token."""
+    cursor = call + 1
+    if cursor >= len(tokens) or tokens[cursor] != ("punct", "("):
         return []
-    end = text.find("\n}\n", start)
-    body = text[start:] if end < 0 else text[start : end + 3]
-    results: list[str] = []
-    # Find each helper call that names the fixture, then the next assertion.
-    pattern = re.compile(
-        r'(?:build_and_run_fixture|copy_fixture)\([^)]*"' + re.escape(fixture) + r'"[^)]*\)'
-    )
-    for match in pattern.finditer(body):
-        tail = body[match.end() :]
-        asserted = re.search(
-            r'assert_ran\(\s*&run\s*,\s*0\s*,\s*"((?:[^"\\]|\\.)*)"', tail
-        )
-        if asserted:
-            results.append(unescape_rust_literal(asserted.group(1)))
+    cursor += 1
+    depth = 0
+    args: list[list[tuple[str, str]]] = []
+    current: list[tuple[str, str]] = []
+    while cursor < len(tokens):
+        kind, value = tokens[cursor]
+        if kind == "punct" and value in "([{":
+            depth += 1
+        elif kind == "punct" and value in ")]}":
+            if depth == 0:
+                break
+            depth -= 1
+        elif kind == "punct" and value == "," and depth == 0:
+            args.append(current)
+            current = []
+            cursor += 1
             continue
-        trapped = re.search(
-            r'assert_trapped\(\s*&run\s*,\s*"((?:[^"\\]|\\.)*)"', tail
-        )
-        if trapped:
-            results.append(unescape_rust_literal(trapped.group(1)))
+        current.append((kind, value))
+        cursor += 1
+    if current or args:
+        args.append(current)
+    result: list[tuple[str, str] | None] = []
+    for arg in args:
+        if len(arg) == 1 and arg[0][0] in ("str", "rawstr"):
+            result.append(arg[0])
+        else:
+            result.append(None)
+    return result
+
+
+def loads_fixture(tokens: list[tuple[str, str]], fixture: str) -> bool:
+    """Whether a fixture-loading helper is called with fixture in tokens.
+
+    Macro token trees are skipped whole, so a loader name passed to a macro
+    (for example inside `stringify!`) is not a load.
+    """
+    index = 0
+    while index < len(tokens):
+        macro_end = skip_macro_tree(tokens, index)
+        if macro_end is not None:
+            index = macro_end
+            continue
+        kind, value = tokens[index]
+        if kind == "ident" and value in ("build_and_run_fixture", "copy_fixture", "check_golden"):
+            args = call_string_arguments(tokens, index)
+            slot = 0 if value in ("build_and_run_fixture", "check_golden") else 1
+            if len(args) > slot and args[slot] is not None:
+                try:
+                    if decode_literal(args[slot]) == fixture:
+                        return True
+                except ValueError:
+                    pass
+        index += 1
+    return False
+
+
+def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
+    """Returns the stdout literals a test asserts for a fixture's own run.
+
+    The test body is tokenized. Only let NAME = build_and_run_fixture("...")
+    or let NAME = copy_fixture(..., "...") binds NAME to the fixture it
+    passes; a later let NAME = ... or NAME = ... ends that binding. An
+    assert_ran or assert_trapped on NAME counts only while NAME still holds
+    that loader result, so a trap fixture cannot borrow the stdout of a
+    later successful run (recheck17 P2-04).
+    """
+    tokens = function_body(rust_tokens(path.read_text(encoding="utf-8")), test)
+    if tokens is None:
+        return []
+    bindings: dict[str, str | None] = {}
+    results: list[str] = []
+    i = 0
+    while i < len(tokens):
+        kind, value = tokens[i]
+        if kind == "ident" and value == "let":
+            cursor = i + 1
+            if cursor < len(tokens) and tokens[cursor] == ("ident", "mut"):
+                cursor += 1
+            if (
+                cursor + 2 < len(tokens)
+                and tokens[cursor][0] == "ident"
+                and tokens[cursor + 1] == ("punct", "=")
+            ):
+                var = tokens[cursor][1]
+                bound: str | None = None
+                rhs = cursor + 2
+                if tokens[rhs][0] == "ident" and tokens[rhs][1] in ("build_and_run_fixture", "copy_fixture"):
+                    args = call_string_arguments(tokens, rhs)
+                    slot = 0 if tokens[rhs][1] == "build_and_run_fixture" else 1
+                    if len(args) > slot and args[slot] is not None:
+                        try:
+                            bound = decode_literal(args[slot])
+                        except ValueError:
+                            bound = None
+                bindings[var] = bound
+                i = cursor + 1
+                continue
+        if (
+            kind == "ident"
+            and i + 1 < len(tokens)
+            and tokens[i + 1] == ("punct", "=")
+            and not (i > 0 and tokens[i - 1] == ("ident", "fn"))
+        ):
+            if value in bindings:
+                bindings[value] = None
+            i += 1
+            continue
+        if kind == "ident" and value == "assert_ran":
+            parsed = parse_assert(tokens, i, with_status=True)
+            if parsed is not None:
+                var, literal = parsed
+                if bindings.get(var) == fixture and literal is not None:
+                    results.append(decode_literal(literal))
+            i += 1
+            continue
+        if kind == "ident" and value == "assert_trapped":
+            parsed = parse_assert(tokens, i, with_status=False)
+            if parsed is not None:
+                var, literal = parsed
+                if bindings.get(var) == fixture and literal is not None:
+                    results.append(decode_literal(literal))
+            i += 1
+            continue
+        i += 1
     return results
+
+
+def parse_assert(
+    tokens: list[tuple[str, str]], call: int, with_status: bool
+) -> tuple[str, tuple[str, str] | None] | None:
+    """Parses assert_ran(&var, status, "stdout") or assert_trapped(&var, "out")."""
+    cursor = call + 1
+    if cursor >= len(tokens) or tokens[cursor] != ("punct", "("):
+        return None
+    cursor += 1
+    if cursor < len(tokens) and tokens[cursor] == ("punct", "&"):
+        cursor += 1
+    if cursor >= len(tokens) or tokens[cursor][0] != "ident":
+        return None
+    var = tokens[cursor][1]
+    cursor += 1
+    if cursor >= len(tokens) or tokens[cursor] != ("punct", ","):
+        return None
+    cursor += 1
+    if with_status:
+        if cursor >= len(tokens):
+            return None
+        cursor += 1
+        if cursor >= len(tokens) or tokens[cursor] != ("punct", ","):
+            return None
+        cursor += 1
+    if cursor >= len(tokens) or tokens[cursor][0] not in ("str", "rawstr"):
+        return None
+    return var, tokens[cursor]
+
+
 
 
 if guide.is_file():
@@ -375,6 +710,14 @@ if guide.is_file():
             fail(f"docs/guide.md line {number}: task names a missing test: {reference}")
             continue
         if expected_cell.startswith(NO_STDOUT):
+            body_tokens = function_body(
+                rust_tokens(test_path.read_text(encoding="utf-8")), test_name
+            )
+            if not loads_fixture(body_tokens or [], fixture):
+                fail(
+                    f"docs/guide.md line {number}: {reference} does not load {fixture}; "
+                    "a `No stdout` row must name the test that exercises its fixture"
+                )
             continue
         literal = re.fullmatch(r"`([^`]*)`", expected_cell)
         if not literal:
@@ -383,8 +726,16 @@ if guide.is_file():
                 "literal or start with `No stdout`"
             )
             continue
-        want = unescape_rust_literal(literal.group(1))
-        outputs = asserted_outputs(test_path, test_name, fixture)
+        try:
+            want = decode_m1_text(literal.group(1))
+        except ValueError as exc:
+            fail(f"docs/guide.md line {number}: expected stdout is not a valid literal: {exc}")
+            continue
+        try:
+            outputs = asserted_outputs(test_path, test_name, fixture)
+        except ValueError as exc:
+            fail(f"docs/guide.md line {number}: {reference} has an unsupported literal escape: {exc}")
+            continue
         if not outputs:
             fail(
                 f"docs/guide.md line {number}: {reference} asserts no stdout literal "
