@@ -17,16 +17,19 @@ state, not new decisions. Behavior and rule text remain in the
 - Evidence rule: a claim below cites a test that runs in the `compiler` job
   of the [CI workflow](../../.github/workflows/ci.yml), a conformance row, or
   a repository check in the `repo-checks` job. Local run output is not
-  cited. The reviewed revision's push run is green in both jobs.
+  cited. A green run is named by its run or job link; this page records no
+  such link, so it makes no statement about the current CI result of the
+  reviewed revision. Check the run for the exact revision instead of
+  trusting this page.
 
 ## M1 orders against their completion evidence
 
 | Order | Completion evidence required | Where that evidence lives |
 | --- | --- | --- |
-| 1. Audit reported diagnostic cases against `REQ-071` and `REQ-072` | Each confirmed defect has a minimal reproducer, a nearby control, text and JSON coverage and a checked repair | The diagnostic corpus in [diagnostics.rs](../../compiler/tests/diagnostics.rs) plus the sema and parser cases named by [conformance](../spec/conformance.md) rows `REQ-031`, `REQ-032`, `REQ-071`, `REQ-072` |
+| 1. Audit reported diagnostic cases against `REQ-071` and `REQ-072` | Each confirmed defect has a minimal reproducer, a nearby control, text and JSON coverage and a checked repair | The diagnostic corpus in [diagnostics.rs](../../compiler/tests/diagnostics.rs) plus the sema and parser cases named by [conformance](../spec/conformance.md) rows `REQ-031`, `REQ-032`, `REQ-071`, `REQ-072`. The corpus has no control or repair field, so a repaired program is checked where a test builds one; the corpus proves the first diagnostic, not that every confirmed defect carries all four forms |
 | 2. Track coverage exceptions and supported targets | Each rule maps to a concrete test or an explained gap; unsupported hosts, link-time variation and `E1108` stay visible | [Conformance](../spec/conformance.md) maps all 78 rules and its "Gaps" section explains the four exceptions |
-| 3. Establish separate Rust and Reef build measurements | Run links, inputs, cold and unchanged results, disk use and known noise sources | The `compiler` job's Rust build summary and the [Reef AOT measurement](builds.md); the run and artifact are the record |
-| 4. Check the guide against fixtures and capture a repeatable task set | A reviewer can trace each sample, diagnostic and result to the relevant CI evidence | The [guide's task set](../guide.md) and the `repo-checks` validation in [check_repo.py](../../scripts/check_repo.py) |
+| 3. Establish separate Rust and Reef build measurements | Run links, inputs, cold and unchanged results, disk use and known noise sources | The `compiler` job's Rust build summary and the [Reef AOT measurement](builds.md). Cold and unchanged builds are compared only on a manual run; ordinary push and pull-request runs record one cache state. The run and artifact remain the record |
+| 4. Check the guide against fixtures and capture a repeatable task set | A reviewer can trace each sample, diagnostic and result to the relevant CI evidence | The [guide's task set](../guide.md) and the `repo-checks` validation in [check_repo.py](../../scripts/check_repo.py). The check proves that each named fixture and `#[test]` exists and that listed values appear in the named test's asserted stdout; it does not prove every row's numbers or the repair step, so the rows that defer to a test are checked by reading that test |
 
 Each order's evidence is produced by CI on every change, so the review does
 not rest on a one-time manual check: breaking a fixture, a test name or a
@@ -42,10 +45,10 @@ it is kept visible.
 | Gap | What is not verified | How it stays visible |
 | --- | --- | --- |
 | Hosts other than Linux x86-64 | No Reef backend, no end-to-end run, and the non-Unix `REQ-081` same-file branch is never executed | [Conformance](../spec/conformance.md) gap rows for `REQ-083` and `REQ-081`; the driver reports an unsupported-host error on such hosts |
-| Link-time determinism | Final ELF bytes depend on the system linker and may embed timestamps | [Conformance](../spec/conformance.md) `REQ-088` gap row; only the object bytes are compared, in `codegen::tests::the_object_is_identical_for_identical_source` and `tests/e2e.rs::req_088_object_bytes_are_identical_across_processes` |
+| Link-time determinism | Final ELF bytes depend on the system linker and may embed timestamps; the object comparison also fixes the target ISA and the input path, so a different CPU or input path is outside the claim | [Conformance](../spec/conformance.md) `REQ-088` gap row; only the object bytes are compared, in `codegen::tests::the_object_is_identical_for_identical_source` and `tests/e2e.rs::req_088_object_bytes_are_identical_across_processes`, both with one input path on one host |
 | `E1108` | Unreachable in M1 because every expression is `Int`, `Bool` or unit, and a unit `print` argument is `E1105` first | [Conformance](../spec/conformance.md) gap row; the code stays registered for future types |
 | Reef build measurement is observational | No performance threshold, no regression gate, no comparison across runner images | [build guide](builds.md) "Limits of these numbers"; the step records numbers and fails only on behavior |
-| Report evidence is not maintained by a tool | Gaps are prose; nothing fails CI when a gap paragraph becomes stale | `repo-checks` resolves the doc links and the guide's requirement references only; stale prose is caught in review |
+| Report evidence is not maintained by a tool | No check validates every gap explanation, the provenance of each cited source, or the conclusions drawn here | `repo-checks` resolves documentation links, checks the guide's requirement references, and validates the guide's task set; a stale gap paragraph or a wrong conclusion is caught in review |
 | Sources outside the repository | Nothing; the review cites only tracked files and CI runs | The conformance check requires every rule's evidence to name a test that exists |
 
 ## Traceability floor at this revision
