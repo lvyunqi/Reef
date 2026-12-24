@@ -113,47 +113,86 @@ if guide.is_file():
         fail(f"docs/guide.md: undefined M1 requirement {number}")
 
 # The M1 guide's task set must stay traceable: every row names a fixture
-# that exists and a test that exists, and the row's expected output cannot
-# contradict the fixture's test (docs/development/roadmap.md, M1 order 4).
+# that exists and a test that exists, and the row's expected stdout must
+# equal the exact literal the named test compares against that fixture's run
+# (docs/development/roadmap.md, M1 order 4).
 FIXTURE_DIR = ROOT / "compiler" / "tests" / "fixtures"
 TEST_DIR = ROOT / "compiler" / "tests"
+NO_STDOUT = "No stdout"
 
 
-def guide_task_rows(text: str) -> list[tuple[str, str, str]]:
-    """Returns (fixture, expected-cell, test-reference) for guide task rows.
+def guide_task_rows(text: str) -> tuple[list[tuple[str, str, str, int]], list[str]]:
+    """Returns the guide's task rows and the line numbers of malformed ones.
 
-    A task row has four cells and names its fixture and CI evidence in
-    backticks: ``| task | `name.rf` | expected | `tests/file.rs::test` |``.
-    The other tables in the guide link to fixtures instead, so they are not
-    task rows.
+    A task row has four cells and names its fixture in backticks:
+    ``| task | `name.rf` | expected | `tests/file.rs::test` |``. A line that
+    starts a table cell with a backticked `.rf` name but does not have this
+    shape is malformed and reported, so a broken row cannot silently drop
+    out of the check.
     """
-    rows = []
-    for line in text.split("\n"):
-        if not line.startswith("| `") and "| `" not in line:
+    rows: list[tuple[str, str, str, int]] = []
+    malformed: list[str] = []
+    for number, line in enumerate(text.split("\n"), 1):
+        if ".rf" not in line or "`" not in line:
             continue
-        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-        if len(cells) != 4:
+        stripped = line.strip()
+        if not stripped.startswith("|"):
             continue
-        fixture_cell, expected, evidence = cells[1], cells[2], cells[3]
-        if not (fixture_cell.startswith("`") and fixture_cell.endswith("`")):
+        cells = [cell.strip() for cell in stripped.strip("|").split("|")]
+        looks_like_task = len(cells) == 4 and cells[1].startswith("`") and cells[1].endswith("`")
+        mentions_fixture_cell = len(cells) >= 2 and cells[1].startswith("`") and cells[1].endswith(".rf`")
+        if not mentions_fixture_cell:
             continue
-        fixture = fixture_cell.strip("`")
-        if not fixture.endswith(".rf"):
+        if not looks_like_task:
+            malformed.append(f"line {number}: expected four cells with a backticked fixture")
             continue
+        fixture = cells[1].strip("`")
+        evidence = cells[3]
+        expected = cells[2]
         if not (evidence.startswith("`") and evidence.endswith("`")):
+            malformed.append(f"line {number}: CI evidence must be backticked")
             continue
         reference = evidence.strip("`")
         if not reference.startswith("tests/") or "::" not in reference:
+            malformed.append(f"line {number}: CI evidence must be tests/<file>.rs::<test>")
             continue
-        rows.append((fixture, expected, reference))
-    return rows
+        file_part = reference.split("::", 1)[0]
+        if not (TEST_DIR / file_part.split("/", 1)[1]).is_file():
+            malformed.append(f"line {number}: CI evidence names a missing test file: {reference}")
+            continue
+        rows.append((fixture, expected, reference, number))
+    return rows, malformed
 
 
-def declared_tests(path: Path) -> set[str]:
-    """Returns the names of the #[test] functions in one Rust test file."""
+def test_declarations(path: Path) -> set[str]:
+    """Returns the names of the #[test] functions in one Rust test file.
+
+    A declaration is a line starting with `fn NAME(` whose attribute block
+    immediately above contains exactly `#[test]`. Comments are stripped by
+    skipping block comments, so a `#[test]` inside one is not a declaration.
+    """
     text = path.read_text(encoding="utf-8")
+    stripped = []
+    i = 0
+    while i < len(text):
+        if text.startswith("/*", i):
+            depth = 1
+            i += 2
+            while i < len(text) and depth:
+                if text.startswith("/*", i):
+                    depth += 1
+                    i += 2
+                elif text.startswith("*/", i):
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            stripped.append(" ")
+            continue
+        stripped.append(text[i])
+        i += 1
+    lines = "".join(stripped).split("\n")
     names: set[str] = set()
-    lines = text.split("\n")
     for index, line in enumerate(lines):
         if not line.startswith("fn ") or "(" not in line:
             continue
@@ -171,75 +210,119 @@ def declared_tests(path: Path) -> set[str]:
     return names
 
 
-def quoted_stdout(path: Path, test: str) -> str | None:
-    """Returns the stdout a fixture test asserts, or None when it is not a
-    one-literal assertion. A test with several runs or a computed
-    expectation returns None, and the guide row is then only checked for
-    existence."""
+def unescape_rust_literal(raw: str) -> str:
+    """Decodes the escapes documented for M1 string literals."""
+    out = []
+    i = 0
+    while i < len(raw):
+        ch = raw[i]
+        if ch != "\\" or i + 1 >= len(raw):
+            out.append(ch)
+            i += 1
+            continue
+        nxt = raw[i + 1]
+        if nxt == "n":
+            out.append("\n")
+        elif nxt == "t":
+            out.append("\t")
+        elif nxt == "r":
+            out.append("\r")
+        elif nxt == "0":
+            out.append("\0")
+        elif nxt == "\\":
+            out.append("\\")
+        elif nxt == '"':
+            out.append('"')
+        else:
+            out.append(nxt)
+        i += 2
+    return "".join(out)
+
+
+def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
+    """Returns the stdout literals a test asserts for a fixture's run, in order.
+
+    A run is bound to the fixture by its literal argument: the helper call
+    passes the fixture name, and the assertion right after it names stdout.
+    Only an `assert_ran(&run, 0, "...")` on that run is read; a test that
+    compares bytes or uses another helper yields an empty list for the fixture.
+    """
     text = path.read_text(encoding="utf-8")
     start = text.find("fn " + test + "(")
     if start < 0:
-        return None
+        return []
     end = text.find("\n}\n", start)
     body = text[start:] if end < 0 else text[start : end + 3]
-    if body.count("assert_ran") != 1:
-        return None
-    literal = re.search(r'assert_ran\(\s*&run,\s*0,\s*"((?:[^"\\]|\\.)*)"', body)
-    if literal is None:
-        return None
-    try:
-        return literal.group(1).encode("utf-8").decode("unicode_escape")
-    except UnicodeDecodeError:
-        return None
-
-
-def guide_expected_values(cell: str) -> list[str]:
-    """Splits the guide's expected-output cell into backticked values."""
-    return re.findall(r"`([^`]*)`", cell)
+    results: list[str] = []
+    # Find each helper call that names the fixture, then the next assertion.
+    pattern = re.compile(
+        r'(?:build_and_run_fixture|copy_fixture)\([^)]*"' + re.escape(fixture) + r'"[^)]*\)'
+    )
+    for match in pattern.finditer(body):
+        tail = body[match.end() :]
+        asserted = re.search(
+            r'assert_ran\(\s*&run\s*,\s*0\s*,\s*"((?:[^"\\]|\\.)*)"', tail
+        )
+        if asserted:
+            results.append(unescape_rust_literal(asserted.group(1)))
+            continue
+        trapped = re.search(
+            r'assert_trapped\(\s*&run\s*,\s*"((?:[^"\\]|\\.)*)"', tail
+        )
+        if trapped:
+            results.append(unescape_rust_literal(trapped.group(1)))
+    return results
 
 
 if guide.is_file():
     guide_text = guide.read_text(encoding="utf-8")
-    task_rows = guide_task_rows(guide_text)
+    task_rows, malformed = guide_task_rows(guide_text)
+    for problem in malformed:
+        fail(f"docs/guide.md: {problem}")
     if len(task_rows) < 8:
         fail(
             "docs/guide.md: the task set must name at least 8 fixture rows; "
             f"found {len(task_rows)}"
         )
-    test_names: dict[Path, set[str]] = {}
-    for fixture, expected_cell, reference in task_rows:
+    seen: set[tuple[str, str]] = set()
+    test_cache: dict[tuple[Path, str], set[str]] = {}
+    for fixture, expected_cell, reference, number in task_rows:
+        if (fixture, reference) in seen:
+            fail(f"docs/guide.md line {number}: duplicate task row for {fixture} and {reference}")
+        seen.add((fixture, reference))
         if not (FIXTURE_DIR / fixture).is_file():
-            fail(f"docs/guide.md: task fixture does not exist: {fixture}")
+            fail(f"docs/guide.md line {number}: task fixture does not exist: {fixture}")
             continue
         file_part, test_name = reference.split("::", 1)
         test_path = TEST_DIR / file_part.split("/", 1)[1]
-        if not test_path.is_file():
-            fail(f"docs/guide.md: task names a missing test file: {reference}")
+        key = (test_path, test_name)
+        if key not in test_cache:
+            test_cache[key] = test_declarations(test_path) if test_path.is_file() else set()
+        if test_name not in test_cache[key]:
+            fail(f"docs/guide.md line {number}: task names a missing test: {reference}")
             continue
-        if test_path not in test_names:
-            test_names[test_path] = declared_tests(test_path)
-        if test_name not in test_names[test_path]:
-            fail(f"docs/guide.md: task names a missing test: {reference}")
+        if expected_cell.startswith(NO_STDOUT):
             continue
-        asserted = quoted_stdout(test_path, test_name)
-        expected = guide_expected_values(expected_cell)
-        if asserted is None or not expected:
+        literal = re.fullmatch(r"`([^`]*)`", expected_cell)
+        if not literal:
+            fail(
+                f"docs/guide.md line {number}: expected stdout must be one backticked "
+                "literal or start with `No stdout`"
+            )
             continue
-        # A row that lists literals may only list values the test's stdout
-        # contains, in the same order, so the guide cannot promise output the
-        # contract does not require.
-        position = 0
-        for value in expected:
-            if "..." in value:
-                continue
-            found = asserted.find(value, position)
-            if found < 0:
-                fail(
-                    "docs/guide.md: fixture %s lists %r, which %s does not assert"
-                    % (fixture, value, reference)
-                )
-                break
-            position = found + len(value)
+        want = unescape_rust_literal(literal.group(1))
+        outputs = asserted_outputs(test_path, test_name, fixture)
+        if not outputs:
+            fail(
+                f"docs/guide.md line {number}: {reference} asserts no stdout literal "
+                f"for {fixture}; write `No stdout` if there is none"
+            )
+            continue
+        if want not in outputs:
+            fail(
+                f"docs/guide.md line {number}: {fixture} lists {want!r}, but {reference} "
+                f"asserts {outputs[0]!r}"
+            )
 
 # Require a link for each RFC record, including drafts.
 rfc_index = ROOT / "docs/rfcs/README.md"
