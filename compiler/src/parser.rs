@@ -9,7 +9,22 @@ use crate::diag::{Diagnostic, Location, codes};
 use crate::lexer::{Token, TokenKind, describe};
 
 /// Parses a token stream that ends with [`TokenKind::Eof`].
+///
+/// The terminating [`TokenKind::Eof`] is required: the parser reads the
+/// current token through `peek`, so an empty slice would index past its end.
+/// A caller that violates the condition gets an `E0201` diagnostic at the
+/// start of the file instead of a panic, because this function is public and
+/// a library caller need not come through the lexer.
 pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
+    if tokens.is_empty() {
+        return Err(Diagnostic::new(
+            codes::E0201,
+            Location::start(),
+            "expected a function definition starting with `fn`, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            "pass a token stream that ends with an end-of-file token.".to_string(),
+        ));
+    }
     let mut parser = Parser {
         tokens,
         position: 0,
@@ -229,14 +244,31 @@ impl Parser<'_> {
         }
         if self.peek().kind != TokenKind::RParen {
             loop {
+                if is_main && self.peek().kind == TokenKind::Eof {
+                    return Err(self.main_parameter_at_eof("a parameter name"));
+                }
                 let (param_name, param_loc) = self.identifier("a parameter name")?;
+                // `main` takes no parameters, so a list that has already
+                // started a parameter cannot be completed into a legal
+                // program: at end of file the help names the removal, which
+                // is valid at the failure point and passes the checker
+                // (REQ-072, recheck18 item 3).
+                if is_main && self.peek().kind == TokenKind::Eof {
+                    return Err(self.main_parameter_at_eof("`:` after the parameter name"));
+                }
                 self.expect(&TokenKind::Colon, "`:` after the parameter name")?;
+                if is_main && self.peek().kind == TokenKind::Eof {
+                    return Err(self.main_parameter_at_eof("a type, `Int` or `Bool`"));
+                }
                 let ty = self.type_name()?;
                 params.push(Param {
                     name: param_name,
                     name_loc: param_loc,
                     ty,
                 });
+                if is_main && self.peek().kind == TokenKind::Eof {
+                    return Err(self.main_parameter_at_eof("`)` after the parameter list"));
+                }
                 if self.peek().kind == TokenKind::Comma {
                     self.bump();
                     continue;
@@ -246,6 +278,23 @@ impl Parser<'_> {
         }
         self.expect(&TokenKind::RParen, "`)` after the parameter list")?;
         Ok(params)
+    }
+
+    /// Reports an end-of-file error inside a `main` parameter list once a
+    /// parameter has started.
+    ///
+    /// Completing `fn main(x` into `fn main(x: Int) { }` leaves a program
+    /// the checker rejects with `E1006`, so the help names the removal
+    /// instead (REQ-072, recheck18 item 3).
+    fn main_parameter_at_eof(&self, what: &str) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            format!("expected {what}, found {}", describe(&self.peek().kind)),
+            "the grammar of Reef does not allow this token here.",
+            "remove the parameter list at the end of the file and write `fn main() { }`; `main` takes no parameters."
+                .to_string(),
+        )
     }
 
     fn type_name(&mut self) -> Result<Type, Diagnostic> {
@@ -1552,7 +1601,7 @@ mod tests {
         // A function parameter list cut off at end of file still owes its
         // closing parenthesis, so the help for the missing `:` names it too
         // (recheck10).
-        let d = parse_err("fn main(x");
+        let d = parse_err("fn f(x");
         assert_eq!(d.code, codes::E0201);
         assert!(
             d.help
@@ -1561,14 +1610,15 @@ mod tests {
             d.help
         );
         assert!(d.help.contains("`)`"), "{}", d.help);
-        let fixed = "fn main(x: Int) { }";
+        let fixed = "fn f(x: Int) { }
+fn main() { }";
         assert!(
             parse(&lex(fixed).unwrap()).is_ok(),
             "the fixed source parses"
         );
         // A missing `)` after a complete parameter list names the parameter
         // list's own closer without repeating it as a remaining closer.
-        let d = parse_err("fn main(x: Int");
+        let d = parse_err("fn f(x: Int");
         assert_eq!(d.code, codes::E0201);
         assert!(
             d.help
@@ -1577,7 +1627,14 @@ mod tests {
             d.help
         );
         assert!(!d.help.contains("remaining open"), "{}", d.help);
-        assert!(parse(&lex("fn main(x: Int) { }").unwrap()).is_ok());
+        assert!(
+            parse(
+                &lex("fn f(x: Int) { }
+fn main() { }")
+                .unwrap()
+            )
+            .is_ok()
+        );
         // A missing `}` alone has nothing else to close.
         let d = parse_err(
             "fn main() {
@@ -1782,5 +1839,69 @@ mod tests {
             "{}",
             d.help
         );
+    }
+
+    // recheck18 item 3: a `main` parameter list cut off at end of file is
+    // rejected by the grammar and, once completed, by the entry-point rule.
+    // The help must name the removal, not only the closers, so following it
+    // leaves a program the checker accepts.
+    #[test]
+    fn main_parameter_list_at_eof_names_the_removal() {
+        for source in ["fn main(x", "fn main(x: Int"] {
+            let d = parse_err(source);
+            assert_eq!(d.code, codes::E0201);
+            assert!(
+                d.help
+                    .contains("remove the parameter list at the end of the file")
+                    && d.help.contains("`main` takes no parameters"),
+                "{source}: {}",
+                d.help
+            );
+            assert!(
+                !d.help.contains("write `:`") && !d.help.contains("write `)`"),
+                "{source}: the help does not ask for parameters to be completed: {}",
+                d.help
+            );
+        }
+        // The named edit is accepted by the parser and by the checker.
+        let tokens = lex("fn main() { }").expect("the fixed source lexes");
+        let program = parse(&tokens).expect("the fixed source parses");
+        assert!(
+            crate::sema::check(&program).is_ok(),
+            "the named edit checks"
+        );
+
+        // The empty parameter list keeps its own help: adding `)` is the
+        // whole edit there, and it checks too.
+        let d = parse_err("fn main(");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("write `)` to close the parameter list at the end of the file")
+                && !d.help.contains("remove the parameter list"),
+            "{}",
+            d.help
+        );
+        let tokens = lex("fn main() { }").expect("the fixed source lexes");
+        let program = parse(&tokens).expect("the fixed source parses");
+        assert!(crate::sema::check(&program).is_ok());
+    }
+
+    // A public caller can pass a slice that does not end with an end-of-file
+    // token. An empty slice is rejected with a diagnostic instead of
+    // panicking while reading the current token (recheck18 API boundary).
+    #[test]
+    fn empty_token_stream_is_rejected_without_panicking() {
+        let d = parse(&[]).expect_err("an empty token stream is not a program");
+        assert_eq!(d.code, codes::E0201);
+        assert_eq!(d.location, Location::start());
+        assert!(
+            d.help.contains("ends with an end-of-file token"),
+            "{}",
+            d.help
+        );
+        // The control: a real empty program still parses.
+        let tokens = lex("").expect("the empty source lexes");
+        assert!(parse(&tokens).is_ok());
     }
 }

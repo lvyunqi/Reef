@@ -52,6 +52,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck18: three diagnostic-help defects and two hardening items. The
+  argument-count help for a value callee on the left of `==` or `!=` now
+  names the matching-type step, so following it does not leave the
+  comparison rejected; an arithmetic operator in a `Bool` position no longer
+  prints the literal `{symbol}`; and a `main` parameter list cut off at end
+  of file names the removal instead of asking for a parameter to be
+  completed, which would fail `E1006`. `parser::parse` rejects an empty token
+  slice with a diagnostic instead of panicking, and `link.rs` treats an
+  unreadable scratch-directory entry as a cleanup failure on both passes.
 - recheck17 R17-P3-01 through P3-04: the AOT measurement records now bind
   each attempt to itself. Every `report.json` carries the attempt index at
   the top level, in its environment block, on each workload and on each run,

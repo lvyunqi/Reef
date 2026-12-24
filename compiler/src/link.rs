@@ -149,6 +149,20 @@ fn remove_tree_with_owner_access(path: &Path) -> std::io::Result<()> {
 /// is committed; when an entry still cannot be removed, the error names it
 /// and the build fails before the rename, so the previous output keeps its
 /// bytes and permissions.
+/// Returns the failure message for a directory entry that cannot be read
+/// while cleaning the scratch directory.
+///
+/// An unreadable entry is a cleanup failure, not an empty directory: skipping
+/// it would let the re-scan report that nothing remains and commit the output
+/// over a leftover (recheck18 conditional item).
+fn entry_read_error_message(error: &std::io::Error, during_rescan: bool) -> String {
+    if during_rescan {
+        format!("cannot re-read the temporary directory: {error}")
+    } else {
+        format!("cannot read a temporary directory entry: {error}")
+    }
+}
+
 fn remove_scratch_leftovers(scratch: &ScratchDir, partial_path: &Path) -> Result<(), String> {
     let entries = match fs::read_dir(scratch.path()) {
         Ok(entries) => entries,
@@ -156,7 +170,20 @@ fn remove_scratch_leftovers(scratch: &ScratchDir, partial_path: &Path) -> Result
         Err(error) => return Err(format!("cannot read temporary directory: {error}")),
     };
     let mut first_error: Option<String> = None;
-    for entry in entries.flatten() {
+    for entry in entries {
+        // A directory entry that cannot be read is a cleanup failure, not an
+        // empty directory: ignoring it would let the later re-scan report
+        // "nothing remains" and commit the output over a leftover
+        // (recheck18 conditional item).
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(error) => {
+                if first_error.is_none() {
+                    first_error = Some(entry_read_error_message(&error, false));
+                }
+                continue;
+            }
+        };
         let path = entry.path();
         if path == partial_path {
             continue;
@@ -181,13 +208,29 @@ fn remove_scratch_leftovers(scratch: &ScratchDir, partial_path: &Path) -> Result
     }
     let mut remaining: Vec<String> = Vec::new();
     if let Ok(entries) = fs::read_dir(scratch.path()) {
-        for entry in entries.flatten() {
-            if entry.path() != partial_path {
-                remaining.push(entry.file_name().to_string_lossy().into_owned());
+        for entry in entries {
+            match entry {
+                Ok(entry) => {
+                    if entry.path() != partial_path {
+                        remaining.push(entry.file_name().to_string_lossy().into_owned());
+                    }
+                }
+                Err(error) => {
+                    // The re-scan is the evidence that nothing was left
+                    // behind, so an unreadable entry invalidates it instead
+                    // of being skipped (recheck18 conditional item).
+                    if first_error.is_none() {
+                        first_error = Some(entry_read_error_message(&error, true));
+                    }
+                    remaining.push("<unreadable entry>".to_string());
+                }
             }
         }
     }
     if remaining.is_empty() {
+        if let Some(message) = first_error {
+            return Err(message);
+        }
         return Ok(());
     }
     remaining.sort();
@@ -1996,6 +2039,25 @@ mod tests {
 
     // A leftover directory that stays after removal is reported as a link
     // failure naming the remaining entry instead of being silently ignored.
+    // A directory entry that cannot be read while cleaning the scratch
+    // directory is reported as a cleanup failure on both passes, never
+    // skipped as if the directory were empty (recheck18 conditional item).
+    #[test]
+    fn cleanup_entry_read_errors_are_failures() {
+        let error = std::io::Error::new(std::io::ErrorKind::PermissionDenied, "denied");
+        let first = entry_read_error_message(&error, false);
+        assert!(
+            first.contains("cannot read a temporary directory entry") && first.contains("denied"),
+            "{first}"
+        );
+        let rescan = entry_read_error_message(&error, true);
+        assert!(
+            rescan.contains("cannot re-read the temporary directory") && rescan.contains("denied"),
+            "{rescan}"
+        );
+        assert_ne!(first, rescan, "the two passes are distinguishable");
+    }
+
     #[cfg(unix)]
     #[test]
     fn remove_scratch_leftovers_reports_what_remains() {
