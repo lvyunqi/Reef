@@ -52,6 +52,20 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck20: `scripts/check_repo.py` now resolves the guide's evidence the
+  same way the Rust traceability checks do. `test_declarations` reads item
+  scope only: it skips every function body and trait body and descends into
+  `mod` blocks, and a test disabled by `cfg(any())`, `cfg(false)` or
+  `cfg(all(..., any()))` is not declared while a target predicate such as
+  `cfg(unix)` keeps it. `function_body` finds the named function in item
+  scope, so a nested `fn` with the same name is not taken for the test.
+  `loads_fixture` skips nested `fn` items, closures and inert macro token
+  trees, and resolves the helper's name slot through redundant parentheses
+  and a block tail expression, so `No stdout` rows no longer accept a load
+  inside an uncalled closure or nested function and do accept a
+  parenthesised or block-tail name. Item signatures are read by delimited
+  groups, so operators in array lengths and return types cannot open or
+  close a body.
 - recheck19: the scratch-directory cleanup now has its own doc comment again,
   and `remaining_entries` reports a re-scan that cannot enumerate the
   directory instead of letting it read as an empty one, so the output is not
