@@ -246,12 +246,12 @@ run records, so the summary reads it there through one helper that refuses to
 report a workload whose runs disagree or whose run list is empty, instead of
 reading a path the workload record does not hold.
 
-The payload ends with an aggregate block derived from those same run records:
-`build_count` counts builds, `program_run_count` counts the produced
+The payload also carries an aggregate block derived from those same run
+records: `build_count` counts builds, `program_run_count` counts the produced
 programs that were executed, `total_bytes_written` sums the per-run
-`ru_oublock` estimates and `total_output_size_bytes` sums the exact artifact
-sizes. None of those totals is a disk figure and none is a performance
-threshold.
+`ru_oublock` estimates, `total_output_size_bytes` sums the exact artifact
+sizes and `total_peak_resident_kib_sum` sums the per-run peak RSS values.
+None of those totals is a disk figure and none is a performance threshold.
 
 Behavior checks, which the script enforces and the metrics do not replace:
 
