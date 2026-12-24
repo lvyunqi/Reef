@@ -19,8 +19,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   index.
 - M1 delivery-plan order 4: `docs/guide.md` now carries a repeatable task
   set. Each row names a fixture, the standard output the contract
-  requires and the test that produces it in CI. `repo-checks` fails when
-  a named fixture or test stops existing, when fewer than eight rows
+  requires where the program builds and runs, and the test that produces it
+  in CI; a `No stdout` row defers to its test instead. `repo-checks` fails
+  when a named fixture or test stops existing, when fewer than eight rows
   remain, when a row is malformed or repeats a fixture-and-test pair, or
   when a row's expected bytes differ from every literal the named test
   asserts for that fixture's run.
@@ -52,6 +53,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck17 R17-P3-06 remaining item: `docs/guide.md` and the changelog no
+  longer say every task row is a program you can build and run with the
+  exact stdout the contract requires. The `print_bytes.rf` row compares
+  bytes inside its test and the `err_type_mismatch.rf` row is rejected at
+  build; both say `No stdout` and defer to the named test.
 - recheck20: `wrong_argument_count` now has an `OperandSame(Some(HType::Unit))`
   arm. When the other operand of `==` or `!=` is unit, the argument-count
   help names the replacement step as well, because fixing only the count

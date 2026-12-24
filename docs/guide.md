@@ -26,12 +26,13 @@ simplifying an expression can change the output or the first trap.
 
 ## Run the guide's task set
 
-The table below is the repeatable task set for this guide. Each row is a
-program you can build and run, the exact standard output the M1 contract
-requires, and the compiler test that produces it in CI. Run the fixture
-with the [build command](spec/cli.md) and compare your output with the row;
-then read the named test for the rule and its control cases. Every fixture
-lives in `compiler/tests/fixtures/` and every test in
+The table below is the repeatable task set for this guide. Each row names a
+fixture, the standard output the M1 contract requires where the program
+builds and runs, and the compiler test that produces it in CI. Run the
+fixture with the [build command](spec/cli.md) and compare your output with
+the row; a row whose expected column starts with `No stdout` defers to the
+named test instead. Then read the named test for the rule and its control
+cases. Every fixture lives in `compiler/tests/fixtures/` and every test in
 `compiler/tests/e2e.rs` or `compiler/tests/diagnostics.rs`.
 
 | Task | Fixture | Expected stdout | CI evidence |
