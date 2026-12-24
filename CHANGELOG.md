@@ -53,6 +53,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck17 R17-P3-05 remaining item: `docs/development/builds.md` said the
+  confirmation step fails when there is "no artifact id and no digest"; it
+  fails when either one is missing. The same paragraph now also names a
+  malformed manifest and notes that a failed run's artifact can include an
+  attempt that wrote report.json but no summary.md.
 - recheck17 R17-P3-06 remaining item: `docs/guide.md` and the changelog no
   longer say every task row is a program you can build and run with the
   exact stdout the contract requires. The `print_bytes.rf` row compares

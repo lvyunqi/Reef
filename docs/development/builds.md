@@ -149,17 +149,19 @@ attempt directory — never reach the upload. A further step uploads the manifes
 and that directory as the `reef-aot-build-measurement` artifact with
 `if-no-files-found: ignore`: a run that failed before the first measurement
 produced nothing to upload and must not fail again while reporting that. A last
-step reads the manifest back and fails when the measurement step succeeded but
-the set is not exactly the expected two files for every attempt it ran, or when
-records existed but the upload reported no artifact id and no digest. On the
-success path it prints the artifact id, its recorded SHA-256 and the file
-count. That confirmation covers what the runner handed to the artifact service;
-the manifest lets a later reader check the files once downloaded, but nothing
-here downloads the artifact back, and a later retention or permission change is
-outside it. After a failure the artifact carries the records of the attempts
-that completed; the listing and upload still use the same manifest, and the
-confirmation step does not require a complete set when the measurement did not
-succeed. Partial attempts, temporary files, other files in the scratch
+step reads the manifest back and fails when the manifest is malformed, when
+the measurement step succeeded but the set is not exactly the expected two
+files for every attempt it ran, or when records existed but the upload did
+not report both an artifact id and a digest. On the success path it prints
+the artifact id, its recorded SHA-256 and the file count. That confirmation
+covers what the runner handed to the artifact service; the manifest lets a
+later reader check the files once downloaded, but nothing here downloads the
+artifact back, and a later retention or permission change is outside it.
+After a failure the artifact carries the records of the attempts that
+completed, which can include an attempt that wrote report.json but no
+summary.md; the listing and upload still use the same manifest, and the
+confirmation step does not require a complete set when the measurement did
+not succeed. Partial attempts, temporary files, other files in the scratch
 directory and the step summary itself are not part of the artifact.
 
 That artifact is the citable record for one revision. Link the run and the
