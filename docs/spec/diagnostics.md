@@ -70,9 +70,15 @@ expression's own shape:
   completed into a legal program by appending text names the removal
   instead: a `main` parameter list that has already started (`fn main(x` or
   `fn main(x: Int,`) asks to remove the list and write `fn main() { }`,
-  because completing it would fail `E1006`. An end-of-file position that M1
-  restricts further names the restriction: `fn main(` asks for `) {}`, and a
-  bare `return` offers `;` without a value;
+  because completing it would fail `E1006`; a `main` that closed its list
+  with parameters or declared a return type (`fn main(x: Int)`,
+  `fn main() -> Int`) asks to remove them; a value tail in a unit function
+  or `main` (`fn main() { 1`) is told to print it or remove the value rather
+  than close the block with a value; and a bare `return` at end of file
+  offers `;` without a value in a unit function but a value in a function
+  that declares a return type, because a bare `return;` there would fail
+  `E1107`. An end-of-file position that M1 restricts further names the
+  restriction: `fn main(` asks for `) {}`;
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a

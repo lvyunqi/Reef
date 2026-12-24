@@ -56,6 +56,17 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck22 P2-04: an end-of-file `E0201` now names a completion that
+  passes the checker for the surrounding signature. A `main` that closed
+  its parameter list with parameters or declared a return type
+  (`fn main(x: Int)`, `fn main() -> Int`) asks to remove them and write
+  `fn main() { }` instead of closing the block and failing `E1006`; a
+  value tail at end of file in `main` or a unit function asks to print it
+  or remove the value instead of writing `;`; and a bare `return` at end
+  of file in a function that declares a return type asks for a value,
+  because `return;` there would fail `E1107`. The parser tracks the
+  enclosing function's signature for these helps and REQ-072 states the
+  rules (`end_of_file_main_signature_and_tail_help_are_legal`).
 - recheck22 P2-03: an E1104 whose operator result cannot satisfy the
   surrounding position now names the position's step as well as the
   operand edit. A comparison or conjunction in a unit tail says to print

@@ -38,6 +38,8 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         open_closers: Vec::new(),
         depth: 0,
         block_depth: 0,
+        function_is_main: false,
+        function_returns_value: false,
     };
     parser.program()
 }
@@ -66,6 +68,13 @@ struct Parser<'a> {
     /// help when the block depth alone has exhausted the bound and the next
     /// level is a leaf that cannot be simplified (recheck7 A6).
     block_depth: u32,
+    /// The signature of the function whose body is being parsed, so an
+    /// end-of-file help knows whether a completion it suggests would pass
+    /// the checker (recheck22 P2-04): a `main` that already declared
+    /// parameters or a return type cannot be fixed by appending a body, and
+    /// a bare `return;` in a value-returning function leaves E1107.
+    function_is_main: bool,
+    function_returns_value: bool,
 }
 
 impl Parser<'_> {
@@ -213,13 +222,47 @@ impl Parser<'_> {
         let parameters = self.parameter_list(name == "main");
         self.open_closers.pop();
         let params = parameters?;
+        let is_main = name == "main";
+        let has_parameters = !params.is_empty();
         let return_type = if self.peek().kind == TokenKind::Arrow {
             self.bump();
             Some(self.return_type_name()?)
         } else {
             None
         };
-        let body = self.block()?;
+        // At end of file a `main` that already declared parameters or a
+        // return type cannot be completed into a legal program by appending
+        // a body: the checker would reject it with E1006, so the help names
+        // the removal instead (recheck22 P2-04).
+        if is_main
+            && self.peek().kind == TokenKind::Eof
+            && (has_parameters || return_type.is_some())
+        {
+            let what = if has_parameters && return_type.is_some() {
+                "remove the parameter list and the `->` return type"
+            } else if has_parameters {
+                "remove the parameter list"
+            } else {
+                "remove the `->` return type"
+            };
+            return Err(Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected `{` to start a block, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                format!(
+                    "{what} at the end of the file and write `fn main() {{ }}`; `main` takes no parameters and declares no return type."
+                ),
+            ));
+        }
+        let previous_main = self.function_is_main;
+        let previous_returns = self.function_returns_value;
+        self.function_is_main = is_main;
+        self.function_returns_value = return_type.is_some();
+        let body = self.block();
+        self.function_is_main = previous_main;
+        self.function_returns_value = previous_returns;
+        let body = body?;
         Ok(Function {
             name,
             name_loc,
@@ -410,6 +453,29 @@ impl Parser<'_> {
                         tail = Some(expr);
                         self.bump();
                         break;
+                    } else if self.peek().kind == TokenKind::Eof {
+                        // The block is a function body ending at EOF. A value
+                        // tail is legal only in a function that declares a
+                        // return type; otherwise appending `}` leaves a
+                        // value in a unit function (E1101) and appending `;`
+                        // to a call is only valid for a call (recheck22
+                        // P2-04).
+                        let what = "`;` after the statement or `}` to close the block";
+                        let ordinary = if self.function_is_main {
+                            "write `;` after a call, or remove the value and close the block with `}`; `main` has no return type"
+                        } else if self.function_returns_value {
+                            "write `}` to use the value as the function's tail, or write `;` after a call and add a tail value of the declared type"
+                        } else {
+                            "write `}` after removing this value, or write `;` after a call; this function returns no value"
+                        };
+                        let help = self.eof_help(what, ordinary, &[]);
+                        return Err(Diagnostic::new(
+                            codes::E0201,
+                            self.peek().location,
+                            format!("expected {what}, found end of file"),
+                            "the grammar of Reef does not allow this token here.",
+                            help,
+                        ));
                     } else {
                         return Err(
                             self.unexpected("`;` after the statement or `}` to close the block")
@@ -603,11 +669,15 @@ impl Parser<'_> {
         }
         if self.peek().kind == TokenKind::Eof {
             let location = self.peek().location;
-            let help = self.eof_help(
-                "",
-                "write `;` after `return` for a bare return, or a value followed by `;` only in a function that declares a return type",
-                &[],
-            );
+            let ordinary = if self.function_returns_value {
+                // A bare `return;` in a function that declares a return type
+                // leaves E1107; the help must name a value of the declared
+                // type instead (recheck22 P2-04).
+                "write a value followed by `;` after `return`, because this function declares a return type"
+            } else {
+                "write `;` after `return` for a bare return, or a value followed by `;` only in a function that declares a return type"
+            };
+            let help = self.eof_help("", ordinary, &[]);
             return Err(Diagnostic::new(
                 codes::E0201,
                 location,
@@ -1951,5 +2021,70 @@ fn main() { }")
         // The control: a real empty program still parses.
         let tokens = lex("").expect("the empty source lexes");
         assert!(parse(&tokens).is_ok());
+    }
+
+    // recheck22 P2-04: an end-of-file prefix that cannot be completed into a
+    // legal program by appending text names the removal, and a tail or
+    // return at end of file names the completion that passes the checker.
+    #[test]
+    fn end_of_file_main_signature_and_tail_help_are_legal() {
+        // A closed `main` parameter list cannot be completed by appending a
+        // body: the removal of the list is named.
+        let d = parse_err("fn main(x: Int)");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("remove the parameter list")
+                && d.help.contains("write `fn main() { }`"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { }").unwrap()).is_ok());
+        // A `main` return type is removed too.
+        let d = parse_err("fn main() -> Int");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("remove the `->` return type")
+                && d.help.contains("write `fn main() { }`"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { }").unwrap()).is_ok());
+        // A value tail in `main` cannot be completed with `}` alone.
+        let d = parse_err("fn main() { 1");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("`main` has no return type")
+                && !d.help.contains("write `;` after the statement"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { print(1); }").unwrap()).is_ok());
+        // A bare `return;` in a function that declares a return type leaves
+        // E1107, so the help names a value instead.
+        let d = parse_err("fn f() -> Int { return");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("write a value followed by `;` after `return`")
+                && !d.help.contains("for a bare return"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn f() -> Int { return 0; }\nfn main() { }").unwrap()).is_ok());
+        // The controls: a bare `return` in a unit function and a value tail
+        // in a value-returning function keep their own advice.
+        let d = parse_err("fn main() { return");
+        assert!(
+            d.help
+                .contains("write `;` after `return` for a bare return"),
+            "{}",
+            d.help
+        );
+        let d = parse_err("fn f() -> Int { 1");
+        assert!(
+            d.help.contains("use the value as the function's tail"),
+            "{}",
+            d.help
+        );
     }
 }
