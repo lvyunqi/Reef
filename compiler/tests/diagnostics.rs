@@ -3473,10 +3473,21 @@ fn nested_fn_end(tokens: &[RustToken], start: usize) -> Option<usize> {
     if tokens.get(start + 2).is_none() {
         return None;
     }
+    // Skip the signature: parentheses and brackets nest, so a `;` inside
+    // `[u8; 4]` or a const generic argument is not the end of the signature,
+    // and a brace inside a nested group is not the body's opening brace.
     let mut open = start + 2;
-    while open < tokens.len() && tokens[open] != RustToken::Punct('{') {
-        if tokens[open] == RustToken::Punct(';') {
-            return None;
+    let mut parens = 0usize;
+    let mut brackets = 0usize;
+    while open < tokens.len() {
+        match &tokens[open] {
+            RustToken::Punct('{') if parens == 0 && brackets == 0 => break,
+            RustToken::Punct('(') => parens += 1,
+            RustToken::Punct(')') => parens = parens.saturating_sub(1),
+            RustToken::Punct('[') => brackets += 1,
+            RustToken::Punct(']') => brackets = brackets.saturating_sub(1),
+            RustToken::Punct(';') if parens == 0 && brackets == 0 => return None,
+            _ => {}
         }
         open += 1;
     }
@@ -3502,19 +3513,40 @@ fn nested_fn_end(tokens: &[RustToken], start: usize) -> Option<usize> {
     None
 }
 
-/// Returns, for every function in `text`, the quoted fixture names its body
-/// passes to a fixture-loading helper (`build_and_run_fixture` or
-/// `copy_fixture`). A nested `fn` is its own scope: its loader calls are
-/// recorded under the nested function's name, not under the enclosing test's.
+/// Returns, for every top-level function in `text`, the quoted fixture names
+/// its body passes to a fixture-loading helper (`build_and_run_fixture` or
+/// `copy_fixture`).
+///
+/// Only a `fn` item at brace depth zero is a function in the returned map: a
+/// nested `fn` is its own scope, so its loader calls are not credited to the
+/// enclosing function and its name cannot overwrite another function's
+/// record (recheck12 T5, #176, #177). An ordinary inner block (`if`, `match`,
+/// a block expression) is still part of the function's body. Both the body
+/// scan and the argument scan skip a nested `fn` item whole, so a loader in a
+/// nested function's body or in an argument list is not credited either.
 /// Comments are not tokens, so a fixture named only in a comment is not
 /// loaded; a fixture name in a string that is not an argument to one of
-/// those calls is not loaded either (recheck12 T5).
+/// those calls is not loaded either.
 fn fixture_mentions(text: &str) -> HashMap<String, String> {
     let tokens = lex_rust_tokens(text);
     let mut bodies: HashMap<String, String> = HashMap::new();
     let mut i = 0usize;
+    let mut brace_depth = 0usize;
     while i < tokens.len() {
-        if tokens[i] != RustToken::Ident("fn".to_string()) {
+        match &tokens[i] {
+            RustToken::Punct('{') => {
+                brace_depth += 1;
+                i += 1;
+                continue;
+            }
+            RustToken::Punct('}') => {
+                brace_depth = brace_depth.saturating_sub(1);
+                i += 1;
+                continue;
+            }
+            _ => {}
+        }
+        if brace_depth != 0 || tokens[i] != RustToken::Ident("fn".to_string()) {
             i += 1;
             continue;
         }
@@ -3522,44 +3554,49 @@ fn fixture_mentions(text: &str) -> HashMap<String, String> {
             i += 1;
             continue;
         };
-        // Find the body's opening brace after the signature.
-        let mut open = i + 2;
-        while open < tokens.len() && tokens[open] != RustToken::Punct('{') {
-            open += 1;
-        }
-        if open >= tokens.len() {
+        let Some(end) = nested_fn_end(&tokens, i) else {
             i += 1;
             continue;
+        };
+        // The body opens at the first top-level `{` of the item and ends at
+        // `end - 1`, the matching closing brace.
+        let mut open = i + 2;
+        let mut parens = 0usize;
+        let mut brackets = 0usize;
+        while open < end {
+            match &tokens[open] {
+                RustToken::Punct('{') if parens == 0 && brackets == 0 => break,
+                RustToken::Punct('(') => parens += 1,
+                RustToken::Punct(')') => parens = parens.saturating_sub(1),
+                RustToken::Punct('[') => brackets += 1,
+                RustToken::Punct(']') => brackets = brackets.saturating_sub(1),
+                _ => {}
+            }
+            open += 1;
         }
         let mut names: Vec<String> = Vec::new();
-        // The body starts at `open`; `depth` counts the braces still open, so
-        // the body ends at the closing brace of `open`. A nested `fn` item is
-        // its own scope: its braces and its loads are skipped here, and the
-        // outer loop reaches it later and records it under its own key.
-        let mut depth = 0usize;
         let mut k = open;
-        while k < tokens.len() {
+        while k < end {
             if k > open && tokens[k] == RustToken::Ident("fn".to_string()) {
-                if let Some(end) = nested_fn_end(&tokens, k) {
-                    k = end;
+                if let Some(skip) = nested_fn_end(&tokens, k) {
+                    k = skip;
                     continue;
                 }
             }
-            match &tokens[k] {
-                RustToken::Punct('{') => depth += 1,
-                RustToken::Punct('}') => {
-                    depth -= 1;
-                    if depth == 0 {
-                        break;
-                    }
-                }
-                RustToken::Ident(callee)
-                    if callee == "build_and_run_fixture" || callee == "copy_fixture" =>
-                {
+            if let RustToken::Ident(callee) = &tokens[k] {
+                if callee == "build_and_run_fixture" || callee == "copy_fixture" {
                     if tokens.get(k + 1) == Some(&RustToken::Punct('(')) {
                         let mut m = k + 2;
                         let mut parens = 1usize;
                         while m < tokens.len() && parens > 0 {
+                            // The argument list is part of this scope: a
+                            // nested `fn` inside it is skipped whole.
+                            if tokens[m] == RustToken::Ident("fn".to_string()) {
+                                if let Some(skip) = nested_fn_end(&tokens, m) {
+                                    m = skip;
+                                    continue;
+                                }
+                            }
                             match &tokens[m] {
                                 RustToken::Punct('(') => parens += 1,
                                 RustToken::Punct(')') => parens -= 1,
@@ -3572,14 +3609,11 @@ fn fixture_mentions(text: &str) -> HashMap<String, String> {
                         }
                     }
                 }
-                _ => {}
             }
             k += 1;
         }
         bodies.insert(name.clone(), names.join("\n"));
-        // Continue just past the `fn` keyword, not past the body, so a nested
-        // `fn` item is visited and recorded under its own name.
-        i += 1;
+        i = end;
     }
     bodies
 }
@@ -3670,11 +3704,13 @@ fn fixture_ownership_ignores_comments_and_strings() {
 
 // recheck8 C7 / #176: a nested `fn` inside a test is its own scope. When the
 // inner function is never called, its loader call says nothing about what the
-// outer test loads, so it must not be attributed to the outer test.
+// outer test loads, so it must not be attributed to the outer test (#177).
 #[test]
 fn fixture_ownership_excludes_uncalled_nested_functions() {
     // The outer test loads nothing itself; only the nested, never-called
-    // helper mentions a fixture.
+    // helper mentions a fixture. The nested function is not a top-level
+    // function, so it has no record of its own and cannot lend its fixture to
+    // the outer test.
     let uncalled = "#[test]\nfn outer() {\n    fn inner() {\n        build_and_run_fixture(\"arith.rf\");\n    }\n    assert!(true);\n}\n";
     let bodies = fixture_mentions(uncalled);
     let outer = bodies.get("outer").expect("the outer function is recorded");
@@ -3682,14 +3718,9 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
         !outer.contains("arith.rf"),
         "an uncalled nested function must not lend its fixture to the outer test: {outer:?}"
     );
-    // The nested function is recorded under its own name, so a row that
-    // names it can still be checked.
-    let inner = bodies
-        .get("inner")
-        .expect("the nested function is recorded separately");
     assert!(
-        inner.contains("\"arith.rf\""),
-        "the nested function must keep its own fixture: {inner:?}"
+        !bodies.contains_key("inner"),
+        "a nested function is not a top-level record: {bodies:?}"
     );
 
     // Positive control: a loader call in the outer body itself still counts.
@@ -3712,7 +3743,7 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     );
 
     // Mixed control: the outer body loads one fixture and an uncalled nested
-    // function loads another; each is attributed to its own scope.
+    // function loads another; only the outer fixture is credited.
     let mixed = "#[test]\nfn outer() {\n    build_and_run_fixture(\"hello.rf\");\n    fn inner() {\n        build_and_run_fixture(\"arith.rf\");\n        fn innermost() {\n            copy_fixture(&dir, \"loop.rf\");\n        }\n    }\n}\n";
     let bodies = fixture_mentions(mixed);
     let outer = bodies.get("outer").expect("the outer function is recorded");
@@ -3724,22 +3755,77 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
         !outer.contains("arith.rf") && !outer.contains("loop.rf"),
         "a nested function's fixtures must not reach the outer test: {outer:?}"
     );
-    let inner = bodies
-        .get("inner")
-        .expect("the first nested function is recorded");
     assert!(
-        inner.contains("\"arith.rf\""),
-        "the first nested function must keep its own fixture: {inner:?}"
+        !bodies.contains_key("inner") && !bodies.contains_key("innermost"),
+        "nested functions have no top-level records: {bodies:?}"
+    );
+
+    // #177 item 1: a nested function reusing a top-level function's name
+    // must not overwrite that function's record.
+    let same_name = "#[test]\nfn outer() {\n    build_and_run_fixture(\"hello.rf\");\n    fn outer() {\n        build_and_run_fixture(\"arith.rf\");\n    }\n}\n";
+    let bodies = fixture_mentions(same_name);
+    let outer = bodies.get("outer").expect("the outer function is recorded");
+    assert!(
+        outer.contains("\"hello.rf\""),
+        "the outer test keeps its own fixture: {outer:?}"
     );
     assert!(
-        !inner.contains("loop.rf"),
-        "a doubly nested function's fixture must not reach its parent: {inner:?}"
+        !outer.contains("arith.rf"),
+        "a same-named nested function must not replace the outer record: {outer:?}"
     );
-    let innermost = bodies
-        .get("innermost")
-        .expect("the doubly nested function is recorded");
+    let other_top = "#[test]\nfn helper() {\n    build_and_run_fixture(\"order.rf\");\n}\n#[test]\nfn outer() {\n    fn helper() {\n        build_and_run_fixture(\"arith.rf\");\n    }\n}\n";
+    let bodies = fixture_mentions(other_top);
     assert!(
-        innermost.contains("\"loop.rf\""),
-        "the doubly nested function must keep its own fixture: {innermost:?}"
+        bodies
+            .get("helper")
+            .expect("the other top-level test is recorded")
+            .contains("\"order.rf\""),
+        "another top-level test's record must be unchanged: {bodies:?}"
+    );
+    assert!(
+        !bodies
+            .get("helper")
+            .expect("the other top-level test is recorded")
+            .contains("arith.rf"),
+        "a nested function named like another test must not alter that record: {bodies:?}"
+    );
+
+    // #177 item 2: a `;` inside a nested group of the signature (`[u8; 4]`, a
+    // const generic) is not the end of the signature, so the nested item is
+    // still skipped.
+    let array_signature = "#[test]\nfn outer() {\n    fn inner(_: [u8; 4]) {\n        build_and_run_fixture(\"arith.rf\");\n    }\n}\n";
+    let bodies = fixture_mentions(array_signature);
+    let outer = bodies.get("outer").expect("the outer function is recorded");
+    assert!(
+        !outer.contains("arith.rf"),
+        "a nested fn with an array type in its signature must be skipped: {outer:?}"
+    );
+    let const_generic = "#[test]\nfn outer() {\n    fn inner<const N: usize>(_: [u8; N]) -> usize {\n        build_and_run_fixture(\"arith.rf\");\n        N\n    }\n}\n";
+    let bodies = fixture_mentions(const_generic);
+    let outer = bodies.get("outer").expect("the outer function is recorded");
+    assert!(
+        !outer.contains("arith.rf"),
+        "a nested fn with a const generic signature must be skipped: {outer:?}"
+    );
+
+    // #177 item 3: a nested function inside a loader call's argument list is
+    // skipped there too, so its loader is not credited to the outer test.
+    let nested_in_argument = "#[test]\nfn outer() {\n    build_and_run_fixture({\n        fn hidden() {\n            build_and_run_fixture(\"arith.rf\");\n        }\n        \"hello.rf\"\n    });\n}\n";
+    let bodies = fixture_mentions(nested_in_argument);
+    let outer = bodies.get("outer").expect("the outer function is recorded");
+    assert!(
+        outer.contains("\"hello.rf\""),
+        "the outer call's own argument is still credited: {outer:?}"
+    );
+    assert!(
+        !outer.contains("arith.rf"),
+        "a nested fn inside an argument list must not credit the outer test: {outer:?}"
+    );
+    let only_nested_in_argument = "#[test]\nfn outer() {\n    build_and_run_fixture({\n        fn hidden() {\n            build_and_run_fixture(\"arith.rf\");\n        }\n        \"\"\n    });\n}\n";
+    let bodies = fixture_mentions(only_nested_in_argument);
+    let outer = bodies.get("outer").expect("the outer function is recorded");
+    assert!(
+        !outer.contains("arith.rf"),
+        "the only .rf literal inside a nested fn must not be credited: {outer:?}"
     );
 }
