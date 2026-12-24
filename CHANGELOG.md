@@ -52,6 +52,19 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck17 R17-P2-06 through P2-08: the traceability checks in
+  `compiler/tests/diagnostics.rs` now read item boundaries by groups, so
+  operators in array lengths, return types and const generic arguments
+  cannot expose a nested function's loader. File-scope macro token trees
+  are inert and cannot add or replace a test record; `cfg(any())` and
+  `cfg(false)` tests are not declared while `pub`, `async`, `unsafe` and
+  `mod` tests are. Closures are told from the `||` operator, a match arm's
+  leading `|` is a pattern, and only the helper's name slot counts, with
+  an unsupported argument or item boundary recorded as such so the
+  conformance check rejects it instead of trusting a partial scan. The
+  fixture owner is keyed by file and name, and `fixture_ownership_
+  reads_item_boundaries_and_argument_slots` covers the review's
+  counterexamples with their controls.
 - recheck17 R17-P2-03 through P2-05: the guide's task-set check now reads
   Rust source through one tokenizer. Line and nested block comments, string
   literals and macro token trees are skipped, so a `#[test]` inside any of
