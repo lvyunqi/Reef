@@ -59,17 +59,20 @@ expression's own shape:
   names both comparable types, never "the other side's type" when that side
   could be unit, and an `E1002` unknown callee names the return type or
   statement step its position needs;
-- an `E0201` at the end of the file asks for the missing text alone (there
-  is no token to remove) and, when the file still has open blocks, function
+- an `E0201` at the end of the file asks for the missing text (there is
+  no token to remove) and, when the file still has open blocks, function
   parameter lists, or parentheses, names every closing token still owed —
   including repeated ones such as two `)` in `print((1`, counting the innermost
   closer that the message itself already requests, a `;` whose `let` or
-  assignment value was parsed,
-  initializer was parsed, and the `}` of a block the completion itself
-  opens — so a fix for the reported token does not leave the file rejected
-  for a missing closer; an end-of-file position that M1 restricts further
-  names the restriction (`fn main(` asks for `) {}`, and a bare `return`
-  offers `;` without a value);
+  assignment initializer was parsed, and the `}` of a block the completion
+  itself opens — so a fix for the reported token does not leave the file
+  rejected for a missing closer. An end-of-file prefix that cannot be
+  completed into a legal program by appending text names the removal
+  instead: a `main` parameter list that has already started (`fn main(x` or
+  `fn main(x: Int,`) asks to remove the list and write `fn main() { }`,
+  because completing it would fail `E1006`. An end-of-file position that M1
+  restricts further names the restriction: `fn main(` asks for `) {}`, and a
+  bare `return` offers `;` without a value;
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a

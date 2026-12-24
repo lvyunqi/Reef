@@ -10,19 +10,26 @@ use crate::lexer::{Token, TokenKind, describe};
 
 /// Parses a token stream that ends with [`TokenKind::Eof`].
 ///
-/// The terminating [`TokenKind::Eof`] is required: the parser reads the
-/// current token through `peek`, so an empty slice would index past its end.
-/// A caller that violates the condition gets an `E0201` diagnostic at the
-/// start of the file instead of a panic, because this function is public and
-/// a library caller need not come through the lexer.
+/// The terminating [`TokenKind::Eof`] is required, and only the final token
+/// may be `Eof`: the parser reads the current token through `peek`, so an
+/// empty slice would index past its end, and an `Eof` in the middle would
+/// end the program early. A caller that violates either condition gets an
+/// `E0201` diagnostic at the start of the file instead of a panic or a
+/// silently truncated program, because this function is public and a library
+/// caller need not come through the lexer.
 pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
-    if tokens.is_empty() {
+    if tokens.is_empty()
+        || tokens.last().map(|token| &token.kind) != Some(&TokenKind::Eof)
+        || tokens[..tokens.len() - 1]
+            .iter()
+            .any(|token| token.kind == TokenKind::Eof)
+    {
         return Err(Diagnostic::new(
             codes::E0201,
             Location::start(),
             "expected a function definition starting with `fn`, found end of file",
             "the grammar of Reef does not allow this token here.",
-            "pass a token stream that ends with an end-of-file token.".to_string(),
+            "pass a token stream whose only end-of-file token is its last token.".to_string(),
         ));
     }
     let mut parser = Parser {
@@ -135,9 +142,11 @@ impl Parser<'_> {
     /// Reports `expected <what>` at the current token.
     ///
     /// At the end of the file there is no unexpected token to remove, so the
-    /// help asks for the missing text alone (and any still-open closers); a
-    /// real token gets the ordinary write-or-remove help (review-9a99154 3,
-    /// recheck9 item 2).
+    /// help asks for the missing text (and any still-open closers) — except
+    /// for a prefix that cannot be completed into a legal program by
+    /// appending text, such as a started `main` parameter list, where it
+    /// names the removal instead (recheck21 P3-05). A real token gets the
+    /// ordinary write-or-remove help (review-9a99154 3, recheck9 item 2).
     fn unexpected(&self, what: &str) -> Diagnostic {
         self.unexpected_with(what, &[])
     }
@@ -1847,9 +1856,27 @@ fn main() { }")
     // leaves a program the checker accepts.
     #[test]
     fn main_parameter_list_at_eof_names_the_removal() {
-        for source in ["fn main(x", "fn main(x: Int"] {
+        // Each prefix reports the end-of-file position and keeps the
+        // removal advice (recheck21 P3-05).
+        for (source, column, message) in [
+            ("fn main(x", 10, "expected `:` after the parameter name"),
+            ("fn main(x:", 11, "expected a type, `Int` or `Bool`"),
+            (
+                "fn main(x: Int",
+                15,
+                "expected `)` after the parameter list",
+            ),
+            ("fn main(x: Int,", 16, "expected a parameter name"),
+        ] {
             let d = parse_err(source);
             assert_eq!(d.code, codes::E0201);
+            assert_eq!(d.location, Location::new(1, column), "{source}");
+            assert!(
+                d.message.starts_with(message),
+                "{source}: {} ({})",
+                d.message,
+                message
+            );
             assert!(
                 d.help
                     .contains("remove the parameter list at the end of the file")
@@ -1888,18 +1915,39 @@ fn main() { }")
     }
 
     // A public caller can pass a slice that does not end with an end-of-file
-    // token. An empty slice is rejected with a diagnostic instead of
-    // panicking while reading the current token (recheck18 API boundary).
+    // token, or that has one in the middle. Each malformed stream is rejected
+    // with a diagnostic at the start of the file instead of panicking while
+    // reading the current token or silently ending the program early
+    // (recheck18 API boundary, recheck21 P3-04).
     #[test]
     fn empty_token_stream_is_rejected_without_panicking() {
+        let help = "whose only end-of-file token is its last token";
         let d = parse(&[]).expect_err("an empty token stream is not a program");
         assert_eq!(d.code, codes::E0201);
         assert_eq!(d.location, Location::start());
-        assert!(
-            d.help.contains("ends with an end-of-file token"),
-            "{}",
-            d.help
+        assert!(d.help.contains(help), "{}", d.help);
+        // Missing the terminal EOF: `fn main() { }` without its last token.
+        let mut tokens = lex("fn main() { }").expect("the source lexes");
+        tokens.pop();
+        let d = parse(&tokens).expect_err("a stream without EOF is not a program");
+        assert_eq!(d.code, codes::E0201);
+        assert_eq!(d.location, Location::start());
+        assert!(d.help.contains(help), "{}", d.help);
+        // An EOF before the last token would end the program early, even
+        // though the final token is still an EOF.
+        let mut tokens = lex("fn main() { }").expect("the source lexes");
+        let location = tokens[0].location;
+        tokens.insert(
+            1,
+            Token {
+                kind: TokenKind::Eof,
+                location,
+            },
         );
+        let d = parse(&tokens).expect_err("an early EOF is not a program");
+        assert_eq!(d.code, codes::E0201);
+        assert_eq!(d.location, Location::start());
+        assert!(d.help.contains(help), "{}", d.help);
         // The control: a real empty program still parses.
         let tokens = lex("").expect("the empty source lexes");
         assert!(parse(&tokens).is_ok());
