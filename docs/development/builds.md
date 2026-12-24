@@ -189,11 +189,14 @@ The digest binding shows the records agree with each other; it is not a
 signature, so a reader still trusts the workflow that produced them.
 
 The detailed Markdown summary appended from attempt 1 describes that attempt
-alone and prints per-workload rows. Its aggregate block lives only in
+alone and prints per-workload rows. The aggregate block exists only in
 `report.json`: the pooled wall and RSS medians mix workloads,
 `total_peak_resident_kib_sum` adds independent peaks rather than measuring a
 simultaneous peak, and neither total is a disk figure. Read the per-workload
-rows for comparisons.
+rows for comparisons. The summary carries the environment lines, the
+per-workload table and the raw per-run table; the compact JSON also holds the
+compiler exit code and stream sizes, the program's stdout and stderr sizes and
+the GitHub rerun counter.
 
 Each attempt builds the four inputs in the table below once and executes the
 resulting program once. The inputs live in a directory private to the attempt,
@@ -206,7 +209,7 @@ the recorded bytes.
 | [`hello.rf`](../../compiler/tests/fixtures/hello.rf) | Startup and linking | `hello` |
 | [`fib.rf`](../../compiler/tests/fixtures/fib.rf) | Calls and recursion | `fib(30) = 832040` |
 | [`print_cases.rf`](../../compiler/tests/fixtures/print_cases.rf) | Output lowering for every printable form | One line per `print` case, including the empty call |
-| `generated_workload_v1.rf` | Scale: 64 functions and 6 conditional statements per function | `generated_workload_v1 total=7519 checksum=7455` |
+| `generated_workload_v1.rf` | Scale: 64 indexed helpers with 6 conditional statements each, plus `f0_identity` and `main` (66 functions in all) | `generated_workload_v1 total=7519 checksum=7455` |
 
 The script generates the scale workload itself from constants recorded in the
 summary, so the input carries no hand-written file to drift. It computes the
@@ -218,7 +221,7 @@ Recorded per build:
 | Field | Source | Reading |
 | --- | --- | --- |
 | `wall_time_ms` | Python monotonic clock around the whole `time` invocation | End-to-end build wall time, including linker process start |
-| `time_tool_elapsed_s` | GNU `time` `%e` | Independent check of the same interval |
+| `time_tool_elapsed_s` | GNU `time` `%e` | Elapsed time of the compiler process the tool ran, which brackets less than the Python clock. It is a second observation, not a check of the same interval |
 | `peak_resident_kib` | GNU `time` `%M` | Peak resident set of the largest traced process, KiB |
 | `bytes_written` | GNU `time` `%O` (`ru_oublock`) multiplied by 512 | I/O-accounting estimate of bytes the child wrote. Not the artifact size |
 | `output_size_bytes` | `stat` of the produced executable | Exact size of the artifact |
@@ -263,7 +266,7 @@ exactly the one expected file in its output directory.
 
 The expected stdout is derived from [`REQ-087`](../spec/cli.md), not copied
 from a recording of current behavior, so the same table pins output the
-contract requires. Two entries cover behavior a future change to the build
+contract requires. Three entries cover behavior a future change to the build
 path could quietly break:
 
 | Contract clause | What the measurement would catch |

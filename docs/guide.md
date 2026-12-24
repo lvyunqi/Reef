@@ -102,7 +102,7 @@ in a separate case.
 
 Repairing this fixture is an exercise for you, not a checked result. The
 table's diagnostic row stops at the rejected build, and no test in the suite
-builds either edit below. Verify your repair with
+builds either of the two edits above. Verify your repair with
 `reef build` and run the program you keep.
 
 For a nested error, check the enclosing operator, condition, call or return
