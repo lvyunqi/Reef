@@ -2853,29 +2853,18 @@ fn every_diagnostic_has_three_parts() {
         // A help or reason must not show an unsubstituted formatting
         // placeholder such as `{symbol}`: the braces around an identifier
         // are never part of Reef's prose, which writes code in backticks.
+        // The scan reads a whole identifier so a leftover such as `{type2}`
+        // or `{MAX}` is caught too (recheck21 P3-03).
         for (label, field) in [
             ("message", case.message),
             ("reason", case.reason),
             ("help", case.help),
         ] {
-            let chars: Vec<char> = field.chars().collect();
-            let mut index = 0usize;
-            while index < chars.len() {
-                if chars[index] == '{' {
-                    let mut end = index + 1;
-                    while end < chars.len()
-                        && (chars[end].is_ascii_lowercase() || chars[end] == '_')
-                    {
-                        end += 1;
-                    }
-                    assert!(
-                        end == index + 1 || end >= chars.len() || chars[end] != '}',
-                        "case `{}` {label} shows an unsubstituted placeholder: {field:?}",
-                        case.name
-                    );
-                }
-                index += 1;
-            }
+            assert!(
+                !shows_unsubstituted_placeholder(field),
+                "case `{}` {label} shows an unsubstituted placeholder: {field:?}",
+                case.name
+            );
         }
         let lower = stderr.to_ascii_lowercase();
         for leak in ["panicked", "backtrace", "internal compiler", "rustc"] {
@@ -5055,4 +5044,49 @@ fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
         Some(UNSUPPORTED_ITEM),
         "an unparsable name slot must be recorded as unsupported: {bodies:?}"
     );
+}
+
+/// Whether `text` shows an unsubstituted formatting placeholder: a brace pair
+/// around a Rust identifier, which is never Reef prose (the corpus writes code
+/// in backticks). The identifier covers ASCII letters, a leading underscore,
+/// and digits or capitals after the first character, so `{type2}` and `{MAX}`
+/// read as placeholders like `{symbol}` does (recheck21 P3-03).
+fn shows_unsubstituted_placeholder(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut index = 0usize;
+    while index + 1 < chars.len() {
+        if chars[index] == '{' {
+            let first = chars[index + 1];
+            if first.is_ascii_alphabetic() || first == '_' {
+                let mut end = index + 1;
+                while end < chars.len() && (chars[end].is_ascii_alphanumeric() || chars[end] == '_')
+                {
+                    end += 1;
+                }
+                if end < chars.len() && chars[end] == '}' {
+                    return true;
+                }
+            }
+        }
+        index += 1;
+    }
+    false
+}
+
+// recheck21 P3-03: the corpus scan must read a whole identifier, not stop at
+// the first digit or capital, and it must leave Reef code samples alone.
+#[test]
+fn placeholder_scan_reads_full_identifiers() {
+    assert!(shows_unsubstituted_placeholder("{symbol}"));
+    assert!(shows_unsubstituted_placeholder("use {type2} here"));
+    assert!(shows_unsubstituted_placeholder("cap {MAX} ok"));
+    assert!(shows_unsubstituted_placeholder("x {a_b} y"));
+    assert!(!shows_unsubstituted_placeholder("fn main() { }"));
+    assert!(!shows_unsubstituted_placeholder(
+        "give a tail value of type `Int`"
+    ));
+    assert!(!shows_unsubstituted_placeholder("open brace at the end {"));
+    assert!(!shows_unsubstituted_placeholder(
+        "empty {} and spaced { } braces"
+    ));
 }

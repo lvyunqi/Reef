@@ -56,6 +56,17 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck21 P3-03: the corpus placeholder scan in
+  `compiler/tests/diagnostics.rs` now reads a whole Rust identifier
+  inside the braces, so a leftover `{type2}` or `{MAX}` in an expected
+  message, reason or help is caught like `{symbol}` is; the old scan
+  stopped at the first digit or capital. `placeholder_scan_reads_full_
+  identifiers` pins both directions, including the Reef code samples
+  (`fn main() { }`) the scan must leave alone. The comment in
+  `help_text_never_contains_an_unsubstituted_placeholder` no longer
+  claims the corpus check visits every help source: branches absent
+  from the corpus are not visited there. The `REQ-072` conformance row
+  now links the article, repair and comparison-cut help tests.
 - recheck21 P2-01, P2-02 and P3-02: the argument-count help for an
   `==` or `!=` operand no longer stops at the count. `OperandCut` now
   carries the sibling operand's type (`peer`), so an E1103 on one side
