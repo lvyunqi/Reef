@@ -56,6 +56,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck22 P2-03: an E1104 whose operator result cannot satisfy the
+  surrounding position now names the position's step as well as the
+  operand edit. A comparison or conjunction in a unit tail says to print
+  the result in a statement, a nested `(true && 1) == false` keeps the
+  outer edit and names the printing step instead of claiming an `Int` is
+  required, and a condition alternative (`or call the function as a
+  separate statement`) supplies the missing `Bool` condition. E1104 now
+  receives the surrounding context (`e1104_names_the_outer_position_step`).
 - recheck22 P2-02: every comparison diagnostic now names the unit
   peer's replacement as well as the current operand's edit. A string
   literal compared with a unit callee (`g() == "s"` in a tail or

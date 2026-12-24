@@ -876,13 +876,8 @@ impl Checker<'_> {
                 // so a mismatch is reported at the start of that expression
                 // (for example the `(` of a parenthesised group) rather than
                 // at the operator inside it (recheck11 A1).
-                let result = check_binary_operand_types(
-                    *op_loc,
-                    *op,
-                    lhs.ty,
-                    rhs.ty,
-                    required_type(self.context),
-                )?;
+                let result =
+                    check_binary_operand_types(*op_loc, *op, lhs.ty, rhs.ty, self.context)?;
                 Ok(hir::Expr {
                     kind: hir::ExprKind::Binary {
                         op: *op,
@@ -922,7 +917,7 @@ fn check_binary_operand_types(
     op: BinOp,
     lhs: HType,
     rhs: HType,
-    required: Option<HType>,
+    context: Context,
 ) -> Result<HType, Diagnostic> {
     use BinOp::*;
     let operands_match = match op {
@@ -931,7 +926,14 @@ fn check_binary_operand_types(
         And | Or => lhs == rhs && lhs == HType::Bool,
     };
     if !operands_match {
-        return Err(bad_binary_operands(op_location, op, lhs, rhs, required));
+        return Err(bad_binary_operands(
+            op_location,
+            op,
+            lhs,
+            rhs,
+            required_type(context),
+            context,
+        ));
     }
     let result = match op {
         Eq | Ne | Lt | Le | Gt | Ge | And | Or => HType::Bool,
@@ -2354,6 +2356,7 @@ fn bad_binary_operands(
     lhs: HType,
     rhs: HType,
     required: Option<HType>,
+    context: Context,
 ) -> Diagnostic {
     let symbol = op.symbol();
     let unit_operand = lhs == HType::Unit || rhs == HType::Unit;
@@ -2389,7 +2392,29 @@ fn bad_binary_operands(
     // change the result type to the wrong one (recheck12 A3).
     if let Some(needed) = required {
         if needed != result {
-            let help = if result == HType::Bool {
+            let help = if needed == HType::Unit {
+                // The operator's result cannot be a unit value: fix the
+                // operands and then perform the position's step (print the
+                // result in a statement, or write `return;` after printing)
+                // (recheck22 P2-03).
+                let (_, kind) = outer_value_need(context).unwrap_or((needed, NeedKind::Tail));
+                let (source, produces) = binary_source(op);
+                let step = outer_need_step(kind, needed, result, source, produces);
+                let step = step.strip_prefix("and ").unwrap_or(&step);
+                let fix = match op {
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                        "make both operands `Int`"
+                    }
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        "replace both operands with `Int` expressions"
+                    }
+                    BinOp::And | BinOp::Or => "make both operands `Bool`",
+                    BinOp::Eq | BinOp::Ne => {
+                        "make both operands the same type, either `Int` or `Bool`"
+                    }
+                };
+                format!("{fix}, then {step}.")
+            } else if result == HType::Bool {
                 format!(
                     "`{symbol}` produces a `Bool`, but an `Int` value is required here, so write an `Int` expression instead."
                 )
@@ -2511,6 +2536,39 @@ fn bad_binary_operands(
                 "change both operands to the same type, either `Int` or `Bool`.".to_string()
             }
         }
+    };
+    // The operand edit alone can still leave a wrong result type for the
+    // surrounding position: a comparison in a unit tail produces `Bool`, and
+    // a condition needs a complete condition after moving a call to a
+    // statement (recheck22 P2-03).
+    let help = match outer_value_need(context) {
+        Some((needed, kind)) if needed != result => {
+            let (source, produces) = binary_source(op);
+            let step = outer_need_step(kind, needed, result, source, produces);
+            let step = step
+                .strip_prefix("and ")
+                .unwrap_or(&step)
+                .trim_end_matches('.')
+                .to_string();
+            // The operand edit ends with "instead."; joining another step
+            // after it reads better without that trailing word.
+            let base = help.trim_end_matches('.');
+            let base = base.strip_suffix(" instead").unwrap_or(base);
+            format!("{base}, then {step}.")
+        }
+        _ => help,
+    };
+    let help = if matches!(context, Context::Condition) && result == HType::Bool {
+        help.replace(
+            "or call the function as a separate statement instead.",
+            "or call the function as a separate statement first, then write a `Bool` condition such as `0 < 1`.",
+        )
+        .replace(
+            "or call the functions as separate statements instead.",
+            "or call the functions as separate statements first, then write a `Bool` condition such as `0 < 1`.",
+        )
+    } else {
+        help
     };
     Diagnostic::new(
         codes::E1104,
@@ -5529,6 +5587,74 @@ fn main() { if 0 == n(1) { } }"
                 .contains("after calling the unit function as a statement"),
             "{}",
             d.help
+        );
+    }
+
+    // recheck22 P2-03: an E1104 in a position that rejects the operator's
+    // result names the position's step too, and a condition alternative
+    // supplies the missing condition.
+    #[test]
+    fn e1104_names_the_outer_position_step() {
+        // A comparison in a unit tail: fixing the operands leaves a `Bool`
+        // tail, so the help also names printing the result in a statement.
+        let d = err("fn g() { }\nfn main() { g() < true }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help
+                .contains("replace the `()` operand with an `Int` expression")
+                && d.help.contains(
+                    "then print the result in a statement, because the block's value must be `()`"
+                ),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn g() { }\nfn main() { g(); print(0 < 1); }").is_ok(),
+            "the named edit checks"
+        );
+        // A nested conjunction in an Int position: the outer edit is kept
+        // and the inner operator produces a `Bool` that needs printing.
+        let d = err("fn main() { (true && 1) == false }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help.contains("make both operands `Bool`")
+                && d.help.contains("then print the result in a statement"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn main() { print((true && true) == false); }").is_ok(),
+            "the named edit checks"
+        );
+        // Two unit calls compared in a condition: moving both to statements
+        // leaves an empty condition, so the help names the condition too.
+        let d = err("fn g() { }\nfn main() { if g() < g() { } }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help.contains(
+                "or call the functions as separate statements first, then write a `Bool` condition"
+            ),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn g() { }\nfn main() { g(); g(); if 0 < 1 { } }").is_ok(),
+            "the named edit checks"
+        );
+        // A unit and Bool operand in a condition: the separate-statement
+        // alternative names the condition as well.
+        let d = err("fn g() { }\nfn main() { if g() < true { } }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help.contains(
+                "or call the function as a separate statement first, then write a `Bool` condition"
+            ),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn g() { }\nfn main() { g(); if 0 < 1 { } }").is_ok(),
+            "the named edit checks"
         );
     }
 }
