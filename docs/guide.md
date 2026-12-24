@@ -56,16 +56,25 @@ it as a defect in the guide rather than changing the test.
 
 `repo-checks` enforces the table from the Rust source text. For a row that
 gives expected bytes, it tokenizes the named test, binds the fixture to the
-loader call that passes it, and reads the assertion on that same result
-variable until it is rebound, so a trap fixture cannot borrow the stdout of
-a later successful run. It decodes the test's literal with the M1 escapes
-only and requires the row to match it byte for byte, so a wrong value, a
-missing line, an extra byte or an unsupported escape fails the job. A
-`No stdout` row must name a test whose own body passes its fixture to a
-loader helper (`build_and_run_fixture`, `copy_fixture` or `check_golden`) at
-its name slot. It does not require an assertion on that load, because the
-row's test defines what happens instead. It also fails when a named fixture
-or test stops existing, when a named test is no longer declared, when fewer
+loader call that passes it in the test's own lexical block, and reads the
+assertion on that same result variable until it is rebound, so a trap
+fixture cannot borrow the stdout of a later successful run and a shadowing
+binding in an inner block is not taken for the outer one. It decodes the
+test's literal with the M1 escapes only and requires the row to match it
+byte for byte, so a wrong value, a missing line, an extra byte or an
+unsupported escape fails the job. The asserted stdout must be one whole
+string literal: a literal that is only part of a larger expression is not
+creditable evidence. A `No stdout` row must name a test whose own body
+passes its fixture to a loader helper (`build_and_run_fixture`,
+`copy_fixture` or `check_golden`) at its name slot; a loader whose name
+slot is not a whole literal makes the body untrusted, on both this check
+and the Rust traceability check. It does not require an assertion on that
+load, because the row's test defines what happens instead. What counts as
+evidence is a supported source pattern, not proof of execution: the scan
+reads the test body's own code and does not look inside nested functions,
+closures, `async` futures, `if false` branches or macro token trees, where
+a call is deferred or never runs. It also fails when a named fixture or
+test stops existing, when a named test is no longer declared, when fewer
 than eight rows remain, or when a row is malformed. It does not build
 anything; the named tests do that in the `compiler` job.
 

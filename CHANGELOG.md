@@ -166,6 +166,23 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   Python `int` (not a `bool` or `float`). The `--measurement-index` help
   text now matches its default: CI passes the 1-based attempt number and a
   local run keeps 0.
+- recheck21 P2-06 through P2-09: `asserted_outputs` and `loads_fixture` in
+  `scripts/check_repo.py` now track `let` bindings per lexical block, so a
+  shadowing binding in an inner block or a typed `let` rebinding ends the
+  earlier loader association instead of being attributed to the outer
+  variable. The asserted stdout must be one whole string literal: a
+  literal that is part of a larger expression (a method call or an
+  operator) is not the asserted bytes. Any macro token tree is skipped,
+  not only the known inert names, and an `async` body or an `if false`
+  branch is skipped as well because it does not run when the test does. A
+  loader call whose name slot is not a whole literal makes the whole body
+  untrusted, on both sides. The scan also keeps a final block as a tail
+  (`build_and_run_fixture({ { "hello.rf" } })`), treats a macro statement
+  before the tail as a statement, and reads a `match` arm's leading `|` as
+  a pattern after `=>`, so the Python and Rust scanners agree on those
+  inputs. `docs/guide.md` and the `m1-review.md` maintenance note now
+  describe the guarantee as a supported source pattern rather than proof
+  of execution.
 - recheck20: `asserted_outputs` in `scripts/check_repo.py` now skips nested
   `fn` items, closures and inert macro token trees in the test body. A
   binding or `assert_ran` literal written inside an uncalled nested function,

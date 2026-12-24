@@ -4141,6 +4141,34 @@ fn inert_macro(tokens: &[RustToken], ident: usize) -> bool {
     )
 }
 
+/// Index just past an `async { ... }` or `if false { ... }` block whose
+/// body does not run when the enclosing test runs (recheck21 P2-08).
+fn deferred_block_end(tokens: &[RustToken], index: usize) -> Option<usize> {
+    match tokens.get(index) {
+        Some(RustToken::Ident(word)) if word == "async" => {
+            let mut cursor = index + 1;
+            if tokens.get(cursor) == Some(&RustToken::Ident("move".to_string())) {
+                cursor += 1;
+            }
+            if tokens.get(cursor) == Some(&RustToken::Punct('{')) {
+                group_end(tokens, cursor)
+            } else {
+                None
+            }
+        }
+        Some(RustToken::Ident(word)) if word == "if" => {
+            if tokens.get(index + 1) == Some(&RustToken::Ident("false".to_string()))
+                && tokens.get(index + 2) == Some(&RustToken::Punct('{'))
+            {
+                group_end(tokens, index + 2)
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
 /// Returns whether the `|` at `index` opens a closure rather than standing
 /// for the logical OR operator.
 ///
@@ -4585,11 +4613,16 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Vec<
             }
         }
         if let RustToken::Ident(_) = &tokens[k] {
-            if inert_macro(tokens, k) {
-                if let Some(after) = macro_token_tree_end(tokens, k) {
-                    k = after;
-                    continue;
-                }
+            // Any macro token tree is text passed to the macro and never
+            // evaluated in the test's own scope; an unknown macro may defer
+            // its argument, so the whole tree is skipped (recheck21 P2-08).
+            if let Some(after) = macro_token_tree_end(tokens, k) {
+                k = after;
+                continue;
+            }
+            if let Some(after) = deferred_block_end(tokens, k) {
+                k = after;
+                continue;
             }
         }
         if tokens[k] == RustToken::Punct('|') {
@@ -5252,5 +5285,68 @@ fn disabled_items_do_not_supply_test_evidence() {
             "owner"
         ),
         "the visibility control still declares a pub test"
+    );
+}
+
+// recheck21 P2-08 and P2-09: a deferred body is not evidence, and the two
+// scanners agree on the supported source patterns.
+fn loads(source: &str, owner: &str, fixture: &str) -> bool {
+    let bodies = fixture_mentions(source);
+    bodies
+        .get(owner)
+        .is_some_and(|body| body.contains(&format!("\"{fixture}\"")))
+}
+
+#[test]
+fn deferred_bodies_are_not_evidence_and_scans_agree() {
+    // P2-08: an async future that is never polled, an `if false` branch and
+    // the argument of an unknown macro do not credit the enclosing test.
+    let async_body = "#[test]\nfn owner() {\n    let _never = async { build_and_run_fixture(\"arith.rf\"); };\n    build_and_run_fixture(\"hello.rf\");\n}\n";
+    assert!(
+        loads(async_body, "owner", "hello.rf"),
+        "the real load outside the async body is still recorded"
+    );
+    assert!(
+        !loads(async_body, "owner", "arith.rf"),
+        "an async body that is never polled is not evidence"
+    );
+    let if_false = "#[test]\nfn owner() { if false { build_and_run_fixture(\"arith.rf\"); } build_and_run_fixture(\"hello.rf\"); }\n";
+    assert!(loads(if_false, "owner", "hello.rf"));
+    assert!(
+        !loads(if_false, "owner", "arith.rf"),
+        "an `if false` branch does not run"
+    );
+    let unknown_macro = "#[test]\nfn owner() { discard!(build_and_run_fixture(\"arith.rf\")); build_and_run_fixture(\"hello.rf\"); }\n";
+    assert!(loads(unknown_macro, "owner", "hello.rf"));
+    assert!(
+        !loads(unknown_macro, "owner", "arith.rf"),
+        "an unknown macro's argument is not evaluated in the test's scope"
+    );
+    // P2-09: a final block is kept as the tail, a macro statement before the
+    // tail is a statement, and a match arm's leading bar is a pattern.
+    let nested_block = "#[test]\nfn owner() { build_and_run_fixture({ { \"hello.rf\" } }); }\n";
+    assert!(
+        loads(nested_block, "owner", "hello.rf"),
+        "a block at the tail position is the argument"
+    );
+    let macro_statement =
+        "#[test]\nfn owner() { build_and_run_fixture({ noop!{} \"hello.rf\" }); }\n";
+    assert!(
+        loads(macro_statement, "owner", "hello.rf"),
+        "a macro statement before the tail does not hide the literal"
+    );
+    let match_arm = "#[test]\nfn owner() {\n    match 1 {\n        | 0 | 1 => { build_and_run_fixture(\"hello.rf\"); }\n        _ => {}\n    }\n}\n";
+    assert!(
+        loads(match_arm, "owner", "hello.rf"),
+        "a match arm's leading bar is a pattern, not a closure"
+    );
+    // An unsupported sibling load makes the whole body untrusted, even with
+    // a later literal load (recheck21 P2-09).
+    let unsupported_sibling = "#[test]\nfn owner() { let n = \"fib.rf\"; build_and_run_fixture(n); build_and_run_fixture(\"hello.rf\"); }\n";
+    let bodies = fixture_mentions(unsupported_sibling);
+    let body = bodies.get("owner").expect("the owner is recorded");
+    assert!(
+        body.contains(&UNSUPPORTED_ITEM.to_string()),
+        "a loader with an unsupported name slot must poison the body: {body:?}"
     );
 }
