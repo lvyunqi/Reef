@@ -1854,7 +1854,10 @@ fn wrong_argument_count(
             }
         }
         // Left side of `==` or `!=` before the other type is known: a unit
-        // callee still fails as an operand after the count is fixed.
+        // callee still fails as an operand after the count is fixed, and so
+        // does a value callee when the other side has another type. The help
+        // names both steps, because following only the count leaves the
+        // comparison rejected (REQ-072, recheck18 item 1).
         Context::OperandSame(None) => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
@@ -1862,7 +1865,11 @@ fn wrong_argument_count(
                     "{call} and call it as a statement first, then compare a value such as `0` or `false`, because the function returns no value."
                 )
             } else {
-                format!("{call}.")
+                format!(
+                    "{call}, then compare its `{}` result with another `{}` expression, because both operands must have the same type.",
+                    callee_return.name(),
+                    callee_return.name()
+                )
             }
         }
         // An operand of an operator whose own result cannot satisfy the
@@ -2266,8 +2273,9 @@ fn bad_binary_operands(
                 "replace the `()` operand with an `Int` expression and compare the result, as in `1 + 0 > 0`, or call the function as a separate statement instead."
                     .to_string()
             } else {
-                "make both operands `Int` and compare the result, as in `1 + 0 > 0`; `{symbol}` produces an `Int`, so compare it to get a `Bool`."
-                    .to_string()
+                format!(
+                    "make both operands `Int` and compare the result, as in `1 + 0 > 0`; `{symbol}` produces an `Int`, so compare it to get a `Bool`."
+                )
             };
             return Diagnostic::new(
                 codes::E1104,
@@ -4808,6 +4816,89 @@ fn main() { }"
                 && !d.help.contains("let missing: Bool = ...;"),
             "{}",
             d.help
+        );
+    }
+
+    // recheck18 item 1: after the argument count is fixed, a value callee in
+    // the left side of `==` or `!=` still needs the other operand to have the
+    // same type, so the help names that second step instead of only the
+    // count.
+    #[test]
+    fn comparison_count_help_names_the_matching_type_step() {
+        let d = err("fn n(x: Int) -> Int { x }
+fn main() { if n() == true { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("pass exactly 1 argument to `n`")
+                && d.help
+                    .contains("compare its `Int` result with another `Int` expression")
+                && d.help.contains("both operands must have the same type"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn n(x: Int) -> Int { x }
+fn main() { if n(1) == 1 && true { } }"
+            )
+            .is_ok()
+        );
+        // A unit callee keeps the statement step plus the comparison edit.
+        let d = err("fn log(x: Int) { }
+fn main() { if log() == true { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("call it as a statement first")
+                && d.help.contains("compare a value such as `0` or `false`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn log(x: Int) { }
+fn main() { log(1); if 0 == 0 { } }"
+            )
+            .is_ok()
+        );
+        // The unknown right side keeps the single-type form of the same
+        // step: there is no other operand to name yet.
+        let d = err("fn n(x: Int) -> Bool { true }
+fn main() { if n() == missing { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help
+                .contains("compare its `Bool` result with another `Bool` expression"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn n(x: Int) -> Bool { true }
+fn main() { let missing: Bool = false; if n(1) == missing { } }"
+            )
+            .is_ok()
+        );
+    }
+
+    // recheck18 item 2: a help sentence never shows a formatting placeholder.
+    #[test]
+    fn help_text_never_contains_an_unsubstituted_placeholder() {
+        // An arithmetic result in a `Bool` position whose operands are also
+        // wrong takes the mixed-operand branch that names the symbol.
+        let d = err("fn main() { if 1 + true { } }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help.contains("`+` produces an `Int`")
+                && !d.help.contains("{symbol}")
+                && !d.help.contains('{'),
+            "{}",
+            d.help
+        );
+        // Every corpus case and every other help source is covered by the
+        // check in `tests/diagnostics.rs`; here the branch itself is pinned.
+        assert!(
+            checked("fn main() { if 1 + 0 > 0 { } }").is_ok(),
+            "the named edit checks"
         );
     }
 }

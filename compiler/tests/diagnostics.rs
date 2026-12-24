@@ -2850,6 +2850,33 @@ fn every_diagnostic_has_three_parts() {
             "help line of case `{}`",
             case.name
         );
+        // A help or reason must not show an unsubstituted formatting
+        // placeholder such as `{symbol}`: the braces around an identifier
+        // are never part of Reef's prose, which writes code in backticks.
+        for (label, field) in [
+            ("message", case.message),
+            ("reason", case.reason),
+            ("help", case.help),
+        ] {
+            let chars: Vec<char> = field.chars().collect();
+            let mut index = 0usize;
+            while index < chars.len() {
+                if chars[index] == '{' {
+                    let mut end = index + 1;
+                    while end < chars.len()
+                        && (chars[end].is_ascii_lowercase() || chars[end] == '_')
+                    {
+                        end += 1;
+                    }
+                    assert!(
+                        end == index + 1 || end >= chars.len() || chars[end] != '}',
+                        "case `{}` {label} shows an unsubstituted placeholder: {field:?}",
+                        case.name
+                    );
+                }
+                index += 1;
+            }
+        }
         let lower = stderr.to_ascii_lowercase();
         for leak in ["panicked", "backtrace", "internal compiler", "rustc"] {
             assert!(
