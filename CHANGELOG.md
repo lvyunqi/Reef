@@ -52,6 +52,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck20: `docs/development/m1-review.md` order 4 now states what the
+  baseline `repo-checks` actually proved: fixtures and declared tests existed
+  and, when the named test had one literal `assert_ran`, each listed value
+  appeared in order in it; fixture-to-loader binding, exact bytes and the
+  `No stdout` row came later and are described in the maintenance note. The
+  build guide's aggregate paragraph now names
+  `total_peak_resident_kib_sum`, and the measurement notes no longer say the
+  run records are "above" in sorted JSON.
 - recheck20: the aggregation validator also requires the run metrics and the
   aggregate totals to be integers (`peak_resident_kib`,
   `filesystem_output_blocks`, `bytes_written`, `output_size_bytes`,

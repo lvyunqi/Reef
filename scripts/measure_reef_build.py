@@ -738,10 +738,12 @@ def main(argv: list[str]) -> int:
             "of the produced artifacts.",
             "output_allocated_bytes is du -sk style allocated space for the "
             "run's output directory.",
-            "aggregate counts and totals are derived from the run records "
-            "above: build_count counts builds, total_bytes_written sums the "
-            "per-run ru_oublock estimates and total_output_size_bytes sums the "
-            "exact artifact sizes. Neither total is a disk figure.",
+            "aggregate counts and totals are derived from the run records in "
+            "this report (the workloads list, which sorts after these notes in "
+            "the JSON): build_count counts builds, total_bytes_written sums "
+            "the per-run ru_oublock estimates, total_output_size_bytes sums "
+            "the exact artifact sizes and total_peak_resident_kib_sum sums the "
+            "per-run peak RSS values. None of those totals is a disk figure.",
             "Every build must exit 0 with empty stdout and stderr and leave "
             "exactly one expected file, and every program's exit status, "
             "stderr and stdout must match the expected value; those are "
