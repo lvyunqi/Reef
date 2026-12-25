@@ -56,6 +56,20 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck25 P2-06 and P2-07: end-of-file completion is centralized over the
+  open-closer stack, the illegal `main` signature flags and the enclosing
+  return type. A grouped `print` or call is classified through its
+  parentheses and a statement form says to remove them first; a literal is
+  classified against the declared type (a matching literal is the tail; a
+  mismatched one names the replacement); closing a call tail is qualified on
+  its type. Inside a value-returning function a statement cut off at end of
+  file (a `let`, assignment, call or `print` argument list, or a block
+  after a condition) names every inner closer, then a tail value, then the
+  function body's own `}`, while a `return` expression and a block-level
+  tail expression keep the plain closer; a nested block counts every inner
+  brace, a missing value-returning body names `{ 0 }` (or `{ true }`), and
+  every end-of-file path names the removal of an illegal `main` signature.
+  The new parser tests also parse and check each named completion.
 - recheck25 P2-12 and P3-02: the aggregation validator requires the stored
   `runner_os`, `runner_arch`, `runner_image_os` and `runner_image_version`
   to equal the runner's variables (an absent variable expects the producer's

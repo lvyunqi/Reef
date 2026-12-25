@@ -57,15 +57,77 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
 /// hand-written program rarely goes beyond a few dozen levels.
 pub const MAX_NESTING_DEPTH: u32 = 512;
 
+/// One still-open delimiter or pending completion recorded while parsing.
+///
+/// The end-of-file help reads this stack to name every closer that is still
+/// owed (recheck9 item 2, recheck10, recheck11 A4), and the markers record
+/// the enclosing construct so a value-returning function's completion still
+/// writes a tail value before its own closing brace (recheck25 P2-07).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Closer {
+    /// A block's closing `}`.
+    Brace,
+    /// A parenthesised group's or argument list's closing `)`.
+    Paren,
+    /// A `let` or assignment statement's closing `;`.
+    Semicolon,
+    /// A block that still has to be opened and closed (`{ }`), such as the
+    /// body after an `if` or `while` condition.
+    Block,
+    /// A function body that still has to be opened and closed (`{ }`).
+    Body,
+    /// Inside the value expression of a `return`: a completion there does
+    /// not add a function tail.
+    ReturnValue,
+    /// Inside a block-level expression that is the block's tail value: a
+    /// completion there does not add a separate tail value.
+    TailExpr,
+}
+
+impl Closer {
+    /// The text a `what` message must contain to name this closer itself.
+    fn text(self) -> Option<&'static str> {
+        match self {
+            Closer::Brace => Some("`}`"),
+            Closer::Paren => Some("`)`"),
+            Closer::Semicolon => Some("`;`"),
+            Closer::Block | Closer::Body | Closer::ReturnValue | Closer::TailExpr => None,
+        }
+    }
+}
+
+/// Joins a list of closer texts as "`}`, `)` and `;`".
+fn join_closers(closers: &[&str]) -> String {
+    if closers.len() == 1 {
+        closers[0].to_string()
+    } else {
+        format!(
+            "{} and {}",
+            closers[..closers.len() - 1].join(", "),
+            closers[closers.len() - 1]
+        )
+    }
+}
+
+/// The text for `count` closing braces, such as "`}` and `}`".
+fn close_braces(count: usize) -> String {
+    if count == 0 {
+        String::new()
+    } else {
+        let parts = vec!["`}`"; count];
+        join_closers(&parts)
+    }
+}
+
 struct Parser<'a> {
     tokens: &'a [Token],
     position: usize,
-    /// The closing tokens still owed at the current point: a `}` for each
-    /// open block and a `)` for each open call, function parameter list, or
-    /// group, innermost last. Used only to make the end-of-file help name
-    /// what still has to be closed, counting every open closer (recheck9
-    /// item 2, recheck10, recheck11 A4).
-    open_closers: Vec<&'static str>,
+    /// The closing tokens still owed at the current point, innermost last,
+    /// together with markers for the enclosing constructs. Used to make the
+    /// end-of-file help name what still has to be closed and to put a
+    /// required tail value before the function's last brace (recheck25
+    /// P2-07).
+    open_closers: Vec<Closer>,
     /// Current nesting depth of expressions and blocks.
     depth: u32,
     /// How many of the open levels are blocks. Used to choose the E0204
@@ -124,7 +186,15 @@ impl Parser<'_> {
     /// every other open closer is listed, including several of the same kind
     /// (recheck11 A4): `print((1` owes two `)` and a `}`, and only the
     /// group's `)` is the one `what` asks for.
-    fn eof_help(&self, what: &str, ordinary_suffix: &str, extra_owed: &[&'static str]) -> String {
+    ///
+    /// The completion is centralized over the outstanding token stack, the
+    /// illegal `main` signature flags and the enclosing function's return
+    /// type (recheck25 P2-07): inside a value-returning function a
+    /// completion that ends a statement still writes a tail value before
+    /// the function body's own `}`, a pending block after a condition is
+    /// written as `{ }`, and a started `main` parameter list or return type
+    /// names the removal.
+    fn eof_help(&self, what: &str, ordinary_suffix: &str, extra_owed: &[Closer]) -> String {
         // A message that names a closer itself (`what` contains it, such as
         // "`}` to close the block") accounts for exactly the innermost open
         // closer of that kind; every other open closer is still owed. A
@@ -134,13 +204,18 @@ impl Parser<'_> {
         let mut named: Option<usize> = None;
         if !what.contains(" or ") {
             for (index, closer) in self.open_closers.iter().enumerate().rev() {
-                if what.contains(closer) {
-                    named = Some(index);
-                    break;
+                if let Some(text) = closer.text() {
+                    if what.contains(text) {
+                        named = Some(index);
+                        break;
+                    }
                 }
             }
         }
-        let mut owed: Vec<&'static str> = extra_owed.to_vec();
+        let illegal_main = self.function_main_has_parameters || self.function_main_has_return_type;
+        let has_return = self.open_closers.contains(&Closer::ReturnValue);
+        let has_tail_expr = self.open_closers.contains(&Closer::TailExpr);
+        let mut owed: Vec<Closer> = extra_owed.to_vec();
         owed.extend(
             self.open_closers
                 .iter()
@@ -149,35 +224,88 @@ impl Parser<'_> {
                 .map(|(_, closer)| *closer)
                 .rev(),
         );
-        if owed.is_empty() {
-            return format!("{ordinary_suffix} at the end of the file.");
+        // Inside a value-returning function body the last owed brace is the
+        // function body's own `}`: a completion that ends a statement still
+        // needs a tail value before it, so that brace is supplied by the
+        // tail clause instead. A `return` expression and a block-level tail
+        // expression already supply the function's value and keep the plain
+        // closer (recheck25 P2-07).
+        let mut tail = false;
+        if self.function_returns_value
+            && self.function_block_depth >= 1
+            && !illegal_main
+            && !has_return
+            && !has_tail_expr
+            && owed.last() == Some(&Closer::Brace)
+            && self.open_closers.first() == Some(&Closer::Brace)
+        {
+            owed.pop();
+            tail = true;
         }
-        let list = if owed.len() == 1 {
-            owed[0].to_string()
-        } else {
-            format!(
-                "{} and {}",
-                owed[..owed.len() - 1].join(", "),
-                owed[owed.len() - 1]
-            )
-        };
-        format!(
-            "{ordinary_suffix} at the end of the file, and close the remaining open blocks or parentheses with {list}."
-        )
+        let mut parts: Vec<String> = Vec::new();
+        let mut closers: Vec<&'static str> = Vec::new();
+        for entry in owed {
+            match entry {
+                Closer::Brace => closers.push("`}`"),
+                Closer::Paren => closers.push("`)`"),
+                Closer::Semicolon => closers.push("`;`"),
+                Closer::Block => {
+                    if !closers.is_empty() {
+                        parts.push(format!(
+                            "close the remaining open blocks or parentheses with {}",
+                            join_closers(&closers)
+                        ));
+                        closers.clear();
+                    }
+                    parts.push("write `{ }` for the block after the condition".to_string());
+                }
+                Closer::Body => {
+                    if !closers.is_empty() {
+                        parts.push(format!(
+                            "close the remaining open blocks or parentheses with {}",
+                            join_closers(&closers)
+                        ));
+                        closers.clear();
+                    }
+                    parts.push("write `{ }` for the body".to_string());
+                }
+                Closer::ReturnValue | Closer::TailExpr => {}
+            }
+        }
+        if !closers.is_empty() {
+            parts.push(format!(
+                "close the remaining open blocks or parentheses with {}",
+                join_closers(&closers)
+            ));
+        }
+        if tail {
+            let (declared, sample) = self.declared_tail_names();
+            parts.push(format!(
+                "write a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`"
+            ));
+        }
+        if illegal_main {
+            parts.push(format!(
+                "{} and write `fn main() {{ }}`; `main` takes no parameters and declares no return type",
+                self.main_signature_removal()
+            ));
+        }
+        let mut help = format!("{ordinary_suffix} at the end of the file");
+        for (index, part) in parts.iter().enumerate() {
+            if index == 0 && part.starts_with("close the remaining") {
+                help.push_str(", and ");
+            } else {
+                help.push_str(", then ");
+            }
+            help.push_str(part);
+        }
+        help.push('.');
+        help
     }
 
-    /// The help for a value tail at end of file in a function body: the
-    /// first part is a complete edit that passes the checker, so the owed
-    /// list holds only the closers that edit does not itself supply.
-    ///
-    /// A `main` tail (`fn main() { 1`) has no return type, so the only legal
-    /// edit is to print the value and close the block; an earlier version
-    /// appended "and close ... with `}`" after already asking for `}`, which
-    /// doubled the brace (recheck23 P2-06). A value-returning function keeps
-    /// its declared type in the named edit, and a block inside it that would
-    /// discard its own tail is told to print the value so the function keeps
-    /// a tail of the declared type (recheck24 P2-07).
-    fn eof_value_tail_help(&self, expr: &Expr) -> String {
+    /// The declared return type's name and a sample value of that type, for
+    /// a completion that has to write a tail value (recheck25 P2-07).
+    fn declared_tail_names(&self) -> (&'static str, &'static str) {
         let declared = self
             .function_return_type
             .map(|ty| match ty {
@@ -186,90 +314,161 @@ impl Parser<'_> {
             })
             .unwrap_or("declared");
         let sample = match self.function_return_type {
-            Some(Type::Int) => "0",
             Some(Type::Bool) => "true",
-            None => "0",
+            _ => "0",
         };
+        (declared, sample)
+    }
+
+    /// The removal edit for an illegal `main` signature at end of file.
+    fn main_signature_removal(&self) -> &'static str {
+        if self.function_main_has_parameters && self.function_main_has_return_type {
+            "remove the parameter list and the `->` return type"
+        } else if self.function_main_has_parameters {
+            "remove the parameter list"
+        } else {
+            "remove the `->` return type"
+        }
+    }
+
+    /// The help for a value tail at end of file in a function body.
+    ///
+    /// The edit is complete: the required value goes before the function's
+    /// last closing brace, and every closer is counted per alternative. The
+    /// expression is inspected through parentheses so a grouped `print` or
+    /// call is classified like the ungrouped form, and a grouped expression
+    /// that is terminated as a statement says to remove the parentheses
+    /// first (recheck25 P2-06, P2-07).
+    fn eof_value_tail_help(&self, expr: &Expr) -> String {
+        let (declared, sample) = self.declared_tail_names();
         // A `main` that declared parameters or a return type cannot be
         // completed into a legal program at all: name the removal
-        // (recheck24 P2-07).
+        // (recheck24 P2-07, recheck25 P2-07).
         if self.function_main_has_parameters || self.function_main_has_return_type {
             return "remove the illegal parts of the `main` signature at the end of the file and write `fn main() { }`; `main` takes no parameters and declares no return type."
                 .to_string();
         }
-        // A block nested inside the function body discards its own tail, so
-        // the value here cannot become the function's tail; closing both
-        // blocks would leave the function without a value (E1107). Name the
-        // complete edit with each closer in place (recheck23 P2-06,
-        // recheck24 P2-07).
-        if self.function_block_depth > 1 {
-            if self.function_returns_value {
-                return format!(
-                    "close the inner block with `}}`, then give the function a tail value of type `{declared}` (such as `{sample}`), then close the function body with `}}`."
-                );
-            }
-            // The inner block discards its own tail, so the value here can
-            // simply be discarded: close the inner block and the function
-            // body with two closers.
-            return "close the inner block and the function body with `}` and `}`; the nested block discards its value."
-                .to_string();
+        // Strip any parentheses to classify the expression itself, and
+        // remember whether a group stands between it and the block tail.
+        let mut inner = expr;
+        let mut grouped = false;
+        while let ExprKind::Paren(next) = &inner.kind {
+            grouped = true;
+            inner = next;
         }
-        let is_print = matches!(expr.kind, ExprKind::Print { .. });
-        let is_call = matches!(expr.kind, ExprKind::Call { .. });
-        if self.function_is_main {
-            // `fn main() { 1` -> `fn main() { print(1); }` is the only
-            // completion that passes the checker; a `print` or a call tail
-            // only needs its semicolon (recheck24 P2-07).
-            let owed: Vec<&'static str> = self.open_closers.iter().skip(1).rev().copied().collect();
-            let suffix = if owed.is_empty() {
-                String::new()
-            } else {
-                let list = if owed.len() == 1 {
-                    owed[0].to_string()
+        let is_print = matches!(inner.kind, ExprKind::Print { .. });
+        let is_call = matches!(inner.kind, ExprKind::Call { .. });
+        // A block nested inside the function body discards its own tail, so
+        // the value here cannot become the function's tail; every inner
+        // closer, the tail value and the function body's `}` are named
+        // explicitly (recheck25 P2-07).
+        if self.function_block_depth > 1 {
+            let inner_blocks = self.function_block_depth as usize - 1;
+            if self.function_returns_value {
+                let inner = if inner_blocks == 1 {
+                    "close the inner block with `}`, then ".to_string()
                 } else {
                     format!(
-                        "{} and {}",
-                        owed[..owed.len() - 1].join(", "),
-                        owed[owed.len() - 1]
+                        "close {inner_blocks} inner blocks with {}, then ",
+                        close_braces(inner_blocks)
                     )
                 };
-                format!(", and close the remaining open blocks or parentheses with {list}")
-            };
-            if is_print {
                 return format!(
-                    "write `;` after the `print(...)` and close the block with `}}`; `main` has no return type{suffix}."
-                );
-            }
-            if is_call {
-                return format!(
-                    "write `;` after the call and close the block with `}}`; `main` has no return type{suffix}."
+                    "{inner}give the function a tail value of type `{declared}` (such as `{sample}`), then close the function body with `}}`."
                 );
             }
             return format!(
-                "write `print(...);` for the value and close the block with `}}`; `main` has no return type{suffix}."
+                "close the inner block{} and the function body with {}; the nested block discards its value.",
+                if inner_blocks > 1 { "s" } else { "" },
+                close_braces(inner_blocks + 1)
             );
         }
-        if self.function_returns_value {
-            // The value is already the function's tail when its type matches
-            // the declared one; a mismatched literal needs a replacement of
-            // that type, and a call needs either its value as the tail or a
-            // statement plus a tail value (recheck24 P2-07).
+        if self.function_is_main {
+            // A grouped `print` or call is a valid unit tail, but terminating
+            // it as a statement means removing the parentheses first: a
+            // parenthesised call is not a statement (recheck25 P2-06).
+            if grouped {
+                if is_print {
+                    return "remove the parentheses around the `print(...)`, write `;` after the `print(...)` and close the block with `}`; `main` has no return type."
+                        .to_string();
+                }
+                if is_call {
+                    return "remove the parentheses around the call, write `;` after the call and close the block with `}`; `main` has no return type."
+                        .to_string();
+                }
+                return "remove the parentheses, write `print(...);` for the value and close the block with `}`; `main` has no return type."
+                    .to_string();
+            }
+            if is_print {
+                return "write `;` after the `print(...)` and close the block with `}`; `main` has no return type."
+                    .to_string();
+            }
             if is_call {
+                return "write `;` after the call and close the block with `}`; `main` has no return type."
+                    .to_string();
+            }
+            return "write `print(...);` for the value and close the block with `}`; `main` has no return type."
+                .to_string();
+        }
+        if self.function_returns_value {
+            // The value is the function's tail when its type matches; a
+            // mismatched literal needs a replacement of that type, and a call
+            // needs either its value as the tail or a statement plus a tail
+            // value (recheck24 P2-07, recheck25 P2-06).
+            if is_call {
+                if grouped {
+                    return format!(
+                        "write `}}` to use the call's value as the function's tail only if it has type `{declared}`, or remove the parentheses around the call, write `;` after the call and add a tail value of type `{declared}` (such as `{sample}`) before the closing `}}`."
+                    );
+                }
                 return format!(
-                    "write `}}` to use the call's value as the function's tail, or write `;` after the call and add a tail value of type `{declared}` (such as `{sample}`) before the closing `}}`."
+                    "write `}}` to use the call's value as the function's tail only if it has type `{declared}`, or write `;` after the call and add a tail value of type `{declared}` (such as `{sample}`) before the closing `}}`."
                 );
             }
             if is_print {
+                if grouped {
+                    return format!(
+                        "remove the parentheses around the `print(...)`, write `;` after the `print(...)`, then add a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                    );
+                }
                 return format!(
                     "write `;` after the `print(...)`, then add a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
                 );
             }
+            let literal_matches = match (&inner.kind, self.function_return_type) {
+                (ExprKind::Int(_), Some(Type::Int)) => Some(true),
+                (ExprKind::Bool(_), Some(Type::Bool)) => Some(true),
+                (ExprKind::Int(_), Some(Type::Bool)) | (ExprKind::Bool(_), Some(Type::Int)) => {
+                    Some(false)
+                }
+                _ => None,
+            };
+            if literal_matches == Some(true) {
+                return "write `}` to use the value as the function's tail.".to_string();
+            }
+            if literal_matches == Some(false) {
+                return format!(
+                    "replace the value with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                );
+            }
             return format!(
-                "replace the value with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`, or use the value as the function's tail."
+                "use the value as the function's tail only if it has type `{declared}`, or replace it with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
             );
         }
         // A unit function tail with a value: discard the value and close the
         // block, or write `;` after a call.
+        if grouped {
+            if is_call {
+                return "remove the parentheses around the call, write `;` after the call and close the block with `}`; this function returns no value."
+                    .to_string();
+            }
+            if is_print {
+                return "remove the parentheses around the `print(...)`, write `;` after the `print(...)` and close the block with `}`; this function returns no value."
+                    .to_string();
+            }
+            return "remove the parentheses, write `}` after removing this value, or write `;` after a call; this function returns no value."
+                .to_string();
+        }
         if is_call {
             "write `;` after the call and close the block with `}`; this function returns no value."
                 .to_string()
@@ -295,7 +494,7 @@ impl Parser<'_> {
     }
 
     /// `unexpected` with closers that the missing text itself would open.
-    fn unexpected_with(&self, what: &str, extra_owed: &[&'static str]) -> Diagnostic {
+    fn unexpected_with(&self, what: &str, extra_owed: &[Closer]) -> Diagnostic {
         let token = self.peek();
         let help = if token.kind == TokenKind::Eof {
             self.eof_help(what, &format!("write {what}"), extra_owed)
@@ -352,7 +551,8 @@ impl Parser<'_> {
         // the matching `)` is consumed, so an end-of-file error inside the
         // list (for example `fn main(x` missing its `:`) still names the
         // `)` the fix must add (recheck10).
-        self.open_closers.push("`)`");
+        self.open_closers.push(Closer::Body);
+        self.open_closers.push(Closer::Paren);
         let parameters = self.parameter_list(name == "main");
         self.open_closers.pop();
         let params = parameters?;
@@ -399,6 +599,9 @@ impl Parser<'_> {
                 ),
             ));
         }
+        // The body sentinel is only owed until the body block starts; the
+        // block itself records its own closing brace.
+        self.open_closers.pop();
         let previous_main = self.function_is_main;
         let previous_returns = self.function_returns_value;
         let previous_return_type = self.function_return_type;
@@ -540,7 +743,57 @@ impl Parser<'_> {
             self.bump();
             location
         } else if self.peek().kind == TokenKind::Eof {
-            return Err(self.unexpected_with("`{` to start a block", &["`}`"]));
+            // A value-returning function needs a tail value in the block;
+            // a main that declared parameters or a return type still needs
+            // the removal (recheck25 P2-07).
+            if self.function_main_has_parameters || self.function_main_has_return_type {
+                return Err(Diagnostic::new(
+                    codes::E0201,
+                    self.peek().location,
+                    "expected `{` to start a block, found end of file",
+                    "the grammar of Reef does not allow this token here.",
+                    format!(
+                        "{} at the end of the file and write `fn main() {{ }}`; `main` takes no parameters and declares no return type.",
+                        self.main_signature_removal()
+                    ),
+                ));
+            }
+            if self.function_returns_value {
+                let (declared, sample) = self.declared_tail_names();
+                if self.function_block_depth == 0 {
+                    return Err(Diagnostic::new(
+                        codes::E0201,
+                        self.peek().location,
+                        "expected `{` to start a block, found end of file",
+                        "the grammar of Reef does not allow this token here.",
+                        format!(
+                            "write `{{ {sample} }}` to start the block and give the function a tail value of type `{declared}`."
+                        ),
+                    ));
+                }
+                // A block nested in a value-returning body (the body of an
+                // `if`, `while`, `loop` or `else`) still owes its own
+                // `{ }`, every inner block's closer, the function's tail
+                // value and the function body's `}` (recheck25 P2-07).
+                let inner = self.function_block_depth as usize - 1;
+                let inner_text = if inner == 0 {
+                    String::new()
+                } else if inner == 1 {
+                    ", close the inner block with `}`".to_string()
+                } else {
+                    format!(", close {inner} inner blocks with {}", close_braces(inner))
+                };
+                return Err(Diagnostic::new(
+                    codes::E0201,
+                    self.peek().location,
+                    "expected `{` to start a block, found end of file",
+                    "the grammar of Reef does not allow this token here.",
+                    format!(
+                        "write `{{ }}` for the block{inner_text}, then write a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+                    ),
+                ));
+            }
+            return Err(self.unexpected_with("`{` to start a block", &[Closer::Brace]));
         } else {
             return Err(self.unexpected("`{` to start a block"));
         };
@@ -553,7 +806,7 @@ impl Parser<'_> {
         self.enter_nesting_at(location)?;
         self.block_depth += 1;
         self.function_block_depth += 1;
-        self.open_closers.push("`}`");
+        self.open_closers.push(Closer::Brace);
         let block = self.block_inner(location);
         self.open_closers.pop();
         self.function_block_depth -= 1;
@@ -577,43 +830,39 @@ impl Parser<'_> {
                     // type cannot be completed into a legal program by
                     // closing its body: the checker reports E1006. Name the
                     // removal instead (recheck23 P2-06, recheck24 P2-07).
-                    if (self.function_main_has_parameters || self.function_main_has_return_type)
-                        && self.function_block_depth == 1
-                    {
-                        let what = if self.function_main_has_parameters
-                            && self.function_main_has_return_type
-                        {
-                            "remove the parameter list and the `->` return type"
-                        } else if self.function_main_has_parameters {
-                            "remove the parameter list"
-                        } else {
-                            "remove the `->` return type"
-                        };
+                    if self.function_main_has_parameters || self.function_main_has_return_type {
                         return Err(Diagnostic::new(
                             codes::E0201,
                             self.peek().location,
                             "expected `}` to close the block, found end of file",
                             "the grammar of Reef does not allow this token here.",
                             format!(
-                                "{what} at the end of the file and write `fn main() {{ }}`; `main` takes no parameters and declares no return type."
+                                "{} at the end of the file and write `fn main() {{ }}`; `main` takes no parameters and declares no return type.",
+                                self.main_signature_removal()
                             ),
                         ));
                     }
                     // A value-returning function body with no tail value at
                     // all would force E1107 if closed as is: name the tail
-                    // value and the closer (recheck24 P2-07).
-                    if self.function_returns_value && self.function_block_depth == 1 {
-                        let declared = self
-                            .function_return_type
-                            .map(|ty| match ty {
-                                Type::Int => "Int",
-                                Type::Bool => "Bool",
-                            })
-                            .unwrap_or("declared");
-                        let sample = match self.function_return_type {
-                            Some(Type::Bool) => "true",
-                            _ => "0",
-                        };
+                    // value and the closer. A nested block also needs its
+                    // own closer before the function's tail (recheck24 P2-07,
+                    // recheck25 P2-07).
+                    if self.function_returns_value {
+                        let (declared, sample) = self.declared_tail_names();
+                        let inner = self.function_block_depth.saturating_sub(1) as usize;
+                        if inner > 0 {
+                            return Err(Diagnostic::new(
+                                codes::E0201,
+                                self.peek().location,
+                                "expected `}` to close the block, found end of file",
+                                "the grammar of Reef does not allow this token here.",
+                                format!(
+                                    "close the inner block{} with {}, then write a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`.",
+                                    if inner == 1 { "" } else { "s" },
+                                    close_braces(inner)
+                                ),
+                            ));
+                        }
                         return Err(Diagnostic::new(
                             codes::E0201,
                             self.peek().location,
@@ -651,7 +900,23 @@ impl Parser<'_> {
                     statements.push(self.assignment_statement()?);
                 }
                 _ => {
-                    let expr = self.expression()?;
+                    // A block-level expression that starts as a `print` or a
+                    // call is a statement candidate; one that starts any
+                    // other way is the block's tail value. Recording which
+                    // one is being parsed lets an end-of-file error inside
+                    // it still name the statement's `;` and the function's
+                    // tail value where they are owed (recheck25 P2-07).
+                    let statement_like = matches!(self.peek().kind, TokenKind::Print)
+                        || (matches!(self.peek().kind, TokenKind::Ident(_))
+                            && self.peek_at(1).kind == TokenKind::LParen);
+                    self.open_closers.push(if statement_like {
+                        Closer::Semicolon
+                    } else {
+                        Closer::TailExpr
+                    });
+                    let expr = self.expression();
+                    self.open_closers.pop();
+                    let expr = expr?;
                     if self.peek().kind == TokenKind::Semicolon {
                         self.bump();
                         match &expr.kind {
@@ -718,7 +983,7 @@ impl Parser<'_> {
         // While the initializer is parsed, its closing `;` is owed, so an
         // end-of-file error inside it lists `;` before the enclosing `}`
         // (recheck12 A6: `fn main() { let n = (1` needs `);}`).
-        self.open_closers.push("`;`");
+        self.open_closers.push(Closer::Semicolon);
         let init = self.expression();
         self.open_closers.pop();
         let init = init?;
@@ -803,7 +1068,7 @@ impl Parser<'_> {
         // While the value expression is parsed, its closing `;` is owed, so
         // an end-of-file error inside it lists `;` before the enclosing `}`
         // (recheck13 R13-01: `x = (1` needs `);}`).
-        self.open_closers.push("`;`");
+        self.open_closers.push(Closer::Semicolon);
         let value = self.expression();
         self.open_closers.pop();
         let value = value?;
@@ -815,10 +1080,20 @@ impl Parser<'_> {
         })
     }
 
+    /// Parses the condition of an `if` or `while`. The block that follows
+    /// is still owed while the condition is parsed, so an end-of-file error
+    /// inside the condition names it (recheck25 P2-07).
+    fn condition_expression(&mut self) -> Result<Expr, Diagnostic> {
+        self.open_closers.push(Closer::Block);
+        let cond = self.expression();
+        self.open_closers.pop();
+        cond
+    }
+
     fn if_statement(&mut self) -> Result<Stmt, Diagnostic> {
         self.expect(&TokenKind::If, "`if`")?;
         let mut branches = Vec::new();
-        let cond = self.expression()?;
+        let cond = self.condition_expression()?;
         let body = self.block()?;
         branches.push((cond, body));
         let mut else_block = None;
@@ -829,7 +1104,7 @@ impl Parser<'_> {
             self.bump();
             if self.peek().kind == TokenKind::If {
                 self.bump();
-                let cond = self.expression()?;
+                let cond = self.condition_expression()?;
                 let body = self.block()?;
                 branches.push((cond, body));
             } else {
@@ -845,7 +1120,7 @@ impl Parser<'_> {
 
     fn while_statement(&mut self) -> Result<Stmt, Diagnostic> {
         self.expect(&TokenKind::While, "`while`")?;
-        let cond = self.expression()?;
+        let cond = self.condition_expression()?;
         let body = self.block()?;
         Ok(Stmt::While { cond, body })
     }
@@ -872,6 +1147,10 @@ impl Parser<'_> {
                 value: None,
             });
         }
+        // The value of a `return` supplies the function's result itself, so
+        // an end-of-file completion inside it closes the body without adding
+        // a separate tail value (recheck25 P2-07).
+        self.open_closers.push(Closer::ReturnValue);
         if self.peek().kind == TokenKind::Eof {
             let location = self.peek().location;
             let ordinary = if self.function_returns_value {
@@ -883,6 +1162,7 @@ impl Parser<'_> {
                 "write `;` after `return` for a bare return, or a value followed by `;` only in a function that declares a return type"
             };
             let help = self.eof_help("", ordinary, &[]);
+            self.open_closers.pop();
             return Err(Diagnostic::new(
                 codes::E0201,
                 location,
@@ -891,8 +1171,16 @@ impl Parser<'_> {
                 help,
             ));
         }
-        let value = self.expression()?;
-        self.end_simple_statement()?;
+        let value = match self.expression() {
+            Ok(value) => value,
+            Err(diagnostic) => {
+                self.open_closers.pop();
+                return Err(diagnostic);
+            }
+        };
+        let end = self.end_simple_statement();
+        self.open_closers.pop();
+        end?;
         Ok(Stmt::Return {
             kw_loc,
             value: Some(value),
@@ -1179,7 +1467,7 @@ impl Parser<'_> {
             }
             TokenKind::LParen => {
                 self.bump();
-                self.open_closers.push("`)`");
+                self.open_closers.push(Closer::Paren);
                 let parsed = self.expression_at(location, true);
                 let closed = match parsed {
                     Ok((inner, inner_height)) => match self.expect(
@@ -1213,7 +1501,7 @@ impl Parser<'_> {
     /// with arguments adds one above its tallest argument.
     fn arguments(&mut self) -> Result<(Vec<Expr>, u32), Diagnostic> {
         let mut args = Vec::new();
-        self.open_closers.push("`)`");
+        self.open_closers.push(Closer::Paren);
         if self.peek().kind == TokenKind::RParen {
             self.bump();
             self.open_closers.pop();
@@ -1404,6 +1692,19 @@ mod tests {
     fn parse_err(source: &str) -> Diagnostic {
         let tokens = lex(source).expect("source should lex");
         parse(&tokens).expect_err("source should fail to parse")
+    }
+
+    /// Whether a completed source parses and passes the checker, so a test
+    /// can show that a suggested end-of-file edit is legal end to end
+    /// (recheck25 P2-07).
+    fn checks(source: &str) -> bool {
+        match lex(source) {
+            Ok(tokens) => match parse(&tokens) {
+                Ok(program) => crate::sema::check(&program).is_ok(),
+                Err(_) => false,
+            },
+            Err(_) => false,
+        }
     }
 
     /// Renders an expression as a fully parenthesised string so tests can
@@ -1934,12 +2235,13 @@ fn main() { }")
         );
         assert!(!d.help.contains("remaining open"), "{}", d.help);
         // recheck11 A4: every open closer is counted, and only the innermost
-        // one the message names is dropped. `print((1` owes two `)` and a
-        // `}`, and the help lists the other `)` and the `}`.
+        // one the message names is dropped. `print((1` owes two `)`, the
+        // statement's `;` and a `}`, and the help lists the other `)`,
+        // the `;` and the `}` (recheck25 P2-07).
         let d = parse_err("fn main() { print((1");
         assert_eq!(d.code, codes::E0201);
         assert!(
-            d.help.contains("at the end of the file") && d.help.contains("with `)` and `}`"),
+            d.help.contains("at the end of the file") && d.help.contains("with `)`, `;` and `}`"),
             "{}",
             d.help
         );
@@ -1947,10 +2249,11 @@ fn main() { }")
             parse(&lex("fn main() { print((1)); }").unwrap()).is_ok(),
             "adding the closers to the source parses"
         );
-        // Three nested groups: one named by the error, two more owed.
+        // Three nested groups: one named by the error, two more owed
+        // before the statement's `;` and the block's `}`.
         let d = parse_err("fn main() { print(((1");
         assert_eq!(d.code, codes::E0201);
-        assert!(d.help.contains("with `)`, `)` and `}`"), "{}", d.help);
+        assert!(d.help.contains("with `)`, `)`, `;` and `}`"), "{}", d.help);
         assert!(parse(&lex("fn main() { print(((1))); }").unwrap()).is_ok());
         // Two open blocks owe two `}` even though the earlier block's body is
         // only a missing semicolon: only the innermost `}` is named by the
@@ -2287,8 +2590,315 @@ fn main() { }")
         );
         let d = parse_err("fn f() -> Int { 1");
         assert!(
-            d.help.contains("use the value as the function's tail")
-                && d.help.contains("type `Int`"),
+            d.help.contains("use the value as the function's tail"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn f() -> Int { 1 }").unwrap()).is_ok());
+        // recheck25 P2-06: a mismatched literal names the replacement, a
+        // grouped print or unit call is classified through parentheses, and
+        // a call tail says closing is conditional on the declared type.
+        let d = parse_err("fn main() {} fn f() -> Int { true");
+        assert!(
+            d.help
+                .contains("replace the value with an expression of type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { 0 }"));
+        let d = parse_err("fn main() {} fn g() {} fn f() -> Int { g()");
+        assert!(
+            d.help
+                .contains("use the call's value as the function's tail only if it has type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn g() {} fn f() -> Int { g(); 0 }"));
+        assert!(checks(
+            "fn main() {} fn g() -> Int { 1 } fn f() -> Int { g() }"
+        ));
+        // recheck25 P2-06: a grouped unit expression is a valid unit tail,
+        // so terminating it as a statement means removing the parentheses
+        // first. Each named completion parses and checks.
+        let d = parse_err("fn main() { (print(1))");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("remove the parentheses around the `print(...)`")
+                && d.help.contains("write `;` after the `print(...)`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { print(1); }"));
+        assert!(checks("fn main() { (print(1)) }"));
+        let d = parse_err("fn g() {} fn main() { (g())");
+        assert!(
+            d.help.contains("remove the parentheses around the call")
+                && d.help.contains("write `;` after the call"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn g() {} fn main() { g(); }"));
+        assert!(checks("fn g() {} fn main() { (g()) }"));
+        let d = parse_err("fn g() -> Int { 1 } fn main() { (g())");
+        assert!(
+            d.help.contains("remove the parentheses around the call"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn g() -> Int { 1 } fn main() { g(); }"));
+        let d = parse_err("fn main() {} fn f() -> Int { (print(1))");
+        assert!(
+            d.help
+                .contains("remove the parentheses around the `print(...)`")
+                && d.help.contains("add a tail value of type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { print(1); 0 }"));
+        let d = parse_err("fn main() {} fn g() {} fn f() -> Int { (g())");
+        assert!(
+            d.help.contains("remove the parentheses around the call")
+                && d.help.contains("only if it has type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn g() {} fn f() -> Int { g(); 0 }"));
+        assert!(checks(
+            "fn main() {} fn g() -> Int { 1 } fn f() -> Int { (g()) }"
+        ));
+        let d = parse_err("fn main() {} fn f() -> Int { (1");
+        assert!(
+            d.help
+                .contains("write `)` to close the parenthesised expression")
+                && d.help.contains("with `}`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { (1) }"));
+        let d = parse_err("fn main() {} fn f() -> Int { 1 + (2");
+        assert!(
+            d.help.contains("with `}`") && !d.help.contains("tail value"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { 1 + (2) }"));
+        // recheck25 P2-07: a statement cut off at end of file in a
+        // value-returning function still names the tail value before the
+        // function body's own closing brace, and the completion checks.
+        let d = parse_err("fn main() {} fn f() -> Int { let x = 1");
+        assert!(
+            d.help.contains("write `;` after the `let` initializer at the end of the file")
+                && d.help
+                    .contains("write a tail value of type `Int` (such as `0`) and close the function body with `}`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { let x = 1; 0 }"));
+        let d = parse_err("fn main() {} fn f() -> Int { let x = (1");
+        assert!(
+            d.help.contains("with `;`")
+                && d.help
+                    .contains("write a tail value of type `Int` (such as `0`) and close the function body with `}`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { let x = (1); 0 }"));
+        let d = parse_err("fn main() {} fn f() -> Int { { let x = 1");
+        assert!(
+            d.help.contains("with `}`")
+                && d.help
+                    .contains("write a tail value of type `Int` (such as `0`) and close the function body with `}`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { { let x = 1; } 0 }"));
+        let d = parse_err("fn main() {} fn f() -> Int { let x = ");
+        assert!(
+            d.help.contains("with `;`") && d.help.contains("write a tail value of type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { let x = 0; 0 }"));
+        let d = parse_err("fn main() {} fn f() -> Int { print(1");
+        assert!(
+            d.help.contains("with `;`")
+                && d.help
+                    .contains("write a tail value of type `Int` (such as `0`) and close the function body with `}`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { print(1); 0 }"));
+        let d = parse_err("fn main() {} fn g() -> Int { 1 } fn f() -> Int { g(1");
+        assert!(
+            d.help.contains("with `;`") && d.help.contains("write a tail value of type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(checks(
+            "fn main() {} fn g(a: Int) -> Int { a } fn f() -> Int { g(1); 0 }"
+        ));
+        // A nested block that still owes a block after a condition names
+        // `{ }`, the inner closers and the tail value.
+        let d = parse_err("fn main() {} fn f() -> Int { if true");
+        assert!(
+            d.help.contains("write `{ }` for the block")
+                && d.help
+                    .contains("write a tail value of type `Int` (such as `0`) and close the function body with `}`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { if true { } 0 }"));
+        let d = parse_err("fn main() {} fn f() -> Int { { if true");
+        assert!(
+            d.help.contains("write `{ }` for the block")
+                && d.help.contains("close the inner block with `}`")
+                && d.help.contains("write a tail value of type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { { if true { } } 0 }"));
+        let d = parse_err("fn main() {} fn f() -> Int { if (true");
+        assert!(
+            d.help
+                .contains("write `{ }` for the block after the condition")
+                && d.help.contains("write a tail value of type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { if (true) { } 0 }"));
+        let d = parse_err("fn main() { if (true");
+        assert!(
+            d.help
+                .contains("write `{ }` for the block after the condition")
+                && d.help
+                    .contains("close the remaining open blocks or parentheses with `}`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { if (true) { } }"));
+        // A `return` expression supplies the function's value itself, so its
+        // completion closes the body without adding a tail value.
+        let d = parse_err("fn main() {} fn f() -> Int { return");
+        assert!(
+            d.help
+                .contains("write a value followed by `;` after `return`")
+                && !d.help.contains("tail value"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { return 0; }"));
+        let d = parse_err("fn main() {} fn g() -> Int { 1 } fn f() -> Int { return g(1");
+        assert!(
+            d.help.contains("with `}`") && !d.help.contains("tail value"),
+            "{}",
+            d.help
+        );
+        assert!(checks(
+            "fn main() {} fn g(a: Int) -> Int { a } fn f() -> Int { return g(1) }"
+        ));
+        let d = parse_err("fn main() {} fn f() -> Int { return 1");
+        assert!(
+            d.help.contains("write `;` at the end of the file") && !d.help.contains("tail value"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { return 1; }"));
+        // A parameter list and body still owed at end of file.
+        let d = parse_err("fn f(x");
+        assert!(d.help.contains("write `{ }` for the body"), "{}", d.help);
+        assert!(checks("fn f(x: Int) { }\nfn main() { }"));
+        let d = parse_err("fn f(x: Int");
+        assert!(d.help.contains("write `{ }` for the body"), "{}", d.help);
+        // The illegal `main` signature is named on every end-of-file path,
+        // not only in the open body and completed tail cases.
+        for source in [
+            "fn main(x: Int) { x = 1",
+            "fn main(x: Int) { return",
+            "fn main(x: Int) { let x",
+            "fn main(x: Int) { print(1",
+            "fn main(x: Int) { if (true",
+        ] {
+            let d = parse_err(source);
+            assert!(
+                d.help.contains("remove the parameter list")
+                    && d.help.contains("write `fn main() { }`"),
+                "{source}: {}",
+                d.help
+            );
+            assert!(checks("fn main() { }"), "{source}");
+        }
+        let d = parse_err("fn main() -> Int { let x = 1");
+        assert!(
+            d.help.contains("remove the `->` return type")
+                && d.help.contains("write `fn main() { }`"),
+            "{}",
+            d.help
+        );
+        // The controls: the grouped-value forms in main and a unit function.
+        let d = parse_err("fn main() { (1)");
+        assert!(
+            d.help.contains("remove the parentheses")
+                && d.help.contains("write `print(...);` for the value"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { print(1); }"));
+        let d = parse_err("fn main() {} fn f() { (1)");
+        assert!(
+            d.help.contains("remove the parentheses")
+                && d.help.contains("this function returns no value"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() { }"));
+        // recheck25 P2-07: three nested blocks, a missing body block and an
+        // illegal main signature in a nested block.
+        let d = parse_err("fn main() { { { 1");
+        assert!(
+            d.help
+                .contains("close the inner blocks and the function body with `}`, `}` and `}`"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { { { let _x = 1; } } }").unwrap()).is_ok());
+        let d = parse_err("fn main() {} fn f() -> Int { { { 1");
+        assert!(
+            d.help.contains("close 2 inner blocks with `}` and `}`")
+                && d.help.contains("tail value of type `Int`")
+                && d.help.contains("close the function body with `}`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            parse(&lex("fn main() {} fn f() -> Int { { { let _x = 1; } } 0 }").unwrap()).is_ok()
+        );
+        let d = parse_err("fn main() {} fn f() -> Int { {");
+        assert!(
+            d.help.contains("close the inner block with `}`")
+                && d.help.contains("tail value of type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() {} fn f() -> Int { { } 0 }").unwrap()).is_ok());
+        let d = parse_err("fn main() {} fn f() -> Int");
+        assert!(
+            d.help.contains("write `{ 0 }`") && d.help.contains("tail value of type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() {} fn f() -> Int { 0 }").unwrap()).is_ok());
+        let d = parse_err("fn main(x: Int) { {");
+        assert!(
+            d.help.contains("remove the parameter list")
+                && d.help.contains("write `fn main() { }`"),
+            "{}",
+            d.help
+        );
+        let d = parse_err("fn main(x: Int) { let y = 1");
+        assert!(
+            d.help.contains("remove the parameter list")
+                && d.help.contains("write `fn main() { }`"),
             "{}",
             d.help
         );
