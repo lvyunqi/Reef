@@ -27,7 +27,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   when a named fixture or test stops existing, when fewer than eight rows
   remain, when a row is malformed or repeats a fixture-and-test pair, or
   when a row's expected bytes differ from every literal the named test
-  asserts for that fixture's run.
+  asserts for that fixture's run through the supported source patterns. The
+  ownership scan is a lexical model of the handled forms (a simple `let`
+  initializer binds, a pattern `let` shadows, a header block is split from
+  its body by a completed value, tuple and array assignment targets clear
+  the name, and a loader counts only as the whole initializer); a construct
+  outside them can still receive credit, so the scan checks the covered
+  patterns rather than proving execution.
 - Documentation index, M1 programming guide, design 0002, compiler
   development workflow, delivery plan and build measurement guide.
   Repository checks cover requirement references in the M1 guide and
@@ -56,6 +62,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck25 P3-04: the documentation now names the scanner forms it
+  handles and no longer claims that unresolved ownership always withholds
+  credit: `m1-review.md` and `docs/guide.md` describe the Python ownership
+  model and what the Rust traceability check actually verifies, `builds.md`
+  states the runner-field conditions, that equal timings are legal and
+  which metadata the step does not compare, and the recheck24, recheck22
+  and recheck21 entries are scoped to the tested peer, statement, EOF and
+  listing cases.
 - recheck25 P2-01 through P2-05: semantic help carries the enclosing
   position into nested errors and completes the edits it names. A call
   argument, unary operand or binary child inside a comparison names the
@@ -111,13 +125,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   The Rust scanner no longer drops a loader call preceded by unary `!` (a
   macro invocation is still skipped whole), so a nonliteral slot still
   poisons the body and a negated literal call counts.
-- recheck24 P2-01, P2-02 and P2-06: an operator inside a comparison
-  with a known non-unit peer now keeps that peer requirement and names the
-  peer replacement; a left-side comparison with an unknown peer says to
-  replace a sibling that is not a value instead of offering a same-type
-  substitution; a function name beside a unit operand names replacing the
-  `()` operand; the E1101 help in a unit return names every completing path;
-  and a bare `return` in a value function says to remove the return type.
+- recheck24 P2-01, P2-02 and P2-06: for the tested binary-operator and
+  direct-operand cases, an inner operator inside a comparison with a known
+  non-unit peer now keeps that peer requirement and names the peer
+  replacement; a left-side comparison with an unknown peer says to replace a
+  sibling that is not a value instead of offering a same-type substitution;
+  a function name beside a unit operand names replacing the `()` operand;
+  the E1101 help in a unit return names every completing path; and a bare
+  `return` in a value function whose body has no conflicting tail or value
+  return says to remove the return type.
   `nested_comparison_peer_and_return_help_are_legal` covers the cases.
 - recheck24 P3-03 and P3-04: the `REQ-072` conformance row links
   `let_initializer_help_keeps_the_binding`, `wrapped_peer_names_the_unwrapping`,
@@ -129,14 +145,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   checks; and the changelog entries above name the covered comparison,
   parser and validator forms and mark the earlier unconditional upload as
   historical.
-- recheck24 P2-03 through P2-05: a grouped non-unit peer is no longer told
-  to unwrap as a unit call; a unary operand in a unit `return` names the
-  print step and a bare return; a binary operator nested in a conflicting
-  outer operator names replacing the whole expression; a typed `let`
-  initializer and a condition name the value or condition to supply after
-  moving a call to a statement, unwrapping a grouped unit operand; and the
-  E1008, E1002 and E1109 help for an unannotated `let` initializer names
-  the replacement value.
+- recheck24 P2-03 through P2-05: in the tested positions, a grouped
+  non-unit peer is no longer told to unwrap as a unit call; a unary operand
+  in a unit `return` names the print step and a bare return; a binary
+  operator nested in a conflicting outer operator names replacing the whole
+  expression; a typed `let` initializer and a condition name the value or
+  condition to supply after moving a call to a statement, unwrapping a
+  grouped unit operand; and the E1008, E1002 and E1109 help for an
+  unannotated `let` initializer names the replacement value.
 - recheck24 P2-07: end-of-file completions in the parser name an edit for
   the covered forms: a `print` or call tail in `main` asks only for its
   semicolon and the closer; a value in a value-returning function names the
@@ -156,14 +172,18 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 - recheck24 P3-01 and P2-08 through P2-11: the scanners keep a loop
   label apostrophe so `break flag || { ... }` stays a live disjunction
   while a labelled `break 'outer || { ... }` closure is skipped; a
-  disabled conditional with a block header or an attribute run before it
-  is consumed whole. Python's `asserted_outputs` requires a supported
-  literal load of the fixture, distinguishes `fn(...)` function-pointer
-  types from `fn NAME` items, bounds a `for` pattern at `in`, scopes each
-  `match` arm separately, scans block-valued headers before the body,
-  installs a typed declaration shadow and invalidates destructuring
-  assignments, and credits a loader only when its call is the whole
-  initializer.
+  disabled conditional whose header block is directly followed by the body
+  block, or an attribute run before such a statement, is consumed whole
+  (a header that continues past a block was handled only by recheck25
+  P2-08). Python's
+  `asserted_outputs` requires a supported literal load of the fixture,
+  distinguishes `fn(...)` function-pointer types from `fn NAME` items,
+  bounds a `for` pattern at `in`, scopes each `match` arm separately,
+  scans block-valued headers before the body, installs a typed
+  declaration shadow and invalidates destructuring assignments, and
+  credits a loader only when its call is the whole initializer. These are
+  the handled patterns; a construct outside them can still receive credit
+  rather than always being withheld (scoped by recheck25 P3-04).
 - recheck23 P2-03 and P2-04: comparison help for a called variable, an
   unknown function, a function name and a unit callee names the peer
   replacement when the other operand's type is known and differs, for the
@@ -260,17 +280,19 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `#[test] fn ℘owner()` is declared on both sides, and the unused
   `inert_macro`/`INERT_MACROS` helper left after the macro-tree skip was
   removed.
-- recheck22 P2-04: an end-of-file `E0201` now names a completion that
-  passes the checker for the surrounding signature. A `main` that closed
-  its parameter list with parameters or declared a return type
-  (`fn main(x: Int)`, `fn main() -> Int`) asks to remove them and write
-  `fn main() { }` instead of closing the block and failing `E1006`; a
-  value tail at end of file in `main` or a unit function asks to print it
-  or remove the value instead of writing `;`; and a bare `return` at end
-  of file in a function that declares a return type asks for a value,
-  because `return;` there would fail `E1107`. The parser tracks the
-  enclosing function's signature for these helps and REQ-072 states the
-  rules (`end_of_file_main_signature_and_tail_help_are_legal`).
+- recheck22 P2-04: for the prefixes listed here, an end-of-file
+  `E0201` names a completion that passes the checker for the surrounding
+  signature. A `main` that closed its parameter list with parameters or
+  declared a return type (`fn main(x: Int)`, `fn main() -> Int`) asks to
+  remove them and write `fn main() { }` instead of closing the block and
+  failing `E1006`; a value tail at end of file in `main` or a unit function
+  asks to print it or remove the value instead of writing `;`; and a bare
+  `return` at end of file in a function that declares a return type asks
+  for a value, because `return;` there would fail `E1107`. The parser
+  tracks the enclosing function's signature for these helps and REQ-072
+  states the rules (`end_of_file_main_signature_and_tail_help_are_legal`);
+  the guarantee covers the listed prefixes, not every end-of-file shape
+  (recheck25 P2-06 and P2-07 closed further shapes separately).
 - recheck22 P2-03: an E1104 whose operator result cannot satisfy the
   surrounding position now names the position's step as well as the
   operand edit. A comparison or conjunction in a unit tail says to print
@@ -299,11 +321,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   reader to remove parentheses around an ungrouped `print`
   (`comparison_cut_names_each_operand_repair`).
 - recheck21 follow-up (advisor review of the P2-10..P2-12 fix): the
-  listing step now validates the complete record set before copying
-  anything, so a failed listing leaves no file in the upload directory; at
-  the time of that change the upload step ran with `always()` and would
-  still have picked a staged file up (the upload is now gated on the listing
-  outcome, recheck23 P2-11). A non-canonical attempt
+  listing step validates the complete record set before copying anything,
+  so an invalid set is rejected before staging; a failed listing prevents
+  the upload action from running because the step is gated on the listing
+  outcome (recheck23 P2-11). At the time of that change the upload step ran
+  with `always()` and would still have picked a staged file up; that
+  behavior is historical. A failure while appending the job summary after
+  the staged directory was renamed can leave the published tree on the
+  runner, but the gated upload action does not run. A non-canonical attempt
   directory (`attempt-01`), an extra attempt beyond `MEASURE_REVISIONS`, an
   empty `summary.md`, or a `summary.md` whose first lines do not name its
   own attempt is rejected. The aggregation loads the generator from the

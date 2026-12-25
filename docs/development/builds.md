@@ -217,8 +217,8 @@ of the same inputs and index is rejected, requires the digests to be 40- or
 requires the stored `compiler` path, `github_repository`, `github_server_url`,
 `workflow_sha`, `github_ref`, `runner_os`, `runner_arch`,
 `runner_image_os` and `runner_image_version` to equal the runner's own
-variables (an absent runner variable expects the producer's `unknown`
-default), requires `time_tool` to be `/usr/bin/time`, a positive
+variables (see the runner-field conditions below), requires `time_tool`
+to be `/usr/bin/time`, a positive
 `cpu_count` when present, a non-negative integer
 `output_filesystem_device`, and `compiler_version` to agree between
 attempts,
@@ -244,10 +244,34 @@ compiler or inputs digest differs between attempts or between a run and its
 environment block, whose aggregate counts disagree with its runs, or whose
 run records a failed build, a nonzero program exit or a missing stdout match.
 A copied, substituted, mixed or failed record therefore fails the step instead
-of producing a table that still reads `yes`. These checks reject the listed
-contradictions; a coherent copy of one attempt's records relabeled with the
-other attempt's index and paths, and a runner metadata field the step does not
-check, are not detected. The digest binding shows the records agree with each
+of producing a table that still reads `yes`. What fails is an internal
+contradiction: a stale attempt index, a directory that does not match the
+index, an environment path that does not sit under its attempt directory, a
+revision, compiler or inputs digest that differs between attempts, a
+recomputed median, count or byte total that disagrees with the raw runs, a
+runner identity field that contradicts the runner's own variables, or a
+`summary.md` that is not a fresh rendering of its own report. Equal timings
+are not a contradiction, and a median that differs from another attempt's is
+not rejected as such; only a stored value that disagrees with the raw runs
+of its own record is.
+
+The runner fields are compared under three conditions. `compiler` is
+compared with the installed compiler path. `github_repository`,
+`github_server_url`, `runner_os`, `runner_arch`, `runner_image_os` and
+`runner_image_version` are always compared with the runner's own
+variables, which the producer records as an empty string, or as its
+`unknown` default for the four runner fields, when a variable is absent.
+`workflow_sha` and `github_ref` are compared only when the runner supplies
+them; with the variable absent the stored value is not constrained, so a
+record from a runner without those variables is not cross-checked on them.
+
+A coherent copy is still not detected: copying one attempt's whole record over
+the other attempt's file, updating every attempt index, work, input and output
+path component to the other attempt, and re-rendering the summary from that
+copy, passes the aggregation, the listing and the confirmation, because every
+field then agrees with itself and with the runner. A runner metadata field
+the step does not compare, such as `cpu_model`, `kernel` or a tool version, is
+not detected either. The digest binding shows the records agree with each
 other and with this run; it is not a signature, so a reader still trusts the
 workflow that produced them.
 
