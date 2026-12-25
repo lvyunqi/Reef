@@ -1996,8 +1996,9 @@ fn function_used_as_value(
                     && peer.is_none()
                     && needed == HType::Unit =>
                 {
-                    "call the function as a statement `{name}(...);`; it returns no value, then print the other operand in a statement, because the block's value must be `()`."
-                        .to_string()
+                    format!(
+                        "call the function as a statement `{name}(...);`; it returns no value, then print the other operand in a statement, because the block's value must be `()`."
+                    )
                 }
                 _ if function_type == HType::Unit && peer.is_some() => {
                     let ty = peer.unwrap();
@@ -8119,6 +8120,28 @@ fn main() { if 0 == n(1) { } }"
     // signature help names the enclosing position's remaining edits.
     #[test]
     fn enclosing_operator_and_signature_help_name_remaining_edits() {
+        // recheck27 P2-10: a unit function beside a string interpolates its
+        // own name instead of leaking the literal `{name}` placeholder.
+        let d = err("fn g() { }\nfn main() { g == \"s\" }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(
+            d.help
+                .contains("call the function as a statement `g(...);`")
+                && !d.help.contains("{name}")
+                && !d.help.contains('{'),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn g() { }\nfn main() { g(); print(\"s\"); }").is_ok());
+        let d = err("fn g() { }\nfn main() { g == missing }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(
+            d.help
+                .contains("call the function as a statement `g(...);`")
+                && !d.help.contains("{name}"),
+            "{}",
+            d.help
+        );
         // P2-01: the argument repair uses the call's own result type for the
         // sibling and keeps the enclosing position step.
         let d = err("fn g() { }\nfn n(x: Int) -> Int { x }\nfn main() { g() == n(g()) }");

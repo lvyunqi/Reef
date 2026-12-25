@@ -258,19 +258,18 @@ jobs:
                   "records: %s" % (installed_compiler, error)
               )
           # The compiler version the producer records comes from the
-          # installed binary's `--version` output; recompute it here so a
-          # record cannot name an arbitrary compiler version (recheck26
-          # P2-13).
+          # installed binary's `--version` output; recompute it here with the
+          # producer's checked invocation so a failing or silent verifier
+          # cannot pass as a verified version (recheck26 P2-13, recheck27
+          # P3-02).
           try:
-              expected_compiler_version = subprocess.run(
-                  [str(installed_compiler), "--version"],
-                  stdout=subprocess.PIPE,
-                  stderr=subprocess.PIPE,
-                  text=True,
-                  check=False,
-              ).stdout.strip()
-          except OSError as error:
+              expected_compiler_version = _mb.run_checked(
+                  [str(installed_compiler), "--version"]
+              )
+          except (OSError, RuntimeError) as error:
               fail("cannot run the installed compiler to verify the records: %s" % error)
+          if not expected_compiler_version:
+              fail("the installed compiler reported an empty `--version` output")
           expected_cpu_count = os.cpu_count()
           if type(expected_cpu_count) is not int or expected_cpu_count <= 0:
               fail("cannot determine the host's CPU count for the records")
