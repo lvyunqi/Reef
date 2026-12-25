@@ -442,21 +442,32 @@ impl Checker<'_> {
 
     /// Checks a condition, which must have type `Bool`.
     fn condition(&mut self, expr: &ast::Expr, keyword: &str) -> Result<hir::Expr, Diagnostic> {
-        if let ExprKind::Print { kw_loc, args } = &expr.kind {
+        let mut inner = expr;
+        let mut wrapped = false;
+        while let ExprKind::Paren(next) = &inner.kind {
+            wrapped = true;
+            inner = next;
+        }
+        if let ExprKind::Print { kw_loc, args } = &inner.kind {
             // Check the arguments before rejecting the result type. A
             // condition needs a Bool, so the help names the statement plus a
             // Bool condition (print(1); if true { }) instead of leaving an
-            // empty condition behind (recheck11 A3).
+            // empty condition behind (recheck11 A3). A parenthesised print in
+            // a condition is rejected the same way, naming the parentheses
+            // (recheck27 P2-01).
             if let Err(mut diagnostic) = self.print_arguments(args) {
-                if diagnostic.code == codes::E1105 {
-                    let help = diagnostic.help.trim_end_matches('.');
-                    diagnostic.help = format!(
-                        "{help}, then move the `print(...);` to a statement first and write a `Bool` condition such as `0 < 1`."
-                    );
-                }
+                let help = diagnostic.help.trim_end_matches('.');
+                let move_first = if wrapped {
+                    "remove the parentheses around the `print` and move the `print(...);` to a statement first"
+                } else {
+                    "move the `print(...);` to a statement first"
+                };
+                diagnostic.help = format!(
+                    "{help}, then {move_first} and write a `Bool` condition such as `0 < 1`."
+                );
                 return Err(diagnostic);
             }
-            return Err(print_where_value_in(*kw_loc, Context::Condition, false));
+            return Err(print_where_value_in(*kw_loc, Context::Condition, wrapped));
         }
         let checked = self.value_in(expr, Context::Condition)?;
         if checked.ty != HType::Bool {
@@ -625,28 +636,80 @@ impl Checker<'_> {
                 expr,
             ));
         }
-        if name_used_as_bool(self.function_body, name) {
-            // Changing the annotation would invalidate the binding's Bool
-            // use, so only the value edit is offered (recheck26 P2-04).
-            return Err(Diagnostic::new(
-                codes::E1101,
-                checked.location,
-                format!(
-                    "type mismatch: expected `{}`, found `{}`",
-                    expected.name(),
-                    found.name()
-                ),
-                format!(
-                    "a value of type `{}` cannot be used where `{}` is required; Reef has no implicit conversions.",
-                    found.name(),
-                    expected.name()
-                ),
-                format!(
-                    "change the expression to produce `{}` such as `{}`; the binding is used where a `Bool` is required.",
-                    expected.name(),
-                    sample_value(expected)
-                ),
-            ));
+        let uses = name_use_in(self.function_body, name, expr);
+        let found_is_value = matches!(found, HType::Int | HType::Bool);
+        // A binding used where the other type is required cannot have its
+        // annotation changed without breaking those uses; when the only
+        // proven uses require the found type, changing the annotation is the
+        // safe edit and supplying a sample of the declared type would fail
+        // at the use instead (recheck26 P2-04, recheck27 P2-05, P3-01).
+        match (uses, expected, found) {
+            (NameUse::BoolOnly, HType::Int, HType::Bool) => {
+                return Err(Diagnostic::new(
+                    codes::E1101,
+                    checked.location,
+                    format!(
+                        "type mismatch: expected `{}`, found `{}`",
+                        expected.name(),
+                        found.name()
+                    ),
+                    format!(
+                        "a value of type `{}` cannot be used where `{}` is required; Reef has no implicit conversions.",
+                        found.name(),
+                        expected.name()
+                    ),
+                    "change the expected type to `Bool`; the binding is used where a `Bool` is required.".to_string(),
+                ));
+            }
+            (NameUse::IntOnly, HType::Bool, HType::Int) => {
+                return Err(Diagnostic::new(
+                    codes::E1101,
+                    checked.location,
+                    format!(
+                        "type mismatch: expected `{}`, found `{}`",
+                        expected.name(),
+                        found.name()
+                    ),
+                    format!(
+                        "a value of type `{}` cannot be used where `{}` is required; Reef has no implicit conversions.",
+                        found.name(),
+                        expected.name()
+                    ),
+                    "change the expected type to `Int`; the binding is used where an `Int` is required.".to_string(),
+                ));
+            }
+            _ => {}
+        }
+        if found_is_value {
+            let used_type = match uses {
+                NameUse::BoolOnly => Some(HType::Bool),
+                NameUse::IntOnly => Some(HType::Int),
+                NameUse::Both | NameUse::Unknown => None,
+            };
+            if used_type == Some(expected) {
+                // The use already requires the declared type: only the value
+                // edit is valid (recheck26 P2-04).
+                return Err(Diagnostic::new(
+                    codes::E1101,
+                    checked.location,
+                    format!(
+                        "type mismatch: expected `{}`, found `{}`",
+                        expected.name(),
+                        found.name()
+                    ),
+                    format!(
+                        "a value of type `{}` cannot be used where `{}` is required; Reef has no implicit conversions.",
+                        found.name(),
+                        expected.name()
+                    ),
+                    format!(
+                        "change the expression to produce `{}` such as `{}`; the binding is used where {} is required.",
+                        expected.name(),
+                        sample_value(expected),
+                        type_article(expected)
+                    ),
+                ));
+            }
         }
         Err(type_mismatch(checked.location, expected, found))
     }
@@ -753,6 +816,7 @@ impl Checker<'_> {
             self.return_type,
             checked.ty,
             self.function_body,
+            body_calls_own_name(self.function_body, self.function_name),
         ))
     }
 
@@ -841,9 +905,17 @@ impl Checker<'_> {
         );
         let clause = enclosing_operand_step(self.context, result)
             .or_else(|| enclosing_position_step(self.context, result));
+        let unit_position = matches!(
+            self.context,
+            Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
+        );
         let clause = match clause {
             Some(clause) => Some(clause),
-            None if inner_argument && matches!(result, HType::Unit) => {
+            None if inner_argument
+                && matches!(result, HType::Unit)
+                && !unit_position
+                && !matches!(self.context, Context::Return(HType::Unit)) =>
+            {
                 enclosing_position_step(self.context, HType::Bool)
             }
             None => None,
@@ -1346,7 +1418,10 @@ fn block_has_value_return(block: &ast::Block) -> bool {
     count_value_returns(block) > 0
 }
 
-/// Whether the block calls the function named `name` anywhere.
+/// Whether the block uses the result of a call to the function named `name`
+/// anywhere: a call whose value is discarded does not depend on the return
+/// type (REQ-033), so it does not make a return-type change invalid
+/// (recheck27 P3-01).
 fn body_calls_own_name(block: &ast::Block, name: &str) -> bool {
     fn visit(expr: &ast::Expr, name: &str) -> bool {
         match &expr.kind {
@@ -1365,7 +1440,6 @@ fn body_calls_own_name(block: &ast::Block, name: &str) -> bool {
             let hit = match statement {
                 Stmt::Let { init, .. } => visit(init, name),
                 Stmt::Assign { value, .. } => visit(value, name),
-                Stmt::Expr { expr: inner } => visit(inner, name),
                 Stmt::Block(body) => walk(body, name),
                 Stmt::If {
                     branches,
@@ -1418,93 +1492,118 @@ fn count_value_returns(block: &ast::Block) -> usize {
     count
 }
 
-/// Whether the block calls `main` with an argument, or inside a `let`
-/// initializer (both need an edit when `main`'s signature changes).
-fn main_call_shape(block: &ast::Block) -> (bool, bool) {
-    let mut with_arg = false;
-    let mut in_let = false;
-    fn visit(expr: &ast::Expr, with_arg: &mut bool, in_let: &mut bool, let_context: bool) {
+/// Where the body uses a call to `main`, so a signature change can name the
+/// edit for each shape: a call with arguments, a call whose result is used in
+/// an expression or initializer, or a parameter that the body writes.
+#[derive(Default)]
+struct MainCallShape {
+    with_arg: bool,
+    used_in_let: bool,
+    used_in_expr: bool,
+    writes_param: bool,
+}
+
+fn main_call_shape(block: &ast::Block, param_names: &[String]) -> MainCallShape {
+    let mut shape = MainCallShape::default();
+    fn visit(expr: &ast::Expr, shape: &mut MainCallShape, used: bool, in_let: bool) {
         match &expr.kind {
             ExprKind::Call { name, args, .. } => {
                 if name == "main" {
                     if !args.is_empty() {
-                        *with_arg = true;
+                        shape.with_arg = true;
                     }
-                    if let_context {
-                        *in_let = true;
+                    if used {
+                        if in_let {
+                            shape.used_in_let = true;
+                        } else {
+                            shape.used_in_expr = true;
+                        }
                     }
                 }
                 for arg in args {
-                    visit(arg, with_arg, in_let, false);
+                    visit(arg, shape, true, in_let);
                 }
             }
             ExprKind::Print { args, .. } => {
                 for arg in args {
-                    visit(arg, with_arg, in_let, false);
+                    visit(arg, shape, true, in_let);
                 }
             }
-            ExprKind::Paren(inner) => visit(inner, with_arg, in_let, let_context),
-            ExprKind::Unary { operand, .. } => visit(operand, with_arg, in_let, false),
+            ExprKind::Paren(inner) => visit(inner, shape, used, in_let),
+            ExprKind::Unary { operand, .. } => visit(operand, shape, true, in_let),
             ExprKind::Binary { lhs, rhs, .. } => {
-                visit(lhs, with_arg, in_let, false);
-                visit(rhs, with_arg, in_let, false);
+                visit(lhs, shape, true, in_let);
+                visit(rhs, shape, true, in_let);
             }
             _ => {}
         }
     }
-    fn walk(block: &ast::Block, with_arg: &mut bool, in_let: &mut bool) {
+    fn walk(block: &ast::Block, shape: &mut MainCallShape, params: &[String]) {
         for statement in &block.statements {
             match statement {
-                Stmt::Let { init, .. } => visit(init, with_arg, in_let, true),
-                Stmt::Assign { value, .. } => visit(value, with_arg, in_let, false),
-                Stmt::Expr { expr: inner } => visit(inner, with_arg, in_let, false),
-                Stmt::Block(body) => walk(body, with_arg, in_let),
+                Stmt::Let { init, .. } => visit(init, shape, true, true),
+                Stmt::Assign { name, value, .. } => {
+                    if params.iter().any(|param| param == name) {
+                        shape.writes_param = true;
+                    }
+                    visit(value, shape, true, false);
+                }
+                Stmt::Expr { expr: inner } => visit(inner, shape, false, false),
+                Stmt::Block(body) => walk(body, shape, params),
                 Stmt::If {
                     branches,
                     else_block,
                 } => {
                     for (cond, body) in branches {
-                        visit(cond, with_arg, in_let, false);
-                        walk(body, with_arg, in_let);
+                        visit(cond, shape, true, false);
+                        walk(body, shape, params);
                     }
                     if let Some(body) = else_block {
-                        walk(body, with_arg, in_let);
+                        walk(body, shape, params);
                     }
                 }
                 Stmt::While { cond, body } => {
-                    visit(cond, with_arg, in_let, false);
-                    walk(body, with_arg, in_let);
+                    visit(cond, shape, true, false);
+                    walk(body, shape, params);
                 }
-                Stmt::Loop { body } => walk(body, with_arg, in_let),
+                Stmt::Loop { body } => walk(body, shape, params),
                 Stmt::Return {
                     value: Some(value), ..
-                } => visit(value, with_arg, in_let, false),
+                } => visit(value, shape, true, false),
                 _ => {}
             }
         }
         if let Some(tail) = &block.tail {
-            visit(tail, with_arg, in_let, false);
+            visit(tail, shape, true, false);
         }
     }
-    walk(block, &mut with_arg, &mut in_let);
-    (with_arg, in_let)
+    walk(block, &mut shape, param_names);
+    shape
 }
 
 fn bad_main_signature(function: &ast::Function) -> Diagnostic {
     let location = &function.name_loc;
+    let param_names: Vec<String> = function
+        .params
+        .iter()
+        .map(|param| param.name.clone())
+        .collect();
+    let shape = main_call_shape(&function.body, &param_names);
     let mut used = HashSet::new();
     collect_used_names(&function.body, &mut used);
     let mut help = "declare `main` as `fn main() { ... }`".to_string();
     // A removed parameter that the body still reads must become a local
-    // binding, and a removed return type with a value tail or return must
-    // print or drop that value (recheck25 P2-05).
+    // binding; one the body writes must be mutable, or the replacement
+    // local would still be rejected by an immutable assignment (recheck27
+    // P2-04).
     let bindings: Vec<String> = function
         .params
         .iter()
         .filter(|param| used.contains(&param.name))
         .map(|param| {
+            let mutability = if shape.writes_param { "mut " } else { "" };
             format!(
-                "declare `let {} = {};` inside `main` before its use",
+                "declare `let {mutability}{} = {};` inside `main` before its use",
                 param.name,
                 sample_value(ast_type(param.ty))
             )
@@ -1522,14 +1621,17 @@ fn bad_main_signature(function: &ast::Function) -> Diagnostic {
             );
         }
     }
-    // A recursive call keeps its arity and result type when the signature
-    // changes, so the call site needs an edit too (recheck26 P2-04).
-    let (calls_with_arg, calls_in_let) = main_call_shape(&function.body);
-    if calls_with_arg {
+    // Calls to `main` whose result is used must be replaced by a value, and
+    // the binding they initialize stays, so a `let` initializer is not simply
+    // dropped (recheck27 P2-04).
+    if shape.with_arg {
         help.push_str(", and remove the argument from every call to `main`");
     }
-    if calls_in_let {
-        help.push_str(", and remove the `let` initializer that calls `main`");
+    if shape.used_in_let {
+        help.push_str(", and replace `main()` in the `let` initializer with a value such as `0`");
+    }
+    if shape.used_in_expr {
+        help.push_str(", and replace every other call to `main` whose result is used with a value such as `0`");
     }
     help.push('.');
     Diagnostic::new(
@@ -1611,13 +1713,23 @@ fn outer_need_step(
                 format!("and write an `Int` expression instead of {source}, because {produces}")
             }
         },
+        (HType::Unit, HType::Unit) if kind == NeedKind::Return => {
+            "and write `return;` without a value".to_string()
+        }
         (HType::Unit, _) if kind == NeedKind::Return => {
             "and write `return;` without a value after printing the result".to_string()
+        }
+        (HType::Unit, HType::Unit) => {
+            "and leave the statement in place, because the block's value must be `()`".to_string()
         }
         (HType::Unit, _) => {
             "and print the result in a statement, because the block's value must be `()`"
                 .to_string()
         }
+        // The type already matches the position: nothing is left to change,
+        // so no clause is appended instead of restating the same type
+        // (recheck27 P3-01).
+        _ if needed == result => String::new(),
         _ => format!(
             "and make the expression produce `{}` instead of `{}`",
             needed.name(),
@@ -1701,13 +1813,14 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                     ),
                 };
                 let step = outer_need_step(kind, needed, result, source, produces);
+                // The unit sibling is replaced with the enclosing operator's
+                // result type, not this operator's operand type, and the
+                // `None` declaration above already names the replacement
+                // (recheck27 P2-02, P3-01).
                 let peer_clause = match (peer, wanted) {
-                    (Some(HType::Unit), Some(wanted)) if wanted != HType::Unit => format!(
+                    (Some(HType::Unit), Some(_)) if result != HType::Unit => format!(
                         " and replace the `()` operand with {} so both operands of `==` or `!=` have the same type",
-                        operand_article(wanted)
-                    ),
-                    (Some(HType::Unit), None) => format!(
-                        " and replace the `()` operand with a value of the same type as `{name}`"
+                        operand_article(result)
                     ),
                     _ => String::new(),
                 };
@@ -2810,7 +2923,7 @@ fn outer_value_need(context: Context) -> Option<(HType, NeedKind)> {
 fn enclosing_position_step(context: Context, result: HType) -> Option<String> {
     match context {
         Context::Condition if result == HType::Unit => Some(
-            "print the function call in a statement first, then write a `Bool` condition such as `0 < 1`"
+            "call the function as a statement first, then write a `Bool` condition such as `0 < 1`"
                 .to_string(),
         ),
         Context::Condition if result != HType::Bool => {
@@ -2887,6 +3000,26 @@ fn enclosing_operand_step(context: Context, result: HType) -> Option<String> {
             "call the function as a statement and compare two values of the same type, because unit cannot be an operand of `==` or `!=`"
                 .to_string(),
         ),
+        Context::Operand(wanted) if result != wanted => {
+            if result == HType::Unit {
+                Some(format!(
+                    "call the function as a statement and replace it with {}, because the operator needs that operand type",
+                    operand_article(wanted)
+                ))
+            } else if wanted == HType::Bool && result == HType::Int {
+                Some(
+                    "compare the call's result, as in `n(...) == 0`, so the operand is a `Bool`"
+                        .to_string(),
+                )
+            } else if wanted == HType::Int && result == HType::Bool {
+                Some(
+                    "replace the call with an `Int` expression because the operator needs an `Int` operand"
+                        .to_string(),
+                )
+            } else {
+                None
+            }
+        }
         Context::OperandCut {
             wanted,
             peer,
@@ -3712,13 +3845,13 @@ fn bad_binary_operands(
                 && (lhs != HType::Unit && lhs != HType::Bool
                     || rhs != HType::Unit && rhs != HType::Bool)
             {
-                "the operator needs two `Bool` operands: replace the `()` operand with a `Bool` expression and the other operand with a comparison such as `x < 0`, or call the function as a separate statement instead.".to_string()
+                "the operator needs two `Bool` operands: replace the `()` operand with a `Bool` expression and the other operand with a comparison such as `0 < 1`, or call the function as a separate statement instead.".to_string()
             } else if unit_operand {
                 "replace the `()` operand with a `Bool` expression, or call the function as a separate statement instead.".to_string()
             } else if both_int {
                 "compare the two `Int` values, as in `0 < 1`, to produce the `Bool` operands instead.".to_string()
             } else {
-                "make both operands `Bool`; a comparison such as `x < 0` produces a `Bool` from an `Int`."
+                "make both operands `Bool`; a comparison such as `0 < 1` produces a `Bool` from an `Int`."
                     .to_string()
             }
         }
@@ -3890,12 +4023,18 @@ fn type_mismatch_in_return(
     expected: HType,
     found: HType,
     body: &ast::Block,
+    recursive: bool,
 ) -> Diagnostic {
     let has_tail = body.tail.is_some() && block_completes(body);
     // The current `return` is itself a value return; only another one or a
     // reachable tail needs a second edit when the return type changes.
     let has_other_returns = count_value_returns(body) > 1;
-    let help = if has_tail || has_other_returns {
+    let help = if recursive {
+        format!(
+            "change the expression to produce `{}`; changing the return type would invalidate the recursive call in this function.",
+            expected.name()
+        )
+    } else if has_tail || has_other_returns {
         format!(
             "change the expression to produce `{}`, or change the expected type to `{}` and update every other `return` and the function's tail to match.",
             expected.name(),
@@ -3942,74 +4081,187 @@ fn type_mismatch_in_unit_tail_with_bare_return(location: Location, found: HType)
     )
 }
 
-/// Whether the variable `name` is used where a `Bool` is required: a
-/// condition, or an operand of `!`, `&&` or `||`.
-fn name_used_as_bool(block: &ast::Block, name: &str) -> bool {
-    fn contains(expr: &ast::Expr, name: &str) -> bool {
-        match &expr.kind {
-            ExprKind::Var { name: used, .. } => used == name,
-            ExprKind::Paren(inner) => contains(inner, name),
-            ExprKind::Unary { operand, .. } => contains(operand, name),
-            ExprKind::Binary { lhs, rhs, .. } => contains(lhs, name) || contains(rhs, name),
-            ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
-                args.iter().any(|arg| contains(arg, name))
-            }
-            _ => false,
+/// How the binding named `name` is used where the checker can prove it, from
+/// the positions that force a type: a condition, an operand of `!`/`&&`/`||`,
+/// or an operand of an arithmetic or ordering operator.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NameUse {
+    /// No use forces a type on the binding (or it is never used).
+    Unknown,
+    /// A use needs a `Bool` and no use needs an `Int`.
+    BoolOnly,
+    /// A use needs an `Int` and no use needs a `Bool`.
+    IntOnly,
+    /// Both kinds of use exist, so neither annotation is safe to promise.
+    Both,
+}
+
+impl NameUse {
+    fn merge(self, other: NameUse) -> NameUse {
+        match (self, other) {
+            (NameUse::Unknown, other) | (other, NameUse::Unknown) => other,
+            (a, b) if a == b => a,
+            _ => NameUse::Both,
         }
     }
-    fn visit(expr: &ast::Expr, name: &str) -> bool {
-        match &expr.kind {
-            ExprKind::Unary {
-                op: UnOp::Not,
-                operand,
-                ..
-            } => contains(operand, name) || visit(operand, name),
-            ExprKind::Binary {
-                op: BinOp::And | BinOp::Or,
-                lhs,
-                rhs,
-                ..
-            } => contains(lhs, name) || visit(lhs, name) || contains(rhs, name) || visit(rhs, name),
-            ExprKind::Paren(inner) => visit(inner, name),
-            ExprKind::Unary { operand, .. } => visit(operand, name),
-            ExprKind::Binary { lhs, rhs, .. } => visit(lhs, name) || visit(rhs, name),
-            ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
-                args.iter().any(|arg| visit(arg, name))
-            }
-            _ => false,
-        }
+}
+
+/// Collects how the binding named `name` introduced by the initializer
+/// `binding_init` is used, following lexical scopes so a later or inner
+/// shadowing `let` of the same name is not counted (recheck27 P3-01).
+fn name_use_in(block: &ast::Block, name: &str, binding_init: &ast::Expr) -> NameUse {
+    struct Walk<'a> {
+        name: &'a str,
+        use_: NameUse,
     }
-    fn walk(block: &ast::Block, name: &str) -> bool {
-        for statement in &block.statements {
-            let hit = match statement {
+
+    impl Walk<'_> {
+        fn top(&mut self, statements: &[Stmt], tail: Option<&ast::Expr>, binding_init: &ast::Expr) {
+            let mut active = false;
+            let mut shadowed = false;
+            for statement in statements {
+                if !active {
+                    if let Stmt::Let {
+                        name: bound, init, ..
+                    } = statement
+                        && bound == self.name
+                        && std::ptr::eq(init, binding_init)
+                    {
+                        active = true;
+                    }
+                    continue;
+                }
+                if shadowed {
+                    continue;
+                }
+                if matches!(statement, Stmt::Let { name: bound, .. } if bound == self.name) {
+                    shadowed = true;
+                    continue;
+                }
+                self.statement(statement);
+            }
+            if active
+                && !shadowed
+                && let Some(tail) = tail
+            {
+                self.expr(tail, Position::Free);
+            }
+        }
+
+        fn block(&mut self, block: &ast::Block) {
+            let mut shadowed = false;
+            for statement in &block.statements {
+                if shadowed {
+                    continue;
+                }
+                if matches!(statement, Stmt::Let { name: bound, .. } if bound == self.name) {
+                    shadowed = true;
+                    continue;
+                }
+                self.statement(statement);
+            }
+            if !shadowed && let Some(tail) = &block.tail {
+                self.expr(tail, Position::Free);
+            }
+        }
+
+        fn statement(&mut self, statement: &Stmt) {
+            match statement {
+                Stmt::Let { init, ty, .. } => {
+                    let position = match ty {
+                        Some(Type::Int) => Position::Int,
+                        Some(Type::Bool) => Position::Bool,
+                        None => Position::Free,
+                    };
+                    self.expr(init, position);
+                }
+                Stmt::Assign { value, .. } => self.expr(value, Position::Free),
+                Stmt::Expr { expr } => self.expr(expr, Position::Free),
+                Stmt::Block(body) => self.block(body),
                 Stmt::If {
                     branches,
                     else_block,
                 } => {
-                    branches.iter().any(|(cond, body)| {
-                        contains(cond, name) || visit(cond, name) || walk(body, name)
-                    }) || else_block.as_ref().is_some_and(|body| walk(body, name))
+                    for (cond, body) in branches {
+                        self.expr(cond, Position::Condition);
+                        self.block(body);
+                    }
+                    if let Some(body) = else_block {
+                        self.block(body);
+                    }
                 }
                 Stmt::While { cond, body } => {
-                    contains(cond, name) || visit(cond, name) || walk(body, name)
+                    self.expr(cond, Position::Condition);
+                    self.block(body);
                 }
-                Stmt::Loop { body } => walk(body, name),
-                Stmt::Block(body) => walk(body, name),
-                Stmt::Expr { expr: inner } => visit(inner, name),
-                Stmt::Let { init, .. } => visit(init, name),
-                Stmt::Assign { value, .. } => visit(value, name),
+                Stmt::Loop { body } => self.block(body),
                 Stmt::Return {
                     value: Some(value), ..
-                } => visit(value, name),
-                _ => false,
-            };
-            if hit {
-                return true;
+                } => self.expr(value, Position::Free),
+                _ => {}
             }
         }
-        block.tail.as_ref().is_some_and(|tail| visit(tail, name))
+
+        fn expr(&mut self, expr: &ast::Expr, position: Position) {
+            match &expr.kind {
+                ExprKind::Var { name, .. } if name == self.name => match position {
+                    Position::Bool | Position::Condition => {
+                        self.use_ = self.use_.merge(NameUse::BoolOnly)
+                    }
+                    Position::Int => self.use_ = self.use_.merge(NameUse::IntOnly),
+                    Position::Free => {}
+                },
+                ExprKind::Paren(inner) => self.expr(inner, position),
+                ExprKind::Unary { op, operand, .. } => {
+                    self.expr(
+                        operand,
+                        match op {
+                            UnOp::Not => Position::Bool,
+                            UnOp::Neg => Position::Int,
+                        },
+                    );
+                }
+                ExprKind::Binary { op, lhs, rhs, .. } => {
+                    let operand = match op {
+                        BinOp::And | BinOp::Or => Position::Bool,
+                        BinOp::Add
+                        | BinOp::Sub
+                        | BinOp::Mul
+                        | BinOp::Div
+                        | BinOp::Rem
+                        | BinOp::Lt
+                        | BinOp::Le
+                        | BinOp::Gt
+                        | BinOp::Ge => Position::Int,
+                        BinOp::Eq | BinOp::Ne => Position::Free,
+                    };
+                    self.expr(lhs, operand);
+                    self.expr(rhs, operand);
+                }
+                ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
+                    for arg in args {
+                        self.expr(arg, Position::Free);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
-    walk(block, name)
+
+    #[derive(Clone, Copy)]
+    enum Position {
+        Bool,
+        Int,
+        Condition,
+        Free,
+    }
+
+    let mut walk = Walk {
+        name,
+        use_: NameUse::Unknown,
+    };
+    walk.top(&block.statements, block.tail.as_ref(), binding_init);
+    walk.use_
 }
 
 /// Whether the block contains a bare `return;` statement.
@@ -4864,6 +5116,13 @@ fn bare_return_in_value_function(
             "return a value of type `{}`, as in `return {};`.",
             return_type.name(),
             sample_value(return_type)
+        )
+    } else if recursive && block_completes(body) {
+        format!(
+            "return a value of type `{}`, as in `return {};`, add a tail value of type `{}` before the closing brace on the completing path, and keep the return type because the recursive call in this function needs it.",
+            return_type.name(),
+            sample_value(return_type),
+            return_type.name()
         )
     } else if recursive {
         format!(
@@ -8336,7 +8595,7 @@ fn main() { if 0 == n(1) { } }"
         assert_eq!(d.code, codes::E1006);
         assert!(
             d.help
-                .contains("remove the `let` initializer that calls `main`"),
+                .contains("replace `main()` in the `let` initializer with a value such as `0`"),
             "{}",
             d.help
         );
@@ -8377,6 +8636,133 @@ fn main() { if 0 == n(1) { } }"
         assert!(
             d.help.contains("produce `Bool` such as `false`")
                 && !d.help.contains("change the expected type"),
+            "{}",
+            d.help
+        );
+    }
+
+    // recheck27 P2-01 through P2-05 and P3-01: enclosing steps use the call's
+    // own result, unit returns and tails do not print, operand clauses name
+    // distinct types, signature edits preserve bindings, and annotation help
+    // follows the binding's real uses.
+    #[test]
+    fn recheck27_help_uses_callee_result_and_scope() {
+        // P2-01: a unit callee is called as a statement, not printed.
+        let d = err("fn u(x: Int) { }\nfn g() { }\nfn main() { if u(g()) {} }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(
+            d.help.contains("call the function as a statement first")
+                && !d.help.contains("print the function call"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn u(x: Int) { }\nfn g() { }\nfn main() { g(); u(0); if 0 < 1 {} }").is_ok()
+        );
+        let d = err("fn u(x: Int) { }\nfn g() { }\nfn main() { u(g()) }");
+        assert!(!d.help.contains("print the result"), "{}", d.help);
+        assert!(checked("fn u(x: Int) { }\nfn g() { }\nfn main() { g(); u(0); }").is_ok());
+        let d = err("fn u(x: Int) { }\nfn g() { }\nfn main() { return u(g()); }");
+        assert!(!d.help.contains("print the result"), "{}", d.help);
+        assert!(checked("fn u(x: Int) { }\nfn g() { }\nfn main() { g(); u(0); return; }").is_ok());
+        // A nested comparison operand keeps the enclosing comparison step.
+        let d = err("fn n(x: Int) -> Int { x }\nfn g() { }\nfn main() { if !n(g()) {} }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(
+            d.help.contains("replace it with a `Bool` expression")
+                && d.help.contains("compare the call's result")
+                || d.help.contains("call the function as a statement"),
+            "{}",
+            d.help
+        );
+        // A parenthesised print condition names the parentheses and the move.
+        let d = err("fn main() { if (print(missing)) {} }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("remove the parentheses around the `print`")
+                && d.help
+                    .contains("move the `print(...);` to a statement first"),
+            "{}",
+            d.help
+        );
+
+        // P2-02: the unit peer is replaced with the enclosing result type.
+        let d = err("fn g() { }\nfn main() { g() == (missing < 2) }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help
+                .contains("declare the variable with `let missing: Int = ...;`")
+                && d.help
+                    .contains("replace the `()` operand with a `Bool` expression"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn g() { }\nfn main() { g(); print(false == (0 < 2)); }").is_ok());
+
+        // P3-01: no duplicated identical-type clause.
+        let d = err("fn g() { }\nfn main() { g() == missing }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            !d.help
+                .contains("value of the same type and replace the `()` operand"),
+            "{}",
+            d.help
+        );
+
+        // P2-04: a written removed parameter becomes mutable, and a used
+        // main result is replaced by a value rather than dropping the let.
+        let d = err("fn main(x: Int) { x = 1; }");
+        assert_eq!(d.code, codes::E1006);
+        assert!(d.help.contains("let mut x = 0;"), "{}", d.help);
+        let d = err("fn main() -> Int { let x: Int = main(); print(x); 1 }");
+        assert_eq!(d.code, codes::E1006);
+        assert!(
+            d.help
+                .contains("replace `main()` in the `let` initializer with a value such as `0`"),
+            "{}",
+            d.help
+        );
+
+        // P2-05: the recursive guard covers explicit returns, a completing
+        // fallthrough adds a tail, and annotation help follows the uses.
+        let d = err("fn f() -> Int { let x: Int = f(); return true; }\nfn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        assert!(
+            d.help
+                .contains("changing the return type would invalidate the recursive call"),
+            "{}",
+            d.help
+        );
+        let d =
+            err("fn f(c: Bool) -> Int { let x: Int = f(false); if c { return; } }\nfn main() { }");
+        assert_eq!(d.code, codes::E1107);
+        assert!(
+            d.help.contains(
+                "add a tail value of type `Int` before the closing brace on the completing path"
+            ),
+            "{}",
+            d.help
+        );
+        let d = err("fn main() { let x: Int = true; print(x + 1); }");
+        assert_eq!(d.code, codes::E1101);
+        assert!(
+            d.help
+                .contains("change the expression to produce `Int` such as `0`")
+                && !d.help.contains("change the expected type"),
+            "{}",
+            d.help
+        );
+        let d = err("fn main() { let x: Int = true; if x {} }");
+        assert_eq!(d.code, codes::E1101);
+        assert!(
+            d.help.contains("change the expected type to `Bool`"),
+            "{}",
+            d.help
+        );
+        let d = err("fn f() -> Int { f(); true }\nfn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        assert!(
+            !d.help.contains("invalidate the recursive call"),
             "{}",
             d.help
         );
