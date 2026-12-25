@@ -95,12 +95,19 @@ expression's own shape:
   file (`let`, assignment, call or `print` argument list, or a condition
   whose block is still owed) names every inner closer, then a tail value of
   the declared type, then the function body's own `}`, while a `return`
-  expression and a block-level tail expression keep the plain closer and
-  add no tail value; a missing value-returning body names `{ 0 }` or
-  `{ true }`; a nested block counts every inner brace before the tail
-  value; and a grouped `print` or call is classified through its
-  parentheses, with a statement form saying to remove them first
-  (`(print(1));` is not a statement). An end-of-file prefix that cannot be
+  expression at the function's own level and a block-level tail expression
+  keep the plain closer and add no tail value; a `return` inside a branch
+  or loop still owes the function tail, because that path alone does not
+  end the function. A statement candidate that becomes a binary tail
+  (`one() + (2`) is a tail value, not a statement. An unfinished
+  parenthesised expression that is the block's value names the `print`
+  statement or typed replacement it needs (`(1` in `main`, `(true` in an
+  `Int` function, `{ "s"` in a nested block), and one inside a nested block
+  of a value-returning function closes the inner block before the tail. A
+  missing value-returning body names `{ 0 }` or `{ true }`; a nested block
+  counts every inner brace before the tail value; and a grouped `print` or
+  call is classified through its parentheses, with a statement form saying
+  to remove them first (`(print(1));` is not a statement). An end-of-file prefix that cannot be
   completed into a legal program by appending text names the removal
   instead, on every end-of-file path: a `main` parameter list that has
   already started (`fn main(x` or `fn main(x: Int,`) asks to remove the list
@@ -109,11 +116,20 @@ expression's own shape:
   (`fn main(x: Int)`, `fn main() -> Int`, or inside its body) asks to remove
   them; a value tail in a unit function or `main` (`fn main() { 1`) is told
   to print it or remove the value rather than close the block with a
-  value; and a bare `return` at end of file offers `;` without a value in
-  a unit function but a value in a function that declares a return type,
-  because a bare `return;` there would fail `E1107`. An end-of-file
-  position that M1 restricts further names the restriction: `fn main(`
-  asks for `) {}`;
+  value; a `return` value at end of file names the unit `return;` or the
+  mismatched replacement (`fn main() { return 1`, `fn f() -> Int { return
+  true`); an `Int` condition (`if 1`, `while (1`) names a `Bool` comparison
+  and the owed block, and an annotated `let` with a mismatched literal
+  (`let x: Bool = 1`) names the replacement; and a bare `return` at end
+  of file offers `;` without a value in a unit function but a value in a
+  function that declares a return type, because a bare `return;` there
+  would fail `E1107`. Early end-of-file completions open the constructs
+  they name: `fn main` asks for `() { }`, `fn f(x` for `: Int) { }`, `fn f()
+  ->` for a type plus `{ }` and a tail, `print` for `()` and the owed
+  closers, and `let` / `let x:` for a name/type, `=`, initializer and `;`.
+  A call argument list at end of file also offers removing the argument
+  when the callee may take none. An end-of-file position that M1
+  restricts further names the restriction: `fn main(` asks for `) {}`;
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a
