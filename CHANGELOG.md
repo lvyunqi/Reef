@@ -62,6 +62,24 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck26 P2-01 through P2-04: semantic help names the edits the
+  enclosing position still needs. Argument errors inside a call use the
+  call's own result type for the sibling replacement and keep the
+  enclosing condition, expected-type, tail or return step. A unit,
+  unary or binary child inside a comparison keeps the comparison's unit
+  peer (replaced with a value of the operator's result type) and the outer
+  print or initializer step; the operator cut describes the enclosing
+  operator's result and samples the wanted type. Statement alternatives
+  report completion only when the help was rewritten, derive the operand
+  type from the operator, and append the print step when the position
+  still needs one; a same-type peer is no longer told to change to its own
+  type, and a condition sample no longer assumes an undeclared `x`.
+  Signature and binding help accounts for recursive calls, fallthrough and
+  a bare `return;`: `main` names removed arguments and value
+  initializers at recursive call sites, a recursive body keeps its return
+  type, a unit tail with a bare return no longer offers a return-type
+  change, and an annotated binding used where a `Bool` is required offers
+  only the value edit.
 - recheck26 P1-01 and P3-01: an equality or inequality node reads the
   right operand's syntax type once before checking the left operand, so a
   left operand that fails is checked in a single pass with its sibling as
