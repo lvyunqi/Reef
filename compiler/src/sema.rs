@@ -813,12 +813,7 @@ impl Checker<'_> {
                 let operand_context = unary_operand_context(self.context, *op, wanted, result);
                 let operand = self.value_in(operand, operand_context)?;
                 if operand.ty != wanted {
-                    return Err(bad_unary_operand(
-                        *op_loc,
-                        *op,
-                        operand.ty,
-                        required_type(self.context),
-                    ));
+                    return Err(bad_unary_operand(*op_loc, *op, operand.ty, self.context));
                 }
                 Ok(hir::Expr {
                     kind: hir::ExprKind::Unary {
@@ -1494,6 +1489,12 @@ fn function_used_as_value(
                     "call the function as `{name}(...)` to use its `{}` result, and replace the `()` operand with a value of the same type, {step}.",
                     function_type.name()
                 ),
+                None if let Some(ty) = peer => format!(
+                    "call the function as `{name}(...)` to use its `{}` result, and change the `{}` operand to `{}` so both operands of `==` or `!=` have the same type, {step}.",
+                    function_type.name(),
+                    ty.name(),
+                    function_type.name()
+                ),
                 None => format!(
                     "call the function as `{name}(...)` to use its `{}` result, {step}.",
                     function_type.name()
@@ -1668,6 +1669,12 @@ fn variable_called_as_function(
                 None if peer == Some(HType::Unit) => format!(
                     "remove the argument list after `{name}`, rename the call to the function you meant, and replace the `()` operand with a value of the same type, {step}."
                 ),
+                None if let Some(ty) = peer => format!(
+                    "remove the argument list after `{name}` to use its `{}` value, and change the `{}` operand to `{}` so both operands of `==` or `!=` have the same type, {step}.",
+                    variable_type.name(),
+                    ty.name(),
+                    variable_type.name()
+                ),
                 None => format!(
                     "remove the argument list after `{name}`, or rename the call to the function you meant, {step}."
                 ),
@@ -1723,7 +1730,8 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
             wanted.name()
         ),
         Context::OperandSame(Some(ty), _) if ty != HType::Unit => format!(
-            "{declare} `{}` and call it as `{name}(...)`, because the other operand has type `{}`.",
+            "{declare} `{}` and call it as `{name}(...)`, or replace the `{}` operand with `{}`, because both operands of `==` or `!=` must have the same type.",
+            ty.name(),
             ty.name(),
             ty.name()
         ),
@@ -1751,6 +1759,10 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
                 ),
                 None if peer == Some(HType::Unit) => format!(
                     "{declare} `Int` or `Bool` and call it as `{name}(...)`, and replace the `()` operand with a value of the same type, {step}."
+                ),
+                None if let Some(ty) = peer => format!(
+                    "{declare} `{}` and call it as `{name}(...)`, or declare it to return the other operand's type, {step}.",
+                    ty.name()
                 ),
                 None => {
                     format!("{declare} `Int` or `Bool` and call it as `{name}(...)`, {step}.")
@@ -2304,12 +2316,7 @@ fn binary_result_type(op: BinOp) -> HType {
     }
 }
 
-fn bad_unary_operand(
-    location: Location,
-    op: UnOp,
-    operand: HType,
-    required: Option<HType>,
-) -> Diagnostic {
+fn bad_unary_operand(location: Location, op: UnOp, operand: HType, context: Context) -> Diagnostic {
     let (symbol, wanted) = match op {
         UnOp::Neg => ("-", "Int"),
         UnOp::Not => ("!", "Bool"),
@@ -2318,13 +2325,45 @@ fn bad_unary_operand(
         UnOp::Neg => HType::Int,
         UnOp::Not => HType::Bool,
     };
+    let required = required_type(context);
+    let unit_position = matches!(
+        context,
+        Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
+    );
+    let condition = context == Context::Condition;
+    let cut_step = match context {
+        Context::OperandCut {
+            needed,
+            kind,
+            source,
+            produces,
+            ..
+        } => {
+            let step = outer_need_step(kind, needed, result, source, produces);
+            Some(step.strip_prefix("and ").unwrap_or(&step).to_string())
+        }
+        _ => None,
+    };
     // No operator in M1 accepts a unit operand, so the generic "use an
     // operator that accepts ()" advice would always fail again; a unit
     // operand comes from a call or print that belongs in its own statement.
     // When the operator's own result cannot satisfy the surrounding
-    // position (`if -true {}`), fixing the operand would still fail there,
-    // so the help names the type the position needs (review-9a99154 3).
-    let help = if required.is_some_and(|needed| needed != result) {
+    // position (`if -true {}`, `fn main() { !1 }`), fixing the operand would
+    // still fail there, so the help names the type the position needs or
+    // the print step (review-9a99154 3, recheck23 P2-04).
+    let help = if let Some(step) = cut_step {
+        if operand == HType::Unit {
+            format!(
+                "use an expression that produces `{wanted}`, or call the function as a separate statement first, then {step}."
+            )
+        } else {
+            format!("change the operand to `{wanted}`, then {step}.")
+        }
+    } else if unit_position {
+        format!(
+            "change the operand to `{wanted}` and print the result in a statement, because the block's value must be `()`."
+        )
+    } else if required.is_some_and(|needed| needed != result) {
         if result == HType::Bool {
             "`!` produces a `Bool`, but an `Int` value is required here, so write an `Int` expression instead."
                 .to_string()
@@ -2333,8 +2372,25 @@ fn bad_unary_operand(
                 .to_string()
         }
     } else if operand == HType::Unit {
-        format!(
+        let base = format!(
             "use an expression that produces `{wanted}`, or call the function as a separate statement instead."
+        );
+        if condition {
+            base.replace(
+                "or call the function as a separate statement instead.",
+                "or call the function as a separate statement first, then write a `Bool` condition such as `0 < 1`.",
+            )
+        } else if unit_position {
+            base.replace(
+                "or call the function as a separate statement instead.",
+                "or call the function as a separate statement first, then print a value such as `0`.",
+            )
+        } else {
+            base
+        }
+    } else if unit_position {
+        format!(
+            "change the operand to `{wanted}` and print the result in a statement, because the block's value must be `()`."
         )
     } else if op == UnOp::Neg && operand == HType::Bool {
         // A Bool operand of `-` is usually a comparison; there is no
@@ -2427,6 +2483,30 @@ fn bad_binary_operands(
                 format!(
                     "`{symbol}` produces a `Bool`, but an `Int` value is required here, so write an `Int` expression instead."
                 )
+            } else if result == HType::Int
+                && matches!(
+                    context,
+                    Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
+                )
+            {
+                // An arithmetic operator in a unit tail produces an Int, not
+                // a unit value: fix the operands, then print the result in a
+                // statement (recheck23 P2-04).
+                let fix = match op {
+                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+                        "make both operands `Int`"
+                    }
+                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+                        "replace both operands with `Int` expressions"
+                    }
+                    BinOp::And | BinOp::Or => "make both operands `Bool`",
+                    BinOp::Eq | BinOp::Ne => {
+                        "make both operands the same type, either `Int` or `Bool`"
+                    }
+                };
+                format!(
+                    "{fix}, then print the result in a statement, because the block's value must be `()`."
+                )
             } else if both_bool {
                 "write `==` or `!=` to compare the two `Bool` values, or replace both operands with `Int` values and compare the result, as in `1 + 0 > 0`."
                     .to_string()
@@ -2446,6 +2526,18 @@ fn bad_binary_operands(
                 format!(
                     "make both operands `Int` and compare the result, as in `1 + 0 > 0`; `{symbol}` produces an `Int`, so compare it to get a `Bool`."
                 )
+            };
+            let help = if matches!(context, Context::Condition) {
+                help.replace(
+                    "or call the function as a separate statement instead.",
+                    "or call the function as a separate statement first, then write a `Bool` condition such as `0 < 1`.",
+                )
+                .replace(
+                    "or call the functions as separate statements instead.",
+                    "or call the functions as separate statements first, then write a `Bool` condition such as `0 < 1`.",
+                )
+            } else {
+                help
             };
             return Diagnostic::new(
                 codes::E1104,
@@ -2563,11 +2655,30 @@ fn bad_binary_operands(
             // after it reads better without that trailing word.
             let base = help.trim_end_matches('.');
             let base = base.strip_suffix(" instead").unwrap_or(base);
-            format!("{base}, then {step}.")
+            if needed == HType::Unit && result == HType::Bool {
+                // A comparison moved to statements leaves no condition or
+                // tail value: the separate-statement alternative must still
+                // compare two values and print the result (recheck23 P2-04).
+                // Drop the trailing print step from `step` when the base
+                // already names the comparison, so the sentence stays single.
+                let step = step.strip_prefix("then ").unwrap_or(&step).to_string();
+                let base = base
+                    .replace(
+                        "or call the function as a separate statement",
+                        "or call the function as a separate statement first and compare the two values again",
+                    )
+                    .replace(
+                        "or call the functions as separate statements",
+                        "or call the functions as separate statements first and compare the two values again",
+                    );
+                format!("{base}, then {step}.")
+            } else {
+                format!("{base}, then {step}.")
+            }
         }
         _ => help,
     };
-    let help = if matches!(context, Context::Condition) && result == HType::Bool {
+    let help = if matches!(context, Context::Condition) {
         help.replace(
             "or call the function as a separate statement instead.",
             "or call the function as a separate statement first, then write a `Bool` condition such as `0 < 1`.",
@@ -2964,10 +3075,10 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
             let operand_text = match wanted {
                 Some(ty) => operand_article(ty),
                 None if peer == Some(HType::Unit) && peer_wrapped => {
-                    "a comparable value after removing the parentheses around the `()` operand and calling the unit function as a statement".to_string()
+                    "a comparable value, after removing the parentheses around the `()` operand and calling the unit function as a statement,".to_string()
                 }
                 None if peer == Some(HType::Unit) => {
-                    "a comparable value after calling the unit function as a statement".to_string()
+                    "a comparable value, after calling the unit function as a statement,".to_string()
                 }
                 None => "a comparable expression".to_string(),
             };
@@ -5818,5 +5929,105 @@ fn main() { if 0 == n(1) { } }"
         let d = err("fn g() { }\nfn main() { if g() == \"s\" { } }");
         assert_eq!(d.code, codes::E1109);
         assert!(!d.help.contains("remove the parentheses"), "{}", d.help);
+    }
+
+    // recheck23 P2-03 and P2-04: the remaining comparison and E1104 branches
+    // name an edit that passes the checker in its surrounding position.
+    #[test]
+    fn comparison_and_e1104_help_checks_in_context() {
+        // A known Bool peer with an unknown Int callee: the peer replacement
+        // is named, not only the declaration.
+        let d = err("fn main() { true == missing() }");
+        assert_eq!(d.code, codes::E1002);
+        assert!(
+            d.help
+                .contains("declare it to return the other operand's type"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn missing() -> Bool { true }\nfn main() { print(true == missing()); }")
+                .is_ok(),
+            "the named edit checks"
+        );
+        // A function name on the right with a mismatched Bool peer.
+        let d = err("fn one() -> Int { 1 }\nfn main() { true == one }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(
+            d.help.contains("change the `Bool` operand to `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn one() -> Int { 1 }\nfn main() { print(0 == one()); }").is_ok(),
+            "the named edit checks"
+        );
+        // A called variable with a mismatched Bool peer.
+        let d = err("fn main() { let x = 1; true == x() }");
+        assert_eq!(d.code, codes::E1007);
+        assert!(
+            d.help.contains("change the `Bool` operand to `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn main() { let x = 1; print(0 == x); }").is_ok(),
+            "the named edit checks"
+        );
+        // `!1` in a unit tail names the print step after fixing the operand.
+        let d = err("fn main() { !1 }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help.contains("change the operand to `Bool`")
+                && d.help.contains("print the result in a statement"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn main() { print(!true); }").is_ok(),
+            "the named edit checks"
+        );
+        // `!g()` in a condition names the condition after the statement.
+        let d = err("fn g() { }\nfn main() { if !g() { } }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help.contains(
+                "or call the function as a separate statement first, then write a `Bool` condition"
+            ),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn g() { }\nfn main() { g(); if 0 < 1 { } }").is_ok(),
+            "the named edit checks"
+        );
+        // `g() + 1` in a condition names the condition after the operands.
+        let d = err("fn g() { }\nfn main() { if g() + 1 { } }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help
+                .contains("then write a `Bool` condition such as `0 < 1`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn g() { }\nfn main() { g(); if 0 < 1 { } }").is_ok(),
+            "the named edit checks"
+        );
+        // A comparison in a unit tail: the separate-statement alternative
+        // also says to compare the two values again before printing.
+        let d = err("fn g() { }\nfn main() { g() < true }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help.contains(
+                "call the function as a separate statement first and compare the two values again"
+            ) && d.help.contains("then print the result in a statement"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn g() { }\nfn main() { g(); print(0 < 1); }").is_ok(),
+            "the named edit checks"
+        );
     }
 }
