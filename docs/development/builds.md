@@ -155,8 +155,10 @@ non-empty, and each `summary.md` must equal, byte for byte, a fresh
 without writing a manifest. Files are staged in a temporary directory that is
 renamed into place only once every entry is copied and hashed, so a mid-copy
 failure leaves the upload tree empty. The upload step runs only when the
-listing step succeeded, and a confirmation for a failed listing reports the
-listing failure first, regardless of any manifest or outputs present. The
+listing step succeeded; a confirmation for a failed listing reports that the
+listing failed and the upload was skipped, without claiming nothing was
+staged, and a failure while publishing the manifest or renaming the staging
+directory removes the temporary tree. The
 producer script is imported only when a successful measurement needs a fresh
 rendering of a summary, so an early failure with no records never fails again
 because the checkout is missing. The manifest of their paths, sizes
@@ -212,6 +214,9 @@ of the same inputs and index is rejected, requires the digests to be 40- or
 `output_path` to that attempt directory, requires the environment's
 `compiler_sha256` to equal the installed compiler binary and its
 `workflow_run_url` to equal the run link derived from the runner variables,
+requires the stored `compiler` path, `github_repository`, `github_server_url`,
+`workflow_sha`, `github_ref` and `runner_os` to equal the runner's own
+variables,
 requires the generated workload's input digest to
 equal the environment's `generated_workload_sha256`, and checks the
 environment's generator facts (version, source digest, each workload's
