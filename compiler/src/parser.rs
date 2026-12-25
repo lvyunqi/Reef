@@ -41,6 +41,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         function_is_main: false,
         function_returns_value: false,
         function_return_type: None,
+        current_call: None,
         function_block_depth: 0,
         function_main_has_parameters: false,
         function_main_has_return_type: false,
@@ -71,6 +72,10 @@ enum Closer {
     Paren,
     /// A `let` or assignment statement's closing `;`.
     Semicolon,
+    /// An expression that started as a call or `print`, so it is a statement
+    /// candidate while it stays a bare call; a binary operator turns it into
+    /// a tail value at block level (recheck26 P2-05).
+    Stmt,
     /// A block that still has to be opened and closed (`{ }`), such as the
     /// body after an `if` or `while` condition.
     Block,
@@ -90,7 +95,7 @@ impl Closer {
         match self {
             Closer::Brace => Some("`}`"),
             Closer::Paren => Some("`)`"),
-            Closer::Semicolon => Some("`;`"),
+            Closer::Semicolon | Closer::Stmt => Some("`;`"),
             Closer::Block | Closer::Body | Closer::ReturnValue | Closer::TailExpr => None,
         }
     }
@@ -141,6 +146,10 @@ struct Parser<'a> {
     /// a bare `return;` in a value-returning function leaves E1107.
     function_is_main: bool,
     function_returns_value: bool,
+    /// Name of the call whose argument list is being parsed, for the EOF
+    /// hint that an argument may be removed when the callee takes none
+    /// (recheck26 P2-06).
+    current_call: Option<String>,
     /// Whether the enclosing function's declared return type is `Int` or
     /// `Bool`, so a value-tail completion in a value-returning function can
     /// name that type instead of a generic tail (recheck23 P2-06).
@@ -214,7 +223,13 @@ impl Parser<'_> {
         }
         let illegal_main = self.function_main_has_parameters || self.function_main_has_return_type;
         let has_return = self.open_closers.contains(&Closer::ReturnValue);
-        let has_tail_expr = self.open_closers.contains(&Closer::TailExpr);
+        // A block-level tail expression at the function body's own level
+        // supplies the function's value; one in a nested block is discarded
+        // with that block, and a `return` inside a conditional branch does
+        // not end every path (recheck26 P2-05, P2-06).
+        let top_level = self.function_block_depth <= 1;
+        let has_tail_expr = top_level && self.open_closers.contains(&Closer::TailExpr);
+        let has_return = has_return && top_level;
         let mut owed: Vec<Closer> = extra_owed.to_vec();
         owed.extend(
             self.open_closers
@@ -248,7 +263,7 @@ impl Parser<'_> {
             match entry {
                 Closer::Brace => closers.push("`}`"),
                 Closer::Paren => closers.push("`)`"),
-                Closer::Semicolon => closers.push("`;`"),
+                Closer::Semicolon | Closer::Stmt => closers.push("`;`"),
                 Closer::Block => {
                     if !closers.is_empty() {
                         parts.push(format!(
@@ -320,6 +335,80 @@ impl Parser<'_> {
         (declared, sample)
     }
 
+    /// Whether a block-level value tail is already the current expression
+    /// (an unfinished group inside a tail expression, recheck26 P2-05).
+    fn in_top_level_tail(&self) -> bool {
+        self.function_block_depth <= 1 && self.open_closers.contains(&Closer::TailExpr)
+    }
+
+    /// Help for an unfinished parenthesised expression at end of file when it
+    /// is the block's own value (recheck26 P2-05).
+    fn eof_grouped_value_help(&self, inner: &Expr) -> String {
+        let (declared, sample) = self.declared_tail_names();
+        let name = inner_kind(inner);
+        if self.function_is_main || !self.function_returns_value {
+            let tail = if self.function_is_main {
+                "`main` has no return type"
+            } else {
+                "this function returns no value"
+            };
+            return match name {
+                ExprKind::Str(_) => format!(
+                    "replace the unfinished parenthesised expression with `print(\"...\");` and close the block with `}}`; {tail}."
+                ),
+                _ => format!(
+                    "replace the unfinished parenthesised expression with `print(...);` and close the block with `}}`; {tail}."
+                ),
+            };
+        }
+        let matches = match (name, self.function_return_type) {
+            (ExprKind::Int(_), Some(Type::Int)) => Some(true),
+            (ExprKind::Bool(_), Some(Type::Bool)) => Some(true),
+            (ExprKind::Int(_), Some(Type::Bool)) | (ExprKind::Bool(_), Some(Type::Int)) => {
+                Some(false)
+            }
+            _ => None,
+        };
+        match matches {
+            Some(true) => {
+                "write `)` to close the parenthesised expression and close the block with `}` to use the value as the function's tail."
+                    .to_string()
+            }
+            Some(false) => format!(
+                "replace the value inside the parentheses with an expression of type `{declared}` (such as `{sample}`), write `)` to close the parenthesised expression, and close the block with `}}`."
+            ),
+            None => "write `)` to close the parenthesised expression and close the block with `}`."
+                .to_string(),
+        }
+    }
+
+    /// Help for an unfinished parenthesised expression at end of file inside a
+    /// nested block of a value-returning function: the inner block is
+    /// discarded, so the function tail goes after its closer (recheck26 P2-05).
+    fn eof_grouped_nested_help(&self) -> String {
+        let (declared, sample) = self.declared_tail_names();
+        let inner_blocks = self.function_block_depth.saturating_sub(1) as usize;
+        let inner_text = if inner_blocks <= 1 {
+            "close the inner block with `}`".to_string()
+        } else {
+            format!(
+                "close {inner_blocks} inner blocks with {}",
+                close_braces(inner_blocks)
+            )
+        };
+        if self.function_returns_value {
+            format!(
+                "write `)` to close the parenthesised expression, then {inner_text}, then give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+            )
+        } else {
+            format!(
+                "write `)` to close the parenthesised expression, then close the inner block{} and the function body with {}; the nested block discards its value.",
+                if inner_blocks > 1 { "s" } else { "" },
+                close_braces(inner_blocks + 1)
+            )
+        }
+    }
+
     /// The removal edit for an illegal `main` signature at end of file.
     fn main_signature_removal(&self) -> &'static str {
         if self.function_main_has_parameters && self.function_main_has_return_type {
@@ -329,6 +418,92 @@ impl Parser<'_> {
         } else {
             "remove the `->` return type"
         }
+    }
+
+    /// Help for `return` with its value followed by end of file: the value's
+    /// type must fit the declared return type, and a unit or `main` return
+    /// cannot carry a value at all (recheck26 P2-06).
+    fn after_return_value_eof(&self, value: &Expr) -> String {
+        let closers = self.eof_help_closers();
+        if self.function_is_main || !self.function_returns_value {
+            return format!(
+                "write `;` after `return` at the end of the file, or remove the value and write `return;` to match the unit return; close the remaining open blocks with {closers}."
+            );
+        }
+        let declared = self
+            .function_return_type
+            .map(|ty| match ty {
+                Type::Int => "Int",
+                Type::Bool => "Bool",
+            })
+            .unwrap_or("declared");
+        let sample = match self.function_return_type {
+            Some(Type::Bool) => "true",
+            _ => "0",
+        };
+        let fits = match (&value.kind, self.function_return_type) {
+            (ExprKind::Int(_), Some(Type::Int)) => true,
+            (ExprKind::Bool(_), Some(Type::Bool)) => true,
+            (ExprKind::Int(_) | ExprKind::Bool(_), _) => false,
+            _ => true,
+        };
+        if !fits {
+            return format!(
+                "replace the returned value with a value of type `{declared}` (such as `{sample}`), write `;` after `return`, and close the remaining open blocks with {closers}."
+            );
+        }
+        if self.function_block_depth > 1 {
+            // A `return` inside a conditional or loop branch does not end
+            // every path: the function still owes a tail value before its
+            // own closing brace (recheck26 P2-06).
+            return format!(
+                "write `;` at the end of the file after `return`, close the inner open blocks with {closers}, then give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+            );
+        }
+        format!(
+            "write `;` at the end of the file after `return`, and close the remaining open blocks with {closers}."
+        )
+    }
+
+    /// The closing tokens still owed in a plain list, for a bespoke help.
+    fn eof_help_closers(&self) -> String {
+        let mut closers: Vec<&'static str> = Vec::new();
+        for closer in self.open_closers.iter().rev() {
+            match closer {
+                Closer::Brace => closers.push("`}`"),
+                Closer::Paren => closers.push("`)`"),
+                Closer::Semicolon | Closer::Stmt => closers.push("`;`"),
+                Closer::Block | Closer::Body | Closer::ReturnValue | Closer::TailExpr => {}
+            }
+        }
+        if closers.is_empty() {
+            "the remaining open blocks".to_string()
+        } else {
+            join_closers(&closers)
+        }
+    }
+
+    /// At end of file after a condition that is an `Int` literal, name the
+    /// `Bool` condition and the owed block (recheck26 P2-06).
+    fn eof_condition_help(&self, cond: &Expr) -> Option<Diagnostic> {
+        let int_like = match &cond.kind {
+            ExprKind::Int(_) => true,
+            ExprKind::Paren(inner) => matches!(inner.kind, ExprKind::Int(_)),
+            _ => false,
+        };
+        if !int_like {
+            return None;
+        }
+        let closers = self.eof_help_closers();
+        Some(Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected `{` to start a block, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            format!(
+                "replace the condition with a `Bool` comparison such as `0 < 1`, write `{{ }}` for the block, and close the remaining open blocks with {closers}."
+            ),
+        ))
     }
 
     /// The help for a value tail at end of file in a function body.
@@ -375,6 +550,13 @@ impl Parser<'_> {
                 };
                 return format!(
                     "{inner}give the function a tail value of type `{declared}` (such as `{sample}`), then close the function body with `}}`."
+                );
+            }
+            if matches!(inner.kind, ExprKind::Str(_)) {
+                return format!(
+                    "print the text with `print(\"...\");` inside the nested block, then close the inner block{} and the function body with {}.",
+                    if inner_blocks > 1 { "s" } else { "" },
+                    close_braces(inner_blocks + 1)
                 );
             }
             return format!(
@@ -466,7 +648,7 @@ impl Parser<'_> {
                 return "remove the parentheses around the `print(...)`, write `;` after the `print(...)` and close the block with `}`; this function returns no value."
                     .to_string();
             }
-            return "remove the parentheses, write `}` after removing this value, or write `;` after a call; this function returns no value."
+            return "remove the parentheses, replace the value with `print(...);`, and close the block with `}`; this function returns no value."
                 .to_string();
         }
         if is_call {
@@ -476,7 +658,7 @@ impl Parser<'_> {
             "write `;` after the `print(...)` and close the block with `}`; this function returns no value."
                 .to_string()
         } else {
-            "write `}` after removing this value, or write `;` after a call; this function returns no value."
+            "replace the value with `print(...);` and close the block with `}`; this function returns no value."
                 .to_string()
         }
     }
@@ -546,6 +728,17 @@ impl Parser<'_> {
             }
             Err(diagnostic) => return Err(diagnostic),
         };
+        if self.peek().kind == TokenKind::Eof {
+            return Err(Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected `(` after the function name, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                format!(
+                    "write `() {{ }}` after the function name at the end of the file; `{name}` still needs a parameter list and a body."
+                ),
+            ));
+        }
         self.expect(&TokenKind::LParen, "`(` after the function name")?;
         // The parameter list's closing parenthesis is owed from here until
         // the matching `)` is consumed, so an end-of-file error inside the
@@ -666,6 +859,16 @@ impl Parser<'_> {
                 // (REQ-072, recheck18 item 3).
                 if is_main && self.peek().kind == TokenKind::Eof {
                     return Err(self.main_parameter_at_eof("`:` after the parameter name"));
+                }
+                if !is_main && self.peek().kind == TokenKind::Eof {
+                    return Err(Diagnostic::new(
+                        codes::E0201,
+                        self.peek().location,
+                        "expected `:` after the parameter name, found end of file",
+                        "the grammar of Reef does not allow this token here.",
+                        "write `:` after the parameter name at the end of the file with a type such as `Int`, then `)` to close the parameter list and write `{ }` for the body."
+                            .to_string(),
+                    ));
                 }
                 self.expect(&TokenKind::Colon, "`:` after the parameter name")?;
                 if is_main && self.peek().kind == TokenKind::Eof {
@@ -869,7 +1072,7 @@ impl Parser<'_> {
                             "expected `}` to close the block, found end of file",
                             "the grammar of Reef does not allow this token here.",
                             format!(
-                                "write a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`, or write an explicit `return`."
+                                "write a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`, or write `return {sample};` and close the block with `}}`."
                             ),
                         ));
                     }
@@ -910,7 +1113,7 @@ impl Parser<'_> {
                         || (matches!(self.peek().kind, TokenKind::Ident(_))
                             && self.peek_at(1).kind == TokenKind::LParen);
                     self.open_closers.push(if statement_like {
-                        Closer::Semicolon
+                        Closer::Stmt
                     } else {
                         Closer::TailExpr
                     });
@@ -969,9 +1172,33 @@ impl Parser<'_> {
         } else {
             false
         };
+        if self.peek().kind == TokenKind::Eof {
+            return Err(Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected a variable name after `let`, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                format!(
+                    "write a variable name, `=`, an initializer and `;` for this `let` at the end of the file, then close the remaining open blocks with {}.",
+                    self.eof_help_closers()
+                ),
+            ));
+        }
         let (name, name_loc) = self.identifier("a variable name after `let`")?;
         let ty = if self.peek().kind == TokenKind::Colon {
             self.bump();
+            if self.peek().kind == TokenKind::Eof {
+                return Err(Diagnostic::new(
+                    codes::E0201,
+                    self.peek().location,
+                    "expected a type, `Int` or `Bool`, found end of file",
+                    "the grammar of Reef does not allow this token here.",
+                    format!(
+                        "write a type, `=`, an initializer and `;` for this `let` at the end of the file, then close the remaining open blocks with {}.",
+                        self.eof_help_closers()
+                    ),
+                ));
+            }
             Some(self.type_name()?)
         } else {
             None
@@ -987,6 +1214,34 @@ impl Parser<'_> {
         let init = self.expression();
         self.open_closers.pop();
         let init = init?;
+        if self.peek().kind == TokenKind::Eof {
+            if let Some(annotation) = ty {
+                let mismatch = matches!(
+                    (&init.kind, annotation),
+                    (ExprKind::Int(_), Type::Bool) | (ExprKind::Bool(_), Type::Int)
+                );
+                if mismatch {
+                    let declared = match annotation {
+                        Type::Int => "Int",
+                        Type::Bool => "Bool",
+                    };
+                    let sample = match annotation {
+                        Type::Int => "0",
+                        Type::Bool => "false",
+                    };
+                    return Err(Diagnostic::new(
+                        codes::E0201,
+                        self.peek().location,
+                        "expected `;` after the `let` initializer, found end of file",
+                        "the grammar of Reef does not allow this token here.",
+                        format!(
+                            "replace the initializer with a value of type `{declared}` (such as `{sample}`), write `;` after the `let` initializer, and close the remaining open blocks with {}.",
+                            self.eof_help_closers()
+                        ),
+                    ));
+                }
+            }
+        }
         self.expect(&TokenKind::Semicolon, "`;` after the `let` initializer")?;
         Ok(Stmt::Let {
             location,
@@ -1046,6 +1301,14 @@ impl Parser<'_> {
                 self.bump();
                 Ok(Type::Bool)
             }
+            TokenKind::Eof if !self.function_is_main => Err(Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected a type, `Int` or `Bool`, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                "write `Int` or `Bool` after `->` at the end of the file, then `{ }` for the body and a tail value of the declared type (such as `0`), or remove the whole `->` return type and write `{ }` for the body."
+                    .to_string(),
+            )),
             _ => {
                 let token = self.peek().clone();
                 Err(Diagnostic::new(
@@ -1094,6 +1357,11 @@ impl Parser<'_> {
         self.expect(&TokenKind::If, "`if`")?;
         let mut branches = Vec::new();
         let cond = self.condition_expression()?;
+        if self.peek().kind == TokenKind::Eof {
+            if let Some(diagnostic) = self.eof_condition_help(&cond) {
+                return Err(diagnostic);
+            }
+        }
         let body = self.block()?;
         branches.push((cond, body));
         let mut else_block = None;
@@ -1121,6 +1389,11 @@ impl Parser<'_> {
     fn while_statement(&mut self) -> Result<Stmt, Diagnostic> {
         self.expect(&TokenKind::While, "`while`")?;
         let cond = self.condition_expression()?;
+        if self.peek().kind == TokenKind::Eof {
+            if let Some(diagnostic) = self.eof_condition_help(&cond) {
+                return Err(diagnostic);
+            }
+        }
         let body = self.block()?;
         Ok(Stmt::While { cond, body })
     }
@@ -1178,6 +1451,17 @@ impl Parser<'_> {
                 return Err(diagnostic);
             }
         };
+        if self.peek().kind == TokenKind::Eof {
+            let tail = self.after_return_value_eof(&value);
+            self.open_closers.pop();
+            return Err(Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected `;`, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                tail,
+            ));
+        }
         let end = self.end_simple_statement();
         self.open_closers.pop();
         end?;
@@ -1314,6 +1598,11 @@ impl Parser<'_> {
             if self.depth + lhs_height + 1 > MAX_NESTING_DEPTH {
                 return Err(too_deep(op_loc));
             }
+            if self.open_closers.last() == Some(&Closer::Stmt) {
+                if let Some(last) = self.open_closers.last_mut() {
+                    *last = Closer::TailExpr;
+                }
+            }
             self.depth += 1;
             self.bump();
             let rhs = self.binary(precedence + 1);
@@ -1423,6 +1712,18 @@ impl Parser<'_> {
             }
             TokenKind::Print => {
                 self.bump();
+                if self.peek().kind == TokenKind::Eof {
+                    let closers = self.eof_help_closers();
+                    return Err(Diagnostic::new(
+                        codes::E0201,
+                        self.peek().location,
+                        "expected `(` after `print`, found end of file",
+                        "the grammar of Reef does not allow this token here.",
+                        format!(
+                            "write `()` after `print` to give an empty argument list at the end of the file, then close the remaining open blocks with {closers}."
+                        ),
+                    ));
+                }
                 self.expect(&TokenKind::LParen, "`(` after `print`")?;
                 let (args, height) = self.arguments()?;
                 Ok((
@@ -1440,7 +1741,10 @@ impl Parser<'_> {
                 self.bump();
                 if self.peek().kind == TokenKind::LParen {
                     self.bump();
-                    let (args, height) = self.arguments()?;
+                    let previous_call = self.current_call.replace(name.clone());
+                    let result = self.arguments();
+                    self.current_call = previous_call;
+                    let (args, height) = result?;
                     Ok((
                         Expr {
                             location,
@@ -1470,13 +1774,36 @@ impl Parser<'_> {
                 self.open_closers.push(Closer::Paren);
                 let parsed = self.expression_at(location, true);
                 let closed = match parsed {
-                    Ok((inner, inner_height)) => match self.expect(
-                        &TokenKind::RParen,
-                        "`)` to close the parenthesised expression",
-                    ) {
-                        Ok(_) => Ok((inner, inner_height)),
-                        Err(diagnostic) => Err(diagnostic),
-                    },
+                    Ok((inner, inner_height)) => {
+                        if self.peek().kind == TokenKind::Eof {
+                            let help = if self.in_top_level_tail() {
+                                self.eof_grouped_value_help(&inner)
+                            } else if self.function_block_depth > 1
+                                && self.open_closers.contains(&Closer::TailExpr)
+                            {
+                                self.eof_grouped_nested_help()
+                            } else {
+                                String::new()
+                            };
+                            if !help.is_empty() {
+                                self.open_closers.pop();
+                                return Err(Diagnostic::new(
+                                    codes::E0201,
+                                    self.peek().location,
+                                    "expected `)` to close the parenthesised expression, found end of file",
+                                    "the grammar of Reef does not allow this token here.",
+                                    help,
+                                ));
+                            }
+                        }
+                        match self.expect(
+                            &TokenKind::RParen,
+                            "`)` to close the parenthesised expression",
+                        ) {
+                            Ok(_) => Ok((inner, inner_height)),
+                            Err(diagnostic) => Err(diagnostic),
+                        }
+                    }
                     Err(diagnostic) => Err(diagnostic),
                 };
                 self.open_closers.pop();
@@ -1499,6 +1826,13 @@ impl Parser<'_> {
     /// Returns the arguments and the number of levels the call adds below the
     /// level it is parsed at: a call with no arguments adds none, and a call
     /// with arguments adds one above its tallest argument.
+    /// The name of the call whose argument list is being parsed.
+    fn current_call_name(&self) -> String {
+        self.current_call
+            .clone()
+            .unwrap_or_else(|| "the function".to_string())
+    }
+
     fn arguments(&mut self) -> Result<(Vec<Expr>, u32), Diagnostic> {
         let mut args = Vec::new();
         self.open_closers.push(Closer::Paren);
@@ -1521,6 +1855,21 @@ impl Parser<'_> {
             match self.peek().kind {
                 TokenKind::Comma => {
                     self.bump();
+                    if self.peek().kind == TokenKind::Eof {
+                        let base = self.eof_help("`)`", "add `)` to close the argument list", &[]);
+                        let help = format!(
+                            "{base} If `{callee}` takes no argument, remove the argument instead.",
+                            callee = self.current_call_name()
+                        );
+                        self.open_closers.pop();
+                        return Err(Diagnostic::new(
+                            codes::E0201,
+                            self.peek().location,
+                            "expected an expression, found end of file",
+                            "the grammar of Reef does not allow this token here.",
+                            help,
+                        ));
+                    }
                 }
                 TokenKind::RParen => {
                     self.bump();
@@ -1529,7 +1878,15 @@ impl Parser<'_> {
                 _ => {
                     let token = self.peek().clone();
                     let help = if token.kind == TokenKind::Eof {
-                        self.eof_help("`)`", "add `)` to close the argument list", &[])
+                        let base = self.eof_help("`)`", "add `)` to close the argument list", &[]);
+                        if args.len() >= 1 {
+                            format!(
+                                "{base} If `{callee}` takes no argument, remove the argument instead.",
+                                callee = self.current_call_name()
+                            )
+                        } else {
+                            base
+                        }
                     } else {
                         "add `)` to close the argument list, or add `,` and another argument."
                             .to_string()
@@ -3014,5 +3371,161 @@ fn main() { }")
             "{}",
             d.help
         );
+    }
+
+    // recheck26 P2-05 through P2-07: end-of-file help tracks the expression
+    // form, the enclosing position/branch, and the tokens the completion opens.
+    #[test]
+    fn end_of_file_expression_position_and_condition_help_are_legal() {
+        // P2-05: a statement candidate turned into a binary tail is not a
+        // statement; a grouped value in main/unit/value functions names the
+        // print or typed replacement; a nested block value is discarded.
+        let d = parse_err("fn one() -> Int { 1 }\nfn main() {} fn f() -> Int { one() + (2");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("write `)` to close the parenthesised expression and close the block with `}` to use the value as the function's tail")
+                && !d.help.contains("tail value of type `Int` (such as `0`) and close"),
+            "{}",
+            d.help
+        );
+        assert!(checks(
+            "fn one() -> Int { 1 }\nfn main() {} fn f() -> Int { one() + (2) }"
+        ));
+        let d = parse_err("fn main() {} fn f() -> Int { { (1");
+        assert!(
+            d.help.contains("write `)` to close the parenthesised expression, then close the inner block with `}`")
+                && d.help.contains("tail value of type `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { { (1) } 0 }"));
+        let d = parse_err("fn main() { (1");
+        assert!(
+            d.help
+                .contains("replace the unfinished parenthesised expression with `print(...);`")
+                && d.help.contains("`main` has no return type"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { print(1); }"));
+        let d = parse_err("fn main() {} fn f() -> Int { (true");
+        assert!(
+            d.help.contains(
+                "replace the value inside the parentheses with an expression of type `Int`"
+            ),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { (0) }"));
+        let d = parse_err("fn main() { { \"s\"");
+        assert!(
+            d.help
+                .contains("print the text with `print(\"...\");` inside the nested block"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { { print(\"s\"); } }"));
+
+        // P2-06: a return in a branch still owes the function tail; `main`,
+        // unit and mismatched returns are called out; conditions and
+        // annotated initializers name their type; a no-argument callee names
+        // removing the argument.
+        let d = parse_err("fn main() {} fn f(c: Bool) -> Int { if c { return 1");
+        assert!(
+            d.help.contains("tail value of type `Int` (such as `0`)")
+                && d.help
+                    .contains("close the inner open blocks with `}` and `}`"),
+            "{}",
+            d.help
+        );
+        assert!(checks(
+            "fn main() {} fn f(c: Bool) -> Int { if c { return 1; } 0 }"
+        ));
+        let d = parse_err("fn main() { return 1");
+        assert!(
+            d.help.contains("remove the value and write `return;`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { return; }"));
+        let d = parse_err("fn main() {} fn f() -> Int { return true");
+        assert!(
+            d.help
+                .contains("replace the returned value with a value of type `Int` (such as `0`)"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { return 0; }"));
+        let d = parse_err("fn main() { if 1");
+        assert!(
+            d.help
+                .contains("replace the condition with a `Bool` comparison such as `0 < 1`")
+                && d.help.contains("write `{ }` for the block"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { if 0 < 1 { } }"));
+        let d = parse_err("fn main() { let x: Bool = 1");
+        assert!(
+            d.help
+                .contains("replace the initializer with a value of type `Bool` (such as `false`)"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { let x: Bool = false; }"));
+        let d = parse_err("fn main() {} fn g() -> Int { 1 } fn f() -> Int { g(1");
+        assert!(
+            d.help
+                .contains("If `g` takes no argument, remove the argument instead"),
+            "{}",
+            d.help
+        );
+        assert!(checks(
+            "fn main() {} fn g() -> Int { 1 } fn f() -> Int { g(); 0 }"
+        ));
+
+        // P2-07: early EOF completions open the missing constructs.
+        let d = parse_err("fn main");
+        assert!(
+            d.help.contains("write `() { }` after the function name"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { }"));
+        let d = parse_err("fn main() {} fn f(x");
+        assert!(
+            d.help.contains("write `:` after the parameter name at the end of the file with a type such as `Int`")
+                && d.help.contains("write `{ }` for the body"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f(x: Int) { }"));
+        let d = parse_err("fn main() {} fn f() ->");
+        assert!(
+            d.help
+                .contains("then `{ }` for the body and a tail value of the declared type"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() {} fn f() -> Int { 0 }"));
+        let d = parse_err("fn main() { print");
+        assert!(d.help.contains("write `()` after `print`"), "{}", d.help);
+        assert!(checks("fn main() { print(); }"));
+        let d = parse_err("fn main() { let");
+        assert!(
+            d.help
+                .contains("write a variable name, `=`, an initializer and `;`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { let x = 0; }"));
+        let d = parse_err("fn main() { let x:");
+        assert!(
+            d.help.contains("write a type, `=`, an initializer and `;`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { let x: Int = 0; }"));
     }
 }

@@ -62,6 +62,25 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck26 P2-05 through P2-07: end-of-file completion tracks the
+  expression form, the enclosing position and the tokens the missing text
+  would open. A block-level statement candidate that a binary operator
+  turns into a tail value names the tail close instead of a statement
+  semicolon; an unfinished grouped value in `main`, a unit function or a
+  value-returning function names the print statement or the typed
+  replacement it needs, and one in a nested block closes the inner block
+  before the function tail; a `return` inside a branch still owes the
+  function tail, a `return` value in `main` or a unit function offers the
+  bare return, a mismatched return or annotated `let` literal names the
+  replacement, an `Int` condition names a `Bool` comparison and the owed
+  block, and a call argument list at end of file offers removing the
+  argument when the callee may take none. Early end-of-file completions
+  name the missing constructs: a function name still needs `() { }`, a
+  parameter name needs its type, `)` and body, a missing return type
+  still owes the body and tail, `print` still owes `()` and the closers,
+  and `let` / `let x:` owe a name or type, `=`, initializer and `;`.
+  `docs/spec/diagnostics.md` describes the rules and the new parser test
+  parses and checks every named completion.
 - recheck26 P2-01 through P2-04: semantic help names the edits the
   enclosing position still needs. Argument errors inside a call use the
   call's own result type for the sibling replacement and keep the
