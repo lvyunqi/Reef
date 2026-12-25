@@ -1042,6 +1042,56 @@ def bare_string(argument: list[tuple[str, str]]) -> tuple[str, str] | None:
     return None
 
 
+def _expression_body_brace(
+    tokens: list[tuple[str, str]], start: int, end: int
+) -> int | None:
+    """Index of the body's opening brace after a header expression, or None.
+
+    A brace group belongs to the header while the condition, scrutinee or
+    iterator has no completed value yet, or the previous token is an operator
+    that expects a right operand; the body is the first brace group that
+    follows a completed expression. This separates `if { true } && true { }`
+    from `if true {} { }` and `if let P = Some(D) { } { }` (recheck25 P2-08,
+    P2-09).
+    """
+    i = start
+    have_value = False
+    while i < end:
+        kind, value = tokens[i]
+        if kind == "punct" and value == "{":
+            if have_value:
+                return i
+            after = group_end(tokens, i)
+            if after is None:
+                return None
+            have_value = True
+            i = after
+            continue
+        if kind == "punct" and value in "([":
+            after = group_end(tokens, i)
+            if after is None:
+                return None
+            have_value = True
+            i = after
+            continue
+        if kind == "punct" and value in ")]};,":
+            return None
+        if kind == "ident" and value == "in":
+            have_value = False
+            i += 1
+            continue
+        if kind == "punct" and value in "=!<>+-*/%&|.":
+            have_value = False
+            i += 1
+            continue
+        if kind in ("ident", "str", "rawstr", "other"):
+            have_value = True
+            i += 1
+            continue
+        i += 1
+    return None
+
+
 def _block_statement_end(tokens: list[tuple[str, str]], cursor: int) -> int | None:
     """Index just past a block-ended statement starting at cursor, or None.
 
@@ -1066,32 +1116,10 @@ def _block_statement_end(tokens: list[tuple[str, str]], cursor: int) -> int | No
             return group_end(tokens, index)
         return None
 
-    def body_after(start: int) -> int | None:
-        i = start
-        while i < n:
-            token = tokens[i]
-            if token == ("punct", "{"):
-                after = group_end(tokens, i)
-                if after is None:
-                    return None
-                if after < n and tokens[after] == ("punct", "{"):
-                    # The group just closed was the header expression; the
-                    # next brace opens the body.
-                    i = after
-                    continue
-                return after
-            if token in (("punct", "("), ("punct", "[")):
-                after = group_end(tokens, i)
-                if after is None:
-                    return None
-                i = after
-                continue
-            if token in (("punct", ";"), ("punct", "}"), ("punct", ")")):
-                return None
-            i += 1
+    body = _expression_body_brace(tokens, index, n)
+    if body is None:
         return None
-
-    after_body = body_after(index)
+    after_body = group_end(tokens, body)
     if after_body is None:
         return None
     if keyword in ("if", "while"):
@@ -1378,35 +1406,6 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                 return scope[name]
         return None
 
-    def body_brace_after(start: int, end: int) -> int | None:
-        """Index of the body's opening brace after a header expression.
-
-        A brace group followed directly by another brace group is part of the
-        header (a block-valued scrutinee, initializer or iterator); the last
-        brace group is the body (recheck24 P2-10).
-        """
-        i = start
-        while i < end:
-            tok = tokens[i]
-            if tok == ("punct", "{"):
-                after = group_end(tokens, i)
-                if after is None:
-                    return None
-                if after < end and tokens[after] == ("punct", "{"):
-                    i = after
-                    continue
-                return i
-            if tok in (("punct", "("), ("punct", "[")):
-                after = group_end(tokens, i)
-                if after is None:
-                    return None
-                i = after
-                continue
-            if tok in (("punct", ";"), ("punct", "}"), ("punct", ")")):
-                return None
-            i += 1
-        return None
-
     def loop_pattern_names(start: int, end: int) -> list[str]:
         """Pattern names of a `for` loop, bounded at `in` (recheck24 P2-10)."""
         depth = 0
@@ -1488,7 +1487,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                             break
                         j += 1
                     if j < end and tokens[j] == ("punct", "="):
-                        k = body_brace_after(j + 1, end)
+                        k = _expression_body_brace(tokens, j + 1, end)
                         if k is not None:
                             scan(j + 1, k, scopes)
                             after = group_end(tokens, k)
@@ -1591,7 +1590,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                         i = init_end
                         continue
             if kind == "ident" and value in ("match", "for"):
-                body = body_brace_after(i + 1, end)
+                body = _expression_body_brace(tokens, i + 1, end)
                 if body is not None:
                     after = group_end(tokens, body)
                     if after is None:
@@ -1633,9 +1632,24 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                             pat_start = arm
                             while pat_start < k and tokens[pat_start] == ("punct", "|"):
                                 pat_start += 1
+                            # A guard `if COND` reads the outer scope: only the
+                            # pattern before it binds names (recheck25 P3-01).
+                            pat_end = k
+                            depth = 0
+                            g = pat_start
+                            while g < k:
+                                tok = tokens[g]
+                                if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
+                                    depth += 1
+                                elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
+                                    depth -= 1
+                                elif tok == ("ident", "if") and depth == 0:
+                                    pat_end = g
+                                    break
+                                g += 1
                             names = (
-                                pattern_binding_names(tokens[pat_start:k], 0)
-                                if k > pat_start
+                                pattern_binding_names(tokens[pat_start:pat_end], 0)
+                                if pat_end > pat_start
                                 else []
                             )
                             b = k + 2
@@ -1674,9 +1688,9 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                         results.append(decode_literal(literal))
                 i += 1
                 continue
-            if kind == "punct" and value == "(":
-                # A destructuring assignment `(run,) = ...` invalidates each
-                # target (recheck24 P2-11).
+            if kind == "punct" and value in "([":
+                # A destructuring assignment `(run,) = ...` or `[run] = ...`
+                # invalidates each target (recheck24 P2-11, recheck25 P2-10).
                 close = group_end(tokens, i)
                 if close is not None and close < end and tokens[close] == ("punct", "="):
                     for name in pattern_binding_names(tokens[i:close], 0):
@@ -2070,6 +2084,26 @@ def self_test() -> None:
         "hello.rf",
     ):
         fail("scan self-check: a live loader after a disabled attributed if must count")
+    # recheck25 P2-08: a continued or postfix header is still disabled, while
+    # a live block after a disabled conditional is seen.
+    if load_ok(
+        '#[test]\nfn owner() { #[cfg(any())] if { true } && true { build_and_run_fixture("hello.rf"); } }\n',
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: a continued disabled condition hides its body")
+    if load_ok(
+        '#[test]\nfn owner() { #[cfg(any())] if { Some(true) }.is_some() { build_and_run_fixture("hello.rf"); } }\n',
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: a postfix disabled condition hides its body")
+    if not load_ok(
+        '#[test]\nfn owner() { #[cfg(any())] if true {} { build_and_run_fixture("hello.rf"); } }\n',
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: a live block after a disabled conditional must count")
     # recheck23 P2-09/P2-10/P2-11: nested bindings, pattern bindings and an
     # unsupported loader must not credit a fixture's stdout.
     nested = (
@@ -2105,6 +2139,38 @@ def self_test() -> None:
     )
     if assert_ok(unsupported, "owner", "hello.rf") != []:
         fail("scan self-check: an unsupported loader poisons the stdout rows too")
+    # recheck25 P2-09/P2-10/P3-01: a pattern body followed by a standalone
+    # block, an array assignment target and a match guard.
+    pattern_block = (
+        '#[test]\nfn owner() {\n'
+        '    let run = build_and_run_fixture("hello.rf");\n'
+        '    if let Some(run) = Some(build_and_run_fixture("div_zero.rf")) { '
+        'assert_trapped(&run, "before\\n", "err"); } { '
+        'assert_ran(&run, 0, "hello\\n"); }\n'
+        '}\n'
+    )
+    if assert_ok(pattern_block, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: a standalone block after an if-let body sees the outer binding")
+    if assert_ok(pattern_block, "owner", "div_zero.rf") != []:
+        fail("scan self-check: the if-let body sees the shadowing binding")
+    array_assign = (
+        '#[test]\nfn owner() {\n'
+        '    let mut run = build_and_run_fixture("hello.rf");\n'
+        '    [run] = [build_and_run_fixture("div_zero.rf")];\n'
+        '    assert_trapped(&run, "before\\n", "err");\n'
+        '}\n'
+    )
+    if assert_ok(array_assign, "owner", "hello.rf") != []:
+        fail("scan self-check: an array assignment ends the old loader binding")
+    guard = (
+        '#[test]\nfn owner() {\n'
+        '    let run = build_and_run_fixture("hello.rf");\n'
+        '    match Some(1) { Some(_) if !run.stdout.is_empty() => { '
+        'assert_ran(&run, 0, "hello\\n"); }, _ => {} }\n'
+        '}\n'
+    )
+    if assert_ok(guard, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: a match guard reads the outer binding")
 
 
 self_test()

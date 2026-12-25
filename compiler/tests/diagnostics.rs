@@ -4600,6 +4600,62 @@ fn collect_fixture_owners(
     }
 }
 
+/// Index of the body's opening brace after a header expression, or `None`.
+///
+/// A brace group belongs to the header while the condition, scrutinee or
+/// iterator has no completed value yet, or the previous token is an operator
+/// that expects a right operand; the body is the first brace group that
+/// follows a completed expression (recheck25 P2-08, P2-09).
+fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
+    let mut i = start;
+    let mut have_value = false;
+    while i < tokens.len() {
+        match &tokens[i] {
+            RustToken::Punct('{') => {
+                if have_value {
+                    return Some(i);
+                }
+                i = group_end(tokens, i)?;
+                have_value = true;
+            }
+            RustToken::Punct('(') | RustToken::Punct('[') => {
+                i = group_end(tokens, i)?;
+                have_value = true;
+            }
+            RustToken::Punct(')')
+            | RustToken::Punct(']')
+            | RustToken::Punct('}')
+            | RustToken::Punct(';')
+            | RustToken::Punct(',') => return None,
+            RustToken::Punct('=')
+            | RustToken::Punct('!')
+            | RustToken::Punct('<')
+            | RustToken::Punct('>')
+            | RustToken::Punct('+')
+            | RustToken::Punct('-')
+            | RustToken::Punct('*')
+            | RustToken::Punct('/')
+            | RustToken::Punct('%')
+            | RustToken::Punct('&')
+            | RustToken::Punct('|')
+            | RustToken::Punct('.') => {
+                have_value = false;
+                i += 1;
+            }
+            RustToken::Ident(word) if word == "in" => {
+                have_value = false;
+                i += 1;
+            }
+            RustToken::Ident(_) | RustToken::Str(_) | RustToken::Other => {
+                have_value = true;
+                i += 1;
+            }
+            _ => i += 1,
+        }
+    }
+    None
+}
+
 /// Index just past a block-ended statement starting at `cursor`, or `None`.
 ///
 /// A conditional's header may itself contain a block (`if { true } { ... }`,
@@ -4631,32 +4687,8 @@ fn block_statement_end(tokens: &[RustToken], cursor: usize) -> Option<usize> {
             None
         };
     }
-    fn body_after(tokens: &[RustToken], start: usize) -> Option<usize> {
-        let mut i = start;
-        while i < tokens.len() {
-            match &tokens[i] {
-                RustToken::Punct('{') => {
-                    let after = group_end(tokens, i)?;
-                    if tokens.get(after) == Some(&RustToken::Punct('{')) {
-                        // The group just closed was the header expression;
-                        // the next brace opens the body.
-                        i = after;
-                        continue;
-                    }
-                    return Some(after);
-                }
-                RustToken::Punct('(') | RustToken::Punct('[') => {
-                    i = group_end(tokens, i)?;
-                }
-                RustToken::Punct(';') | RustToken::Punct('}') | RustToken::Punct(')') => {
-                    return None;
-                }
-                _ => i += 1,
-            }
-        }
-        None
-    }
-    let mut after_body = body_after(tokens, index)?;
+    let body = expression_body_brace(tokens, index)?;
+    let mut after_body = group_end(tokens, body)?;
     if keyword == "if" || keyword == "while" {
         while matches!(tokens.get(after_body), Some(RustToken::Ident(word)) if word == "else") {
             let nxt = after_body + 1;
@@ -4790,8 +4822,11 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Vec<
             };
             if let Some(slot) = slot
                 && tokens.get(k + 1) == Some(&RustToken::Punct('('))
-                && !(k > 0 && tokens[k - 1] == RustToken::Punct('!'))
             {
+                // A macro invocation `name!(...)` is skipped whole by
+                // macro_token_tree_end above, so a preceding `!` here is
+                // unary negation of an ordinary call, not a macro
+                // (recheck25 P2-11).
                 let name = loader_argument(tokens, k, slot)
                     .unwrap_or_else(|| UNSUPPORTED_ITEM.to_string());
                 names.push(name);
@@ -5628,5 +5663,44 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
     assert!(
         loads(disabled_attrs_live, "owner", "hello.rf"),
         "a live loader after a disabled attributed conditional is a load"
+    );
+    // recheck25 P2-08: a disabled conditional whose condition continues with
+    // an operator or postfix call hides its body, while a live block after a
+    // disabled conditional is still seen.
+    let disabled_cond_op = "#[test]\nfn owner() { #[cfg(any())] if { true } && true { build_and_run_fixture(\"hello.rf\"); } }\n";
+    assert!(
+        !loads(disabled_cond_op, "owner", "hello.rf"),
+        "a loader in a disabled conditional with a continued header is not a load"
+    );
+    let disabled_cond_postfix = "#[test]\nfn owner() { #[cfg(any())] if { Some(true) }.is_some() { build_and_run_fixture(\"hello.rf\"); } }\n";
+    assert!(
+        !loads(disabled_cond_postfix, "owner", "hello.rf"),
+        "a loader in a disabled conditional with a postfix header is not a load"
+    );
+    let disabled_cond_then_block = "#[test]\nfn owner() { #[cfg(any())] if true {} { build_and_run_fixture(\"hello.rf\"); } }\n";
+    assert!(
+        loads(disabled_cond_then_block, "owner", "hello.rf"),
+        "a live block after a disabled conditional is a load"
+    );
+    // recheck25 P2-11: a negated loader call is still an ordinary call, so
+    // its nonliteral slot poisons the body and its literal slot is a load.
+    let negated_unsupported = "#[test]\nfn owner() { let n = \"fib.rf\"; let _ = !build_and_run_fixture(n).stdout.is_empty(); build_and_run_fixture(\"hello.rf\"); }\n";
+    let bodies = fixture_mentions(negated_unsupported);
+    let body = bodies.get("owner").expect("the owner is recorded");
+    assert!(
+        body.contains(UNSUPPORTED_ITEM),
+        "a negated call with a nonliteral name slot is unsupported: {body:?}"
+    );
+    let negated_literal =
+        "#[test]\nfn owner() { let _ = !build_and_run_fixture(\"hello.rf\").stdout.is_empty(); }\n";
+    assert!(
+        loads(negated_literal, "owner", "hello.rf"),
+        "a negated literal loader call is a load"
+    );
+    // A macro invocation with a loader in its token tree is not a load.
+    let macro_loader = "#[test]\nfn owner() { stringify!(build_and_run_fixture(\"hello.rf\")); build_and_run_fixture(\"hello.rf\"); }\n";
+    assert!(
+        loads(macro_loader, "owner", "hello.rf"),
+        "a loader inside a macro token tree is not a load"
     );
 }
