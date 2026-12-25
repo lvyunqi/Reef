@@ -156,7 +156,10 @@ without writing a manifest. Files are staged in a temporary directory that is
 renamed into place only once every entry is copied and hashed, so a mid-copy
 failure leaves the upload tree empty. The upload step runs only when the
 listing step succeeded, and a confirmation for a failed listing reports the
-listing failure rather than "no records". The manifest of their paths, sizes
+listing failure first, regardless of any manifest or outputs present. The
+producer script is imported only when a successful measurement needs a fresh
+rendering of a summary, so an early failure with no records never fails again
+because the checkout is missing. The manifest of their paths, sizes
 and SHA-256 digests is written only when the set is accepted, and the step
 states plainly when there are none. A further step uploads the manifest
 and that directory as the `reef-aot-build-measurement` artifact with
@@ -204,7 +207,12 @@ digest, and the aggregate block repeats the attempt index, the workload list
 and counts derived from those runs. The step also compares `github_run_id`, `github_run_attempt` and `github_sha`
 with the workflow run it is executing in, so a record copied from another run
 of the same inputs and index is rejected, requires the digests to be 40- or
-64-character lowercase hex, requires the generated workload's input digest to
+64-character lowercase hex, binds each attempt's environment paths (`work_dir`,
+`inputs_dir`, `output_root`) and every run's `input_path`, `output_dir` and
+`output_path` to that attempt directory, requires the environment's
+`compiler_sha256` to equal the installed compiler binary and its
+`workflow_run_url` to equal the run link derived from the runner variables,
+requires the generated workload's input digest to
 equal the environment's `generated_workload_sha256`, and checks the
 environment's generator facts (version, source digest, each workload's
 expected stdout, input digest and byte size, and the lock/manifest digest)
@@ -213,7 +221,10 @@ pair its own consistent digests or name a workload a different input, and
 requires the stored
 derived numbers to agree with the raw runs: timings finite and non-negative,
 counts non-negative integers, `bytes_written` equal to `filesystem_output_blocks`
-times 512, the compiler's stdout and stderr sizes zero, `program_stderr_bytes`
+times 512, `output_size_bytes` at least 120 (the smallest complete ELF header
+plus one program header), `output_allocated_bytes` a multiple of 1024 (the
+unit of `du -sk`), the compiler's stdout and stderr sizes zero,
+`program_stderr_bytes`
 zero, `program_stdout_bytes` equal to the UTF-8 length of the workload's
 expected stdout, and the stored `program_wall_median_ms`, `median_wall_time_ms`
 and `median_peak_resident_kib` equal to the medians recomputed from the runs.
