@@ -2339,6 +2339,7 @@ mod tests {
         );
         #[cfg(unix)]
         {
+            use std::os::unix::fs::PermissionsExt;
             assert_eq!(
                 file_identity(&output_path),
                 Some(previous.0),
