@@ -56,6 +56,29 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck22 P3-06 through P3-10 and three conditional risks: the link
+  commit step is now `commit_output_with`, so
+  `commit_output_refuses_to_rename_when_cleanup_fails` injects a re-scan
+  entry failure after the object file is removed and shows that the
+  previous output keeps its bytes, inode and mode while the candidate stays
+  in the scratch directory; the CLI read-only scratch test gives the
+  previous output distinctive bytes and checks its device, inode, mode and
+  the `bin` contents. A leftover name reported by the re-scan is escaped
+  like the removal message, so a line break in a name cannot split a
+  driver error (`leftover_names_are_escaped_and_keep_one_line`). The CLI
+  helper comment and the earlier changelog entry now say the
+  temp-file-plus-rename only keeps a reader of the published script from
+  seeing a partial write, not that it rules out an inherited writable
+  descriptor. The build guide describes retained files per canonical name
+  after a failed measurement, the Markdown summary as a selection of JSON
+  fields, the generator constants as source definitions, and the expected
+  stdout as derived from the I/O rules with the observable limits of the
+  execution check and the marker test linked; the measurement's output
+  directory inventory is stated to be stricter than REQ-087 when a scratch
+  directory survives the post-rename cleanup; `m1-review.md` limits its
+  frozen `repo-checks` claims to ordered substrings and the trap row as
+  existence-only and records the historical glob aggregation; the `E1108`
+  conformance gap names both the `E1105` and `E1111` exits.
 - recheck22 P2-09 through P2-11 and P3-04, P3-05: the measurement
   validators cross-check the records against the checkout and the
   producer. The aggregation derives the expected stdout, input digests
@@ -146,9 +169,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   the scratch directory read-only: the cleanup failure must keep the
   previous output bytes and leave nothing behind. The CLI tests now write
   their fake `cc` script through a temp file plus rename instead of in
-  place: a concurrent test thread's fork could inherit the writable fd of
-  an in-place rewrite and fail its exec with ETXTBSY (os error 26), which
-  the new test made more likely to hit.
+  place, so a reader of the published path never sees a partially written
+  script; a concurrent fork can still inherit the temp file's writable
+  descriptor until it execs or exits, so this does not by itself rule out
+  an ETXTBSY (os error 26) launch of the stand-in.
 - recheck21 P3-04 through P3-06: `parser::parse` now validates its public
   precondition before parsing: the slice must be non-empty and its only
   end-of-file token must be the last one, so a missing or early `Eof` gets

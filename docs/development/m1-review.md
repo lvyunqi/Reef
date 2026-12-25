@@ -32,15 +32,19 @@ state, not new decisions. Behavior and rule text remain in the
 | 1. Audit reported diagnostic cases against `REQ-071` and `REQ-072` | Each confirmed defect has a minimal reproducer, a nearby control, text and JSON coverage and a checked repair | The diagnostic corpus in [diagnostics.rs](../../compiler/tests/diagnostics.rs) plus the sema and parser cases named by [conformance](../spec/conformance.md) rows `REQ-031`, `REQ-032`, `REQ-071`, `REQ-072`. The corpus has no control or repair field, so a repaired program is checked where a test builds one; the corpus proves the first diagnostic, not that every confirmed defect carries all four forms |
 | 2. Track coverage exceptions and supported targets | Each rule maps to a concrete test or an explained gap; unsupported hosts, link-time variation and `E1108` stay visible | [Conformance](../spec/conformance.md) maps all 78 rules and its "Gaps" section explains the four exceptions |
 | 3. Establish separate Rust and Reef build measurements | Run links, inputs, cold and unchanged results, disk use and known noise sources | The `compiler` job's Rust build summary and the [Reef AOT measurement](builds.md). Cold and unchanged builds are compared only on a manual run; ordinary push and pull-request runs record one cache state. The run and artifact remain the record |
-| 4. Check the guide against fixtures and capture a repeatable task set | A reviewer can trace each sample, diagnostic and result to the relevant CI evidence | The [guide's task set](../guide.md) and the `repo-checks` validation in [check_repo.py](../../scripts/check_repo.py). At the reviewed revision the check proved that each named fixture and `#[test]` existed and, when the named test had exactly one literal `assert_ran`, that each listed value appeared in order in that literal; it did not bind a fixture to a loader call or require exact bytes, and the `No stdout` row convention did not exist yet, so rows that depended on the test's own comparison were checked by reading the test. It reads source text only, so whether those tests exercise the rules they cite, and the repair step of the diagnostic row, are checked by reading the tests |
+| 4. Check the guide against fixtures and capture a repeatable task set | A reviewer can trace each sample, diagnostic and result to the relevant CI evidence | The [guide's task set](../guide.md) and the `repo-checks` validation in [check_repo.py](../../scripts/check_repo.py). At the reviewed revision the check proved that each named fixture and `#[test]` existed and, when the named test had exactly one literal `assert_ran(&run, 0, "...")` call, that each listed value not containing `...` appeared in that literal in order as a substring; it did not bind a fixture to a loader call or require exact bytes, and the `No stdout` row convention did not exist yet. Rows that depended on the test's own comparison, and the trap row whose test used `assert_trapped` rather than `assert_ran` (`div_zero.rf`), were checked for existence only and read by hand. It reads source text only, so whether those tests exercise the rules they cite, and the repair step of the diagnostic row, are checked by reading the tests |
 
 The checks each order relies on run in CI, so the review does not rest on a
-one-time manual check of the recorded revision: breaking a fixture, a test
-name or a listed expected value fails `repo-checks`, and breaking behavior
-fails the `compiler` job's suites. What runs, and when, is set by the
-workflow: the `compiler` job runs on pushes to `main`, pull requests that
-target it and manual dispatch, a superseded run can be cancelled, and the
-cold/unchanged comparison runs only on a manual dispatch. `repo-checks`
+one-time manual check of the recorded revision: breaking a fixture or a test
+name fails `repo-checks`, and so does changing a listed expected value that
+the frozen checker compared — a value on a row whose test had one literal
+`assert_ran(&run, 0, "...")` call, matched in order as a substring — while a
+row the checker skipped, such as the `assert_trapped` trap row, was checked
+for existence only; breaking behavior fails the `compiler` job's suites. What
+runs, and when, is set by the workflow: the `compiler` job runs on pushes to
+`main`, pull requests that target it and manual dispatch, a superseded run
+can be cancelled, and the cold/unchanged comparison runs only on a manual
+dispatch. `repo-checks`
 checks that a named test exists and reads its source text; it does not check
 that the test exercises the rule it is cited for, and it cannot see an
 attached fixture's semantics.
@@ -99,7 +103,10 @@ revision.
   `report.json` to its attempt index, revision, compiler digest and inputs
   digest, lists and uploads exactly the expected `attempt-N` records through
   a manifest, and decodes `/proc/self/mountinfo` escapes before matching a
-  mount.
+  mount. At the reviewed revision the aggregation globbed
+  `attempt-*/report.json` and summarized whatever reports were present, with
+  no check of the record set; the binding and exact-set validation are later
+  changes.
 
 ## What this review does not claim
 

@@ -327,7 +327,14 @@ fn remove_scratch_leftovers_with(
     }
     Err(format!(
         "temporary directory still contains `{}` after cleanup",
-        remaining.join("`, `")
+        // A re-scanned name can contain a line break or a backslash; escape
+        // each name like the removal message does, so REQ-077 still reports
+        // one driver-error line (recheck22 conditional risk 2).
+        remaining
+            .iter()
+            .map(|name| crate::diag::escape_text(name))
+            .collect::<Vec<_>>()
+            .join("`, `")
     ))
 }
 
@@ -585,34 +592,51 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
             cleanup(&scratch, &object_path, &partial_path),
         ));
     }
-    // A cc wrapper can leave extra files or directories in the scratch
-    // directory beside the candidate output. A successful build leaves no
-    // other files in the working directory (REQ-087), so remove them before
-    // the output is committed; if anything still remains, fail before the
-    // rename so the previous output is untouched and the error names the
-    // leftover (recheck12 B1).
-    if let Err(message) = remove_scratch_leftovers(&scratch, &partial_path) {
-        return Err(with_cleanup_failure(
-            message,
-            cleanup(&scratch, &object_path, &partial_path),
-        ));
-    }
-    // From here on the rename is the final commit step. If the scratch
-    // directory cannot be removed afterwards, the new output is already in
-    // place and the build still succeeds: the failure is limited to the
-    // temporary directory, which REQ-087 reports as a best-effort cleanup
-    // after a successful build.
-    if let Err(error) = fs::rename(&partial_path, output_path) {
-        let message = format!(
-            "cannot write output file `{}`: {error}",
-            crate::diag::escape_text(output)
-        );
+    if let Err(message) = commit_output_with(output_path, output, &partial_path, &mut || {
+        remove_scratch_leftovers(&scratch, &partial_path)
+    }) {
         return Err(with_cleanup_failure(
             message,
             cleanup(&scratch, &object_path, &partial_path),
         ));
     }
     let _ = scratch.remove();
+    Ok(())
+}
+
+/// Removes the scratch leftovers and commits the candidate output by renaming
+/// it over `output_path`.
+///
+/// The leftover cleanup runs before the rename, so a leftover that survives
+/// or an entry the re-scan cannot read fails the build while the previous
+/// output is still untouched (REQ-081, REQ-087, recheck12 B1). The cleanup
+/// step is a parameter so a test can inject a reader failure after the
+/// object file has been removed and observe that the rename never happens
+/// (recheck22 P3-06).
+fn commit_output_with(
+    output_path: &Path,
+    output: &str,
+    partial_path: &Path,
+    remove_leftovers: &mut dyn FnMut() -> Result<(), String>,
+) -> Result<(), String> {
+    // A cc wrapper can leave extra files or directories in the scratch
+    // directory beside the candidate output. A successful build leaves no
+    // other files in the working directory (REQ-087), so remove them before
+    // the output is committed; if anything still remains, fail before the
+    // rename so the previous output is untouched and the error names the
+    // leftover (recheck12 B1).
+    remove_leftovers()?;
+    // From here on the rename is the final commit step. If the scratch
+    // directory cannot be removed afterwards, the new output is already in
+    // place and the build still succeeds: the failure is limited to the
+    // temporary directory, which REQ-087 reports as a best-effort cleanup
+    // after a successful build.
+    if let Err(error) = fs::rename(partial_path, output_path) {
+        return Err(format!(
+            "cannot write output file `{}`: {error}",
+            crate::diag::escape_text(output)
+        ));
+    }
     Ok(())
 }
 
@@ -2220,6 +2244,134 @@ mod tests {
         let first = entry_read_error_message(&error, false);
         let rescan = entry_read_error_message(&error, true);
         assert_ne!(first, rescan, "the two passes are distinguishable");
+    }
+
+    // recheck22 P3-06: the caller boundary. A leftover that survives the
+    // removal is reported by the injected core before any rename decision,
+    // and a name that holds a line break is escaped so REQ-077 stays one
+    // driver-error line (conditional risk 2).
+    #[test]
+    fn leftover_names_are_escaped_and_keep_one_line() {
+        let partial = PathBuf::from("/scratch/output");
+        let leftover = PathBuf::from("/scratch/two\nlines");
+        let mut first =
+            || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![Ok(leftover.clone())]) };
+        let mut rescan =
+            || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![Ok(leftover.clone())]) };
+        let error = remove_scratch_leftovers_with(&mut first, &mut rescan, &partial)
+            .expect_err("a surviving entry is a cleanup failure");
+        assert!(
+            error.contains("temporary directory still contains")
+                && error.contains("two\\nlines")
+                && !error.contains('\n'),
+            "a leftover name is escaped: {error:?}"
+        );
+        // An entry error before a clean re-scan is reported, so the caller
+        // returns before the rename it guards.
+        let mut first = || -> std::io::Result<Box<dyn ScratchEntries>> {
+            scripted(vec![Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "denied",
+            ))])
+        };
+        let mut rescan = || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![]) };
+        assert!(
+            remove_scratch_leftovers_with(&mut first, &mut rescan, &partial).is_err(),
+            "a first-pass error still returns before the rename"
+        );
+    }
+
+    // recheck22 P3-06: the commit step after the object file has been
+    // removed. A leftover cleanup whose re-scan fails on an entry must stop
+    // the build before the rename, so the previous output keeps its bytes,
+    // mode and inode and the candidate stays in the scratch directory; a
+    // clean cleanup commits the candidate over it.
+    #[test]
+    fn commit_output_refuses_to_rename_when_cleanup_fails() {
+        let base = test_base("commit-output");
+        let scratch = ScratchDir::create(&base, &base.join("prog")).expect("create scratch");
+        let object_path = scratch.path().join("object.o");
+        let partial = scratch.path().join("output");
+        fs::write(&object_path, b"object").expect("write object");
+        fs::write(&partial, b"candidate bytes").expect("write partial");
+        fs::remove_file(&object_path).expect("remove the object file before commit");
+        let output_path = base.join("prog");
+        fs::write(&output_path, b"previous bytes").expect("write previous output");
+        #[cfg(unix)]
+        let previous = {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&output_path, fs::Permissions::from_mode(0o750))
+                .expect("set previous mode");
+            (
+                file_identity(&output_path).expect("previous identity"),
+                fs::metadata(&output_path)
+                    .expect("previous metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+            )
+        };
+
+        let mut first = || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![]) };
+        let mut rescan = || -> std::io::Result<Box<dyn ScratchEntries>> {
+            scripted(vec![Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "denied",
+            ))])
+        };
+        let error = commit_output_with(&output_path, "prog", &partial, &mut || {
+            remove_scratch_leftovers_with(&mut first, &mut rescan, &partial)
+        })
+        .expect_err("a failed leftover cleanup must not commit the output");
+        assert!(
+            error.contains("temporary directory still contains")
+                && error.contains("<unreadable entry>"),
+            "unexpected message: {error}"
+        );
+        assert_eq!(
+            fs::read(&output_path).expect("read previous output"),
+            b"previous bytes",
+            "a failed cleanup replaced the previous output"
+        );
+        assert!(
+            partial.exists(),
+            "the candidate output was moved on failure"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                file_identity(&output_path),
+                Some(previous.0),
+                "a failed cleanup replaced the previous output inode"
+            );
+            assert_eq!(
+                fs::metadata(&output_path)
+                    .expect("previous metadata")
+                    .permissions()
+                    .mode()
+                    & 0o777,
+                previous.1,
+                "a failed cleanup changed the previous output mode"
+            );
+        }
+
+        // A clean cleanup commits the candidate over the previous output.
+        let mut first = || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![]) };
+        let mut rescan = || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![]) };
+        commit_output_with(&output_path, "prog", &partial, &mut || {
+            remove_scratch_leftovers_with(&mut first, &mut rescan, &partial)
+        })
+        .expect("a clean cleanup commits the output");
+        assert_eq!(
+            fs::read(&output_path).expect("read committed output"),
+            b"candidate bytes"
+        );
+        assert!(
+            !partial.exists(),
+            "the committed candidate stayed in the scratch directory"
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 
     // A leftover directory that stays after removal is reported as a link
