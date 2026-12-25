@@ -215,8 +215,13 @@ of the same inputs and index is rejected, requires the digests to be 40- or
 `compiler_sha256` to equal the installed compiler binary and its
 `workflow_run_url` to equal the run link derived from the runner variables,
 requires the stored `compiler` path, `github_repository`, `github_server_url`,
-`workflow_sha`, `github_ref` and `runner_os` to equal the runner's own
-variables,
+`workflow_sha`, `github_ref`, `runner_os`, `runner_arch`,
+`runner_image_os` and `runner_image_version` to equal the runner's own
+variables (an absent runner variable expects the producer's `unknown`
+default), requires `time_tool` to be `/usr/bin/time`, a positive
+`cpu_count` when present, a non-negative integer
+`output_filesystem_device`, and `compiler_version` to agree between
+attempts,
 requires the generated workload's input digest to
 equal the environment's `generated_workload_sha256`, and checks the
 environment's generator facts (version, source digest, each workload's
@@ -239,9 +244,12 @@ compiler or inputs digest differs between attempts or between a run and its
 environment block, whose aggregate counts disagree with its runs, or whose
 run records a failed build, a nonzero program exit or a missing stdout match.
 A copied, substituted, mixed or failed record therefore fails the step instead
-of producing a table that still reads `yes`. The digest binding shows the
-records agree with each other and with this run; it is not a signature, so a
-reader still trusts the workflow that produced them.
+of producing a table that still reads `yes`. These checks reject the listed
+contradictions; a coherent copy of one attempt's records relabeled with the
+other attempt's index and paths, and a runner metadata field the step does not
+check, are not detected. The digest binding shows the records agree with each
+other and with this run; it is not a signature, so a reader still trusts the
+workflow that produced them.
 
 The detailed Markdown summary appended from attempt 1 describes that attempt
 alone and prints per-workload rows. The aggregate block exists only in

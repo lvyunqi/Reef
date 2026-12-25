@@ -56,6 +56,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck25 P2-12 and P3-02: the aggregation validator requires the stored
+  `runner_os`, `runner_arch`, `runner_image_os` and `runner_image_version`
+  to equal the runner's variables (an absent variable expects the producer's
+  `unknown` default), `time_tool` to be `/usr/bin/time`, a positive
+  `cpu_count` when present, a non-negative integer
+  `output_filesystem_device`, and `compiler_version` to agree between
+  attempts. A publication failure cleans the manifest and the staging tree
+  independently, so one failing cleanup cannot skip the other or hide the
+  publication error. `builds.md` names the contradictions that fail and the
+  coherent-copy limit.
 - recheck25 P2-08 through P2-11 and P3-01: both scanners split a
   conditional header from its body by whether the header expression has a
   completed value, so a continued or postfix condition stays disabled while

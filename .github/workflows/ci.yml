@@ -266,8 +266,15 @@ jobs:
           )
           current_workflow_sha = os.environ.get("GITHUB_WORKFLOW_SHA", "")
           current_ref = os.environ.get("GITHUB_REF", "")
-          current_runner_os = os.environ.get("RUNNER_OS", "")
           expected_compiler = str(installed_compiler)
+          # The producer records these with an "unknown" default when the
+          # runner variable is absent, so an absent variable expects
+          # "unknown" rather than accepting any stored value (recheck25
+          # P2-12).
+          current_runner_os = os.environ.get("RUNNER_OS", "unknown")
+          current_runner_arch = os.environ.get("RUNNER_ARCH", "unknown")
+          current_image_os = os.environ.get("ImageOS", "unknown")
+          current_image_version = os.environ.get("ImageVersion", "unknown")
 
           # The record set must be exactly the attempts this step ran, and each record
           # must carry the identity of its own attempt: the measurement index, the
@@ -390,11 +397,35 @@ jobs:
                       "%s records github_ref %r, expected %s"
                       % (path, environment.get("github_ref"), current_ref),
                   )
-              if current_runner_os and environment.get("runner_os") != current_runner_os:
+              for field, expected in (
+                  ("runner_os", current_runner_os),
+                  ("runner_arch", current_runner_arch),
+                  ("runner_image_os", current_image_os),
+                  ("runner_image_version", current_image_version),
+              ):
+                  if environment.get(field) != expected:
+                      fail(
+                          "%s records %s %r, expected %s"
+                          % (path, field, environment.get(field), expected),
+                      )
+              if environment.get("time_tool") != "/usr/bin/time":
                   fail(
-                      "%s records runner_os %r, expected %s"
-                      % (path, environment.get("runner_os"), current_runner_os),
+                      "%s records time_tool %r, expected /usr/bin/time"
+                      % (path, environment.get("time_tool")),
                   )
+              cpu_count = environment.get("cpu_count")
+              if cpu_count is not None and (type(cpu_count) is not int or cpu_count <= 0):
+                  fail("%s records cpu_count %r, expected a positive integer" % (path, cpu_count))
+              device = environment.get("output_filesystem_device")
+              if type(device) is not int or device < 0:
+                  fail(
+                      "%s records output_filesystem_device %r, expected a non-negative integer"
+                      % (path, device),
+                  )
+              if not nonempty_str(environment.get("output_filesystem")):
+                  fail("%s environment field output_filesystem is missing" % path)
+              if not nonempty_str(environment.get("compiler_version")):
+                  fail("%s environment field compiler_version is missing" % path)
               generated_digest = environment.get("generated_workload_sha256")
               if not hex64(generated_digest):
                   fail("%s environment generated_workload_sha256 is not a digest" % path)
@@ -434,6 +465,7 @@ jobs:
                   environment["compiler_sha256"],
                   environment["inputs_lock_manifest_digest"],
                   environment["generated_workload_sha256"],
+                  environment["compiler_version"],
               )
               if common is None:
                   common = identity
@@ -892,8 +924,22 @@ jobs:
                   staging.rename(upload_root)
               except OSError as error:
                   publication_problem = "cannot publish the measurement records: %s" % error
-                  manifest_path.unlink(missing_ok=True)
-                  shutil.rmtree(staging, ignore_errors=True)
+                  # Clean up both paths independently: one failing cleanup
+                  # must not skip the other or hide the publication error
+                  # (recheck25 P3-02).
+                  cleanup_notes = []
+                  try:
+                      manifest_path.unlink(missing_ok=True)
+                  except OSError as cleanup_error:
+                      cleanup_notes.append("manifest: %s" % cleanup_error)
+                  try:
+                      shutil.rmtree(staging, ignore_errors=True)
+                  except OSError as cleanup_error:
+                      cleanup_notes.append("staging: %s" % cleanup_error)
+                  if cleanup_notes:
+                      publication_problem += " (cleanup also failed: %s)" % "; ".join(
+                          cleanup_notes
+                      )
           lines_out = ["", "#### Measurement records", ""]
           if problem is not None:
               lines_out.append("::error::%s" % problem)
