@@ -397,7 +397,7 @@ const CASES: &[Case] = &[
         column: 13,
         message: "function `f` cannot be used as a value",
         reason: "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
-        help: "call the function as `f(...)` to use its `Int` result.",
+        help: "call the function as `f(...)` to initialize the variable with its `Int` result.",
     },
     Case {
         name: "if_int_call_condition",
@@ -557,7 +557,7 @@ const CASES: &[Case] = &[
         column: 13,
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
-        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+        help: "a string is not a value; print the text with `print(\"...\");` as a statement first, then initialize the variable with a value such as `0`.",
     },
     Case {
         name: "let_unit_call",
@@ -1139,7 +1139,7 @@ fn main() { }
         column: 11,
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
-        help: "a string is not a value; write a `Bool` condition such as `x < 0`, or print the text in a separate statement.",
+        help: "a string is not a value; print the text in a separate statement first, then write a `Bool` condition such as `x < 0`.",
     },
     Case {
         name: "string_in_condition",
@@ -1149,7 +1149,7 @@ fn main() { }
         column: 8,
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
-        help: "a string is not a value; write a `Bool` condition such as `x < 0`, or print the text in a separate statement.",
+        help: "a string is not a value; print the text in a separate statement first, then write a `Bool` condition such as `x < 0`.",
     },
     Case {
         name: "string_returned",
@@ -1179,7 +1179,7 @@ fn main() { }
         column: 13,
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
-        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+        help: "a string is not a value; print the text with `print(\"...\");` as a statement first, then initialize the variable with a value such as `0`.",
     },
     Case {
         name: "tab_indent",
@@ -1339,7 +1339,7 @@ fn main() { }
         column: 13,
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
-        help: "move the string into a `print` argument, or use an `Int` or `Bool` value here.",
+        help: "a string is not a value; print the text with `print(\"...\");` as a statement first, then initialize the variable with a value such as `0`.",
     },
     Case {
         name: "unicode_undefined",
@@ -2062,7 +2062,7 @@ fn string_outside_print() {
         concat!(
             "err_string_value.rf:3:13: error[E1109]: string literal used outside a `print` argument\n",
             "  = reason: a string literal is not a value in Reef and may appear only directly as an argument of `print`.\n",
-            "  = help: move the string into a `print` argument, or use an `Int` or `Bool` value here.\n",
+            "  = help: a string is not a value; print the text with `print(\"...\");` as a statement first, then initialize the variable with a value such as `0`.\n",
         ),
         false,
     );
@@ -2074,7 +2074,7 @@ fn string_outside_print() {
 fn string_outside_print_json_golden() {
     check_golden(
         "err_string_value.rf",
-        "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1109\",\"file\":\"err_string_value.rf\",\"line\":3,\"column\":13,\"message\":\"string literal used outside a `print` argument\",\"reason\":\"a string literal is not a value in Reef and may appear only directly as an argument of `print`.\",\"help\":\"move the string into a `print` argument, or use an `Int` or `Bool` value here.\"}]}\n",
+        "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1109\",\"file\":\"err_string_value.rf\",\"line\":3,\"column\":13,\"message\":\"string literal used outside a `print` argument\",\"reason\":\"a string literal is not a value in Reef and may appear only directly as an argument of `print`.\",\"help\":\"a string is not a value; print the text with `print(\\\"...\\\");` as a statement first, then initialize the variable with a value such as `0`.\"}]}\n",
         true,
     );
 }
