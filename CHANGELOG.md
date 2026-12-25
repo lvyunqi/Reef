@@ -62,6 +62,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck26 P1-01 and P3-01: an equality or inequality node reads the
+  right operand's syntax type once before checking the left operand, so a
+  left operand that fails is checked in a single pass with its sibling as
+  the peer instead of being rechecked twice per level; a long failing
+  equality chain now completes in linear time and still reports the
+  leftmost error with the Bool peer help. An annotated `let` initializer
+  keeps its own `ExpectedInit` context through the unit, `print` and
+  undefined-name help constructors, so the dedicated initializer wording
+  (naming the binding's value such as `0` or `false`) is reachable instead
+  of being normalized to a generic expected-type sentence.
 - recheck25 P3-04: the documentation now names the scanner forms it
   handles and no longer claims that unresolved ownership always withholds
   credit: `m1-review.md` and `docs/guide.md` describe the Python ownership

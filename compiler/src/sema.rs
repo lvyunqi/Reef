@@ -153,17 +153,6 @@ enum Context {
     Init,
 }
 
-impl Context {
-    /// Treats an annotated `let` initializer like the plain expected type
-    /// for checks and help that do not need to name the binding.
-    fn normalized(self) -> Context {
-        match self {
-            Context::ExpectedInit(ty) => Context::Expected(ty),
-            other => other,
-        }
-    }
-}
-
 /// A sample value of `ty` for a help sentence, such as `0` or `false`.
 fn sample_value(ty: HType) -> &'static str {
     match ty {
@@ -319,26 +308,11 @@ impl Checker<'_> {
                 let (init, binding_type) = match ty {
                     Some(annotation) => {
                         let annotation = ast_type(*annotation);
-                        let init = match self.expected_let_init(init, annotation) {
-                            Ok(checked) => checked,
-                            Err(diagnostic)
-                                if diagnostic.code == codes::E1105
-                                    && diagnostic.location == init.location =>
-                            {
-                                // Only a unit value produced by the
-                                // initializer itself is rewritten into the
-                                // annotated-let help; an E1105 raised inside
-                                // a subexpression keeps its own position and
-                                // help (recheck8 A3). The annotated help
-                                // keeps the expected type (recheck11 A5).
-                                return Err(unit_where_value_parenthesised(
-                                    diagnostic.location,
-                                    Context::Expected(annotation),
-                                    init,
-                                ));
-                            }
-                            Err(diagnostic) => return Err(diagnostic),
-                        };
+                        // `expected_let_init` keeps the annotated context
+                        // through the unit, print and undefined-name helpers,
+                        // so their help names the binding's value
+                        // (recheck26 P3-01).
+                        let init = self.expected_let_init(init, annotation)?;
                         (init, annotation)
                     }
                     None => {
@@ -965,29 +939,18 @@ impl Checker<'_> {
                 let rhs_wrapped = is_parenthesised(rhs);
                 let (lhs, rhs) = match op {
                     BinOp::Eq | BinOp::Ne => {
-                        let lhs_context = comparison_operand_context(self.context, None, false);
-                        let lhs = match self.value_in(lhs, lhs_context) {
-                            Ok(value) => value,
-                            Err(diagnostic) => {
-                                // The left operand failed before the right
-                                // side's type was known. When that type is
-                                // clear from the syntax, check the left side
-                                // again with the sibling as its peer so the
-                                // help names both operand edits (recheck25
-                                // P2-02).
-                                if let Some(peer) = self.probe_type(rhs) {
-                                    let lhs_context = comparison_operand_context(
-                                        self.context,
-                                        Some(peer),
-                                        rhs_wrapped,
-                                    );
-                                    if let Err(with_peer) = self.value_in(lhs, lhs_context) {
-                                        return Err(with_peer);
-                                    }
-                                }
-                                return Err(diagnostic);
-                            }
-                        };
+                        // Read the right operand's type from the syntax before
+                        // checking the left one, so the left operand is checked
+                        // once with its sibling as the peer. Rechecking a failed
+                        // left operand a second time made a failing equality
+                        // chain cost exponential time (recheck26 P1-01).
+                        let peer = self.probe_type(rhs);
+                        let lhs_context = comparison_operand_context(
+                            self.context,
+                            peer,
+                            peer.is_some() && rhs_wrapped,
+                        );
+                        let lhs = self.value_in(lhs, lhs_context)?;
                         // The right operand sees the left operand's type,
                         // including unit: unit can never be an operand of
                         // `==` or `!=`, so the help must say to replace the
@@ -1471,7 +1434,9 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
             Context::Expected(HType::Unit) => format!(
                 "the block's value must be `()`; remove this expression, or declare `{name}` with `let {name} = ...;` and print it instead."
             ),
-            Context::Expected(expected) | Context::Operand(expected) => format!(
+            Context::Expected(expected)
+            | Context::ExpectedInit(expected)
+            | Context::Operand(expected) => format!(
                 "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling.",
                 expected.name()
             ),
@@ -2589,7 +2554,7 @@ fn outer_value_need(context: Context) -> Option<(HType, NeedKind)> {
 /// step is appended when the enclosing operator's result still cannot
 /// satisfy it (recheck25 P2-01).
 fn enclosing_operand_step(context: Context, result: HType) -> Option<String> {
-    match context.normalized() {
+    match context {
         Context::OperandSame(Some(HType::Unit), claimed) => {
             let text = if result == HType::Unit {
                 "call both operands as statements first and compare two values of the same type, because neither `()` operand can be compared".to_string()
@@ -2933,7 +2898,6 @@ fn bad_unary_operand(
     context: Context,
     operand_wrapped: bool,
 ) -> Diagnostic {
-    let context = context.normalized();
     let (symbol, wanted) = match op {
         UnOp::Neg => ("-", "Int"),
         UnOp::Not => ("!", "Bool"),
@@ -3080,7 +3044,8 @@ fn rewrite_statement_alternative(
     rhs_unit_wrapped: bool,
     operand_type: Option<HType>,
 ) -> (String, bool) {
-    let context = context.normalized();
+    // Keep the raw context: an annotated initializer's dedicated arm is only
+    // reachable without normalizing it to `Expected` first (recheck26 P3-01).
     let unwrap = if lhs_unit_wrapped || rhs_unit_wrapped {
         "remove the parentheses around the `()` operand, "
     } else {
@@ -3109,6 +3074,7 @@ fn rewrite_statement_alternative(
             ),
             true,
         ),
+        Context::ExpectedInit(HType::Unit) => (String::new(), false),
         Context::Tail(HType::Unit) | Context::Expected(HType::Unit) => {
             let value = match result {
                 HType::Int => "an `Int` expression such as `0 + 1`",
@@ -3906,7 +3872,7 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
     } else {
         "keep the `print(...);` as a statement"
     };
-    match context.normalized() {
+    match context {
         Context::ExpectedInit(expected) if expected != HType::Unit => Diagnostic::new(
             codes::E1111,
             location,
@@ -4174,7 +4140,7 @@ fn unit_where_value_parenthesised(
     if !is_parenthesised(wrapped) {
         return unit_where_value_in(location, context);
     }
-    match context.normalized() {
+    match context {
         Context::ExpectedInit(expected) if expected != HType::Unit => Diagnostic::new(
             codes::E1105,
             location,
@@ -5868,7 +5834,8 @@ fn main() { }"
         let d = err("fn g() { }\nfn main() { let x: Int = g(); }");
         assert_eq!(d.code, codes::E1105);
         assert!(
-            d.help.contains("statement first") && d.help.contains("type `Int` here"),
+            d.help
+                .contains("initialize the variable with a value of type `Int` such as `0`"),
             "{}",
             d.help
         );
@@ -5876,7 +5843,9 @@ fn main() { }"
         let d = err("fn g() { }\nfn main() { let x: Int = (g()); }");
         assert_eq!(d.code, codes::E1105);
         assert!(
-            d.help.contains("remove the parentheses") && d.help.contains("`Int`"),
+            d.help.contains("remove the parentheses around the call")
+                && d.help
+                    .contains("initialize the variable with a value of type `Int` such as `0`"),
             "{}",
             d.help
         );
@@ -7158,7 +7127,8 @@ fn main() { if 0 == n(1) { } }"
         let d = err("fn g() { }\nfn main() { let x: Int = g() + 1; print(x); }");
         assert_eq!(d.code, codes::E1104);
         assert!(
-            d.help.contains("then supply a value of type `Int` here"),
+            d.help
+                .contains("initialize the variable with a value of type `Int` such as `0`"),
             "{}",
             d.help
         );
@@ -7524,7 +7494,8 @@ fn main() { if 0 == n(1) { } }"
         let d = err("fn g() {}\nfn main() { let x: Bool = g() + 1; print(x); }");
         assert_eq!(d.code, codes::E1104);
         assert!(
-            d.help.contains("supply a value of type `Bool`"),
+            d.help
+                .contains("initialize the variable with a value of type `Bool` such as `false`"),
             "{}",
             d.help
         );
@@ -7625,5 +7596,54 @@ fn main() { if 0 == n(1) { } }"
             "{}",
             d.help
         );
+    }
+
+    // recheck26 P1-01 and P3-01: an equality chain fails once at its leftmost
+    // operand without rechecking that subtree, and an annotated initializer
+    // keeps its dedicated help reachable.
+    #[test]
+    fn equality_chain_help_is_bounded_and_annotated_let_keeps_its_context() {
+        // A long failing chain checks the left subtree once: this completes
+        // quickly and reports the leftmost name, not an exponential walk.
+        let mut chain = String::from("missing");
+        for _ in 0..40 {
+            chain.push_str(" == true");
+        }
+        let source = format!("fn main() {{ let x = {chain}; }}");
+        let d = err(&source);
+        assert_eq!(d.code, codes::E1001);
+        assert_eq!(d.location, Location::new(1, 21));
+        assert!(
+            d.help.contains("let missing: Bool = ...;")
+                && !d.help.contains("let missing: Int = ...;"),
+            "{}",
+            d.help
+        );
+        let d = err("fn main() { let x = missing == true == true; }");
+        assert_eq!(d.code, codes::E1001);
+        assert_eq!(d.location, Location::new(1, 21));
+        // Two failing operands still report the left one first.
+        let d = err("fn main() { let x = nope == alsonope; }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(d.message.contains("nope"), "{}", d.message);
+        // An associated chain uses the same single pass.
+        let d = err("fn main() { let x = one == two == three; }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(d.message.contains("one"), "{}", d.message);
+
+        // Annotated initializers name the binding's value in their help.
+        let d = err("fn g() { }\nfn main() { let x: Int = print(1); }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help
+                .contains("initialize the variable with a value of type `Int` such as `0`"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { print(1); let x: Int = 0; }").is_ok());
+        let d = err("fn main() { let x: Bool = missing; }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(d.help.contains("let missing: Bool = ...;"), "{}", d.help);
+        assert!(checked("fn main() { let missing: Bool = false; let x: Bool = missing; }").is_ok());
     }
 }
