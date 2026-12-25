@@ -3287,7 +3287,7 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
     // passes to a fixture-loading helper. Comments and macro token trees are
     // dropped, so a fixture named only in a comment or inert macro text
     // cannot satisfy the check (recheck8 C7, recheck17 P2-07).
-    let mut bodies: HashMap<(String, String), String> = HashMap::new();
+    let mut bodies: HashMap<(String, String), FixtureRecord> = HashMap::new();
     let e2e_key = root
         .join("compiler")
         .join("tests")
@@ -3336,17 +3336,17 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
                     .as_ref()
                     .map(|(file, name)| (file.as_str(), name.as_str()))
                     .unwrap_or(("", ""));
-                let body = bodies.get(&(file.to_string(), owner.to_string()));
-                let body = body.unwrap_or_else(|| {
+                let record = bodies.get(&(file.to_string(), owner.to_string()));
+                let record = record.unwrap_or_else(|| {
                     panic!("row {id} attributes `{token}` to `{owner}`, which has no record")
                 });
                 assert!(
-                    !body.contains(UNSUPPORTED_ITEM),
+                    !record.unsupported,
                     "row {id} attributes `{token}` to `{owner}`, whose item boundary or name slot is not supported"
                 );
                 assert!(
-                    body.contains(&format!("\"{token}\"")),
-                    "row {id} attributes `{token}` to `{owner}`, which does not load it: {body:?}"
+                    record.names.contains(token),
+                    "row {id} attributes `{token}` to `{owner}`, which does not load it: {record:?}"
                 );
                 checked_rows += 1;
             } else if token.contains("::") {
@@ -3377,10 +3377,10 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
         missing.contains("has no record"),
         "a missing owner must be reported: {missing:?}"
     );
-    let mut unsupported_bodies: HashMap<(String, String), String> = HashMap::new();
+    let mut unsupported_bodies: HashMap<(String, String), FixtureRecord> = HashMap::new();
     unsupported_bodies.insert(
         (e2e_key, "req_053_add_sub_mul".to_string()),
-        UNSUPPORTED_ITEM.to_string(),
+        FixtureRecord::unsupported(),
     );
     let unsupported = checked_record(
         "| `REQ-003` | `tests/e2e.rs::req_053_add_sub_mul` (`hello.rf`) |",
@@ -3399,7 +3399,11 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
 
 /// Applies the traceability fixture check to one row and returns the panic
 /// message when it rejects the row, or an empty string when it accepts it.
-fn checked_record(row: &str, bodies: &HashMap<(String, String), String>, root: &Path) -> String {
+fn checked_record(
+    row: &str,
+    bodies: &HashMap<(String, String), FixtureRecord>,
+    root: &Path,
+) -> String {
     let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         let cells: Vec<&str> = row.split('|').collect();
         let verified = cells.get(2).copied().unwrap_or("");
@@ -3410,15 +3414,15 @@ fn checked_record(row: &str, bodies: &HashMap<(String, String), String>, root: &
                     .as_ref()
                     .map(|(file, name)| (file.as_str(), name.as_str()))
                     .unwrap_or(("", ""));
-                let body = bodies
+                let record = bodies
                     .get(&(file.to_string(), owner.to_string()))
                     .unwrap_or_else(|| {
                         panic!("attributes `{token}` to `{owner}`, which has no record")
                     });
-                if body.contains(UNSUPPORTED_ITEM) {
+                if record.unsupported {
                     panic!("attributes `{token}` to `{owner}`, whose record is not supported");
                 }
-                if !body.contains(&format!("\"{token}\"")) {
+                if !record.names.contains(token) {
                     panic!("attributes `{token}` to `{owner}`, which does not load it");
                 }
             } else if token.contains("::") {
@@ -3489,14 +3493,20 @@ fn is_identifier_continue(ch: char) -> bool {
 enum RustToken {
     Ident(String),
     Str(String),
+    /// A raw string `r"..."` / `r#"..."#`: its contents are literal, with
+    /// no escape processing, so a raw and a cooked spelling of the same
+    /// characters are different tokens (recheck27 P2-15).
+    RawStr(String),
     Punct(char),
     Other,
 }
 
 /// Splits `text` into tokens, skipping Rust comments (line comments and
-/// nested block comments) and character literals, and treating every string
-/// literal (ordinary, byte, C, and raw strings) as one `Str` token whose
-/// value is its unescaped contents for the simple literals used here.
+/// nested block comments) and character literals. An ordinary or byte/C
+/// string literal is one `Str` token holding its raw contents (escapes are
+/// decoded later, and only the simple set is accepted); a raw string is a
+/// separate `RawStr` token whose contents are literal. A raw identifier
+/// `r#keyword` is one `Ident` token distinct from the keyword.
 ///
 /// Comments and the contents of literals never produce tokens, so a
 /// `#[test]` or a function declaration written inside a comment or a
@@ -3533,6 +3543,25 @@ fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
                     index += 1;
                 }
             }
+            continue;
+        }
+        // A raw identifier `r#keyword` is one identifier token, distinct from
+        // the keyword: `r#if!(...)` stays a macro call and does not hit the
+        // keyword exclusions (recheck27 P2-14). Exactly one `#` opens a raw
+        // identifier; `r#"` stays a raw string.
+        if ch == 'r'
+            && chars.get(index + 1) == Some(&'#')
+            && chars.get(index + 2) != Some(&'#')
+            && chars
+                .get(index + 2)
+                .is_some_and(|c| is_identifier_start(*c))
+        {
+            let start = index;
+            index += 2;
+            while index < chars.len() && is_identifier_continue(chars[index]) {
+                index += 1;
+            }
+            tokens.push(RustToken::Ident(chars[start..index].iter().collect()));
             continue;
         }
         // Raw strings: r"...", r#"..."#, br#"..."#, cr#"..."#.
@@ -3573,7 +3602,7 @@ fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
                     }
                     cursor += 1;
                 }
-                tokens.push(RustToken::Str(
+                tokens.push(RustToken::RawStr(
                     chars[content_start..content_end].iter().collect(),
                 ));
                 index = cursor;
@@ -3681,10 +3710,32 @@ fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
     tokens
 }
 
-/// Marker stored in a function's fixture list when an item boundary or a
-/// fixture argument cannot be parsed. The conformance check rejects a record
-/// that carries it instead of trusting a partial scan (recheck17 P2-06/08).
-const UNSUPPORTED_ITEM: &str = "<unsupported item>";
+/// The fixture names one test body loads, as a set of complete decoded
+/// spellings plus an independent unsupported flag.
+///
+/// A name is compared by whole-string equality, never as a substring of a
+/// joined list: a literal like `other"hello.rf"` must not satisfy a row for
+/// `hello.rf` (recheck27 P2-15). `unsupported` records an item boundary or a
+/// name slot the scan could not resolve, which invalidates the whole record
+/// instead of trusting a partial scan.
+#[derive(Debug, Clone, Default)]
+struct FixtureRecord {
+    names: std::collections::HashSet<String>,
+    unsupported: bool,
+}
+
+impl FixtureRecord {
+    fn unsupported() -> Self {
+        Self {
+            names: std::collections::HashSet::new(),
+            unsupported: true,
+        }
+    }
+
+    fn loads(&self, fixture: &str) -> bool {
+        !self.unsupported && self.names.contains(fixture)
+    }
+}
 
 /// How an item's body starts after its signature.
 enum BodyScan {
@@ -4372,13 +4423,16 @@ fn loader_argument(tokens: &[RustToken], call: usize, slot: usize) -> Option<Str
     None
 }
 
-/// Returns the value of an argument that evaluates to one string literal.
+/// Returns the decoded value of an argument that evaluates to one string
+/// literal, or `None` when the slot is not a whole literal or uses an escape
+/// outside the simple set.
 ///
 /// Redundant parentheses around the argument are transparent. A block
 /// argument contributes only its tail expression: a `let` statement, a
 /// discarded inner block or a nested `fn` item inside the block is not the
-/// value the call receives (recheck17 P2-08). Any other expression yields
-/// the unsupported marker so the conformance check asks for manual review.
+/// value the call receives (recheck17 P2-08). A raw string keeps its
+/// characters as written while an ordinary string decodes the simple escapes,
+/// so the two spellings stay distinct (recheck27 P2-15).
 fn bare_string(argument: &[RustToken]) -> Option<String> {
     if argument.is_empty() {
         return None;
@@ -4404,11 +4458,9 @@ fn bare_string(argument: &[RustToken]) -> Option<String> {
         return bare_string(block_tail(&slice[1..slice.len() - 1])?);
     }
     match slice {
-        [RustToken::Str(value)] => match decode_rust_string(value) {
-            Some(decoded) => Some(format!("\"{decoded}\"")),
-            None => Some(format!("\"{value}\"")),
-        },
-        _ => Some(UNSUPPORTED_ITEM.to_string()),
+        [RustToken::Str(value)] => decode_rust_string(value),
+        [RustToken::RawStr(value)] => Some(value.clone()),
+        _ => None,
     }
 }
 
@@ -4517,10 +4569,12 @@ fn block_tail(body: &[RustToken]) -> Option<&[RustToken]> {
 /// a macro type cannot drift into the body (recheck17 P2-06). Inside the
 /// body the scan skips nested `fn` items, closures and inert macro token
 /// trees, and only the name slot of an argument list counts (recheck17
-/// P2-07/08).
-fn fixture_mentions(text: &str) -> HashMap<String, String> {
+/// P2-07/08). Each record stores the complete decoded names as a set
+/// compared by equality, plus an independent unsupported flag, so a quoted
+/// decoy or an unsupported escape cannot satisfy a row (recheck27 P2-15).
+fn fixture_mentions(text: &str) -> HashMap<String, FixtureRecord> {
     let tokens = lex_rust_tokens(text);
-    let mut bodies: HashMap<String, String> = HashMap::new();
+    let mut bodies: HashMap<String, FixtureRecord> = HashMap::new();
     collect_fixture_owners(&tokens, 0, tokens.len(), &mut bodies);
     bodies
 }
@@ -4531,7 +4585,7 @@ fn collect_fixture_owners(
     tokens: &[RustToken],
     start: usize,
     end: usize,
-    bodies: &mut HashMap<String, String>,
+    bodies: &mut HashMap<String, FixtureRecord>,
 ) {
     let mut disabled = false;
     let mut i = start;
@@ -4598,22 +4652,22 @@ fn collect_fixture_owners(
                     BodyScan::Brace(open) => {
                         if let Some(after) = group_end(tokens, open) {
                             if !item_disabled {
-                                let names = body_fixture_mentions(tokens, open + 1, after - 1);
+                                let record = body_fixture_mentions(tokens, open + 1, after - 1);
                                 // Two enabled items with the same short name
                                 // are ambiguous; no row can rely on either
                                 // until qualified references are supported
                                 // (recheck21 P2-04).
                                 if bodies.contains_key(name) {
-                                    bodies.insert(name.clone(), UNSUPPORTED_ITEM.to_string());
+                                    bodies.insert(name.clone(), FixtureRecord::unsupported());
                                 } else {
-                                    bodies.insert(name.clone(), names.join("\n"));
+                                    bodies.insert(name.clone(), record);
                                 }
                             }
                             i = after;
                             continue;
                         }
                         if !item_disabled {
-                            bodies.insert(name.clone(), UNSUPPORTED_ITEM.to_string());
+                            bodies.insert(name.clone(), FixtureRecord::unsupported());
                         }
                         return;
                     }
@@ -4623,7 +4677,7 @@ fn collect_fixture_owners(
                     }
                     BodyScan::Unsupported => {
                         if !item_disabled {
-                            bodies.insert(name.clone(), UNSUPPORTED_ITEM.to_string());
+                            bodies.insert(name.clone(), FixtureRecord::unsupported());
                         }
                         return;
                     }
@@ -4671,6 +4725,12 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
             match tokens[i] {
                 RustToken::Punct('<') => depth += 1,
                 RustToken::Punct('>') => {
+                    // `->` inside a generic argument (`None::<fn() -> bool>`)
+                    // is an arrow, not the close of the list (recheck27 P2-11).
+                    if depth > 0 && i > 0 && tokens[i - 1] == RustToken::Punct('-') {
+                        i += 1;
+                        continue;
+                    }
                     depth -= 1;
                     if depth == 0 {
                         return Some(i + 1);
@@ -4700,6 +4760,9 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
             } else {
                 None
             };
+        }
+        if keyword == "for" {
+            j = for_in_end(tokens, j, tokens.len())?;
         }
         if (keyword == "if" || keyword == "while")
             && matches!(tokens.get(j), Some(RustToken::Ident(word)) if word == "let")
@@ -4744,12 +4807,7 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
     let mut have_value = false;
     while i < tokens.len() {
         match &tokens[i] {
-            RustToken::Ident(word)
-                if word == "let"
-                    && !have_value
-                    && (i == start
-                        || matches!(&tokens[i - 1], RustToken::Ident(k) if k == "if" || k == "while")) =>
-            {
+            RustToken::Ident(word) if word == "let" && !have_value => {
                 let mut j = i + 1;
                 let mut depth = 0usize;
                 while j < tokens.len() {
@@ -4776,6 +4834,21 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
                     ) =>
             {
                 i = control(tokens, i)?;
+                have_value = true;
+            }
+            RustToken::Ident(word) if !have_value && (word == "const" || word == "async") => {
+                // `const { ... }` and `async { ... }` are block values inside
+                // the header, not the statement body (recheck27 P2-11).
+                let mut j = i + 1;
+                if word == "async"
+                    && matches!(tokens.get(j), Some(RustToken::Ident(next)) if next == "move")
+                {
+                    j += 1;
+                }
+                if tokens.get(j) != Some(&RustToken::Punct('{')) {
+                    return None;
+                }
+                i = group_end(tokens, j)?;
                 have_value = true;
             }
             RustToken::Punct('{') => {
@@ -4827,12 +4900,30 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
                 i += 1;
             }
             RustToken::Ident(word) if word == "else" => return None,
-            RustToken::Ident(_) | RustToken::Str(_) | RustToken::Other => {
+            RustToken::Ident(_) | RustToken::Str(_) | RustToken::RawStr(_) | RustToken::Other => {
                 have_value = true;
                 i += 1;
             }
             _ => i += 1,
         }
+    }
+    None
+}
+
+/// Index just past the top-level `in` of a `for` header, or `None`.
+fn for_in_end(tokens: &[RustToken], start: usize, end: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    let mut i = start;
+    while i < end {
+        match &tokens[i] {
+            RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{') => depth += 1,
+            RustToken::Punct(')') | RustToken::Punct(']') | RustToken::Punct('}') => {
+                depth = depth.saturating_sub(1)
+            }
+            RustToken::Ident(word) if word == "in" && depth == 0 => return Some(i + 1),
+            _ => {}
+        }
+        i += 1;
     }
     None
 }
@@ -4867,6 +4958,9 @@ fn block_statement_end(tokens: &[RustToken], cursor: usize) -> Option<usize> {
         } else {
             None
         };
+    }
+    if keyword == "for" {
+        index = for_in_end(tokens, index, tokens.len())?;
     }
     let body = expression_body_brace(tokens, index)?;
     let mut after_body = group_end(tokens, body)?;
@@ -4944,8 +5038,8 @@ fn disabled_statement_end(tokens: &[RustToken], index: usize) -> Option<usize> {
     Some(cursor)
 }
 
-fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Vec<String> {
-    let mut names = Vec::new();
+fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> FixtureRecord {
+    let mut record = FixtureRecord::default();
     let mut k = start;
     while k < end {
         if tokens[k] == RustToken::Ident("fn".to_string())
@@ -4957,16 +5051,14 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Vec<
                         k = after;
                         continue;
                     }
-                    names.push(UNSUPPORTED_ITEM.to_string());
-                    return names;
+                    return FixtureRecord::unsupported();
                 }
                 BodyScan::Declaration => {
                     k += 1;
                     continue;
                 }
                 BodyScan::Unsupported => {
-                    names.push(UNSUPPORTED_ITEM.to_string());
-                    return names;
+                    return FixtureRecord::unsupported();
                 }
             }
         }
@@ -5008,14 +5100,17 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Vec<
                 // macro_token_tree_end above, so a preceding `!` here is
                 // unary negation of an ordinary call, not a macro
                 // (recheck25 P2-11).
-                let name = loader_argument(tokens, k, slot)
-                    .unwrap_or_else(|| UNSUPPORTED_ITEM.to_string());
-                names.push(name);
+                match loader_argument(tokens, k, slot) {
+                    Some(name) => {
+                        record.names.insert(name);
+                    }
+                    None => return FixtureRecord::unsupported(),
+                }
             }
         }
         k += 1;
     }
-    names
+    record
 }
 
 // recheck8 C7: the fixture ownership check must not accept a mention in a
@@ -5026,18 +5121,18 @@ fn fixture_ownership_ignores_comments_and_strings() {
     let commented =
         "#[test]\nfn loads() {\n    // \"arith.rf\"\n    build_ok(&dir, &input, \"prog\");\n}\n";
     let bodies = fixture_mentions(commented);
-    let body = bodies.get("loads").expect("the function is recorded");
+    let record = bodies.get("loads").expect("the function is recorded");
     assert!(
-        !body.contains("arith.rf"),
-        "a fixture named only in a comment must not count: {body:?}"
+        !record.loads("arith.rf"),
+        "a fixture named only in a comment must not count: {record:?}"
     );
     // A fixture loaded as a string literal has been loaded.
     let loaded = "#[test]\nfn loads() {\n    build_and_run_fixture(\"arith.rf\");\n}\n";
     let bodies = fixture_mentions(loaded);
-    let body = bodies.get("loads").expect("the function is recorded");
+    let record = bodies.get("loads").expect("the function is recorded");
     assert!(
-        body.contains("\"arith.rf\""),
-        "a fixture loaded as a string literal must count: {body:?}"
+        record.loads("arith.rf"),
+        "a fixture loaded as a string literal must count: {record:?}"
     );
     // A plain string that looks like a test declaration is not a test.
     let sample = "const SAMPLE: &str = \"#[test]\nfn phantom() {}\n\";\n";
@@ -5088,17 +5183,17 @@ fn fixture_ownership_ignores_comments_and_strings() {
     // not loaded by a fixture-loading call, while a call argument is.
     let stored_only = "#[test]\nfn loads() {\n    let label = \"arith.rf\";\n    // copy_fixture(&dir, \"arith.rf\");\n}\n";
     let bodies = fixture_mentions(stored_only);
-    let body = bodies.get("loads").expect("the function is recorded");
+    let record = bodies.get("loads").expect("the function is recorded");
     assert!(
-        !body.contains("arith.rf"),
-        "a fixture name in a variable or comment must not count as loaded: {body:?}"
+        !record.loads("arith.rf"),
+        "a fixture name in a variable or comment must not count as loaded: {record:?}"
     );
     let copied = "#[test]\nfn loads() {\n    let input = copy_fixture(&dir, \"hello.rf\");\n}\n";
     let bodies = fixture_mentions(copied);
-    let body = bodies.get("loads").expect("the function is recorded");
+    let record = bodies.get("loads").expect("the function is recorded");
     assert!(
-        body.contains("\"hello.rf\""),
-        "a fixture passed to copy_fixture must count as loaded: {body:?}"
+        record.loads("hello.rf"),
+        "a fixture passed to copy_fixture must count as loaded: {record:?}"
     );
 }
 
@@ -5115,7 +5210,7 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     let bodies = fixture_mentions(uncalled);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        !outer.contains("arith.rf"),
+        !outer.loads("arith.rf"),
         "an uncalled nested function must not lend its fixture to the outer test: {outer:?}"
     );
     assert!(
@@ -5128,7 +5223,7 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     let bodies = fixture_mentions(direct);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        outer.contains("\"arith.rf\""),
+        outer.loads("arith.rf"),
         "a direct loader call must still count: {outer:?}"
     );
 
@@ -5138,7 +5233,7 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     let bodies = fixture_mentions(ordinary_block);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        outer.contains("\"arith.rf\""),
+        outer.loads("arith.rf"),
         "a loader call in an ordinary inner block must still count: {outer:?}"
     );
 
@@ -5148,11 +5243,11 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     let bodies = fixture_mentions(mixed);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        outer.contains("\"hello.rf\""),
+        outer.loads("hello.rf"),
         "the outer test must keep its own fixture: {outer:?}"
     );
     assert!(
-        !outer.contains("arith.rf") && !outer.contains("loop.rf"),
+        !outer.loads("arith.rf") && !outer.loads("loop.rf"),
         "a nested function's fixtures must not reach the outer test: {outer:?}"
     );
     assert!(
@@ -5166,11 +5261,11 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     let bodies = fixture_mentions(same_name);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        outer.contains("\"hello.rf\""),
+        outer.loads("hello.rf"),
         "the outer test keeps its own fixture: {outer:?}"
     );
     assert!(
-        !outer.contains("arith.rf"),
+        !outer.loads("arith.rf"),
         "a same-named nested function must not replace the outer record: {outer:?}"
     );
     let other_top = "#[test]\nfn helper() {\n    build_and_run_fixture(\"order.rf\");\n}\n#[test]\nfn outer() {\n    fn helper() {\n        build_and_run_fixture(\"arith.rf\");\n    }\n}\n";
@@ -5179,14 +5274,14 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
         bodies
             .get("helper")
             .expect("the other top-level test is recorded")
-            .contains("\"order.rf\""),
+            .loads("order.rf"),
         "another top-level test's record must be unchanged: {bodies:?}"
     );
     assert!(
         !bodies
             .get("helper")
             .expect("the other top-level test is recorded")
-            .contains("arith.rf"),
+            .loads("arith.rf"),
         "a nested function named like another test must not alter that record: {bodies:?}"
     );
 
@@ -5197,14 +5292,14 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     let bodies = fixture_mentions(array_signature);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        !outer.contains("arith.rf"),
+        !outer.loads("arith.rf"),
         "a nested fn with an array type in its signature must be skipped: {outer:?}"
     );
     let const_generic = "#[test]\nfn outer() {\n    fn inner<const N: usize>(_: [u8; N]) -> usize {\n        build_and_run_fixture(\"arith.rf\");\n        N\n    }\n}\n";
     let bodies = fixture_mentions(const_generic);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        !outer.contains("arith.rf"),
+        !outer.loads("arith.rf"),
         "a nested fn with a const generic signature must be skipped: {outer:?}"
     );
 
@@ -5214,11 +5309,11 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     let bodies = fixture_mentions(nested_in_argument);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        outer.contains("\"hello.rf\""),
+        outer.loads("hello.rf"),
         "the outer call's own argument is still credited: {outer:?}"
     );
     assert!(
-        !outer.contains("arith.rf"),
+        !outer.loads("arith.rf"),
         "a nested fn inside an argument list must not credit the outer test: {outer:?}"
     );
     // recheck16 P2-04: a brace inside a const generic argument of the
@@ -5228,7 +5323,7 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     let bodies = fixture_mentions(const_generic_brace);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        !outer.contains("arith.rf"),
+        !outer.loads("arith.rf"),
         "a brace in a const generic argument must not end the signature scan: {outer:?}"
     );
 
@@ -5239,11 +5334,11 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     let bodies = fixture_mentions(non_ascii_name);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        outer.contains("\"hello.rf\""),
+        outer.loads("hello.rf"),
         "the outer load survives a nested non-ASCII function: {outer:?}"
     );
     assert!(
-        !outer.contains("arith.rf"),
+        !outer.loads("arith.rf"),
         "a nested function with a non-ASCII name must not credit the outer test: {outer:?}"
     );
 
@@ -5255,25 +5350,25 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     let bodies = fixture_mentions(macro_text);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        !outer.contains("arith.rf"),
+        !outer.loads("arith.rf"),
         "a loader named only inside a macro must not count: {outer:?}"
     );
     let closure = "#[test]\nfn outer() {\n    let f = || build_and_run_fixture(\"arith.rf\");\n}\n";
     let bodies = fixture_mentions(closure);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        !outer.contains("arith.rf"),
+        !outer.loads("arith.rf"),
         "a loader inside an uncalled closure must not count: {outer:?}"
     );
     let discarded = "#[test]\nfn outer() {\n    build_and_run_fixture({ let _ = \"arith.rf\"; \"hello.rf\" });\n}\n";
     let bodies = fixture_mentions(discarded);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        outer.contains("\"hello.rf\""),
+        outer.loads("hello.rf"),
         "the block tail expression is the argument: {outer:?}"
     );
     assert!(
-        !outer.contains("arith.rf"),
+        !outer.loads("arith.rf"),
         "a discarded binding is not the argument: {outer:?}"
     );
 
@@ -5281,7 +5376,7 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     let bodies = fixture_mentions(only_nested_in_argument);
     let outer = bodies.get("outer").expect("the outer function is recorded");
     assert!(
-        !outer.contains("arith.rf"),
+        !outer.loads("arith.rf"),
         "the only .rf literal inside a nested fn must not be credited: {outer:?}"
     );
 }
@@ -5294,8 +5389,8 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
 fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
     let loads = |source: &str, owner: &str, fixture: &str| {
         let bodies = fixture_mentions(source);
-        let body = bodies.get(owner).expect("the owner is recorded");
-        body.contains(&format!("\"{fixture}\""))
+        let record = bodies.get(owner).expect("the owner is recorded");
+        record.loads(fixture)
     };
 
     // P2-06: operators inside a parameter list's array length, a return
@@ -5370,13 +5465,13 @@ fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
     assert!(
         bodies
             .get("owner")
-            .is_some_and(|body| body.contains("hello.rf")),
+            .is_some_and(|record| record.loads("hello.rf")),
         "the real function keeps its own record: {bodies:?}"
     );
     assert!(
         !bodies
             .get("owner")
-            .is_some_and(|body| body.contains("arith.rf")),
+            .is_some_and(|record| record.loads("arith.rf")),
         "the macro text does not replace the record: {bodies:?}"
     );
     let phantom_only = "#[test]\nfn owner() {}\nconst _: &str = stringify!(#[test] fn phantom() {\n    build_and_run_fixture(\"arith.rf\");\n});\n";
@@ -5472,11 +5567,11 @@ fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
     assert!(
         bodies
             .get("owner")
-            .is_some_and(|body| body.contains("hello.rf")),
+            .is_some_and(|record| record.loads("hello.rf")),
         "the real load is still recorded: {bodies:?}"
     );
     assert!(
-        !bodies.values().any(|body| body.contains("arith.rf")),
+        !bodies.values().any(|record| record.loads("arith.rf")),
         "a macro definition never expands: {bodies:?}"
     );
 
@@ -5485,14 +5580,14 @@ fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
     // are not the fixture the helper receives.
     let tuple_select = "#[test]\nfn owner() {\n    build_and_run_fixture((\"hello.rf\", stringify!(m!(\"arith.rf\"))).0);\n}\n";
     let bodies = fixture_mentions(tuple_select);
-    let body = bodies.get("owner").expect("the owner is recorded");
+    let record = bodies.get("owner").expect("the owner is recorded");
     assert!(
-        body.contains(&UNSUPPORTED_ITEM.to_string()),
-        "a tuple selection is reported as unsupported: {body:?}"
+        record.unsupported,
+        "a tuple selection is reported as unsupported: {record:?}"
     );
     assert!(
-        !body.contains("\"hello.rf\"") && !body.contains("\"arith.rf\""),
-        "no element of a tuple argument is the name slot: {body:?}"
+        !record.loads("hello.rf") && !record.loads("arith.rf"),
+        "no element of a tuple argument is the name slot: {record:?}"
     );
     let directory_tag = "#[test]\nfn owner() {\n    let _ = copy_fixture(&TempDir::new(\"arith.rf\"), \"hello.rf\");\n}\n";
     assert!(
@@ -5528,9 +5623,8 @@ fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
     // named by a supported expression.
     let unparsable = "#[test]\nfn owner() {\n    build_and_run_fixture(choose());\n}\n";
     let bodies = fixture_mentions(unparsable);
-    assert_eq!(
-        bodies.get("owner").map(String::as_str),
-        Some(UNSUPPORTED_ITEM),
+    assert!(
+        bodies.get("owner").is_some_and(|record| record.unsupported),
         "an unparsable name slot must be recorded as unsupported: {bodies:?}"
     );
 }
@@ -5618,26 +5712,25 @@ fn disabled_items_do_not_supply_test_evidence() {
     let disabled_first = "#[cfg(any())]\n#[test]\nfn owner() {\n    let r = build_and_run_fixture(\"hello.rf\");\n    assert_ran(&r, 0, \"hello\\n\");\n}\n#[test]\nfn owner() { let _ = build_and_run_fixture(\"div_zero.rf\"); }\n";
     assert!(declares_test(disabled_first, "owner"));
     let bodies = fixture_mentions(disabled_first);
-    let body = bodies.get("owner").expect("the enabled owner is recorded");
+    let record = bodies.get("owner").expect("the enabled owner is recorded");
     assert!(
-        body.contains("div_zero.rf") && !body.contains("hello.rf"),
-        "the enabled item supplies the record, not the disabled one: {body:?}"
+        record.loads("div_zero.rf") && !record.loads("hello.rf"),
+        "the enabled item supplies the record, not the disabled one: {record:?}"
     );
     let enabled_first = "#[test]\nfn owner() {\n    let r = build_and_run_fixture(\"hello.rf\");\n    assert_ran(&r, 0, \"hello\\n\");\n}\n#[cfg(any())]\n#[test]\nfn owner() { let _ = build_and_run_fixture(\"div_zero.rf\"); }\n";
     assert!(declares_test(enabled_first, "owner"));
     let bodies = fixture_mentions(enabled_first);
-    let body = bodies.get("owner").expect("the enabled owner is recorded");
+    let record = bodies.get("owner").expect("the enabled owner is recorded");
     assert!(
-        body.contains("hello.rf") && !body.contains("div_zero.rf"),
-        "the disabled same-named item does not replace the record: {body:?}"
+        record.loads("hello.rf") && !record.loads("div_zero.rf"),
+        "the disabled same-named item does not replace the record: {record:?}"
     );
     // Two enabled items with the same short name are ambiguous: no row can
     // rely on either one until qualified references are supported.
     let ambiguous = "#[test]\nfn owner() { build_and_run_fixture(\"hello.rf\"); }\n#[test]\nfn owner() { build_and_run_fixture(\"div_zero.rf\"); }\n";
     let bodies = fixture_mentions(ambiguous);
-    assert_eq!(
-        bodies.get("owner").map(String::as_str),
-        Some(UNSUPPORTED_ITEM),
+    assert!(
+        bodies.get("owner").is_some_and(|record| record.unsupported),
         "two enabled same-named items must be recorded as unsupported: {bodies:?}"
     );
 
@@ -5688,7 +5781,7 @@ fn loads(source: &str, owner: &str, fixture: &str) -> bool {
     let bodies = fixture_mentions(source);
     bodies
         .get(owner)
-        .is_some_and(|body| body.contains(&format!("\"{fixture}\"")))
+        .is_some_and(|record| record.loads(fixture))
 }
 
 #[test]
@@ -5738,10 +5831,10 @@ fn deferred_bodies_are_not_evidence_and_scans_agree() {
     // a later literal load (recheck21 P2-09).
     let unsupported_sibling = "#[test]\nfn owner() { let n = \"fib.rf\"; build_and_run_fixture(n); build_and_run_fixture(\"hello.rf\"); }\n";
     let bodies = fixture_mentions(unsupported_sibling);
-    let body = bodies.get("owner").expect("the owner is recorded");
+    let record = bodies.get("owner").expect("the owner is recorded");
     assert!(
-        body.contains(&UNSUPPORTED_ITEM.to_string()),
-        "a loader with an unsupported name slot must poison the body: {body:?}"
+        record.unsupported,
+        "a loader with an unsupported name slot must poison the body: {record:?}"
     );
 }
 
@@ -5867,10 +5960,10 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
     // its nonliteral slot poisons the body and its literal slot is a load.
     let negated_unsupported = "#[test]\nfn owner() { let n = \"fib.rf\"; let _ = !build_and_run_fixture(n).stdout.is_empty(); build_and_run_fixture(\"hello.rf\"); }\n";
     let bodies = fixture_mentions(negated_unsupported);
-    let body = bodies.get("owner").expect("the owner is recorded");
+    let record = bodies.get("owner").expect("the owner is recorded");
     assert!(
-        body.contains(UNSUPPORTED_ITEM),
-        "a negated call with a nonliteral name slot is unsupported: {body:?}"
+        record.unsupported,
+        "a negated call with a nonliteral name slot is unsupported: {record:?}"
     );
     let negated_literal =
         "#[test]\nfn owner() { let _ = !build_and_run_fixture(\"hello.rf\").stdout.is_empty(); }\n";
@@ -5916,10 +6009,10 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
     );
     let keyword_bang_unsupported = "#[test]\nfn owner() { let n = \"fib.rf\"; if !build_and_run_fixture(n).stdout.is_empty() {} build_and_run_fixture(\"hello.rf\"); }\n";
     let bodies = fixture_mentions(keyword_bang_unsupported);
-    let body = bodies.get("owner").expect("the owner is recorded");
+    let record = bodies.get("owner").expect("the owner is recorded");
     assert!(
-        body.contains(UNSUPPORTED_ITEM),
-        "a keyword followed by bang is not a macro; the nonliteral slot poisons the body: {body:?}"
+        record.unsupported,
+        "a keyword followed by bang is not a macro; the nonliteral slot poisons the body: {record:?}"
     );
     let keyword_bang_literal =
         "#[test]\nfn owner() { if !build_and_run_fixture(\"hello.rf\").stdout.is_empty() {} }\n";
@@ -5927,17 +6020,104 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
         loads(keyword_bang_literal, "owner", "hello.rf"),
         "a negated literal condition is a load"
     );
+    // recheck27 P2-15: an escape outside the simple set makes the name slot
+    // unsupported instead of guessing a spelling; a quoted decoy name does
+    // not satisfy a row for the inner text; raw and cooked spellings stay
+    // distinct.
     let escaped_name = "#[test]\nfn owner() { build_and_run_fixture(\"hello\\x2erf\"); build_and_run_fixture(\"hello.rf\"); }\n";
     let bodies = fixture_mentions(escaped_name);
-    let body = bodies.get("owner").expect("the owner is recorded");
+    let record = bodies.get("owner").expect("the owner is recorded");
     assert!(
-        body.contains(&"\"hello.rf\"".to_string()),
-        "a simple string escape decodes to the same fixture name: {body:?}"
+        record.unsupported,
+        "a hex escape is not in the simple set and poisons the body: {record:?}"
+    );
+    assert!(
+        !record.loads("hello.rf"),
+        "a hex-escaped name is not decoded to hello.rf: {record:?}"
+    );
+    let hex_only = "#[test]\nfn owner() { build_and_run_fixture(\"hello\\x2erf\"); }\n";
+    let bodies = fixture_mentions(hex_only);
+    let record = bodies.get("owner").expect("the owner is recorded");
+    assert!(
+        record.unsupported && !record.loads("hello.rf"),
+        "a hex-only load must not satisfy hello.rf: {record:?}"
+    );
+    let decoy = "#[test]\nfn owner() { build_and_run_fixture(\"other\\\"hello.rf\\\"\"); }\n";
+    let bodies = fixture_mentions(decoy);
+    let record = bodies.get("owner").expect("the owner is recorded");
+    assert!(
+        !record.loads("hello.rf"),
+        "a quoted decoy name must not satisfy a row for hello.rf: {record:?}"
+    );
+    let raw_name = "#[test]\nfn owner() { build_and_run_fixture(r\"hello.rf\"); }\n";
+    assert!(
+        loads(raw_name, "owner", "hello.rf"),
+        "a raw string names the same fixture characters"
+    );
+    let cooked_newline = "#[test]\nfn owner() { build_and_run_fixture(\"a\\nb\"); }\n";
+    let bodies = fixture_mentions(cooked_newline);
+    let record = bodies.get("owner").expect("the owner is recorded");
+    assert!(
+        record.loads("a\nb"),
+        "a cooked backslash-n is a newline in the decoded name: {record:?}"
+    );
+    let raw_newline = "#[test]\nfn owner() { build_and_run_fixture(r\"a\\nb\"); }\n";
+    let bodies = fixture_mentions(raw_newline);
+    let record = bodies.get("owner").expect("the owner is recorded");
+    assert!(
+        !record.loads("a\nb") && record.loads("a\\nb"),
+        "a raw backslash-n stays two characters: {record:?}"
     );
     let nested_roman =
         "#[test]\nfn owner() { fn \u{2160}inner() { build_and_run_fixture(\"hello.rf\"); } }\n";
     assert!(
         !loads(nested_roman, "owner", "hello.rf"),
         "a nested fn with a decimal-letter name is not the owner's load"
+    );
+}
+
+// recheck27 P2-11 and P2-14: a disabled header whose iterator or condition
+// uses a struct pattern, a const block or a generic function type hides its
+// body; a raw-keyword macro is a macro invocation and its argument is inert.
+#[test]
+fn disabled_headers_and_raw_keyword_macros_are_not_evidence() {
+    let for_struct = "#[test]\nfn owner() { #[cfg(any())] for Run { .. } in [build_and_run_fixture(\"div_zero.rf\")] { build_and_run_fixture(\"hello.rf\"); } }\n";
+    assert!(
+        !loads(for_struct, "owner", "hello.rf"),
+        "a loader inside a disabled for over a struct pattern is not a load"
+    );
+    assert!(
+        !loads(for_struct, "owner", "div_zero.rf"),
+        "the iterator of a disabled for is disabled too"
+    );
+    let const_block = "#[test]\nfn owner() { #[cfg(any())] if const { true } { build_and_run_fixture(\"hello.rf\"); } }\n";
+    assert!(
+        !loads(const_block, "owner", "hello.rf"),
+        "a const block inside a disabled condition is not the body"
+    );
+    let generic_arrow = "#[test]\nfn owner() { #[cfg(any())] if let Some(_) = None::<fn() -> bool> {} { build_and_run_fixture(\"hello.rf\"); } }\n";
+    assert!(
+        loads(generic_arrow, "owner", "hello.rf"),
+        "the arrow inside a generic type does not close the list early: the live block after the disabled if-let is a load"
+    );
+    let async_header = "#[test]\nfn owner() { #[cfg(any())] if async { true }.await { build_and_run_fixture(\"hello.rf\"); } }\n";
+    assert!(
+        !loads(async_header, "owner", "hello.rf"),
+        "an async block inside a disabled condition is not the body"
+    );
+    let amp_let = "#[test]\nfn owner() { #[cfg(any())] if true && let Run { .. } = build_and_run_fixture(\"div_zero.rf\") { build_and_run_fixture(\"hello.rf\"); } }\n";
+    assert!(
+        !loads(amp_let, "owner", "hello.rf") && !loads(amp_let, "owner", "div_zero.rf"),
+        "a let-chain struct pattern inside a disabled if is not evidence"
+    );
+    let raw_macro = "macro_rules! r#if { ($e:expr) => {} }\n#[test]\nfn owner() { r#if!({ let run = build_and_run_fixture(\"hello.rf\"); assert_ran(&run, 0, \"hello\\n\"); }); }\n";
+    assert!(
+        !loads(raw_macro, "owner", "hello.rf"),
+        "a raw-keyword macro expands to nothing; its argument is not a load"
+    );
+    let raw_macro_live = "macro_rules! r#if { ($e:expr) => {} }\n#[test]\nfn owner() { r#if!({ build_and_run_fixture(\"hello.rf\"); }); build_and_run_fixture(\"arith.rf\"); }\n";
+    assert!(
+        loads(raw_macro_live, "owner", "arith.rf") && !loads(raw_macro_live, "owner", "hello.rf"),
+        "a live load after a raw-keyword macro is seen and the macro argument is skipped"
     );
 }

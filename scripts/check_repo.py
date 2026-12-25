@@ -303,6 +303,22 @@ def rust_tokens(text: str) -> list[tuple[str, str]]:
             continue
         raw_prefix = 0
         if ch == "r":
+            # A raw identifier `r#keyword` is one identifier token, distinct
+            # from the keyword: `r#if!(...)` stays a macro call and does not
+            # hit the keyword exclusions (recheck27 P2-14). Exactly one `#`
+            # opens a raw identifier; `r#"` stays a raw string.
+            if (
+                i + 2 < n
+                and text[i + 1] == "#"
+                and text[i + 2] != "#"
+                and is_rust_ident_start(text[i + 2])
+            ):
+                start = i
+                i += 2
+                while i < n and is_rust_ident_continue(text[i]):
+                    i += 1
+                tokens.append(("ident", text[start:i]))
+                continue
             raw_prefix = 1
         elif ch in ("b", "c") and i + 1 < n and text[i + 1] == "r":
             raw_prefix = 2
@@ -1065,6 +1081,26 @@ def bare_string(argument: list[tuple[str, str]]) -> tuple[str, str] | None:
     return None
 
 
+def _for_in_end(tokens: list[tuple[str, str]], start: int, end: int) -> int | None:
+    """Index just past the top-level `in` of a `for` header, or None.
+
+    A `for` pattern may itself contain braces (`for Run { .. } in [D]`), so
+    the iterator starts only after `in` (recheck27 P2-11).
+    """
+    depth = 0
+    i = start
+    while i < end:
+        tok = tokens[i]
+        if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
+            depth += 1
+        elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
+            depth -= 1
+        elif tok == ("ident", "in") and depth == 0:
+            return i + 1
+        i += 1
+    return None
+
+
 def _expression_body_brace(
     tokens: list[tuple[str, str]], start: int, end: int
 ) -> int | None:
@@ -1084,6 +1120,11 @@ def _expression_body_brace(
             if kind == "punct" and value == "<":
                 depth += 1
             elif kind == "punct" and value == ">":
+                # `->` inside a generic argument (`None::<fn() -> bool>`)
+                # is an arrow, not the close of the list (recheck27 P2-11).
+                if depth > 0 and i > 0 and tokens[i - 1] == ("punct", "-"):
+                    i += 1
+                    continue
                 depth -= 1
                 if depth == 0:
                     return i + 1
@@ -1103,6 +1144,11 @@ def _expression_body_brace(
             if j < end and tokens[j] == ("punct", "{"):
                 return group_end(tokens, j)
             return None
+        if keyword == "for":
+            after_in = _for_in_end(tokens, j, end)
+            if after_in is None:
+                return None
+            j = after_in
         if keyword in ("if", "while") and j < end and tokens[j] == ("ident", "let"):
             j += 1
             depth = 0
@@ -1167,6 +1213,20 @@ def _expression_body_brace(
             and not have_value
         ):
             after = control(i)
+            if after is None:
+                return None
+            i = after
+            have_value = True
+            continue
+        if kind == "ident" and value in ("const", "async") and not have_value:
+            # `const { ... }` and `async { ... }` are block values inside the
+            # header, not the statement body (recheck27 P2-11).
+            j = i + 1
+            if value == "async" and j < end and tokens[j] == ("ident", "move"):
+                j += 1
+            if j >= end or tokens[j] != ("punct", "{"):
+                return None
+            after = group_end(tokens, j)
             if after is None:
                 return None
             i = after
@@ -1245,6 +1305,11 @@ def _block_statement_end(tokens: list[tuple[str, str]], cursor: int) -> int | No
         if index < n and tokens[index] == ("punct", "{"):
             return group_end(tokens, index)
         return None
+    if keyword == "for":
+        after_in = _for_in_end(tokens, index, n)
+        if after_in is None:
+            return None
+        index = after_in
 
     body = _expression_body_brace(tokens, index, n)
     if body is None:
@@ -1551,29 +1616,6 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
             i += 1
         return []
 
-    def _let_chain_initializer_end(start: int, stop: int) -> int:
-        depth = 0
-        i = start
-        while i < stop:
-            kind, value = tokens[i]
-            if kind == "punct" and value in "([{":
-                depth += 1
-            elif kind == "punct" and value in ")]}":
-                depth -= 1
-            elif depth == 0 and kind == "punct" and value in "&|" and i + 1 < stop and tokens[i + 1] == (kind, value):
-                return i
-            i += 1
-        return stop
-
-    def _assignment_operator_end(start: int, stop: int) -> int | None:
-        if start >= stop:
-            return None
-        if tokens[start] == ("punct", "=") and not (
-            start + 1 < stop and tokens[start + 1] == ("punct", "=")
-        ):
-            return start
-        return None
-
     def _assignment_rhs_end(start: int, stop: int) -> int:
         depth = 0
         i = start
@@ -1585,25 +1627,157 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                 if depth == 0:
                     return i
                 depth -= 1
-            elif kind == "punct" and value == ";" and depth == 0:
-                return i + 1
+            elif kind == "punct" and value in ";," and depth == 0:
+                return i + 1 if value == ";" else i
             i += 1
         return stop
-
-    def _is_plain_target_group(start: int, close: int) -> bool:
-        for index in range(start + 1, close):
-            kind, value = tokens[index]
-            if kind == "punct" and value in "=!<>+-*/%&|^.\":():{":
-                return False
-            if kind == "ident" and value in ("if", "match", "while", "let"):
-                return False
-        return True
 
     def invalidate(scopes: list[dict[str, str | None]], name: str) -> None:
         for scope in reversed(scopes):
             if name in scope:
                 scope[name] = None
                 return
+
+    place_keywords = {
+        "if", "while", "for", "match", "loop", "let", "else", "return",
+        "break", "continue", "fn", "struct", "enum", "union", "type", "impl",
+        "trait", "pub", "use", "as", "in", "mut", "ref", "move", "unsafe",
+        "async", "await", "where", "dyn", "crate", "self", "super", "mod",
+        "const", "static", "box",
+    }
+
+    def _place_at(i: int, stop: int) -> tuple[int, list[str]] | None:
+        """(index past a pure lvalue place, base names) at i, or None.
+
+        Recognises `name`, `name.field`, an index place `name[..]`, and a
+        parenthesised or bracketed destructuring whose every element is
+        itself a place (recursively), including a trailing field after a
+        group like `(run).stdout`. A call `name(..)` and any non-place
+        element (literal, comparison, method chain) is rejected (recheck27
+        P2-13).
+        """
+        if i >= stop:
+            return None
+        kind, value = tokens[i]
+        if kind == "ident" and value not in place_keywords:
+            names = [value]
+            j = i + 1
+            while (
+                j + 1 < stop
+                and tokens[j] == ("punct", ".")
+                and tokens[j + 1][0] in ("ident", "other")
+            ):
+                j += 2
+            if j < stop and tokens[j] == ("punct", "("):
+                return None
+            if j < stop and tokens[j] == ("punct", "["):
+                close = group_end(tokens, j)
+                if close is None or close > stop:
+                    return None
+                j = close
+            return (j, names)
+        if kind == "punct" and value in "([":
+            close = group_end(tokens, i)
+            if close is None or close > stop:
+                return None
+            names = []
+            segs: list[tuple[int, int]] = []
+            depth = 0
+            cur = i + 1
+            p = i + 1
+            # `close` is exclusive: the closing bracket sits at close - 1.
+            while p < close - 1:
+                kk, vv = tokens[p]
+                if kk == "punct" and vv in "([{":
+                    depth += 1
+                elif kk == "punct" and vv in ")]}":
+                    if depth == 0:
+                        break
+                    depth -= 1
+                elif kk == "punct" and vv == "," and depth == 0:
+                    segs.append((cur, p))
+                    cur = p + 1
+                p += 1
+            segs.append((cur, close - 1))
+            nonempty = [(s, e) for (s, e) in segs if s < e]
+            if not nonempty:
+                return None
+            for (s, e) in nonempty:
+                if e - s == 2 and tokens[s] == ("punct", ".") and tokens[s + 1] == ("punct", "."):
+                    continue
+                r = _place_at(s, e)
+                if r is None or r[0] != e:
+                    return None
+                names.extend(r[1])
+            j = close
+            while (
+                j + 1 < stop
+                and tokens[j] == ("punct", ".")
+                and tokens[j + 1][0] in ("ident", "other")
+            ):
+                j += 2
+            return (j, names)
+        return None
+
+    def scan_condition(
+        start: int, stop: int, scopes: list[dict[str, str | None]]
+    ) -> bool:
+        """Walks a condition left to right; returns whether a scope was pushed.
+
+        Each top-level `&&` conjunction is scanned in order. A `let` conjunct
+        scans its initializer with the names bound so far, then installs its
+        pattern names for the later conjuncts and the body, which are popped
+        by the caller after the body (recheck27 P2-12).
+        """
+        segs: list[tuple[int, int]] = []
+        depth = 0
+        seg_start = start
+        i = start
+        while i < stop:
+            kind, value = tokens[i]
+            if kind == "punct" and value in "([{":
+                depth += 1
+            elif kind == "punct" and value in ")]}":
+                depth -= 1
+            elif (
+                depth == 0
+                and kind == "punct"
+                and value == "&"
+                and i + 1 < stop
+                and tokens[i + 1] == ("punct", "&")
+            ):
+                segs.append((seg_start, i))
+                i += 2
+                seg_start = i
+                continue
+            i += 1
+        segs.append((seg_start, stop))
+        pushed = False
+        for (s, e) in segs:
+            if s >= e:
+                continue
+            if tokens[s] == ("ident", "let"):
+                j = s + 1
+                depth = 0
+                while j < e:
+                    tok = tokens[j]
+                    if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
+                        depth += 1
+                    elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
+                        depth -= 1
+                    elif tok == ("punct", "=") and depth == 0:
+                        break
+                    j += 1
+                if j < e and tokens[j] == ("punct", "="):
+                    scan(j + 1, e, scopes)
+                    if not pushed:
+                        scopes.append({})
+                        pushed = True
+                    for name in pattern_binding_names(tokens[s + 1 : j], 0):
+                        scopes[-1][name] = None
+                    continue
+            scan(s, e, scopes)
+        return pushed
 
     def scan(start: int, end: int, scopes: list[dict[str, str | None]]) -> None:
         i = start
@@ -1649,39 +1823,26 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                 i = after
                 continue
             if kind == "ident" and value in ("if", "while"):
-                # `if let PAT = INIT { BODY }` / `while let ...`: the pattern
-                # shadows names only inside the body block, never inside the
-                # initializer (recheck23 P2-10, recheck24 P2-10).
-                if i + 1 < end and tokens[i + 1] == ("ident", "let"):
-                    j = i + 2
-                    depth = 0
-                    while j < end:
-                        tok = tokens[j]
-                        if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
-                            depth += 1
-                        elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
-                            depth -= 1
-                        elif tok == ("punct", "=") and depth == 0:
-                            break
-                        j += 1
-                    if j < end and tokens[j] == ("punct", "="):
-                        k = _expression_body_brace(tokens, j + 1, end)
-                        if k is not None:
-                            # The initializer runs in the outer scope; the
-                            # pattern then binds for any remaining let-chain
-                            # conditions and for the body (recheck26 P2-09).
-                            init_end = _let_chain_initializer_end(j + 1, k)
-                            scan(j + 1, init_end, scopes)
-                            after = group_end(tokens, k)
-                            if after is None:
-                                return
-                            names = pattern_binding_names(tokens, i + 2)
-                            scopes.append({name: None for name in names})
-                            scan(init_end, k, scopes)
-                            scan(k + 1, after - 1, scopes)
-                            scopes.pop()
-                            i = after
-                            continue
+                # `if`/`while` with an optional `let` chain: every top-level
+                # conjunction is scanned in order, each `let` binding its
+                # pattern only for the later conjuncts and the body, never
+                # for its own initializer or an earlier conjunct (recheck23
+                # P2-10, recheck24 P2-10, recheck26 P2-09, recheck27 P2-12).
+                k = _expression_body_brace(tokens, i + 1, end)
+                if k is not None:
+                    after = group_end(tokens, k)
+                    if after is None:
+                        return
+                    pushed = scan_condition(i + 1, k, scopes)
+                    if not pushed:
+                        # A plain `if`/`while` body gets its own scope so a
+                        # `let` inside it does not leak to the enclosing block
+                        # (the same scope a standalone `{ ... }` gets).
+                        scopes.append({})
+                    scan(k + 1, after - 1, scopes)
+                    scopes.pop()
+                    i = after
+                    continue
                 i += 1
                 continue
             if kind == "ident" and value == "let":
@@ -1773,17 +1934,24 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                         i = init_end
                         continue
             if kind == "ident" and value in ("match", "for"):
-                body = _expression_body_brace(tokens, i + 1, end)
+                header_start = i + 1
+                if value == "for":
+                    after_in = _for_in_end(tokens, i + 1, end)
+                    if after_in is None:
+                        i += 1
+                        continue
+                    header_start = after_in
+                body = _expression_body_brace(tokens, header_start, end)
                 if body is not None:
                     after = group_end(tokens, body)
                     if after is None:
                         return
                     if value == "for":
-                        # The iterator expression runs before the pattern
-                        # binds; only the loop body sees the shadowing names
-                        # (recheck24 P2-10).
-                        scan(i + 1, body, scopes)
-                        names = loop_pattern_names(i + 1, body)
+                        # The pattern binds only inside the body; the iterator
+                        # expression runs with the outer bindings
+                        # (recheck24 P2-10, recheck27 P2-11).
+                        scan(header_start, body, scopes)
+                        names = loop_pattern_names(i + 1, header_start)
                         scopes.append({name: None for name in names})
                         scan(body + 1, after - 1, scopes)
                         scopes.pop()
@@ -1877,48 +2045,32 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                         results.append(decode_literal(literal))
                 i += 1
                 continue
-            if kind == "punct" and value in "([":
-                # A destructuring assignment `(run,) = ...` or `[run] = ...`,
-                # only when the bracket is directly the assignment target; a
-                # parenthesised comparison operand is not an assignment
-                # (recheck24 P2-11, recheck25 P2-10, recheck26 P2-11).
-                close = group_end(tokens, i)
-                if (
-                    close is not None
-                    and close < end
-                    and tokens[close] == ("punct", "=")
-                    and not (close + 1 < end and tokens[close + 1] == ("punct", "="))
-                    and _is_plain_target_group(i, close)
-                ):
-                    rhs_end = _assignment_rhs_end(close + 1, end)
-                    scan(close + 1, rhs_end, scopes)
-                    for name in pattern_binding_names(tokens[i:close], 0):
-                        invalidate(scopes, name)
-                    i = rhs_end
-                    continue
-            if kind == "ident":
-                # A result-field write `run.stdout = ...` invalidates the base
-                # binding; a plain assignment ends the name (recheck26 P2-11).
-                field_op = (
-                    i + 3 < end
-                    and tokens[i + 1] == ("punct", ".")
-                    and tokens[i + 2][0] == "ident"
-                    and tokens[i + 3] == ("punct", "=")
-                    and not (i + 4 < end and tokens[i + 4] == ("punct", "="))
-                )
-                if field_op:
-                    rhs_end = _assignment_rhs_end(i + 4, end)
-                    scan(i + 4, rhs_end, scopes)
-                    invalidate(scopes, value)
-                    i = rhs_end
-                    continue
-                op_end = _assignment_operator_end(i + 1, end)
-                if op_end is not None and not (i > 0 and tokens[i - 1] == ("ident", "fn")):
-                    rhs_end = _assignment_rhs_end(op_end + 1, end)
-                    scan(op_end + 1, rhs_end, scopes)
-                    invalidate(scopes, value)
-                    i = rhs_end
-                    continue
+            if (kind == "ident" and value not in place_keywords) or (
+                kind == "punct" and value in "(["
+            ):
+                # An assignment whose target is a place: a plain `x = ...`, a
+                # result-field write `run.stdout = ...`, an index write
+                # `vec[i] = ...`, or a destructuring `(run.stdout,) = ...`,
+                # `((run,),) = ...`, `(run).stdout = ...`. The right side is
+                # scanned first so an old-value read keeps its credit, then the
+                # base names are invalidated; a parenthesised comparison
+                # `(run.status) == 0` is not an assignment (recheck24 P2-11,
+                # recheck25 P2-10, recheck26 P2-11, recheck27 P2-13).
+                place = _place_at(i, end)
+                if place is not None:
+                    past, tnames = place
+                    if (
+                        past < end
+                        and tokens[past] == ("punct", "=")
+                        and not (past + 1 < end and tokens[past + 1] in (("punct", "="), ("punct", ">")))
+                        and not (i > 0 and tokens[i - 1] == ("ident", "fn"))
+                    ):
+                        rhs_end = _assignment_rhs_end(past + 1, end)
+                        scan(past + 1, rhs_end, scopes)
+                        for name in tnames:
+                            invalidate(scopes, name)
+                        i = rhs_end
+                        continue
             i += 1
 
     scan(0, len(tokens), [{}])
@@ -2477,6 +2629,123 @@ def self_test() -> None:
         "hello.rf",
     ):
         fail("scan self-check: a nested function with a decimal-letter name is not the owner's load")
+    # recheck27 P2-11, P2-12, P2-13, P2-14: disabled headers with struct
+    # patterns, const blocks, generic arrows and async blocks stay hidden;
+    # later let-chain bindings apply to later conjuncts and the body; grouped
+    # and field targets invalidate their base; a raw-keyword macro is inert.
+    for body, why in [
+        (
+            '#[cfg(any())] for Run { .. } in [build_and_run_fixture("div_zero.rf")] { let run = build_and_run_fixture("hello.rf"); assert_ran(&run, 0, "hello\\n"); }',
+            "a disabled for over a struct pattern hides its body",
+        ),
+        (
+            '#[cfg(any())] if const { true } { let run = build_and_run_fixture("hello.rf"); assert_ran(&run, 0, "hello\\n"); }',
+            "a disabled if with a const block hides its body",
+        ),
+        (
+            '#[cfg(any())] if async { true }.await { let run = build_and_run_fixture("hello.rf"); assert_ran(&run, 0, "hello\\n"); }',
+            "a disabled if with an async block hides its body",
+        ),
+        (
+            '#[cfg(any())] if true && let Run { .. } = build_and_run_fixture("div_zero.rf") { let run = build_and_run_fixture("hello.rf"); assert_ran(&run, 0, "hello\\n"); }',
+            "a disabled if with a let-chain struct pattern hides its body",
+        ),
+    ]:
+        if load_ok('#[test]\nfn owner() { ' + body + ' }\n', "owner", "hello.rf"):
+            fail("scan self-check: " + why)
+        if load_ok('#[test]\nfn owner() { ' + body + ' }\n', "owner", "div_zero.rf"):
+            fail("scan self-check: " + why + " (iterator load)")
+    if not load_ok(
+        '#[test]\nfn owner() { #[cfg(any())] if let Some(_) = None::<fn() -> bool> {} { let run = build_and_run_fixture("hello.rf"); assert_ran(&run, 0, "hello\\n"); } }\n',
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: an arrow inside a generic type does not close it early; the live block after the disabled if-let counts")
+    if load_ok(
+        '#[test]\nfn owner() { macro_rules! r#if { ($e:expr) => {} } r#if!({ let run = build_and_run_fixture("hello.rf"); assert_ran(&run, 0, "hello\\n"); }); }\n',
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: a raw-keyword macro argument is not a load")
+    if not load_ok(
+        '#[test]\nfn owner() { macro_rules! r#if { ($e:expr) => {} } r#if!({ build_and_run_fixture("hello.rf"); }); build_and_run_fixture("arith.rf"); }\n',
+        "owner",
+        "arith.rf",
+    ):
+        fail("scan self-check: a live load after a raw-keyword macro counts")
+    chain = (
+        '#[test]\nfn owner() {\n'
+        '    let run = build_and_run_fixture("hello.rf");\n'
+        '    if true && let Some(run) = Some(build_and_run_fixture("div_zero.rf")) { assert_trapped(&run, "before\\n", "err"); }\n'
+        '    assert_ran(&run, 0, "hello\\n");\n'
+        '}\n'
+    )
+    if assert_ok(chain, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: a later let-chain binding applies only to the body")
+    if assert_ok(chain, "owner", "div_zero.rf") != []:
+        fail("scan self-check: a let-chain binding is not the outer fixture")
+    for body, why in [
+        (
+            '(run.stdout,) = (build_and_run_fixture("div_zero.rf").stdout,);',
+            "a tuple field target ends the old loader binding",
+        ),
+        (
+            '(run).stdout = build_and_run_fixture("div_zero.rf").stdout;',
+            "a grouped field target ends the old loader binding",
+        ),
+        (
+            '((run,),) = ((build_and_run_fixture("div_zero.rf"),),);',
+            "a nested tuple target ends the old loader binding",
+        ),
+    ]:
+        target = (
+            '#[test]\nfn owner() {\n'
+            '    let mut run = build_and_run_fixture("hello.rf");\n'
+            '    ' + body + '\n'
+            '    assert_ran(&run, 0, "before\\n");\n'
+            '}\n'
+        )
+        if assert_ok(target, "owner", "hello.rf") != []:
+            fail("scan self-check: " + why)
+    element = (
+        '#[test]\nfn owner() {\n'
+        '    let mut run = build_and_run_fixture("hello.rf");\n'
+        '    let _ = (run = build_and_run_fixture("div_zero.rf"), { assert_ran(&run, 0, "before\\n"); });\n'
+        '}\n'
+    )
+    if assert_ok(element, "owner", "hello.rf") != []:
+        fail("scan self-check: an assignment inside a tuple element ends the old binding before the next element")
+    # A call argument and an index *read* keep the old loader binding, while
+    # an index write ends it.
+    retained = (
+        '#[test]\nfn owner() {\n'
+        '    let run = build_and_run_fixture("hello.rf");\n'
+        '    consume(run, 1);\n'
+        '    assert_ran(&run, 0, "hello\\n");\n'
+        '}\n'
+    )
+    if assert_ok(retained, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: a call argument is not an assignment target")
+    index_write = (
+        '#[test]\nfn owner() {\n'
+        '    let mut run = build_and_run_fixture("hello.rf");\n'
+        '    slots[0] = run;\n'
+        '    assert_ran(&run, 0, "hello\\n");\n'
+        '}\n'
+    )
+    if assert_ok(index_write, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: reading the binding in an index assignment keeps it")
+    scoped = (
+        '#[test]\nfn owner() {\n'
+        '    let run = build_and_run_fixture("hello.rf");\n'
+        '    if true { let run = build_and_run_fixture("div_zero.rf"); assert_trapped(&run, "before\\n", "err"); }\n'
+        '    assert_ran(&run, 0, "hello\\n");\n'
+        '}\n'
+    )
+    if assert_ok(scoped, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: a let inside a plain if body does not leak out")
+    if assert_ok(scoped, "owner", "div_zero.rf") != ["before\n"]:
+        fail("scan self-check: the inner if binding keeps its own assertion and does not take the outer fixture's")
 
 
 self_test()

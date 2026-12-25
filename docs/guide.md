@@ -63,9 +63,11 @@ binding in an inner block is not taken for the outer one. The ownership
 model is lexical: it binds a simple `let` initializer and shadows a
 pattern `let`, splits a conditional or loop header from its body by whether
 the header expression has a completed value, keeps a `match` arm's guard
-out of the pattern bindings so it reads the outer scope, ends a binding at a
-tuple or array assignment target, and credits a loader only when its call is
-the whole initializer.
+out of the pattern bindings so it reads the outer scope, ends a binding at an
+assignment target (a plain or field write, an index place, or a grouped or
+destructuring tuple/array target), walks a `let` chain left to right so a
+binding applies to later conjuncts and the body, and credits a loader only
+when its call is the whole initializer.
 Forms outside these handled shapes can still receive credit, so the scan is
 a lexical check rather than a proof. It decodes the
 test's literal with the M1 escapes only and requires the row to match it
