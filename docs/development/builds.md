@@ -144,21 +144,21 @@ A following step selects the record files from a strict pattern:
 `attempt-<digits>/report.json` and `attempt-<digits>/summary.md` only, and only
 for the attempts this run planned (`1..MEASURE_REVISIONS`, written without a
 leading zero, so an `attempt-01` or `attempt-04` in a three-attempt run is an
-unexpected record and is never staged). The complete set is validated *before*
-anything is copied, so a step that fails for an unexpected path leaves no
-uploaded file behind: a successful `summary.md` must equal, byte for byte, a
-fresh `write_summary` rendering of its own `report.json`, and files are staged
-in a temporary directory that is renamed into place only once every entry is
-copied and hashed, so a mid-copy failure leaves the upload tree empty. The
-upload step runs only when the listing step succeeded, and a confirmation for a
-failed listing reports the listing failure rather than "no records". The manifest of their paths, sizes and SHA-256 digests
-is written only when the set is accepted, and the step states plainly when
-there are none. When the measurement step succeeded, the staged set must be
-exactly the expected two files per attempt, every file must be non-empty, and
-a `summary.md` must name its own attempt in its first lines; otherwise the
-step fails without writing a manifest. Other paths — a nested lookalike, a
-`report.json.x.tmp`, a differently spelled attempt directory — never reach
-the upload. A further step uploads the manifest
+unexpected record and is never staged). Every candidate path is validated
+*before* anything is copied, so a step that fails for an unexpected path leaves
+no uploaded file behind. A temporary sibling written by `write_text_atomic`
+(`report.json.<random>.tmp`) or a nested lookalike never matches the pattern
+and never reaches the upload. When the measurement step succeeded, the staged
+set must be exactly the expected two files per attempt, every file must be
+non-empty, and each `summary.md` must equal, byte for byte, a fresh
+`write_summary` rendering of its own `report.json`; otherwise the step fails
+without writing a manifest. Files are staged in a temporary directory that is
+renamed into place only once every entry is copied and hashed, so a mid-copy
+failure leaves the upload tree empty. The upload step runs only when the
+listing step succeeded, and a confirmation for a failed listing reports the
+listing failure rather than "no records". The manifest of their paths, sizes
+and SHA-256 digests is written only when the set is accepted, and the step
+states plainly when there are none. A further step uploads the manifest
 and that directory as the `reef-aot-build-measurement` artifact with
 `if-no-files-found: ignore`: a run that failed before the first measurement
 produced nothing to upload and must not fail again while reporting that. A last
@@ -176,12 +176,14 @@ the artifact id, its recorded SHA-256 and the file count. That confirmation
 covers what the runner handed to the artifact service; the manifest lets a
 later reader check the files once downloaded, but nothing here downloads the
 artifact back, and a later retention or permission change is outside it.
-After a failure the artifact carries the records of the attempts that
-completed, which can include an attempt that wrote report.json but no
-summary.md; the listing and upload still use the same manifest, and the
-confirmation step does not require a complete set when the measurement did
-not succeed. Partial attempts, temporary files, other files in the scratch
-directory and the step summary itself are not part of the artifact.
+After a failed measurement, eligibility is per file: each canonical record
+file that exists is retained and uploaded, and the step does not require a
+complete set. An attempt can therefore contribute a `report.json` without a
+`summary.md` when summary generation failed after the raw report was written,
+or when the attempt was interrupted between the two publishes; the missing
+companion is not synthesized and does not fail the listing. A temporary file
+next to a record, a file outside the canonical pattern and the step summary
+itself are never part of the artifact.
 
 That artifact is the citable record for one revision. Link the run and the
 artifact instead of quoting numbers from a step summary, which belongs to its
@@ -248,10 +250,13 @@ the recorded bytes.
 | [`print_cases.rf`](../../compiler/tests/fixtures/print_cases.rf) | Output lowering for every printable form | One line per `print` case, including the empty call |
 | `generated_workload_v1.rf` | Scale: 64 indexed helpers with 6 conditional statements each, plus `f0_identity` and `main` (66 functions in all) | `generated_workload_v1 total=7519 checksum=7455` |
 
-The script generates the scale workload itself from constants recorded in the
-summary, so the input carries no hand-written file to drift. It computes the
-expected stdout independently of the compiler instead of reading a stored
-golden file.
+The script generates the scale workload itself from constants defined in
+[`scripts/measure_reef_build.py`](../../scripts/measure_reef_build.py)
+(`GENERATED_FUNCTIONS` and `GENERATED_BODY_STATEMENTS`); the summary records
+the generator version and the SHA-256 of the generated source, not the
+constants themselves, so the input carries no hand-written file to drift. It
+computes the expected stdout independently of the compiler instead of reading
+a stored golden file.
 
 Recorded per build:
 
@@ -272,11 +277,19 @@ traffic or the size of the artifact. Never substitute `output_size_bytes` for
 `bytes_written`: a compiler that writes an object file, links it and removes
 temporary files writes far more than the executable it leaves behind.
 
-The Markdown summary and `report.json` report the same fields from the same
-records: the environment block first, then one entry per workload with its
-input path, input digest, expected stdout and run list, and inside each run
-the build metrics, the compiler exit status and the program's own exit
-status, stdout size and wall time. The run URL is present only when the runner
+The Markdown summary is rendered from `report.json` and selects a subset of
+its fields: the environment lines, one row per workload with its input source,
+median build wall time and range, median peak RSS, median bytes written,
+median output size, program exit status, output match flag and median program
+wall time, and a raw per-run table with the run number, build wall time, GNU
+`time` elapsed time, peak RSS, output blocks, bytes written, output size,
+allocated output bytes, program wall time, program exit status and stdout
+match flag. Each workload section also repeats its input path, input digest
+and expected stdout. `report.json` holds the full records: every environment
+field, the per-workload input path, input byte size, input digest and expected
+stdout, each run's metrics including the compiler exit status and the
+compiler's and program's stdout and stderr byte counts, the aggregate block
+and the GitHub rerun counter. The run URL is present only when the runner
 exposes the repository, server and run identifiers; otherwise the field reads
 `unavailable` rather than breaking the summary. An input path lives on the
 run records, so the summary reads it there through one helper that refuses to
@@ -295,6 +308,9 @@ Behavior checks, which the script enforces and the metrics do not replace:
 1. Every build must exit 0, write nothing to stdout or stderr, leave
 exactly the one expected file in its output directory, and leave the working
 directory (where the build runs) with the same entries it had before. The
+output directory inventory is stricter than REQ-087 on one point: a scratch
+directory that survives the best-effort cleanup after the rename is ignored
+by the compiler, but it is an extra entry here and fails the measurement. The
 input digest is taken when the workload is staged and checked again just
 before and just after each build, so a build that rewrote its own input is
 rejected and the recorded digest describes the staged bytes rather than
@@ -306,16 +322,19 @@ whatever was on disk after the build (recheck21 P3-07).
    does a record set the aggregation rejects. A slow build does not: the
    recorded numbers are observations, not a threshold.
 
-The expected stdout is derived from [`REQ-087`](../spec/cli.md), not copied
-from a recording of current behavior, so the same table pins output the
-contract requires. Three entries cover behavior a future change to the build
-path could quietly break:
+The expected stdout is not copied from a recording of current behavior: for
+the three fixtures it is the bytes the fixture prints under
+[`REQ-061`](../spec/io.md) to [`REQ-064`](../spec/io.md), and
+`expected_generated_output` computes the generated workload's stdout
+independently of the compiler. The table below lists what the measurement
+checks and what each check can and cannot observe:
 
 | Contract clause | What the measurement would catch |
 | --- | --- |
 | [`REQ-087`](../spec/cli.md): a successful build is silent | A compiler that starts printing progress, a summary or a warning on a successful build |
 | [`REQ-087`](../spec/cli.md): the object file is removed and nothing else is left behind | An intermediate object file, a temporary link script, any extra entry in the output directory, or a new entry left in the working directory the build runs in |
-| [`REQ-084`](../spec/cli.md): the compiler never executes the program during a build | A build that reports the program's output, or a program that fails only when it never ran |
+| [`REQ-061`](../spec/io.md) to [`REQ-064`](../spec/io.md): the produced program prints the expected bytes | A program whose runtime output differs from the expected stdout, writes to stderr or exits nonzero |
+| [`REQ-084`](../spec/cli.md): the compiler never executes the program during a build | Only observable output and leftovers: a build that reports the program's output, or leaves files the program would write. A build that ran the program with its streams suppressed and no visible side effect would pass this measurement; the direct execution evidence is `tests/cli.rs::req_084_build_does_not_execute_the_linked_program`, where a stand-in linker produces a program that writes a marker file and the test checks that the marker is absent right after the build and created once the program is run. |
 
 Recorded once per attempt, not per build: the attempt index, the runner image
 variables, runner OS and architecture, CPU model and count, kernel release,

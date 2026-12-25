@@ -55,8 +55,10 @@ fn names(path: &Path) -> Vec<String> {
 
 /// Writes an executable shell stand-in atomically: write a temp file, set its
 /// mode, then rename it over `path`. Replacing the inode instead of writing it
-/// in place keeps a concurrent test thread's fork from inheriting a writable
-/// fd for the script and failing its exec with ETXTBSY (os error 26).
+/// in place means a reader of `path` never sees a partially written script; a
+/// concurrent test thread's fork can still inherit the temp file's writable
+/// descriptor until it execs or exits, so this helper does not by itself rule
+/// out an ETXTBSY (os error 26) launch of the stand-in.
 #[cfg(unix)]
 fn write_executable_script(path: &std::path::Path, script: impl AsRef<str>) {
     use std::os::unix::fs::PermissionsExt;
@@ -1743,10 +1745,16 @@ fn linker_read_only_scratch_keeps_the_previous_output() {
 
     let dir = TempDir::new("cli-linker-ro-scratch");
     let hello = copy_fixture(&dir, "hello.rf");
-    let built = build(&dir, &hello, "prog");
-    assert_eq!(built.status, 0, "stderr: {}", built.err());
     let previous = dir.join("prog");
-    let old_bytes = fs::read(&previous).expect("read old prog");
+    // Distinctive previous contents and mode, so an identical rebuilt program
+    // replacing this file cannot pass as "untouched" (recheck22 P3-06).
+    fs::write(&previous, b"previous output bytes").expect("write old output");
+    fs::set_permissions(&previous, fs::Permissions::from_mode(0o750)).expect("set old mode");
+    let previous_identity = {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = fs::metadata(&previous).expect("old output metadata");
+        (metadata.dev(), metadata.ino(), metadata.mode() & 0o777)
+    };
     let real_cc = Command::new("sh")
         .arg("-c")
         .arg("command -v cc")
@@ -1779,10 +1787,20 @@ fn linker_read_only_scratch_keeps_the_previous_output() {
     );
     assert_eq!(
         fs::read(&previous).expect("read previous output"),
-        old_bytes,
+        b"previous output bytes",
         "a cleanup failure before the commit changed the old output"
     );
+    {
+        use std::os::unix::fs::MetadataExt;
+        let metadata = fs::metadata(&previous).expect("old output metadata");
+        assert_eq!(
+            (metadata.dev(), metadata.ino(), metadata.mode() & 0o777),
+            previous_identity,
+            "a cleanup failure before the commit replaced or rechmodded the old output"
+        );
+    }
     assert_eq!(dir.entries(), vec!["bin", "hello.rf", "prog"]);
+    assert_eq!(names(&bin), vec!["cc"]);
 }
 
 // REQ-070, REQ-081, REQ-087: a linker that exits 0 after hard-linking the old
