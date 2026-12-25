@@ -56,6 +56,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck23 P2-01 and P3-04: `leftover_names_are_escaped_and_keep_one_line`
+  now yields nothing on the first pass and injects the line-breaking name
+  only on the re-scan inside a private test directory, so no real path is
+  handed to the removal code; the test also covers an earlier entry error
+  with a known remaining name, and `remove_scratch_leftovers_with` appends
+  the escaped remaining names to that earlier error instead of dropping
+  them. `test_base` uses a per-process counter and no longer removes an
+  existing directory before creating its own.
 - recheck22 P3-06 through P3-10 and three conditional risks: the link
   commit step is now `commit_output_with`, so
   `commit_output_refuses_to_rename_when_cleanup_fails` injects a re-scan

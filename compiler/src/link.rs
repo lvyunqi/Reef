@@ -322,19 +322,24 @@ fn remove_scratch_leftovers_with(
         return Ok(());
     }
     remaining.sort();
+    // A re-scanned name can contain a line break or a backslash; escape
+    // each name like the removal message does, so REQ-077 still reports
+    // one driver-error line (recheck22 conditional risk 2).
+    let remaining_text = remaining
+        .iter()
+        .map(|name| crate::diag::escape_text(name))
+        .collect::<Vec<_>>()
+        .join("`, `");
+    // An earlier entry error must not hide a name the re-scan still saw: both
+    // are reported on the same line so the driver error names what remains
+    // (recheck23 P3-04).
     if let Some(message) = first_error {
-        return Err(message);
+        return Err(format!(
+            "{message}; temporary directory still contains `{remaining_text}` after cleanup"
+        ));
     }
     Err(format!(
-        "temporary directory still contains `{}` after cleanup",
-        // A re-scanned name can contain a line break or a backslash; escape
-        // each name like the removal message does, so REQ-077 still reports
-        // one driver-error line (recheck22 conditional risk 2).
-        remaining
-            .iter()
-            .map(|name| crate::diag::escape_text(name))
-            .collect::<Vec<_>>()
-            .join("`, `")
+        "temporary directory still contains `{remaining_text}` after cleanup"
     ))
 }
 
@@ -1088,11 +1093,17 @@ mod tests {
     use super::*;
 
     /// A fresh directory under the system temp directory for one test.
+    ///
+    /// The name carries a per-process counter so two tests never share a
+    /// path and a stale directory from an interrupted run with the same pid
+    /// is not removed before it is known to belong to this test
+    /// (recheck23 P2-01).
     fn test_base(tag: &str) -> PathBuf {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let base =
-            std::env::temp_dir().join(format!("reef-link-test-{}-{tag}", std::process::id()));
-        let _ = fs::remove_dir_all(&base);
-        fs::create_dir_all(&base).expect("create test directory");
+            std::env::temp_dir().join(format!("reef-link-test-{}-{id}-{tag}", std::process::id()));
+        fs::create_dir(&base).expect("create test directory");
         base
     }
 
@@ -2246,16 +2257,17 @@ mod tests {
         assert_ne!(first, rescan, "the two passes are distinguishable");
     }
 
-    // recheck22 P3-06: the caller boundary. A leftover that survives the
-    // removal is reported by the injected core before any rename decision,
-    // and a name that holds a line break is escaped so REQ-077 stays one
-    // driver-error line (conditional risk 2).
+    // recheck22 P3-06, recheck23 P2-01: the caller boundary. The first reader
+    // yields nothing, so no real path is ever handed to the removal code; the
+    // name is observed only on the re-scan, which is also the original late
+    // entry risk. A name that holds a line break is escaped so REQ-077 stays
+    // one driver-error line (conditional risk 2).
     #[test]
     fn leftover_names_are_escaped_and_keep_one_line() {
-        let partial = PathBuf::from("/scratch/output");
-        let leftover = PathBuf::from("/scratch/two\nlines");
-        let mut first =
-            || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![Ok(leftover.clone())]) };
+        let base = test_base("leftover-escape");
+        let partial = base.join("output");
+        let leftover = base.join("two\nlines");
+        let mut first = || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![]) };
         let mut rescan =
             || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![Ok(leftover.clone())]) };
         let error = remove_scratch_leftovers_with(&mut first, &mut rescan, &partial)
@@ -2279,6 +2291,26 @@ mod tests {
             remove_scratch_leftovers_with(&mut first, &mut rescan, &partial).is_err(),
             "a first-pass error still returns before the rename"
         );
+        // recheck23 P3-04: an earlier entry error must not hide a remaining
+        // name the re-scan saw; both are reported on the same line.
+        let mut first = || -> std::io::Result<Box<dyn ScratchEntries>> {
+            scripted(vec![Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "denied",
+            ))])
+        };
+        let mut rescan =
+            || -> std::io::Result<Box<dyn ScratchEntries>> { scripted(vec![Ok(leftover.clone())]) };
+        let error = remove_scratch_leftovers_with(&mut first, &mut rescan, &partial)
+            .expect_err("an earlier error and a remaining name are both a failure");
+        assert!(
+            error.contains("cannot read a temporary directory entry")
+                && error.contains("still contains")
+                && error.contains("two\\nlines")
+                && !error.contains('\n'),
+            "the earlier error and the remaining name are both reported: {error:?}"
+        );
+        let _ = fs::remove_dir_all(&base);
     }
 
     // recheck22 P3-06: the commit step after the object file has been
