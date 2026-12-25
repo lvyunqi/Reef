@@ -56,6 +56,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck25 P2-08 through P2-11 and P3-01: both scanners split a
+  conditional header from its body by whether the header expression has a
+  completed value, so a continued or postfix condition stays disabled while
+  a live block after a disabled conditional is seen. Python's
+  `asserted_outputs` keeps the outer binding visible after an `if let` or
+  `for` body when a standalone block follows, invalidates array assignment
+  targets, and treats a `match` guard as an expression rather than a pattern.
+  The Rust scanner no longer drops a loader call preceded by unary `!` (a
+  macro invocation is still skipped whole), so a nonliteral slot still
+  poisons the body and a negated literal call counts.
 - recheck24 P2-01, P2-02 and P2-06: an operator inside a comparison
   with a known non-unit peer now keeps that peer requirement and names the
   peer replacement; a left-side comparison with an unknown peer says to
