@@ -1391,10 +1391,11 @@ fn function_used_as_value(
             Some(HType::Unit) => {
                 // The other operand is unit: both sides need a real value
                 // type, because matching `()` would only produce E1104
-                // (recheck8 A7).
+                // (recheck8 A7). A function name here must become a value or
+                // a call too (recheck24 P2-02).
                 if function_type == HType::Unit {
                     format!(
-                        "call `{name}(...);` as a statement, and compare two values of the same type, either `Int` or `Bool`, because neither `()` operand can be compared."
+                        "call the function as a statement `{name}(...);` and replace the `()` operand with a value of type `Int` or `Bool`, then compare two values of the same type, because neither `()` operand can be compared."
                     )
                 } else {
                     format!(
@@ -1431,11 +1432,11 @@ fn function_used_as_value(
                 // A unit function can never be an operand (recheck6 A2).
                 if function_type == HType::Unit {
                     format!(
-                        "call the function as a statement `{name}(...);`, then compare the other operand with a value of its own type, either `Int` or `Bool`, because the function returns no value and neither side may be `()`."
+                        "call the function as a statement `{name}(...);`, compare the other operand with a value of the same type (replace it with an `Int` or `Bool` expression if it is not a value), because the function returns no value and neither side may be `()`."
                     )
                 } else {
                     format!(
-                        "call the function as `{name}(...)` and compare it with {} operand, because both operands of `==` and `!=` must have the same type, either `Int` or `Bool`.",
+                        "call the function as `{name}(...)` and compare it with {} operand, replacing the other operand if it has another type, because both operands of `==` and `!=` must have the same type, either `Int` or `Bool`.",
                         type_article(function_type)
                     )
                 }
@@ -1646,7 +1647,7 @@ fn variable_called_as_function(
                 }
             }
             None => format!(
-                "remove the argument list after `{name}` to use its `{}` value, and compare it with an operand of the same type; both operands of `==` and `!=` must have the same type, either `Int` or `Bool`.",
+                "remove the argument list after `{name}` to use its `{}` value, and compare it with an operand of the same type, replacing the other operand if it has another type; both operands of `==` and `!=` must have the same type, either `Int` or `Bool`.",
                 variable_type.name()
             ),
         },
@@ -1754,8 +1755,7 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
             wanted.name()
         ),
         Context::OperandSame(Some(ty), _) if ty != HType::Unit => format!(
-            "{declare} `{}` and call it as `{name}(...)`, or replace the `{}` operand with `{}`, because both operands of `==` or `!=` must have the same type.",
-            ty.name(),
+            "{declare} `{}` and call it as `{name}(...)`, because the other operand has type `{}` and both operands of `==` or `!=` must have the same type.",
             ty.name(),
             ty.name()
         ),
@@ -2011,6 +2011,18 @@ fn wrong_argument_count(
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             let step = outer_need_step(kind, needed, result, source, produces);
             match wanted {
+                Some(wanted)
+                    if callee_return == wanted
+                        && matches!(peer, Some(ty) if ty != HType::Unit && ty != result) =>
+                {
+                    let ty = peer.unwrap();
+                    format!(
+                        "{call} to produce {} value, then change the `{}` operand to {} so both operands of `==` or `!=` have the same type.",
+                        type_article(wanted),
+                        ty.name(),
+                        operand_article(result)
+                    )
+                }
                 Some(wanted) if callee_return == wanted => {
                     format!(
                         "{call} and use its `{}` result as the operand, {step}.",
@@ -2254,6 +2266,25 @@ fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> C
             result,
             needed,
             kind,
+            source,
+            produces,
+        };
+    }
+    // An operator inside a comparison with a known non-unit peer must still
+    // produce that peer's type, so its operands keep the peer requirement
+    // (recheck24 P2-01).
+    if let Context::OperandSame(Some(ty), peer_wrapped) = outer
+        && ty != HType::Unit
+        && result != ty
+    {
+        let (source, produces) = binary_source(op);
+        return Context::OperandCut {
+            wanted: Some(wanted),
+            peer: Some(ty),
+            peer_wrapped,
+            result,
+            needed: ty,
+            kind: NeedKind::Operand,
             source,
             produces,
         };
@@ -2913,7 +2944,7 @@ fn type_mismatch_in_unit_return(location: Location, found: HType) -> Diagnostic 
             found.name()
         ),
         format!(
-            "write `return;` without a value, or declare the function with `-> {}` to return a value.",
+            "write `return;` without a value, or declare the function with `-> {}` and give every completing path a value of that type.",
             found.name()
         ),
     )
@@ -3202,10 +3233,10 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
             let operand_text = match wanted {
                 Some(ty) => operand_article(ty),
                 None if peer == Some(HType::Unit) && peer_wrapped => {
-                    "a comparable value, after removing the parentheses around the `()` operand and calling the unit function as a statement,".to_string()
+                    "a comparable value after removing the parentheses around the `()` operand and calling the unit function as a statement".to_string()
                 }
                 None if peer == Some(HType::Unit) => {
-                    "a comparable value, after calling the unit function as a statement,".to_string()
+                    "a comparable value after calling the unit function as a statement".to_string()
                 }
                 None => "a comparable expression".to_string(),
             };
@@ -3527,7 +3558,9 @@ fn bare_return_in_value_function(location: &Location, return_type: HType) -> Dia
             return_type.name()
         ),
         "a function that declares a return type must return a value of that type.",
-        format!("return a value, as in `return value;`, or change the return type."),
+        format!(
+            "return a value, as in `return value;`, or remove the return type so the function returns nothing and write `return;` without a value."
+        ),
     )
 }
 
@@ -6288,6 +6321,90 @@ fn main() { if 0 == n(1) { } }"
         );
         assert!(
             checked("fn main() { print(\"s\"); if true { } }").is_ok(),
+            "the named edit checks"
+        );
+    }
+
+    // recheck24 P2-01, P2-02 and P2-06: a known comparison peer survives an
+    // inner operator, a same-type substitution is not offered for an unknown
+    // peer, and the return-type alternative names every completing path.
+    #[test]
+    fn nested_comparison_peer_and_return_help_are_legal() {
+        // An inner Bool operator inside an Int comparison: the help names
+        // changing the peer operand as well as fixing the count.
+        let d = err("fn b(x: Int) -> Bool { true }\nfn main() { if 1 == (true && b()) { } }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help
+                .contains("change the `Int` operand to a `Bool` expression"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn b(x: Int) -> Bool { true }\nfn main() { if false == (true && b(1)) { } }")
+                .is_ok(),
+            "the named edit checks"
+        );
+        // A known Bool peer with an unknown callee: the same-type
+        // substitution is not offered because the peer already has that type.
+        let d = err("fn main() { if true == missing() { } }");
+        assert_eq!(d.code, codes::E1002);
+        assert!(
+            !d.help.contains("replace the `Bool` operand with `Bool`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn missing() -> Bool { true }\nfn main() { if true == missing() { } }")
+                .is_ok(),
+            "the named edit checks"
+        );
+        // A function name on the left with an unknown peer: the sibling is
+        // replaced if it is not a value.
+        let d = err("fn g() {} fn main() { print(g == true); }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(
+            d.help
+                .contains("replace it with an `Int` or `Bool` expression")
+                && !d.help.contains("to produce a `()` operand"),
+            "{}",
+            d.help
+        );
+        // A unit function on the left of a function name: both operands must
+        // become comparable values.
+        let d = err("fn g() {} fn main() { print(g() == g); }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(
+            d.help
+                .contains("replace the `()` operand with a value of type `Int` or `Bool`"),
+            "{}",
+            d.help
+        );
+        // E1101 in a unit return names every completing path.
+        let d = err("fn f(c: Bool) { if c { return 1; } }\nfn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        assert!(
+            d.help
+                .contains("give every completing path a value of that type"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn f(c: Bool) -> Int { if c { return 1; } 0 }\nfn main() { }").is_ok(),
+            "the named edit checks"
+        );
+        // E1107 for a bare return in a value function names removing the
+        // return type, not changing it to another value type.
+        let d = err("fn f() -> Int { return; }\nfn main() { }");
+        assert_eq!(d.code, codes::E1107);
+        assert!(
+            d.help.contains("remove the return type")
+                && d.help.contains("write `return;` without a value"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn f() { return; }\nfn main() { }").is_ok(),
             "the named edit checks"
         );
     }

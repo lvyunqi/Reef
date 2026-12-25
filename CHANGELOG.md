@@ -56,6 +56,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck24 P2-01, P2-02 and P2-06: an operator inside a comparison
+  with a known non-unit peer now keeps that peer requirement and names the
+  peer replacement; a left-side comparison with an unknown peer says to
+  replace a sibling that is not a value instead of offering a same-type
+  substitution; a function name beside a unit operand names replacing the
+  `()` operand; the E1101 help in a unit return names every completing path;
+  and a bare `return` in a value function says to remove the return type.
+  `nested_comparison_peer_and_return_help_are_legal` covers the cases.
 - recheck24 P3-03 and P3-04: the `REQ-072` conformance row links
   `let_initializer_help_keeps_the_binding`, `wrapped_peer_names_the_unwrapping`,
   `comparison_and_e1104_help_checks_in_context` and

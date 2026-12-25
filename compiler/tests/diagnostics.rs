@@ -177,7 +177,7 @@ const CASES: &[Case] = &[
         column: 17,
         message: "`return` without a value in a function returning `Int`",
         reason: "a function that declares a return type must return a value of that type.",
-        help: "return a value, as in `return value;`, or change the return type.",
+        help: "return a value, as in `return value;`, or remove the return type so the function returns nothing and write `return;` without a value.",
     },
     Case {
         name: "break_in_helper_called_from_loop",
@@ -1079,7 +1079,7 @@ fn main() { }
         column: 12,
         message: "type mismatch: expected `()`, found `Int`",
         reason: "a value of type `Int` cannot be used where `()` is required; Reef has no implicit conversions.",
-        help: "write `return;` without a value, or declare the function with `-> Int` to return a value.",
+        help: "write `return;` without a value, or declare the function with `-> Int` and give every completing path a value of that type.",
     },
     Case {
         name: "return_wrong_type",
