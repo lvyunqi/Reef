@@ -249,7 +249,7 @@ alone and prints per-workload rows. The aggregate block exists only in
 `total_peak_resident_kib_sum` adds independent peaks rather than measuring a
 simultaneous peak, and neither total is a disk figure. Read the per-workload
 rows for comparisons. The summary carries the environment lines, the
-per-workload table and the raw per-run table; the compact JSON also holds the
+per-workload table and the raw per-run table; the JSON report also holds the
 compiler exit code and stream sizes, the program's stdout and stderr sizes and
 the GitHub rerun counter.
 

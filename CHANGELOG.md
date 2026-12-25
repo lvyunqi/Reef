@@ -56,6 +56,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck24 P3-03 and P3-04: the `REQ-072` conformance row links
+  `let_initializer_help_keeps_the_binding`, `wrapped_peer_names_the_unwrapping`,
+  `comparison_and_e1104_help_checks_in_context` and
+  `grouped_value_peer_and_init_help_are_legal`; `m1-review.md` states the
+  supported source forms of the scanners and reserves the complete-set
+  measurement rule for a successful measurement; `builds.md` calls the
+  serialized record the JSON report and describes the specific identity
+  checks; and the changelog entries above name the covered comparison,
+  parser and validator forms and mark the earlier unconditional upload as
+  historical.
 - recheck24 P2-03 through P2-05: a grouped non-unit peer is no longer told
   to unwrap as a unit call; a unary operand in a unit `return` names the
   print step and a bare return; a binary operator nested in a conflicting
@@ -64,14 +74,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   moving a call to a statement, unwrapping a grouped unit operand; and the
   E1008, E1002 and E1109 help for an unannotated `let` initializer names
   the replacement value.
-- recheck24 P2-07: end-of-file completions in the parser now name a
-  legal edit for each case: a `print` or call tail in `main` asks only for
-  its semicolon and the closer; a value in a value-returning function
-  names the declared type; a nested block closes with its own closers and
-  the function's tail goes between them; a `main` with parameters or a
-  return type names the removal in every EOF path, including a parameter
+- recheck24 P2-07: end-of-file completions in the parser name an edit for
+  the covered forms: a `print` or call tail in `main` asks only for its
+  semicolon and the closer; a value in a value-returning function names the
+  declared type; a nested block closes with its own closers and the
+  function's tail goes between them; a `main` with parameters or a return
+  type names the removal in the tested EOF paths, including a parameter
   followed by a value; and a value-returning function body with no tail
-  names the tail value and the closer.
+  names the tail value and the closer. The parser tests check parsing and
+  selected semantic controls; they do not prove every completion passes the
+  checker.
 - recheck24 P2-12 and P3-02: the aggregation validator now requires the
   stored `compiler` path, `github_repository`, `github_server_url`,
   `workflow_sha`, `github_ref` and `runner_os` to equal the runner's own
@@ -90,12 +102,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   assignments, and credits a loader only when its call is the whole
   initializer.
 - recheck23 P2-03 and P2-04: comparison help for a called variable, an
-  unknown function, a function name and a unit callee now names the peer
-  replacement when the other operand's type is known and differs; a unary
-  operand in a unit tail or a condition names the print or condition step
-  after fixing the operand, an arithmetic operator in a unit tail names the
-  print step, and a comparison in a unit tail names comparing the values
-  again before printing (`comparison_and_e1104_help_checks_in_context`).
+  unknown function, a function name and a unit callee names the peer
+  replacement when the other operand's type is known and differs, for the
+  direct (non-nested) cases; a unary operand in a unit tail or a condition
+  names the print or condition step after fixing the operand, an arithmetic
+  operator in a unit tail names the print step, and a comparison in a unit
+  tail names comparing the values again before printing
+  (`comparison_and_e1104_help_checks_in_context`). Nested operator and call
+  argument cases are not covered by these edits.
 - recheck23 P3-05 and P3-06: `m1-review.md` now says the frozen
   `repo-checks` check failed only when a compared, non-ellipsis fragment
   could no longer be found in order and keeps the current byte comparison
@@ -111,9 +125,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   directory, requires `compiler_sha256` to equal the installed compiler and
   `workflow_run_url` the run link derived from the runner variables, and
   rejects an `output_size_bytes` below 120 or an `output_allocated_bytes` that
-  is not a multiple of 1024. The listing step imports the producer only when
-  a successful measurement needs a fresh summary rendering, and the
-  confirmation step reports a failed listing before reading any manifest.
+  is not a multiple of 1024. These checks reject the listed contradictions;
+  a coherently relabeled record whose paths and metadata all agree with the
+  new attempt is not detected (recheck24 P2-12). The listing step imports
+  the producer only when a successful measurement needs a fresh summary
+  rendering, and the confirmation step reports a failed listing first.
 - recheck23 P2-01 and P3-04: `leftover_names_are_escaped_and_keep_one_line`
   now yields nothing on the first pass and injects the line-breaking name
   only on the re-scan inside a private test directory, so no real path is
@@ -221,8 +237,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   (`comparison_cut_names_each_operand_repair`).
 - recheck21 follow-up (advisor review of the P2-10..P2-12 fix): the
   listing step now validates the complete record set before copying
-  anything, so a failed listing leaves no file in the upload directory the
-  `always()` upload step would still pick up. A non-canonical attempt
+  anything, so a failed listing leaves no file in the upload directory; at
+  the time of that change the upload step ran with `always()` and would
+  still have picked a staged file up (the upload is now gated on the listing
+  outcome, recheck23 P2-11). A non-canonical attempt
   directory (`attempt-01`), an extra attempt beyond `MEASURE_REVISIONS`, an
   empty `summary.md`, or a `summary.md` whose first lines do not name its
   own attempt is rejected. The aggregation loads the generator from the
