@@ -56,6 +56,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck24 P2-03 through P2-05: a grouped non-unit peer is no longer told
+  to unwrap as a unit call; a unary operand in a unit `return` names the
+  print step and a bare return; a binary operator nested in a conflicting
+  outer operator names replacing the whole expression; a typed `let`
+  initializer and a condition name the value or condition to supply after
+  moving a call to a statement, unwrapping a grouped unit operand; and the
+  E1008, E1002 and E1109 help for an unannotated `let` initializer names
+  the replacement value.
 - recheck24 P2-07: end-of-file completions in the parser now name a
   legal edit for each case: a `print` or call tail in `main` asks only for
   its semicolon and the closer; a value in a value-returning function
