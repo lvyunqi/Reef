@@ -244,6 +244,26 @@ jobs:
                   "this check runs in GitHub Actions with GITHUB_RUN_ID, "
                   "GITHUB_RUN_ATTEMPT and GITHUB_SHA set"
               )
+          # The compiler binary this job installed, so a record cannot name a
+          # different compiler than the one that ran (recheck23 P2-12).
+          installed_compiler = root.resolve() / "bin" / "reef"
+          try:
+              installed_compiler_sha = _hashlib.sha256(
+                  installed_compiler.read_bytes()
+              ).hexdigest()
+          except OSError as error:
+              fail(
+                  "cannot read the installed compiler %s to verify the "
+                  "records: %s" % (installed_compiler, error)
+              )
+          # The run URL the producer derives from the runner variables.
+          server = os.environ.get("GITHUB_SERVER_URL", "")
+          repository = os.environ.get("GITHUB_REPOSITORY", "")
+          expected_run_url = (
+              "%s/%s/actions/runs/%s" % (server, repository, current_run_id)
+              if server and repository
+              else "unavailable"
+          )
 
           # The record set must be exactly the attempts this step ran, and each record
           # must carry the identity of its own attempt: the measurement index, the
@@ -313,6 +333,32 @@ jobs:
               for field in ("compiler_sha256", "inputs_lock_manifest_digest"):
                   if not hex64(environment.get(field)):
                       fail("%s environment field %s is not a 64-hex digest" % (path, field))
+              # The attempt's own paths and the compiler that ran it: a record
+              # copied from attempt 1 and relabeled as attempt 2 still carries
+              # attempt 1's absolute paths (recheck23 P2-12).
+              expected_work = root.resolve() / ("attempt-%d" % attempt)
+              for field, expected_path in (
+                  ("work_dir", expected_work),
+                  ("inputs_dir", expected_work / "inputs"),
+                  ("output_root", expected_work / "output"),
+              ):
+                  stored = environment.get(field)
+                  if not nonempty_str(stored) or Path(stored).resolve() != expected_path:
+                      fail(
+                          "%s environment %s %r does not match this attempt %s"
+                          % (path, field, stored, expected_path),
+                      )
+              if environment.get("compiler_sha256") != installed_compiler_sha:
+                  fail(
+                      "%s records compiler_sha256 %r, not the installed "
+                      "compiler %s"
+                      % (path, environment.get("compiler_sha256"), installed_compiler_sha),
+                  )
+              if environment.get("workflow_run_url") != expected_run_url:
+                  fail(
+                      "%s records workflow_run_url %r, expected %s"
+                      % (path, environment.get("workflow_run_url"), expected_run_url),
+                  )
               generated_digest = environment.get("generated_workload_sha256")
               if not hex64(generated_digest):
                   fail("%s environment generated_workload_sha256 is not a digest" % path)
@@ -462,6 +508,20 @@ jobs:
                           "%s run for %s names another input path %r"
                           % (path, name, run.get("input_relative_path")),
                       )
+                  expected_input_path = expected_work / "inputs" / name
+                  expected_output_dir = expected_work / "output" / ("%s-1" % name)
+                  expected_output_path = expected_output_dir / (name + ".out")
+                  for field, expected_path in (
+                      ("input_path", expected_input_path),
+                      ("output_dir", expected_output_dir),
+                      ("output_path", expected_output_path),
+                  ):
+                      stored = run.get(field)
+                      if not nonempty_str(stored) or Path(stored).resolve() != expected_path:
+                          fail(
+                              "%s run for %s field %s %r does not match %s"
+                              % (path, name, field, stored, expected_path),
+                          )
                   previous = input_digests.setdefault(name, workload.get("input_sha256"))
                   if previous != workload.get("input_sha256"):
                       fail("input digest for %s changed between attempts" % name)
@@ -491,6 +551,20 @@ jobs:
                       fail(
                           "%s run for %s records bytes_written that does not match its "
                           "output blocks" % (path, name),
+                      )
+                  # A linked ELF needs at least the 64-byte header and one 56-byte
+                  # program header, and du -sk reports whole KiB blocks
+                  # (recheck23 P2-13).
+                  if run["output_size_bytes"] < 120:
+                      fail(
+                          "%s run for %s records an output_size_bytes below the "
+                          "smallest possible linked ELF (120 bytes)"
+                          % (path, name),
+                      )
+                  if run["output_allocated_bytes"] % 1024 != 0:
+                      fail(
+                          "%s run for %s records output_allocated_bytes that is "
+                          "not a whole number of KiB blocks" % (path, name),
                       )
                   if not (
                       exact_int(run.get("compiler_stdout_bytes"), 0)
@@ -634,22 +708,30 @@ jobs:
           summary_path = Path(sys.argv[4])
           expected_attempts = int(sys.argv[5])
           outcome = sys.argv[6]
-          # The producer that rendered the summary, so a successful summary is
-          # compared byte for byte with a fresh rendering of its report.json
-          # (recheck22 P2-10).
           import importlib.util
           import os
           import tempfile
 
-          workspace = Path(os.environ.get("GITHUB_WORKSPACE", "."))
-          measure_path = workspace / "scripts/measure_reef_build.py"
-          if not measure_path.is_file():
-              measure_path = Path("scripts/measure_reef_build.py")
-          _spec = importlib.util.spec_from_file_location(
-              "reef_measure_list", str(measure_path)
-          )
-          _mb = importlib.util.module_from_spec(_spec)
-          _spec.loader.exec_module(_mb)
+          # The producer is loaded only when a successful measurement needs a
+          # fresh rendering of a summary; an early failure with no records
+          # must not fail again because the checkout is missing (recheck23
+          # P3-02).
+          def load_producer():
+              workspace = Path(os.environ.get("GITHUB_WORKSPACE", "."))
+              measure_path = workspace / "scripts/measure_reef_build.py"
+              if not measure_path.is_file():
+                  measure_path = Path("scripts/measure_reef_build.py")
+              if not measure_path.is_file():
+                  raise RuntimeError(
+                      "cannot find scripts/measure_reef_build.py to render a summary"
+                  )
+              spec = importlib.util.spec_from_file_location(
+                  "reef_measure_list", str(measure_path)
+              )
+              module = importlib.util.module_from_spec(spec)
+              spec.loader.exec_module(module)
+              return module
+
           pattern = re.compile(r"^attempt-\d+/(report\.json|summary\.md)$")
           attempt_pattern = re.compile(r"^attempt-(0|[1-9][0-9]*)$")
           manifest_path.unlink(missing_ok=True)
@@ -693,6 +775,7 @@ jobs:
                       "or has extra files: %s" % names_found
                   )
               else:
+                  _mb = None
                   for relative, path in found:
                       if path.stat().st_size <= 0:
                           problem = "the measurement step succeeded but %s is empty" % relative
@@ -709,6 +792,15 @@ jobs:
                                   error,
                               )
                               break
+                          if _mb is None:
+                              try:
+                                  _mb = load_producer()
+                              except Exception as error:  # noqa: BLE001
+                                  problem = (
+                                      "cannot load the producer to render %s: %s"
+                                      % (relative, error)
+                                  )
+                                  break
                           with tempfile.TemporaryDirectory() as td:
                               rendered = Path(td) / "summary.md"
                               try:
@@ -826,17 +918,20 @@ jobs:
 
           files = []
           manifest_problem = None
-          if not manifest_path.is_file():
+          listing_failed = listing_outcome != "success"
+          if listing_failed:
+              # The upload is gated on the listing step, so an unsuccessful
+              # listing is the first thing to report regardless of any
+              # manifest or outputs that happen to be present (recheck23
+              # P3-03).
+              manifest_problem = (
+                  "the listing step failed before staging any record"
+              )
+          elif not manifest_path.is_file():
               # A failed measurement that produced nothing leaves no manifest; a
-              # successful one must always have one (recheck21 P2-12). A failed
-              # listing is not "no records": the upload is gated on the listing
-              # step, so say which stage broke (recheck22 P2-11).
+              # successful one must always have one (recheck21 P2-12).
               if outcome == "success":
                   manifest_problem = "the measurement step succeeded but no manifest exists"
-              elif listing_outcome != "success":
-                  manifest_problem = (
-                      "the listing step failed before staging any record"
-                  )
           else:
               try:
                   manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

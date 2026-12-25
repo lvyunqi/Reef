@@ -56,6 +56,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck23 P2-12, P2-13 and P3-02, P3-03: the aggregation validator
+  binds each attempt's `work_dir`, `inputs_dir` and `output_root` and every
+  run's `input_path`, `output_dir` and `output_path` to that attempt
+  directory, requires `compiler_sha256` to equal the installed compiler and
+  `workflow_run_url` the run link derived from the runner variables, and
+  rejects an `output_size_bytes` below 120 or an `output_allocated_bytes` that
+  is not a multiple of 1024. The listing step imports the producer only when
+  a successful measurement needs a fresh summary rendering, and the
+  confirmation step reports a failed listing before reading any manifest.
 - recheck23 P2-01 and P3-04: `leftover_names_are_escaped_and_keep_one_line`
   now yields nothing on the first pass and injects the line-breaking name
   only on the re-scan inside a private test directory, so no real path is
