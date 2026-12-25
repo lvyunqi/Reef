@@ -62,6 +62,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck27 P2-10 and P3-02: the unit function name inside an equality with
+  a string or unresolved operand interpolates its name in the help instead
+  of printing the literal `{name}` (with a checked repair control). The
+  aggregation validator now runs the installed compiler's `--version`
+  through the producer's checked invocation and rejects a failed or empty
+  output, so a failing verifier can no longer pass as a verified version.
 - recheck26 P3-03: the documentation now states the limits that match the
   checks. `CHANGELOG.md` scopes the recheck25 semantic and end-of-file
   entries and the recheck26 P2-01 through P2-07 entries to their tested
