@@ -67,7 +67,7 @@ const CASES: &[Case] = &[
         column: 18,
         message: "operator `&&` cannot be applied to `Bool` and `Int`",
         reason: "the `&&` operator requires two operands of type `Bool`.",
-        help: "make both operands `Bool`; a comparison such as `x < 0` produces a `Bool` from an `Int`.",
+        help: "make both operands `Bool`; a comparison such as `0 < 1` produces a `Bool` from an `Int`.",
     },
     Case {
         name: "argument_too_many_with_undefined_name",
@@ -777,7 +777,7 @@ const CASES: &[Case] = &[
         column: 15,
         message: "operator `||` cannot be applied to `Int` and `Bool`",
         reason: "the `||` operator requires two operands of type `Bool`.",
-        help: "make both operands `Bool`; a comparison such as `x < 0` produces a `Bool` from an `Int`.",
+        help: "make both operands `Bool`; a comparison such as `0 < 1` produces a `Bool` from an `Int`.",
     },
     Case {
         name: "parenthesised_print_statement",
@@ -917,7 +917,7 @@ const CASES: &[Case] = &[
         column: 15,
         message: "undefined variable `missing`",
         reason: "no visible `let` binding or parameter has this name at this point in the program.",
-        help: "declare the variable with `let missing = ...;` before this use, or fix the spelling.",
+        help: "declare the variable with `let missing = ...;` before this use, or fix the spelling, then remove the parentheses around the `print` and move the `print(...);` to a statement first and write a `Bool` condition such as `0 < 1`.",
     },
     Case {
         name: "print_as_while_condition",

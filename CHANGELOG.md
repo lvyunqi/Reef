@@ -62,6 +62,25 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck27 P2-01 through P2-05 and P3-01: enclosing steps in the type
+  checker now use the call's actual result, so a unit callee is called as a
+  statement instead of printed (including unit tails, unit returns, a
+  comparison with a unit result, a parenthesised or `!`-wrapped condition and
+  a nested comparison operand), and a unit result already matching a unit
+  position adds no print step. A unit sibling in `==`/`!=` is replaced with
+  the enclosing operator's result type instead of the operand type, and an
+  identical-type clause is omitted instead of repeating the same type. The
+  `main` signature help makes a removed-but-written parameter mutable,
+  replaces a used `main()` result with a value in a `let` initializer or
+  expression, and keeps the binding. The recursive guard reaches explicit
+  `return` values, a recursive bare return with a completing fallthrough
+  adds the missing tail, and the annotated-`let` mismatch help classifies
+  the binding's real uses in scope (condition and Bool operands, arithmetic
+  and ordering operands, shadowing bindings excluded) so a value-only edit is
+  chosen when the declared type fits the uses and the annotation change when
+  the uses require it. Samples in operator help use `0 < 1` instead of an
+  unbound `x`. A new sema test validates each corrected message against
+  checked repairs; golden diagnostics and `docs/spec/diagnostics.md` follow.
 - recheck27 P2-06 through P2-09: the parser's end-of-file completion now
   counts every open `(` in a grouped expression, reads the enclosing
   operator's result type instead of the inner literal for `Bool`/`Int`
