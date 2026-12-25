@@ -56,6 +56,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck24 P2-07: end-of-file completions in the parser now name a
+  legal edit for each case: a `print` or call tail in `main` asks only for
+  its semicolon and the closer; a value in a value-returning function
+  names the declared type; a nested block closes with its own closers and
+  the function's tail goes between them; a `main` with parameters or a
+  return type names the removal in every EOF path, including a parameter
+  followed by a value; and a value-returning function body with no tail
+  names the tail value and the closer.
 - recheck24 P2-12 and P3-02: the aggregation validator now requires the
   stored `compiler` path, `github_repository`, `github_server_url`,
   `workflow_sha`, `github_ref` and `runner_os` to equal the runner's own

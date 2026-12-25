@@ -43,6 +43,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         function_return_type: None,
         function_block_depth: 0,
         function_main_has_parameters: false,
+        function_main_has_return_type: false,
     };
     parser.program()
 }
@@ -91,6 +92,10 @@ struct Parser<'a> {
     /// declared with parameters, so an EOF inside its body still has to name
     /// the removal (recheck23 P2-06).
     function_main_has_parameters: bool,
+    /// Whether the current function body belongs to `main` and `main`
+    /// declared a return type, so an EOF inside its body names the removal
+    /// too (recheck24 P2-07).
+    function_main_has_return_type: bool,
 }
 
 impl Parser<'_> {
@@ -171,10 +176,8 @@ impl Parser<'_> {
     /// doubled the brace (recheck23 P2-06). A value-returning function keeps
     /// its declared type in the named edit, and a block inside it that would
     /// discard its own tail is told to print the value so the function keeps
-    /// a tail of the declared type.
-    fn eof_value_tail_help(&self) -> String {
-        let innermost_is_main = self.function_is_main;
-        let returns_value = self.function_returns_value;
+    /// a tail of the declared type (recheck24 P2-07).
+    fn eof_value_tail_help(&self, expr: &Expr) -> String {
         let declared = self
             .function_return_type
             .map(|ty| match ty {
@@ -182,33 +185,42 @@ impl Parser<'_> {
                 Type::Bool => "Bool",
             })
             .unwrap_or("declared");
+        let sample = match self.function_return_type {
+            Some(Type::Int) => "0",
+            Some(Type::Bool) => "true",
+            None => "0",
+        };
+        // A `main` that declared parameters or a return type cannot be
+        // completed into a legal program at all: name the removal
+        // (recheck24 P2-07).
+        if self.function_main_has_parameters || self.function_main_has_return_type {
+            return "remove the illegal parts of the `main` signature at the end of the file and write `fn main() { }`; `main` takes no parameters and declares no return type."
+                .to_string();
+        }
         // A block nested inside the function body discards its own tail, so
         // the value here cannot become the function's tail; closing both
         // blocks would leave the function without a value (E1107). Name the
-        // print step and the function's tail separately (recheck23 P2-06).
+        // complete edit with each closer in place (recheck23 P2-06,
+        // recheck24 P2-07).
         if self.function_block_depth > 1 {
-            if returns_value {
+            if self.function_returns_value {
                 return format!(
-                    "write `;` after a call, or print the value with `print(...);` so the nested block discards nothing, then close the blocks with `}}` and give the function a tail value of type `{declared}` or an explicit `return`."
+                    "close the inner block with `}}`, then give the function a tail value of type `{declared}` (such as `{sample}`), then close the function body with `}}`."
                 );
             }
-            // A nested block in a unit function or `main` discards its own
-            // tail, so the value cannot become a function tail; both open
-            // blocks stay owed (recheck23 P2-06).
-            return self.eof_help(
-                "`;` after the statement or `}` to close the block",
-                "write `;` after a call, or remove the value and close the blocks with `}`",
-                &[],
-            );
+            // The inner block discards its own tail, so the value here can
+            // simply be discarded: close the inner block and the function
+            // body with two closers.
+            return "close the inner block and the function body with `}` and `}`; the nested block discards its value."
+                .to_string();
         }
-        if innermost_is_main {
+        let is_print = matches!(expr.kind, ExprKind::Print { .. });
+        let is_call = matches!(expr.kind, ExprKind::Call { .. });
+        if self.function_is_main {
             // `fn main() { 1` -> `fn main() { print(1); }` is the only
-            // completion that passes the checker; the block's own `}` is
-            // the one this edit adds, so it is not repeated below.
-            let mut owed: Vec<&'static str> = Vec::new();
-            for closer in self.open_closers.iter().skip(1).rev() {
-                owed.push(closer);
-            }
+            // completion that passes the checker; a `print` or a call tail
+            // only needs its semicolon (recheck24 P2-07).
+            let owed: Vec<&'static str> = self.open_closers.iter().skip(1).rev().copied().collect();
             let suffix = if owed.is_empty() {
                 String::new()
             } else {
@@ -223,20 +235,51 @@ impl Parser<'_> {
                 };
                 format!(", and close the remaining open blocks or parentheses with {list}")
             };
+            if is_print {
+                return format!(
+                    "write `;` after the `print(...)` and close the block with `}}`; `main` has no return type{suffix}."
+                );
+            }
+            if is_call {
+                return format!(
+                    "write `;` after the call and close the block with `}}`; `main` has no return type{suffix}."
+                );
+            }
             return format!(
                 "write `print(...);` for the value and close the block with `}}`; `main` has no return type{suffix}."
             );
         }
-        if returns_value {
-            // The value is already the function's tail: closing the block
-            // uses it. `true` in an `Int` function is still E1101, so the
-            // edit names the declared type as the value to keep.
-            let _ = declared;
-            return "write `}` to use the value as the function's tail, or replace the value with an expression of the declared return type."
-                .to_string();
+        if self.function_returns_value {
+            // The value is already the function's tail when its type matches
+            // the declared one; a mismatched literal needs a replacement of
+            // that type, and a call needs either its value as the tail or a
+            // statement plus a tail value (recheck24 P2-07).
+            if is_call {
+                return format!(
+                    "write `}}` to use the call's value as the function's tail, or write `;` after the call and add a tail value of type `{declared}` (such as `{sample}`) before the closing `}}`."
+                );
+            }
+            if is_print {
+                return format!(
+                    "write `;` after the `print(...)`, then add a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                );
+            }
+            return format!(
+                "replace the value with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`, or use the value as the function's tail."
+            );
         }
-        "write `}` after removing this value, or write `;` after a call; this function returns no value."
-            .to_string()
+        // A unit function tail with a value: discard the value and close the
+        // block, or write `;` after a call.
+        if is_call {
+            "write `;` after the call and close the block with `}`; this function returns no value."
+                .to_string()
+        } else if is_print {
+            "write `;` after the `print(...)` and close the block with `}`; this function returns no value."
+                .to_string()
+        } else {
+            "write `}` after removing this value, or write `;` after a call; this function returns no value."
+                .to_string()
+        }
     }
 
     /// Reports `expected <what>` at the current token.
@@ -361,17 +404,20 @@ impl Parser<'_> {
         let previous_return_type = self.function_return_type;
         let previous_block_depth = self.function_block_depth;
         let previous_main_params = self.function_main_has_parameters;
+        let previous_main_return = self.function_main_has_return_type;
         self.function_is_main = is_main;
         self.function_returns_value = return_type.is_some();
         self.function_return_type = return_type;
         self.function_block_depth = 0;
         self.function_main_has_parameters = is_main && has_parameters;
+        self.function_main_has_return_type = is_main && return_type.is_some();
         let body = self.block();
         self.function_is_main = previous_main;
         self.function_returns_value = previous_returns;
         self.function_return_type = previous_return_type;
         self.function_block_depth = previous_block_depth;
         self.function_main_has_parameters = previous_main_params;
+        self.function_main_has_return_type = previous_main_return;
         let body = body?;
         Ok(Function {
             name,
@@ -527,18 +573,55 @@ impl Parser<'_> {
                     break;
                 }
                 TokenKind::Eof => {
-                    // A `main` that already declared parameters cannot be
-                    // completed into a legal program by closing its body:
-                    // the checker reports E1006. Name the removal instead
-                    // (recheck23 P2-06).
-                    if self.function_main_has_parameters && self.function_block_depth == 1 {
+                    // A `main` that already declared parameters or a return
+                    // type cannot be completed into a legal program by
+                    // closing its body: the checker reports E1006. Name the
+                    // removal instead (recheck23 P2-06, recheck24 P2-07).
+                    if (self.function_main_has_parameters || self.function_main_has_return_type)
+                        && self.function_block_depth == 1
+                    {
+                        let what = if self.function_main_has_parameters
+                            && self.function_main_has_return_type
+                        {
+                            "remove the parameter list and the `->` return type"
+                        } else if self.function_main_has_parameters {
+                            "remove the parameter list"
+                        } else {
+                            "remove the `->` return type"
+                        };
                         return Err(Diagnostic::new(
                             codes::E0201,
                             self.peek().location,
                             "expected `}` to close the block, found end of file",
                             "the grammar of Reef does not allow this token here.",
-                            "remove the parameter list at the end of the file and write `fn main() { }`; `main` takes no parameters."
-                                .to_string(),
+                            format!(
+                                "{what} at the end of the file and write `fn main() {{ }}`; `main` takes no parameters and declares no return type."
+                            ),
+                        ));
+                    }
+                    // A value-returning function body with no tail value at
+                    // all would force E1107 if closed as is: name the tail
+                    // value and the closer (recheck24 P2-07).
+                    if self.function_returns_value && self.function_block_depth == 1 {
+                        let declared = self
+                            .function_return_type
+                            .map(|ty| match ty {
+                                Type::Int => "Int",
+                                Type::Bool => "Bool",
+                            })
+                            .unwrap_or("declared");
+                        let sample = match self.function_return_type {
+                            Some(Type::Bool) => "true",
+                            _ => "0",
+                        };
+                        return Err(Diagnostic::new(
+                            codes::E0201,
+                            self.peek().location,
+                            "expected `}` to close the block, found end of file",
+                            "the grammar of Reef does not allow this token here.",
+                            format!(
+                                "write a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`, or write an explicit `return`."
+                            ),
                         ));
                     }
                     return Err(self.unexpected("`}` to close the block"));
@@ -590,7 +673,7 @@ impl Parser<'_> {
                         // P2-04). The help is a complete edit that passes the
                         // checker and never repeats a closer (recheck23 P2-06).
                         let what = "`;` after the statement or `}` to close the block";
-                        let help = self.eof_value_tail_help();
+                        let help = self.eof_value_tail_help(&expr);
                         return Err(Diagnostic::new(
                             codes::E0201,
                             self.peek().location,
@@ -2204,7 +2287,8 @@ fn main() { }")
         );
         let d = parse_err("fn f() -> Int { 1");
         assert!(
-            d.help.contains("use the value as the function's tail"),
+            d.help.contains("use the value as the function's tail")
+                && d.help.contains("type `Int`"),
             "{}",
             d.help
         );
@@ -2220,30 +2304,61 @@ fn main() { }")
             d.help
         );
         assert!(parse(&lex("fn main() { print(1); }").unwrap()).is_ok());
-        // A value-returning function whose declared type is `Int` says so
-        // instead of a generic tail, and the completion passes the checker.
+        // recheck24 P2-07: a `print` or call tail in `main` only needs its
+        // semicolon, and a value in a value-returning function names its
+        // declared type.
+        let d = parse_err("fn main() { print(1)");
+        assert!(
+            d.help.contains("write `;` after the `print(...)`")
+                && d.help.contains("close the block with `}`"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { print(1); }").unwrap()).is_ok());
+        let d = parse_err("fn g() {} fn main() { g()");
+        assert!(
+            d.help.contains("write `;` after the call")
+                && d.help.contains("close the block with `}`"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn g() {} fn main() { g(); }\n").unwrap()).is_ok());
         let d = parse_err("fn main() {} fn f() -> Int { true");
         assert_eq!(d.code, codes::E0201);
         assert!(
             d.help
-                .contains("replace the value with an expression of the declared return type"),
+                .contains("replace the value with an expression of type `Int`")
+                && d.help.contains("close the block with `}`"),
             "{}",
             d.help
         );
         assert!(parse(&lex("fn main() {} fn f() -> Int { 0 }").unwrap()).is_ok());
-        // A nested block tail in a value-returning function cannot become the
-        // function's tail: both blocks must close and the function keeps a
-        // value of the declared type.
+        // A nested block tail in a value-returning function: the tail value
+        // goes between the two closers; a nested block in `main` closes with
+        // two braces and discards its value.
         let d = parse_err("fn main() {} fn f() -> Int { { 1");
         assert_eq!(d.code, codes::E0201);
         assert!(
-            d.help.contains("the nested block discards nothing")
-                && d.help.contains("tail value of type `Int`"),
+            d.help.contains("close the inner block with `}`")
+                && d.help.contains("tail value of type `Int`")
+                && d.help.contains("close the function body with `}`"),
             "{}",
             d.help
         );
+        assert!(parse(&lex("fn main() {} fn f() -> Int { { let _x = 1; } 0 }").unwrap()).is_ok());
+        let d = parse_err("fn main() { { 1");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("close the inner block and the function body with `}` and `}`")
+                && !d.help.contains("remaining open"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() { { let _x = 1; } }").unwrap()).is_ok());
         // A `main` that declared a parameter and opened its body still names
-        // the removal at end of file.
+        // the removal at end of file, as does one with a return type or a
+        // parameter followed by a value.
         let d = parse_err("fn main(x: Int) {");
         assert_eq!(d.code, codes::E0201);
         assert!(
@@ -2252,6 +2367,34 @@ fn main() { }")
             "{}",
             d.help
         );
+        let d = parse_err("fn main() -> Int {");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("remove the `->` return type")
+                && d.help.contains("write `fn main() { }`"),
+            "{}",
+            d.help
+        );
+        let d = parse_err("fn main(x: Int) { 1");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help
+                .contains("remove the illegal parts of the `main` signature")
+                && d.help.contains("write `fn main() { }`"),
+            "{}",
+            d.help
+        );
+        // A value-returning function body with no tail names the tail value
+        // and the closer.
+        let d = parse_err("fn main() {} fn f() -> Int {");
+        assert_eq!(d.code, codes::E0201);
+        assert!(
+            d.help.contains("write a tail value of type `Int`")
+                && d.help.contains("close the block with `}`"),
+            "{}",
+            d.help
+        );
+        assert!(parse(&lex("fn main() {} fn f() -> Int { 0 }").unwrap()).is_ok());
         // `fn main() ->` at end of file names the removal, not a type.
         let d = parse_err("fn main() ->");
         assert_eq!(d.code, codes::E0201);
