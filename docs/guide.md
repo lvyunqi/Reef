@@ -63,17 +63,18 @@ binding in an inner block is not taken for the outer one. The ownership
 model is lexical: it binds a simple `let` initializer and shadows a
 pattern `let`, splits a conditional or loop header from its body by whether
 the header expression has a completed value, keeps a `match` arm's guard
-out of the pattern bindings so it reads the outer scope, ends a binding at an
-assignment target (a plain or field write, an index place, or a grouped or
-destructuring tuple/array target), walks a `let` chain left to right so a
-binding applies to later conjuncts and the body, and credits a loader only
-when its call is the whole initializer.
+out of the pattern bindings so it reads the outer scope for names the pattern
+does not bind, ends a binding at an assignment target (a plain or field write,
+an index place, or a grouped or destructuring tuple/array target), walks a
+`let` chain left to right so a binding applies to later conjuncts and the
+body, and credits a loader only when its call is the whole initializer.
 Forms outside these handled shapes can still receive credit, so the scan is
 a lexical check rather than a proof. It decodes the
 test's literal with the M1 escapes only and requires the row to match it
 byte for byte, so a wrong value, a missing line, an extra byte or an
 unsupported escape fails the job. The asserted stdout must be one whole
-string literal: a literal that is only part of a larger expression is not
+string literal, possibly wrapped in redundant parentheses or a block's tail
+expression; a literal that is only part of a larger expression is not
 creditable evidence. A `No stdout` row must name a test whose own body
 passes its fixture to a loader helper (`build_and_run_fixture`,
 `copy_fixture` or `check_golden`) at its name slot; a loader whose name

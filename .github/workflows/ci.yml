@@ -812,6 +812,7 @@ jobs:
           import json
           import re
           import shutil
+          import stat
           import sys
           from pathlib import Path
 
@@ -847,67 +848,156 @@ jobs:
 
           pattern = re.compile(r"^attempt-\d+/(report\.json|summary\.md)$")
           attempt_pattern = re.compile(r"^attempt-(0|[1-9][0-9]*)$")
-          problem = None
-          try:
-              manifest_path.unlink(missing_ok=True)
-              if upload_root.exists():
-                  shutil.rmtree(upload_root)
-          except OSError as error:
-              problem = "cannot clear the previous upload directory: %s" % error
-              # Both paths are attempted independently so one failure does
-              # not leave the other behind (recheck26 P3-02).
+          # Each cleanup operation is attempted independently and every
+          # failure keeps its own operation name and path, so one failing
+          # removal cannot hide the other (recheck27 P3-03). `Path.exists()`
+          # reports an unreadable path as absent, so existence is probed with
+          # `os.lstat` to tell a removed path from one that cannot be inspected.
+          cleanup_failures = []
+
+          def path_state(path):
+              # Returns ("present", None), ("absent", None) or
+              # ("inaccessible", error).
               try:
-                  if upload_root.exists():
-                      shutil.rmtree(upload_root)
-              except OSError:
-                  pass
+                  os.lstat(str(path))
+              except FileNotFoundError:
+                  return "absent", None
+              except OSError as error:
+                  return "inaccessible", error
+              return "present", None
+
+          def note_remaining(path, what, messages):
+              state, error = path_state(path)
+              if state == "present":
+                  messages.append("%s remains at %s" % (what, path))
+              elif state == "inaccessible":
+                  messages.append(
+                      "cannot inspect whether %s remains at %s: %s" % (what, path, error)
+                  )
+
+          def remove_manifest():
               try:
                   manifest_path.unlink(missing_ok=True)
-              except OSError:
+              except OSError as error:
+                  cleanup_failures.append(
+                      "remove the manifest at %s: %s" % (manifest_path, error)
+                  )
+              note_remaining(manifest_path, "the manifest", cleanup_failures)
+
+          def remove_tree(path, what):
+              # Attempt the removal even when the probe failed: the removal
+              # error names the operation and `note_remaining` then tells an
+              # absent path from one that cannot be inspected.
+              try:
+                  shutil.rmtree(path)
+              except FileNotFoundError:
                   pass
+              except OSError as error:
+                  cleanup_failures.append(
+                      "remove the %s at %s: %s" % (what, path, error)
+                  )
+              note_remaining(path, what, cleanup_failures)
+
+          def remove_upload():
+              remove_tree(upload_root, "previous upload tree")
+
+          def remove_staging():
+              remove_tree(staging, "previous staging tree")
+
+          staging = upload_root.with_name(upload_root.name + ".tmp")
+          remove_manifest()
+          remove_upload()
+          remove_staging()
+          # A cleanup failure is recorded once, unless an evidence error is
+          # found below; the list is never overwritten by a later problem
+          # (recheck27 P3-03).
+          problems = list(cleanup_failures)
           expected_paths = sorted(
               "attempt-%d/%s" % (n, name)
               for n in range(1, expected_attempts + 1)
               for name in ("report.json", "summary.md")
           )
-          expected_set = set(expected_paths)
           # Validate the complete set BEFORE copying anything, and gate the
           # upload step on this step's success, so a staged file left in the
           # upload directory cannot reach the artifact when this step fails
-          # (recheck21 follow-up, recheck24 P3-02).
+          # (recheck21 follow-up, recheck24 P3-02). Every failure keeps its
+          # operation and path, and a scan/metadata/read fault is included in
+          # the same list (recheck27 P3-03).
           found = []
-          if root.is_dir():
-              for path in sorted(root.rglob("*")):
-                  if not path.is_file():
-                      continue
-                  relative = path.relative_to(root).as_posix()
-                  match = pattern.fullmatch(relative)
-                  if match is None:
-                      continue
-                  attempt_dir = relative.split("/", 1)[0]
-                  attempt_match = attempt_pattern.fullmatch(attempt_dir)
-                  canonical = (
-                      attempt_match is not None
-                      and attempt_dir == "attempt-%d" % int(attempt_match.group(1))
-                      and 1 <= int(attempt_match.group(1)) <= expected_attempts
+          root_state, root_error = path_state(root)
+          if root_state == "inaccessible":
+              problems.append(
+                  "cannot inspect the measurement directory at %s: %s"
+                  % (root, root_error)
+              )
+          elif root_state == "present":
+              try:
+                  root_metadata = os.stat(str(root))
+              except OSError as error:
+                  problems.append(
+                      "cannot inspect the measurement directory at %s: %s"
+                      % (root, error)
                   )
-                  if not canonical:
-                      problem = "unexpected measurement record: %s" % relative
-                      break
-                  found.append((relative, path))
-          if problem is None and outcome == "success":
+                  root_metadata = None
+              if root_metadata is not None and not stat.S_ISDIR(root_metadata.st_mode):
+                  problems.append(
+                      "the measurement path at %s is not a directory" % root
+                  )
+              elif root_metadata is not None:
+                  try:
+                      scan_paths = sorted(root.rglob("*"))
+                  except OSError as error:
+                      problems.append(
+                          "scan the measurement directory at %s: %s" % (root, error)
+                      )
+                      scan_paths = []
+                  for path in scan_paths:
+                      try:
+                          path_metadata = os.stat(str(path))
+                      except OSError as error:
+                          problems.append(
+                              "inspect the measurement path at %s: %s" % (path, error)
+                          )
+                          continue
+                      if not stat.S_ISREG(path_metadata.st_mode):
+                          continue
+                      relative = path.relative_to(root).as_posix()
+                      match = pattern.fullmatch(relative)
+                      if match is None:
+                          continue
+                      attempt_dir = relative.split("/", 1)[0]
+                      attempt_match = attempt_pattern.fullmatch(attempt_dir)
+                      canonical = (
+                          attempt_match is not None
+                          and attempt_dir == "attempt-%d" % int(attempt_match.group(1))
+                          and 1 <= int(attempt_match.group(1)) <= expected_attempts
+                      )
+                      if not canonical:
+                          problems.append("unexpected measurement record: %s" % relative)
+                          continue
+                      found.append((relative, path))
+          if not problems and outcome == "success":
               names_found = sorted(relative for relative, _ in found)
               if names_found != expected_paths:
-                  problem = (
+                  problems.append(
                       "the measurement step succeeded but the record set is incomplete "
                       "or has extra files: %s" % names_found
                   )
               else:
                   _mb = None
                   for relative, path in found:
-                      if path.stat().st_size <= 0:
-                          problem = "the measurement step succeeded but %s is empty" % relative
-                          break
+                      try:
+                          size = path.stat().st_size
+                      except OSError as error:
+                          problems.append(
+                              "read the metadata of %s: %s" % (relative, error)
+                          )
+                          continue
+                      if size <= 0:
+                          problems.append(
+                              "the measurement step succeeded but %s is empty" % relative
+                          )
+                          continue
                       if relative.endswith("/summary.md"):
                           report_path = path.parent / "report.json"
                           try:
@@ -915,16 +1005,15 @@ jobs:
                                   encoding="utf-8"
                               ))
                           except (OSError, ValueError) as error:
-                              problem = "%s cannot be read as JSON: %s" % (
-                                  report_path,
-                                  error,
+                              problems.append(
+                                  "%s cannot be read as JSON: %s" % (report_path, error)
                               )
-                              break
+                              continue
                           if _mb is None:
                               try:
                                   _mb = load_producer()
                               except Exception as error:  # noqa: BLE001
-                                  problem = (
+                                  problems.append(
                                       "cannot load the producer to render %s: %s"
                                       % (relative, error)
                                   )
@@ -934,26 +1023,26 @@ jobs:
                               try:
                                   _mb.write_summary(rendered, payload)
                               except Exception as error:  # noqa: BLE001
-                                  problem = (
+                                  problems.append(
                                       "%s cannot be rendered from its report: %s"
                                       % (relative, error)
                                   )
-                                  break
-                              if rendered.read_bytes() != path.read_bytes():
-                                  problem = (
+                                  continue
+                              try:
+                                  rendered_bytes = rendered.read_bytes()
+                                  source_bytes = path.read_bytes()
+                              except OSError as error:
+                                  problems.append(
+                                      "read %s for its freshness check: %s" % (relative, error)
+                                  )
+                                  continue
+                              if rendered_bytes != source_bytes:
+                                  problems.append(
                                       "%s does not match a fresh rendering of "
                                       "its report.json" % relative
                                   )
-                                  break
           entries = []
-          staging = upload_root.with_name(upload_root.name + ".tmp")
-          if staging.exists():
-              try:
-                  shutil.rmtree(staging)
-              except OSError as error:
-                  if problem is None:
-                      problem = "cannot clear the previous staging directory: %s" % error
-          if problem is None and found:
+          if not problems and found:
               try:
                   for relative, path in found:
                       target = staging / relative
@@ -969,19 +1058,10 @@ jobs:
                           }
                       )
               except OSError as error:
-                  problem = "cannot stage the measurement records: %s" % error
+                  problems.append("cannot stage the measurement records: %s" % error)
                   entries = []
-          if problem is not None or not entries:
-              if staging.exists():
-                  shutil.rmtree(staging, ignore_errors=True)
-              if staging.exists():
-                  note = "the staging directory remains at %s" % staging
-                  if problem is None:
-                      problem = note
-                  else:
-                      problem = "%s (%s)" % (problem, note)
           publication_problem = None
-          if problem is None and entries:
+          if not problems and entries:
               manifest = {
                   "expected_attempts": expected_attempts,
                   "files": entries,
@@ -1002,30 +1082,46 @@ jobs:
                       manifest_path.unlink(missing_ok=True)
                   except OSError as cleanup_error:
                       cleanup_notes.append("manifest: %s" % cleanup_error)
-                  shutil.rmtree(staging, ignore_errors=True)
-                  if staging.exists():
-                      cleanup_notes.append(
-                          "staging tree remains at %s" % staging
-                      )
-                  if manifest_path.exists():
-                      cleanup_notes.append(
-                          "manifest remains at %s" % manifest_path
-                      )
+                  try:
+                      shutil.rmtree(staging)
+                  except OSError as cleanup_error:
+                      cleanup_notes.append("staging: %s" % cleanup_error)
+                  note_remaining(staging, "staging tree", cleanup_notes)
+                  note_remaining(manifest_path, "manifest", cleanup_notes)
                   if cleanup_notes:
                       publication_problem += " (cleanup incomplete: %s)" % "; ".join(
                           cleanup_notes
                       )
+          if problems or not entries:
+              # The failed run must not leave its staging tree behind; a
+              # failure to remove it is reported beside the main problem, not
+              # overwritten (recheck27 P3-03).
+              staging_state, staging_error = path_state(staging)
+              if staging_state == "inaccessible":
+                  problems.append(
+                      "cannot inspect the staging directory at %s after the failure: %s"
+                      % (staging, staging_error)
+                  )
+              elif staging_state == "present":
+                  try:
+                      shutil.rmtree(staging)
+                  except OSError as error:
+                      problems.append(
+                          "remove the staging tree at %s after the failure: %s"
+                          % (staging, error)
+                      )
+                  note_remaining(staging, "the staging directory", problems)
           lines_out = ["", "#### Measurement records", ""]
-          if problem is not None:
-              lines_out.append("::error::%s" % problem)
+          if problems:
+              for item in problems:
+                  lines_out.append("::error::%s" % item)
           elif not entries:
-              if root.is_dir():
+              if root_state == "present":
                   lines_out.append("No report.json or summary.md was produced by this run.")
               else:
                   lines_out.append("The measurement directory was never created.")
           elif publication_problem is not None:
               lines_out.append("::error::%s" % publication_problem)
-              problem = publication_problem
           else:
               lines_out.append("Retained for this revision:")
               lines_out.append("")
@@ -1034,7 +1130,7 @@ jobs:
           lines_out.append("")
           with summary_path.open("a", encoding="utf-8") as handle:
               handle.write("\n".join(lines_out))
-          if problem is not None:
+          if problems or publication_problem is not None:
               raise SystemExit(1)
           PY
       - name: Keep the measurement record

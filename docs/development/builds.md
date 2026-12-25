@@ -150,13 +150,15 @@ unexpected record and is never staged). Every candidate path is validated
 *before* anything is copied, so a step that fails for an unexpected path leaves
 no uploaded file behind. A temporary sibling written by `write_text_atomic`
 (`report.json.<random>.tmp`) or a nested lookalike never matches the pattern
-and never reaches the upload. When the measurement step succeeded, the staged
+and never reaches the upload. When the measurement step succeeded, the accepted
 set must be exactly the expected two files per attempt, every file must be
 non-empty, and each `summary.md` must equal, byte for byte, a fresh
-`write_summary` rendering of its own `report.json`; otherwise the step fails
-without writing a manifest. Files are staged in a temporary directory that is
-renamed into place only once every entry is copied and hashed, so a mid-copy
-failure leaves the upload tree empty. The listing step compares each
+`write_summary` rendering of its own `report.json` (a check on the source
+pair before staging); otherwise the step fails without writing a manifest.
+Files are staged in a temporary directory that is renamed into place only
+once every entry is copied and hashed, so a mid-copy failure leaves the final
+upload tree empty while temporary bytes may remain in the staging tree. The
+listing step compares each
 successful `summary.md` with a fresh rendering of its own `report.json`
 (source pairs) and then hashes the staged bytes; it does not bind the staged
 bytes to the bytes the aggregation step saw, so a substitution after
@@ -165,11 +167,13 @@ when the listing step succeeded; a confirmation for a failed listing reports
 that the listing failed and the upload was skipped, without claiming nothing
 was staged; a source `report.json` without its `summary.md` remains eligible
 for retention after a failed measurement. A failure while publishing the manifest or renaming the staging tree
-attempts both cleanups independently, reports any path that remains
-(`cleanup incomplete: ...`), and the gate still keeps the upload action from
-running; a failure removing the previous upload or staging directory, or a
-partial staging copy that cannot be removed, is reported as a listing
-problem instead of escaping as an uncaught error. The
+attempts both cleanups independently, reports any path that remains or cannot
+be inspected (`cleanup incomplete: ...`), and the gate still keeps the upload
+action from running; every cleanup failure of the previous manifest, upload tree or
+staging tree, and a partial staging copy that cannot be removed, is
+collected with its operation and path in the same listing summary, and a
+path that cannot be inspected is reported separately from one confirmed to
+remain instead of escaping as an uncaught error. The
 producer script is imported only when a successful measurement needs a fresh
 rendering of a summary, so an early failure with no records never fails again
 because the checkout is missing. The manifest of their paths, sizes
@@ -188,7 +192,8 @@ ran, or when records existed but the upload did not report both an artifact
 id and a digest. A missing manifest is accepted only when the measurement did
 not succeed: a successful run with no manifest is a failure, while a failed
 run that produced nothing has no manifest to read. On the success path it prints
-the artifact id, its recorded SHA-256 and the file count. The artifact id and
+the artifact id, its recorded SHA-256 and the count of listed record files
+(the manifest the action also uploads is not counted). The artifact id and
 digest are only required to be non-empty: the confirmation does not compare
 the digest with the staged bytes or reject an unusual spelling, so a
 malformed value from the action would still be printed. That confirmation
@@ -196,13 +201,19 @@ covers what the runner handed to the artifact service; the manifest lets a
 later reader check the files once downloaded, but nothing here downloads the
 artifact back, and a later retention or permission change is outside it.
 After a failed measurement, eligibility is per file: each canonical record
-file that exists is retained and uploaded, and the step does not require a
-complete set. An attempt can therefore contribute a `report.json` without a
+file that exists is eligible for retention, subject to the listing accepting
+the candidate set and the upload action succeeding; the step does not require
+a complete set. An attempt can therefore contribute a `report.json` without a
 `summary.md` when summary generation failed after the raw report was written,
 or when the attempt was interrupted between the two publishes; the missing
 companion is not synthesized and does not fail the listing. A temporary file
 next to a record, a file outside the canonical pattern and the step summary
-itself are never part of the artifact.
+itself are never part of the artifact. An extra file that does not match the
+candidate pattern (`attempt-1/old-report.json`, `attempt-2/deep/report.json`)
+is ignored on every path, and a stale first summary passes the aggregation
+step and fails the listing; the shell appends the aggregation summary before
+the listing runs, so the aggregate table is printed even when the listing
+later rejects that summary.
 
 That artifact is the citable record for one revision. Link the run and the
 artifact instead of quoting numbers from a step summary, which belongs to its
@@ -214,8 +225,9 @@ the number of those runs, its medians and ranges are computed from them, the
 output sizes are listed once per attempt so a difference between attempts
 stays visible, and `stdout matches` reads `yes` only when every one of that
 workload's runs matched its expected stdout. Before rendering, the step
-requires exactly the attempts it ran, one report each, nothing extra and no
-renamed copy, and it binds each record to its own attempt. Each `report.json`
+requires exactly the attempts it ran, one matching report each, no extra
+matching candidate and no renamed copy, and it binds each record to its own
+attempt. Each `report.json`
 carries the attempt index at the top level, in its environment block, on every
 workload and on every run, plus the expected workload list; every run also
 carries the revision, the compiler digest, the inputs digest and its own input
@@ -236,7 +248,8 @@ to be `/usr/bin/time`, requires `cpu_count` to equal the host's CPU count,
 requires `output_filesystem_device` and `output_filesystem` to equal the
 device and mount (`mount_point_for`) of the attempt's output directory, and
 requires `compiler_version` to equal the installed binary's `--version`
-output,
+output (read through the producer's checked invocation, so a failed or empty
+version output fails the step rather than matching a record),
 requires the generated workload's input digest to
 equal the environment's `generated_workload_sha256`, and checks the
 environment's generator facts (version, source digest, each workload's
@@ -289,8 +302,12 @@ copy, passes the aggregation, the listing and the confirmation, because every
 field then agrees with itself and with the runner. A runner metadata field
 the step does not compare, such as `cpu_model`, `kernel` or a tool version, is
 not detected either; the host CPU count, output device/mount and installed
-compiler version are now compared, so a coherent copy on the same host still
-passes but a different host's record does not. The digest binding shows the records agree with each
+compiler version are compared, so a coherent copy on the same host still
+passes, while a different host's record fails only when one of those compared
+observations differs. Different machines that share every compared field can
+still agree; when no mountinfo is available and every stored mount is
+`unknown`, the device and mount comparison falls back to agreement between the
+stored values. The digest binding shows the records agree with each
 other and with this run; it is not a signature, so a reader still trusts the
 workflow that produced them.
 
