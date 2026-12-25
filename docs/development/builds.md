@@ -136,9 +136,11 @@ survives a defect in summary generation. If the summary fails after the raw
 report was written, the script prints the error, exits nonzero and leaves the
 report in place; it does not claim a complete summary. Without `--json` there
 is nothing to fall back on, so a summary failure then fails the step with no
-record. An explicit `--work-dir` is removed before the measurement starts, so
-records from an earlier run in that directory do not survive a failure; CI
-uses a fresh directory per attempt.
+record. An explicit `--work-dir` is removed when the script reaches its setup,
+before any measurement is taken, so records from an earlier run in that
+directory do not survive a later failure; a failure before that point (a
+missing `--compiler`, for example) exits earlier and can leave stale files
+in place. CI uses a fresh directory per attempt.
 
 A following step selects the record files from a strict pattern:
 `attempt-<digits>/report.json` and `attempt-<digits>/summary.md` only, and only
@@ -154,11 +156,20 @@ non-empty, and each `summary.md` must equal, byte for byte, a fresh
 `write_summary` rendering of its own `report.json`; otherwise the step fails
 without writing a manifest. Files are staged in a temporary directory that is
 renamed into place only once every entry is copied and hashed, so a mid-copy
-failure leaves the upload tree empty. The upload step runs only when the
-listing step succeeded; a confirmation for a failed listing reports that the
-listing failed and the upload was skipped, without claiming nothing was
-staged, and a failure while publishing the manifest or renaming the staging
-directory removes the temporary tree. The
+failure leaves the upload tree empty. The listing step compares each
+successful `summary.md` with a fresh rendering of its own `report.json`
+(source pairs) and then hashes the staged bytes; it does not bind the staged
+bytes to the bytes the aggregation step saw, so a substitution after
+aggregation and before staging is not detected. The upload step runs only
+when the listing step succeeded; a confirmation for a failed listing reports
+that the listing failed and the upload was skipped, without claiming nothing
+was staged; a source `report.json` without its `summary.md` remains eligible
+for retention after a failed measurement. A failure while publishing the manifest or renaming the staging tree
+attempts both cleanups independently, reports any path that remains
+(`cleanup incomplete: ...`), and the gate still keeps the upload action from
+running; a failure removing the previous upload or staging directory, or a
+partial staging copy that cannot be removed, is reported as a listing
+problem instead of escaping as an uncaught error. The
 producer script is imported only when a successful measurement needs a fresh
 rendering of a summary, so an early failure with no records never fails again
 because the checkout is missing. The manifest of their paths, sizes
@@ -177,7 +188,10 @@ ran, or when records existed but the upload did not report both an artifact
 id and a digest. A missing manifest is accepted only when the measurement did
 not succeed: a successful run with no manifest is a failure, while a failed
 run that produced nothing has no manifest to read. On the success path it prints
-the artifact id, its recorded SHA-256 and the file count. That confirmation
+the artifact id, its recorded SHA-256 and the file count. The artifact id and
+digest are only required to be non-empty: the confirmation does not compare
+the digest with the staged bytes or reject an unusual spelling, so a
+malformed value from the action would still be printed. That confirmation
 covers what the runner handed to the artifact service; the manifest lets a
 later reader check the files once downloaded, but nothing here downloads the
 artifact back, and a later retention or permission change is outside it.
@@ -218,10 +232,11 @@ requires the stored `compiler` path, `github_repository`, `github_server_url`,
 `workflow_sha`, `github_ref`, `runner_os`, `runner_arch`,
 `runner_image_os` and `runner_image_version` to equal the runner's own
 variables (see the runner-field conditions below), requires `time_tool`
-to be `/usr/bin/time`, a positive
-`cpu_count` when present, a non-negative integer
-`output_filesystem_device`, and `compiler_version` to agree between
-attempts,
+to be `/usr/bin/time`, requires `cpu_count` to equal the host's CPU count,
+requires `output_filesystem_device` and `output_filesystem` to equal the
+device and mount (`mount_point_for`) of the attempt's output directory, and
+requires `compiler_version` to equal the installed binary's `--version`
+output,
 requires the generated workload's input digest to
 equal the environment's `generated_workload_sha256`, and checks the
 environment's generator facts (version, source digest, each workload's
@@ -243,17 +258,19 @@ workload list or order differs from the four expected names, whose revision,
 compiler or inputs digest differs between attempts or between a run and its
 environment block, whose aggregate counts disagree with its runs, or whose
 run records a failed build, a nonzero program exit or a missing stdout match.
-A copied, substituted, mixed or failed record therefore fails the step instead
-of producing a table that still reads `yes`. What fails is an internal
-contradiction: a stale attempt index, a directory that does not match the
-index, an environment path that does not sit under its attempt directory, a
-revision, compiler or inputs digest that differs between attempts, a
-recomputed median, count or byte total that disagrees with the raw runs, a
-runner identity field that contradicts the runner's own variables, or a
-`summary.md` that is not a fresh rendering of its own report. Equal timings
-are not a contradiction, and a median that differs from another attempt's is
-not rejected as such; only a stored value that disagrees with the raw runs
-of its own record is.
+A copied, substituted, mixed or failed record that disagrees with the run
+or the checkout therefore fails the step instead of producing a table that
+still reads `yes`. What fails is an internal contradiction: a stale attempt
+index, a directory that does not match the index, an environment path that
+does not sit under its attempt directory, a revision, compiler or inputs
+digest or compiler version that differs between attempts (the failure names
+the differing fields), a recomputed median, count or byte total that
+disagrees with the raw runs, a runner identity field or host observation
+(`cpu_count`, `output_filesystem_device`, `output_filesystem`) that
+contradicts the job's own values, or a `summary.md` that is not a fresh
+rendering of its own report. Equal timings are not a contradiction, and a
+median that differs from another attempt's is not rejected as such; only a
+stored value that disagrees with the raw runs of its own record is.
 
 The runner fields are compared under three conditions. `compiler` is
 compared with the installed compiler path. `github_repository`,
@@ -271,7 +288,9 @@ path component to the other attempt, and re-rendering the summary from that
 copy, passes the aggregation, the listing and the confirmation, because every
 field then agrees with itself and with the runner. A runner metadata field
 the step does not compare, such as `cpu_model`, `kernel` or a tool version, is
-not detected either. The digest binding shows the records agree with each
+not detected either; the host CPU count, output device/mount and installed
+compiler version are now compared, so a coherent copy on the same host still
+passes but a different host's record does not. The digest binding shows the records agree with each
 other and with this run; it is not a signature, so a reader still trusts the
 workflow that produced them.
 
@@ -360,9 +379,11 @@ output directory inventory is stricter than REQ-087 on one point: a scratch
 directory that survives the best-effort cleanup after the rename is ignored
 by the compiler, but it is an extra entry here and fails the measurement. The
 input digest is taken when the workload is staged and checked again just
-before and just after each build, so a build that rewrote its own input is
-rejected and the recorded digest describes the staged bytes rather than
-whatever was on disk after the build (recheck21 P3-07).
+before and just after each build, so a build that left its own input changed
+is rejected and the recorded digest describes the staged bytes rather than
+whatever was on disk after the build (recheck21 P3-07). A build that rewrote
+the same bytes, or restored the old bytes before exit, leaves the digest
+unchanged and is not detected.
 2. Every produced program must exit 0, write nothing to stderr, and print
    exactly the expected stdout for its workload.
 3. A failed check ends the step with a nonzero status, and a summary that

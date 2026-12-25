@@ -62,6 +62,24 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck26 P3-03: the documentation now states the limits that match the
+  checks. `CHANGELOG.md` scopes the recheck25 semantic and end-of-file
+  entries and the recheck26 P2-01 through P2-07 entries to their tested
+  forms and lists the remaining gaps; `builds.md` states the
+  `--work-dir` cleanup boundary, the source-summary versus staged-byte
+  split, the non-empty-only artifact id/digest confirmation, the exact host
+  checks, the unchanged-digest case and the narrower failure list;
+  `diagnostics.md` scopes the enclosing-position and signature-change help
+  rules to the tested forms.
+- recheck26 P2-13 and P3-02: the aggregation validator now derives the
+  host CPU count, the attempt output directory's device and mount
+  (`mount_point_for`) and the installed compiler's `--version` output, and
+  rejects a record whose `cpu_count`, `output_filesystem_device`,
+  `output_filesystem` or `compiler_version` disagrees; a cross-attempt
+  identity mismatch names the differing fields. The listing step reports a
+  failing cleanup of the previous upload or staging directory and any path
+  left behind after a publication or staging failure independently, instead
+  of letting it escape or be swallowed.
 - recheck26 P2-08 through P2-12: both evidence scanners now classify a
   conditional or loop header by parsing the header expression itself:
   nested `if`/`while`/`for`/`match`/`loop` expressions, `if let`/`while let`
@@ -81,41 +99,43 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   such as U+2160 as identifier characters.
 - recheck26 P2-05 through P2-07: end-of-file completion tracks the
   expression form, the enclosing position and the tokens the missing text
-  would open. A block-level statement candidate that a binary operator
-  turns into a tail value names the tail close instead of a statement
-  semicolon; an unfinished grouped value in `main`, a unit function or a
-  value-returning function names the print statement or the typed
-  replacement it needs, and one in a nested block closes the inner block
-  before the function tail; a `return` inside a branch still owes the
-  function tail, a `return` value in `main` or a unit function offers the
-  bare return, a mismatched return or annotated `let` literal names the
-  replacement, an `Int` condition names a `Bool` comparison and the owed
-  block, and a call argument list at end of file offers removing the
-  argument when the callee may take none. Early end-of-file completions
-  name the missing constructs: a function name still needs `() { }`, a
-  parameter name needs its type, `)` and body, a missing return type
-  still owes the body and tail, `print` still owes `()` and the closers,
-  and `let` / `let x:` owe a name or type, `=`, initializer and `;`.
-  `docs/spec/diagnostics.md` describes the rules and the new parser test
-  parses and checks every named completion.
+  would open for the listed prefixes. A block-level statement candidate
+  that a binary operator turns into a tail value names the tail close
+  instead of a statement semicolon; an unfinished grouped value in `main`,
+  a unit function or a value-returning function names the print statement
+  or the typed replacement it needs, and one in a nested block closes the
+  inner block before the function tail; a `return` inside a branch still
+  owes the function tail, a `return` value in `main` or a unit function
+  offers the bare return, a mismatched return or annotated `let` literal
+  names the replacement, an `Int` condition names a `Bool` comparison and
+  the owed block, and a call argument list at end of file offers removing
+  the argument when the callee may take none. Early end-of-file
+  completions name the missing constructs for the tested prefixes: a
+  function name still needs `() { }`, a parameter name needs its type,
+  `)` and body, a missing return type still owes the body and tail,
+  `print` still owes `()` and the closers, and `let` / `let x:` owe a
+  name or type, `=`, initializer and `;`. `docs/spec/diagnostics.md`
+  describes the rules; the parser test parses and checks the completions
+  it names where the completion can be applied as an edit to the prefix.
 - recheck26 P2-01 through P2-04: semantic help names the edits the
-  enclosing position still needs. Argument errors inside a call use the
-  call's own result type for the sibling replacement and keep the
-  enclosing condition, expected-type, tail or return step. A unit,
-  unary or binary child inside a comparison keeps the comparison's unit
-  peer (replaced with a value of the operator's result type) and the outer
-  print or initializer step; the operator cut describes the enclosing
-  operator's result and samples the wanted type. Statement alternatives
-  report completion only when the help was rewritten, derive the operand
-  type from the operator, and append the print step when the position
-  still needs one; a same-type peer is no longer told to change to its own
-  type, and a condition sample no longer assumes an undeclared `x`.
-  Signature and binding help accounts for recursive calls, fallthrough and
-  a bare `return;`: `main` names removed arguments and value
-  initializers at recursive call sites, a recursive body keeps its return
-  type, a unit tail with a bare return no longer offers a return-type
-  change, and an annotated binding used where a `Bool` is required offers
-  only the value edit.
+  enclosing position still needs for the tested forms. Argument errors
+  inside a call use the call's own result type for the sibling replacement
+  and keep the enclosing condition, expected-type, tail or return step. A
+  unit, unary or binary child inside a comparison keeps the comparison's
+  unit peer (replaced with a value of the operator's result type) and the
+  outer print or initializer step; the operator cut describes the
+  enclosing operator's result and samples the wanted type. Statement
+  alternatives report completion only when the help was rewritten, derive
+  the operand type from the operator, and append the print step when the
+  position still needs one; a same-type peer is no longer told to change
+  to its own type, and a condition sample no longer assumes an undeclared
+  `x`. Signature and binding help accounts for recursive calls,
+  fallthrough and a bare `return;` in the tested bodies: `main` names
+  removed arguments and value initializers at recursive call sites, a
+  recursive body keeps its return type, a unit tail with a bare return no
+  longer offers a return-type change, and an annotated binding used where a
+  `Bool` is required offers only the value edit. Other nested forms
+  outside the tested set are not guaranteed to be complete.
 - recheck26 P1-01 and P3-01: an equality or inequality node reads the
   right operand's syntax type once before checking the left operand, so a
   left operand that fails is checked in a single pass with its sibling as
@@ -134,50 +154,61 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   which metadata the step does not compare, and the recheck24, recheck22
   and recheck21 entries are scoped to the tested peer, statement, EOF and
   listing cases.
-- recheck25 P2-01 through P2-05: semantic help carries the enclosing
-  position into nested errors and completes the edits it names. A call
-  argument, unary operand or binary child inside a comparison names the
-  unit or conflicting sibling edit too, in either operand order, using the
-  sibling's syntax type; direct equality operands select both edits before
-  the outer print step, and an undefined name declares only the sibling's
-  type. An operator inside another operator names the immediate enclosing
-  operator's operand type (`(true + 1) < 2` names an `Int` expression, not a
-  `Bool`), while the enclosing step names the position's need. Moving a
-  call to a statement fills the hole: typed and inferred `let`
-  initializers name the binding's value, a unit tail names the complete
-  value to print, a condition names a self-contained `0 < 1` sample, a
-  parenthesised call drops its parentheses, a string operand that moves to
-  `print` still supplies its replacement, and the unknown-callee statement
-  option declares the function. A signature-change help accounts for the
-  rest of the body: removing a return type is offered only when no
-  reachable tail or value return conflicts, a tail mismatch names every
-  `return` to change, and declaring `main` without parameters names a local
-  `let` binding for each removed parameter the body still reads or the
-  value to print or remove. `docs/spec/diagnostics.md` describes the rules
-  and `docs/spec/conformance.md` links the new tests.
-- recheck25 P2-06 and P2-07: end-of-file completion is centralized over the
-  open-closer stack, the illegal `main` signature flags and the enclosing
-  return type. A grouped `print` or call is classified through its
-  parentheses and a statement form says to remove them first; a literal is
-  classified against the declared type (a matching literal is the tail; a
-  mismatched one names the replacement); closing a call tail is qualified on
-  its type. Inside a value-returning function a statement cut off at end of
-  file (a `let`, assignment, call or `print` argument list, or a block
-  after a condition) names every inner closer, then a tail value, then the
-  function body's own `}`, while a `return` expression and a block-level
-  tail expression keep the plain closer; a nested block counts every inner
-  brace, a missing value-returning body names `{ 0 }` (or `{ true }`), and
-  every end-of-file path names the removal of an illegal `main` signature.
-  The new parser tests also parse and check each named completion.
+- recheck25 P2-01 through P2-05 (partial; completed for the listed cases
+  by recheck26 P2-01 through P2-04): semantic help carries the enclosing
+  position into nested errors for the tested positions. A call argument,
+  unary operand or binary child inside a comparison names the unit or
+  conflicting sibling edit too, in either operand order, using the
+  sibling's syntax type for the tested binary and direct-operand forms;
+  direct equality operands select both edits before the outer print step,
+  and an undefined name declares only the sibling's type. An operator
+  inside another operator names the immediate enclosing operator's operand
+  type (`(true + 1) < 2` names an `Int` expression, not a `Bool`), while
+  the enclosing step names the position's need. Moving a call to a
+  statement fills the hole in the tested positions: typed and inferred
+  `let` initializers name the binding's value, a unit tail names the
+  complete value to print, a condition names a self-contained `0 < 1`
+  sample, a parenthesised call drops its parentheses, a string operand
+  that moves to `print` still supplies its replacement, and the
+  unknown-callee statement option declares the function. A signature-change
+  help accounts for the rest of the body in the tested cases: removing a
+  return type is offered only when no reachable tail or value return
+  conflicts, a tail mismatch names every `return` to change, and declaring
+  `main` without parameters names a local `let` binding for each removed
+  parameter the body still reads or the value to print or remove. Other
+  nested or signature forms remained (recheck26 P2-01 through P2-04).
+  `docs/spec/diagnostics.md` describes the rules and
+  `docs/spec/conformance.md` links the new tests.
+- recheck25 P2-06 and P2-07 (partial; the remaining forms were closed by
+  recheck26 P2-05 through P2-07): end-of-file completion is centralized
+  over the open-closer stack, the illegal `main` signature flags and the
+  enclosing return type for the listed prefixes. A grouped `print` or call
+  is classified through its parentheses and a statement form says to
+  remove them first; a literal is classified against the declared type (a
+  matching literal is the tail; a mismatched one names the replacement);
+  closing a call tail is qualified on its type. Inside a value-returning
+  function a statement cut off at end of file (a `let`, assignment, call
+  or `print` argument list, or a block after a condition) names every
+  inner closer, then a tail value, then the function body's own `}`, while
+  a `return` expression and a block-level tail expression keep the plain
+  closer; a nested block counts every inner brace, a missing
+  value-returning body names `{ 0 }` (or `{ true }`), and the listed
+  end-of-file paths name the removal of an illegal `main` signature. The
+  new parser tests parse and check each named completion for the listed
+  prefixes only; a grouped expression, a statement inside a value-returning
+  body cut off at end of file, and other early completions were still
+  incomplete at that revision.
 - recheck25 P2-12 and P3-02: the aggregation validator requires the stored
   `runner_os`, `runner_arch`, `runner_image_os` and `runner_image_version`
   to equal the runner's variables (an absent variable expects the producer's
-  `unknown` default), `time_tool` to be `/usr/bin/time`, a positive
-  `cpu_count` when present, a non-negative integer
-  `output_filesystem_device`, and `compiler_version` to agree between
-  attempts. A publication failure cleans the manifest and the staging tree
-  independently, so one failing cleanup cannot skip the other or hide the
-  publication error. `builds.md` names the contradictions that fail and the
+  `unknown` default), `time_tool` to be `/usr/bin/time`, and at that
+  revision a positive `cpu_count` when present, a non-negative integer
+  `output_filesystem_device`, and `compiler_version` agreement between
+  attempts (strengthened to exact host values by recheck26 P2-13). A
+  publication failure attempts to clean the manifest and the staging tree
+  independently so one failing cleanup cannot skip the other or hide the
+  publication error; a cleanup that still leaves paths is reported by
+  recheck26 P3-02. `builds.md` names the contradictions that fail and the
   coherent-copy limit.
 - recheck25 P2-08 through P2-11 and P3-01: both scanners split a
   conditional header from its body by whether the header expression has a

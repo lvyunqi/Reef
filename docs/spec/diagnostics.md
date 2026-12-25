@@ -61,12 +61,13 @@ expression's own shape:
   statement step its position needs; when the sibling's type is clear from
   its syntax the help names that type alone, as for `true == missing` or
   `missing == 1`;
-- the edits of an enclosing position are carried into a nested error: an
-  argument, unary operand or binary child inside a call or operator that is
-  itself an operand of `==` or `!=` names the unit sibling's statement and
-  replacement (or the conflicting sibling's type change) as well, and the
-  case where the failing operand is on the left uses the right side's
-  syntax type as its peer;
+- the edits of an enclosing position are carried into a nested error for
+  the tested positions: an argument, unary operand or binary child inside
+  a call or operator that is itself an operand of `==` or `!=` names the
+  unit sibling's statement and replacement (or the conflicting sibling's
+  type change) as well, and the case where the failing operand is on the
+  left uses the right side's syntax type as its peer; other nested forms
+  are not guaranteed to name every remaining edit;
 - the replacement for an operator inside another operator produces the
   immediate enclosing operator's required operand type, not that
   operator's result type (`(true + 1) < 2` names an `Int` expression for the
@@ -77,11 +78,12 @@ expression's own shape:
   self-contained comparison such as `0 < 1`, and a parenthesised call
   drops its parentheses first;
 - a help that changes a function's signature accounts for the rest of the
-  body: removing a return type is only offered when no reachable tail or
-  value return conflicts, changing a tail's expected type names every
-  `return` statement, and declaring `main` without parameters names a local
-  `let` binding for each removed parameter the body still reads, or the
-  value to print or remove when the removed return type had one;
+  body in the tested cases: removing a return type is offered only when no
+  reachable tail, value return or recursive call conflicts, changing a
+  tail's expected type names every `return` statement, and declaring
+  `main` without parameters names a local `let` binding for each removed
+  parameter the body still reads, or the value to print or remove when the
+  removed return type had one;
 - an `E0201` at the end of the file asks for the missing text (there is
   no token to remove) and, when the file still has open blocks, function
   parameter lists, or parentheses, names every closing token still owed —
