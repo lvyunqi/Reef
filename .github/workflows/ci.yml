@@ -264,6 +264,10 @@ jobs:
               if server and repository
               else "unavailable"
           )
+          current_workflow_sha = os.environ.get("GITHUB_WORKFLOW_SHA", "")
+          current_ref = os.environ.get("GITHUB_REF", "")
+          current_runner_os = os.environ.get("RUNNER_OS", "")
+          expected_compiler = str(installed_compiler)
 
           # The record set must be exactly the attempts this step ran, and each record
           # must carry the identity of its own attempt: the measurement index, the
@@ -358,6 +362,38 @@ jobs:
                   fail(
                       "%s records workflow_run_url %r, expected %s"
                       % (path, environment.get("workflow_run_url"), expected_run_url),
+                  )
+              # The stored compiler path, repository, server and workflow SHA
+              # must agree with the runner's own variables (recheck24 P2-12).
+              if environment.get("compiler") != expected_compiler:
+                  fail(
+                      "%s records compiler %r, expected %s"
+                      % (path, environment.get("compiler"), expected_compiler),
+                  )
+              if environment.get("github_repository") != repository:
+                  fail(
+                      "%s records github_repository %r, expected %s"
+                      % (path, environment.get("github_repository"), repository),
+                  )
+              if environment.get("github_server_url") != server:
+                  fail(
+                      "%s records github_server_url %r, expected %s"
+                      % (path, environment.get("github_server_url"), server),
+                  )
+              if current_workflow_sha and environment.get("workflow_sha") != current_workflow_sha:
+                  fail(
+                      "%s records workflow_sha %r, expected %s"
+                      % (path, environment.get("workflow_sha"), current_workflow_sha),
+                  )
+              if current_ref and environment.get("github_ref") != current_ref:
+                  fail(
+                      "%s records github_ref %r, expected %s"
+                      % (path, environment.get("github_ref"), current_ref),
+                  )
+              if current_runner_os and environment.get("runner_os") != current_runner_os:
+                  fail(
+                      "%s records runner_os %r, expected %s"
+                      % (path, environment.get("runner_os"), current_runner_os),
                   )
               generated_digest = environment.get("generated_workload_sha256")
               if not hex64(generated_digest):
@@ -744,9 +780,10 @@ jobs:
           )
           expected_set = set(expected_paths)
           problem = None
-          # Validate the complete set BEFORE copying anything: the upload step runs with
-          # always(), so a staged file left in the upload directory would still reach
-          # the artifact even when this step fails (recheck21 follow-up).
+          # Validate the complete set BEFORE copying anything, and gate the
+          # upload step on this step's success, so a staged file left in the
+          # upload directory cannot reach the artifact when this step fails
+          # (recheck21 follow-up, recheck24 P3-02).
           found = []
           if root.is_dir():
               for path in sorted(root.rglob("*")):
@@ -841,6 +878,22 @@ jobs:
                   entries = []
           if problem is not None or not entries:
               shutil.rmtree(staging, ignore_errors=True)
+          publication_problem = None
+          if problem is None and entries:
+              manifest = {
+                  "expected_attempts": expected_attempts,
+                  "files": entries,
+              }
+              try:
+                  manifest_path.write_text(
+                      json.dumps(manifest, indent=2, sort_keys=True) + "\n",
+                      encoding="utf-8",
+                  )
+                  staging.rename(upload_root)
+              except OSError as error:
+                  publication_problem = "cannot publish the measurement records: %s" % error
+                  manifest_path.unlink(missing_ok=True)
+                  shutil.rmtree(staging, ignore_errors=True)
           lines_out = ["", "#### Measurement records", ""]
           if problem is not None:
               lines_out.append("::error::%s" % problem)
@@ -849,16 +902,10 @@ jobs:
                   lines_out.append("No report.json or summary.md was produced by this run.")
               else:
                   lines_out.append("The measurement directory was never created.")
+          elif publication_problem is not None:
+              lines_out.append("::error::%s" % publication_problem)
+              problem = publication_problem
           else:
-              manifest = {
-                  "expected_attempts": expected_attempts,
-                  "files": entries,
-              }
-              manifest_path.write_text(
-                  json.dumps(manifest, indent=2, sort_keys=True) + "\n",
-                  encoding="utf-8",
-              )
-              staging.rename(upload_root)
               lines_out.append("Retained for this revision:")
               lines_out.append("")
               for entry in entries:
@@ -923,10 +970,18 @@ jobs:
               # The upload is gated on the listing step, so an unsuccessful
               # listing is the first thing to report regardless of any
               # manifest or outputs that happen to be present (recheck23
-              # P3-03).
-              manifest_problem = (
-                  "the listing step failed before staging any record"
-              )
+              # P3-03). A late listing failure may already have staged files,
+              # so do not claim nothing was staged (recheck24 P3-02).
+              lines = [
+                  "",
+                  "#### Measurement record upload",
+                  "",
+                  "::error::The listing step failed; the measurement record upload was skipped.",
+                  "",
+              ]
+              with summary_path.open("a", encoding="utf-8") as handle:
+                  handle.write("\n".join(lines))
+              raise SystemExit(1)
           elif not manifest_path.is_file():
               # A failed measurement that produced nothing leaves no manifest; a
               # successful one must always have one (recheck21 P2-12).

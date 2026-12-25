@@ -56,6 +56,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck24 P2-12 and P3-02: the aggregation validator now requires the
+  stored `compiler` path, `github_repository`, `github_server_url`,
+  `workflow_sha`, `github_ref` and `runner_os` to equal the runner's own
+  variables, and a failed listing is reported as "listing failed; upload
+  skipped" without claiming nothing was staged; a failure publishing the
+  manifest or renaming the staging tree removes the temporary tree.
 - recheck24 P3-01 and P2-08 through P2-11: the scanners keep a loop
   label apostrophe so `break flag || { ... }` stays a live disjunction
   while a labelled `break 'outer || { ... }` closure is skipped; a
