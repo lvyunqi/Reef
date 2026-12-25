@@ -56,6 +56,27 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck25 P2-01 through P2-05: semantic help carries the enclosing
+  position into nested errors and completes the edits it names. A call
+  argument, unary operand or binary child inside a comparison names the
+  unit or conflicting sibling edit too, in either operand order, using the
+  sibling's syntax type; direct equality operands select both edits before
+  the outer print step, and an undefined name declares only the sibling's
+  type. An operator inside another operator names the immediate enclosing
+  operator's operand type (`(true + 1) < 2` names an `Int` expression, not a
+  `Bool`), while the enclosing step names the position's need. Moving a
+  call to a statement fills the hole: typed and inferred `let`
+  initializers name the binding's value, a unit tail names the complete
+  value to print, a condition names a self-contained `0 < 1` sample, a
+  parenthesised call drops its parentheses, a string operand that moves to
+  `print` still supplies its replacement, and the unknown-callee statement
+  option declares the function. A signature-change help accounts for the
+  rest of the body: removing a return type is offered only when no
+  reachable tail or value return conflicts, a tail mismatch names every
+  `return` to change, and declaring `main` without parameters names a local
+  `let` binding for each removed parameter the body still reads or the
+  value to print or remove. `docs/spec/diagnostics.md` describes the rules
+  and `docs/spec/conformance.md` links the new tests.
 - recheck25 P2-06 and P2-07: end-of-file completion is centralized over the
   open-closer stack, the illegal `main` signature flags and the enclosing
   return type. A grouped `print` or call is classified through its

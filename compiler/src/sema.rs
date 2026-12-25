@@ -36,7 +36,7 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
     };
     let main_function = &program.functions[main_index];
     if !main_function.params.is_empty() || main_function.return_type.is_some() {
-        return Err(bad_main_signature(&main_function.name_loc));
+        return Err(bad_main_signature(main_function));
     }
 
     // The parameter-count limit is a declaration check: it runs over every
@@ -98,6 +98,10 @@ enum Context {
     Return(HType),
     /// An expression checked against an explicit expected type.
     Expected(HType),
+    /// The initializer of an annotated `let` binding: the expression must
+    /// produce the annotated type and a help that moves a call to a
+    /// statement must still initialize the binding (recheck25 P2-04).
+    ExpectedInit(HType),
     /// The tail expression of a function body that can complete normally,
     /// whose type is the function's declared return type (REQ-032). The
     /// help of a value-discarding mistake must keep a value of that type:
@@ -149,10 +153,33 @@ enum Context {
     Init,
 }
 
+impl Context {
+    /// Treats an annotated `let` initializer like the plain expected type
+    /// for checks and help that do not need to name the binding.
+    fn normalized(self) -> Context {
+        match self {
+            Context::ExpectedInit(ty) => Context::Expected(ty),
+            other => other,
+        }
+    }
+}
+
+/// A sample value of `ty` for a help sentence, such as `0` or `false`.
+fn sample_value(ty: HType) -> &'static str {
+    match ty {
+        HType::Int => "0",
+        HType::Bool => "false",
+        HType::Unit => "()",
+    }
+}
+
 /// A checker for one function body.
 struct Checker<'a> {
     program: &'a ast::Program,
     names: &'a HashMap<String, usize>,
+    /// The body of the function being checked, for help that must account
+    /// for its returns and reachable tail (recheck25 P2-05).
+    function_body: &'a ast::Block,
     scopes: Vec<HashMap<String, Binding>>,
     next_slot: u32,
     loop_depth: u32,
@@ -168,10 +195,10 @@ struct Checker<'a> {
     parenthesised: bool,
 }
 
-fn check_function(
-    program: &ast::Program,
-    names: &HashMap<String, usize>,
-    function: &ast::Function,
+fn check_function<'a>(
+    program: &'a ast::Program,
+    names: &'a HashMap<String, usize>,
+    function: &'a ast::Function,
 ) -> Result<hir::Function, Diagnostic> {
     let mut seen = HashSet::new();
     for param in &function.params {
@@ -200,6 +227,7 @@ fn check_function(
     let mut checker = Checker {
         program,
         names,
+        function_body: &function.body,
         scopes: vec![params],
         next_slot: function.params.len() as u32,
         loop_depth: 0,
@@ -291,7 +319,7 @@ impl Checker<'_> {
                 let (init, binding_type) = match ty {
                     Some(annotation) => {
                         let annotation = ast_type(*annotation);
-                        let init = match self.expected(init, annotation) {
+                        let init = match self.expected_let_init(init, annotation) {
                             Ok(checked) => checked,
                             Err(diagnostic)
                                 if diagnostic.code == codes::E1105
@@ -393,7 +421,11 @@ impl Checker<'_> {
                 }
                 None => {
                     if self.return_type != HType::Unit {
-                        return Err(bare_return_in_value_function(kw_loc, self.return_type));
+                        return Err(bare_return_in_value_function(
+                            kw_loc,
+                            self.return_type,
+                            self.function_body,
+                        ));
                     }
                     Ok(hir::Stmt::Return { value: None })
                 }
@@ -570,6 +602,39 @@ impl Checker<'_> {
         Err(type_mismatch(checked.location, expected, found))
     }
 
+    /// Checks an annotated `let` initializer against its annotation with
+    /// the initializer context, so a help that moves a call or `print` to
+    /// a statement also names the value that keeps the binding
+    /// (recheck25 P2-04).
+    fn expected_let_init(
+        &mut self,
+        expr: &ast::Expr,
+        expected: HType,
+    ) -> Result<hir::Expr, Diagnostic> {
+        if let ExprKind::Print { kw_loc, args } = &expr.kind {
+            self.print_arguments(args)?;
+            let wrapped = is_parenthesised(expr);
+            return Err(print_where_value_in(
+                *kw_loc,
+                Context::ExpectedInit(expected),
+                wrapped,
+            ));
+        }
+        let checked = self.infer_in(expr, Context::ExpectedInit(expected))?;
+        let found = checked.ty;
+        if found == expected {
+            return Ok(checked);
+        }
+        if found == HType::Unit {
+            return Err(unit_where_value_parenthesised(
+                checked.location,
+                Context::ExpectedInit(expected),
+                expr,
+            ));
+        }
+        Err(type_mismatch(checked.location, expected, found))
+    }
+
     /// Checks the tail expression of a function body that can complete
     /// normally against the declared return type. On a mismatch the help
     /// must keep the function's required value (recheck6 A3).
@@ -617,7 +682,12 @@ impl Checker<'_> {
                 Context::Tail(expected),
             ));
         }
-        Err(type_mismatch(checked.location, expected, found))
+        Err(type_mismatch_in_tail(
+            checked.location,
+            expected,
+            found,
+            block_has_value_return(self.function_body),
+        ))
     }
 
     /// Checks the operand of `return expr;` against the declared return type.
@@ -661,10 +731,11 @@ impl Checker<'_> {
                 Context::Return(self.return_type),
             ));
         }
-        Err(type_mismatch(
+        Err(type_mismatch_in_return(
             checked.location,
             self.return_type,
             checked.ty,
+            self.function_body,
         ))
     }
 
@@ -700,6 +771,50 @@ impl Checker<'_> {
             }
         }
         Ok(checked)
+    }
+
+    /// The type an expression will have when it checks, read from the
+    /// syntax and the visible bindings without reporting anything. Used
+    /// only to enrich the help of an earlier operand's error with the
+    /// sibling's type (recheck25 P2-02).
+    fn probe_type(&self, expr: &ast::Expr) -> Option<HType> {
+        match &expr.kind {
+            ExprKind::Paren(inner) => self.probe_type(inner),
+            ExprKind::Print { .. } => Some(HType::Unit),
+            ExprKind::Int(_) => Some(HType::Int),
+            ExprKind::Bool(_) => Some(HType::Bool),
+            ExprKind::Str(_) => None,
+            ExprKind::Var { name, .. } => {
+                if let Some(binding) = self.lookup(name) {
+                    Some(binding.ty)
+                } else {
+                    self.names
+                        .get(name)
+                        .map(|&index| function_return_type(&self.program.functions[index]))
+                }
+            }
+            ExprKind::Call { name, .. } => self
+                .names
+                .get(name)
+                .map(|&index| function_return_type(&self.program.functions[index])),
+            ExprKind::Unary { op, .. } => Some(match op {
+                UnOp::Neg => HType::Int,
+                UnOp::Not => HType::Bool,
+            }),
+            ExprKind::Binary { op, .. } => Some(binary_result_type(*op)),
+        }
+    }
+
+    /// Appends the enclosing position's edit to a diagnostic raised inside
+    /// an expression whose own result has type `result`: once the inner
+    /// error is fixed, the enclosing operator or comparison may still need
+    /// its other operand repaired (recheck25 P2-01).
+    fn with_enclosing_step(&self, mut diagnostic: Diagnostic, result: HType) -> Diagnostic {
+        if let Some(clause) = enclosing_operand_step(self.context, result) {
+            let help = diagnostic.help.trim_end_matches('.');
+            diagnostic.help = format!("{help}, and {clause}.");
+        }
+        diagnostic
     }
 
     fn infer(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
@@ -763,20 +878,22 @@ impl Checker<'_> {
                         self.parenthesised,
                     ));
                 }
+                let callee_return = function_return_type(declared);
                 let mut checked = Vec::with_capacity(args.len());
                 for (arg, param_type) in args.iter().zip(params.iter()) {
-                    checked.push(self.expected(arg, *param_type)?);
+                    match self.expected(arg, *param_type) {
+                        Ok(value) => checked.push(value),
+                        Err(diagnostic) => {
+                            return Err(self.with_enclosing_step(diagnostic, callee_return));
+                        }
+                    }
                 }
                 Ok(hir::Expr {
                     kind: hir::ExprKind::Call {
                         function: index,
                         args: checked,
                     },
-                    ty: match declared.return_type {
-                        Some(Type::Int) => HType::Int,
-                        Some(Type::Bool) => HType::Bool,
-                        None => HType::Unit,
-                    },
+                    ty: callee_return,
                     location,
                 })
             }
@@ -784,7 +901,9 @@ impl Checker<'_> {
                 // A parenthesised `print` reaches the checker here; keep the
                 // same argument-first ordering as the direct position, and
                 // keep the tail-aware help of a non-unit function (A3).
-                self.print_arguments(args)?;
+                if let Err(diagnostic) = self.print_arguments(args) {
+                    return Err(self.with_enclosing_step(diagnostic, HType::Unit));
+                }
                 Err(print_where_value_in(
                     *kw_loc,
                     self.context,
@@ -810,10 +929,17 @@ impl Checker<'_> {
                 // When the operator sits inside an operand whose surrounding
                 // position rejects an outer result, the operand carries that
                 // outer mismatch through as well (recheck12 A1).
+                let operand_wrapped = is_parenthesised(operand);
                 let operand_context = unary_operand_context(self.context, *op, wanted, result);
                 let operand = self.value_in(operand, operand_context)?;
                 if operand.ty != wanted {
-                    return Err(bad_unary_operand(*op_loc, *op, operand.ty, self.context));
+                    return Err(bad_unary_operand(
+                        *op_loc,
+                        *op,
+                        operand.ty,
+                        self.context,
+                        operand_wrapped,
+                    ));
                 }
                 Ok(hir::Expr {
                     kind: hir::ExprKind::Unary {
@@ -840,7 +966,28 @@ impl Checker<'_> {
                 let (lhs, rhs) = match op {
                     BinOp::Eq | BinOp::Ne => {
                         let lhs_context = comparison_operand_context(self.context, None, false);
-                        let lhs = self.value_in(lhs, lhs_context)?;
+                        let lhs = match self.value_in(lhs, lhs_context) {
+                            Ok(value) => value,
+                            Err(diagnostic) => {
+                                // The left operand failed before the right
+                                // side's type was known. When that type is
+                                // clear from the syntax, check the left side
+                                // again with the sibling as its peer so the
+                                // help names both operand edits (recheck25
+                                // P2-02).
+                                if let Some(peer) = self.probe_type(rhs) {
+                                    let lhs_context = comparison_operand_context(
+                                        self.context,
+                                        Some(peer),
+                                        rhs_wrapped,
+                                    );
+                                    if let Err(with_peer) = self.value_in(lhs, lhs_context) {
+                                        return Err(with_peer);
+                                    }
+                                }
+                                return Err(diagnostic);
+                            }
+                        };
                         // The right operand sees the left operand's type,
                         // including unit: unit can never be an operand of
                         // `==` or `!=`, so the help must say to replace the
@@ -1089,13 +1236,140 @@ fn missing_main() -> Diagnostic {
     )
 }
 
-fn bad_main_signature(location: &Location) -> Diagnostic {
+/// Collects the variable names used anywhere in a block, including
+/// assignment targets, so a signature-change help can name the bindings it
+/// removes (recheck25 P2-05).
+fn collect_used_names(block: &ast::Block, used: &mut HashSet<String>) {
+    for statement in &block.statements {
+        match statement {
+            Stmt::Let { init, .. } => collect_expr_names(init, used),
+            Stmt::Assign { name, value, .. } => {
+                used.insert(name.clone());
+                collect_expr_names(value, used);
+            }
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, body) in branches {
+                    collect_expr_names(cond, used);
+                    collect_used_names(body, used);
+                }
+                if let Some(body) = else_block {
+                    collect_used_names(body, used);
+                }
+            }
+            Stmt::While { cond, body } => {
+                collect_expr_names(cond, used);
+                collect_used_names(body, used);
+            }
+            Stmt::Loop { body } => collect_used_names(body, used),
+            Stmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    collect_expr_names(value, used);
+                }
+            }
+            Stmt::Expr { expr } => collect_expr_names(expr, used),
+            Stmt::Block(body) => collect_used_names(body, used),
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        }
+    }
+    if let Some(tail) = &block.tail {
+        collect_expr_names(tail, used);
+    }
+}
+
+fn collect_expr_names(expr: &ast::Expr, used: &mut HashSet<String>) {
+    match &expr.kind {
+        ExprKind::Var { name, .. } => {
+            used.insert(name.clone());
+        }
+        ExprKind::Paren(inner) => collect_expr_names(inner, used),
+        ExprKind::Unary { operand, .. } => collect_expr_names(operand, used),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            collect_expr_names(lhs, used);
+            collect_expr_names(rhs, used);
+        }
+        ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
+            for arg in args {
+                collect_expr_names(arg, used);
+            }
+        }
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
+    }
+}
+
+/// Whether the block contains a `return` statement with a value, which a
+/// return-type change must also adapt.
+fn block_has_value_return(block: &ast::Block) -> bool {
+    count_value_returns(block) > 0
+}
+
+/// Counts the `return expr;` statements anywhere in the block.
+fn count_value_returns(block: &ast::Block) -> usize {
+    let mut count = 0;
+    for statement in &block.statements {
+        match statement {
+            Stmt::Return { value, .. } if value.is_some() => count += 1,
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                for (_, body) in branches {
+                    count += count_value_returns(body);
+                }
+                if let Some(body) = else_block {
+                    count += count_value_returns(body);
+                }
+            }
+            Stmt::While { body, .. } | Stmt::Loop { body } | Stmt::Block(body) => {
+                count += count_value_returns(body);
+            }
+            _ => {}
+        }
+    }
+    count
+}
+
+fn bad_main_signature(function: &ast::Function) -> Diagnostic {
+    let location = &function.name_loc;
+    let mut used = HashSet::new();
+    collect_used_names(&function.body, &mut used);
+    let mut help = "declare `main` as `fn main() { ... }`".to_string();
+    // A removed parameter that the body still reads must become a local
+    // binding, and a removed return type with a value tail or return must
+    // print or drop that value (recheck25 P2-05).
+    let bindings: Vec<String> = function
+        .params
+        .iter()
+        .filter(|param| used.contains(&param.name))
+        .map(|param| {
+            format!(
+                "declare `let {} = {};` inside `main` before its use",
+                param.name,
+                sample_value(ast_type(param.ty))
+            )
+        })
+        .collect();
+    if !bindings.is_empty() {
+        help.push_str(", and ");
+        help.push_str(&bindings.join(", "));
+    }
+    if function.return_type.is_some() {
+        let has_tail = function.body.tail.is_some() && block_completes(&function.body);
+        if has_tail || block_has_value_return(&function.body) {
+            help.push_str(
+                ", and print or remove the returned value in the body because `main` returns no value",
+            );
+        }
+    }
+    help.push('.');
     Diagnostic::new(
         codes::E1006,
         *location,
         "`main` must take no parameters and declare no return type",
         "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
-        "declare `main` as `fn main() { ... }`.",
+        help,
     )
 }
 
@@ -1246,6 +1520,12 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                     None if peer == Some(HType::Unit) => format!(
                         "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, and replace the `()` operand with a value of the same type"
                     ),
+                    // The sibling's type is known: only a declaration of
+                    // that type makes the comparison check (recheck25 P2-02).
+                    None if let Some(ty) = peer => format!(
+                        "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling",
+                        ty.name()
+                    ),
                     None => format!(
                         "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type"
                     ),
@@ -1336,6 +1616,9 @@ fn function_used_as_value(
                     enclosing_return.name()
                 )
             }
+        }
+        Context::ExpectedInit(expected) => {
+            return function_used_as_value_init(location, name, function_type, expected);
         }
         Context::Expected(expected) => {
             if expected == HType::Unit {
@@ -1486,19 +1769,41 @@ fn function_used_as_value(
         Context::OperandCut {
             wanted,
             peer,
+            peer_wrapped,
             result,
             needed,
             kind,
             source,
             produces,
-            ..
         } => {
             let step = outer_need_step(kind, needed, result, source, produces);
             match wanted {
+                Some(wanted) if function_type == wanted && peer == Some(HType::Unit) => {
+                    let unwrap = if peer_wrapped {
+                        "remove the parentheses around the `()` operand, "
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "call the function as `{name}(...)` to produce the `{}` operand, then {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type, {step}.",
+                        wanted.name(),
+                        operand_article(wanted)
+                    )
+                }
                 Some(wanted) if function_type == wanted => format!(
                     "call the function as `{name}(...)` to produce the `{}` operand, {step}.",
                     wanted.name()
                 ),
+                _ if function_type == HType::Unit && peer == Some(HType::Unit) => {
+                    let unwrap = if peer_wrapped {
+                        "remove the parentheses around the `()` operand, "
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "call the function as a statement `{name}(...);`; it returns no value; {unwrap}call the `()` operand as a statement too and replace both operands with values of the same type, {step}."
+                    )
+                }
                 _ if function_type == HType::Unit => {
                     format!(
                         "call the function as a statement `{name}(...);`; it returns no value, {step}."
@@ -1526,6 +1831,43 @@ fn function_used_as_value(
                 ),
             }
         }
+    };
+    Diagnostic::new(
+        codes::E1008,
+        *location,
+        format!("function `{name}` cannot be used as a value"),
+        reason,
+        help,
+    )
+}
+
+/// E1008 in an annotated `let` initializer: the binding needs a value of
+/// the annotated type, so moving a unit call to a statement must also give
+/// the variable a value (recheck25 P2-04).
+fn function_used_as_value_init(
+    location: &Location,
+    name: &str,
+    function_type: HType,
+    expected: HType,
+) -> Diagnostic {
+    let reason = "a function name may appear only as the callee of a call, and Reef has no first-class functions.";
+    let help = if function_type == expected {
+        format!(
+            "call the function as `{name}(...)` to initialize the variable with its `{}` result.",
+            function_type.name()
+        )
+    } else if function_type == HType::Unit {
+        format!(
+            "call the function as a statement `{name}(...);`, then initialize the variable with a value of type `{}` such as `{}`; it returns no value.",
+            expected.name(),
+            sample_value(expected)
+        )
+    } else {
+        format!(
+            "call the function as `{name}(...)` in a statement, then initialize the variable with a value of type `{}`, because its result is `{}`.",
+            expected.name(),
+            function_type.name()
+        )
     };
     Diagnostic::new(
         codes::E1008,
@@ -1591,6 +1933,9 @@ fn variable_called_as_function(
                     variable_type.name()
                 )
             }
+        }
+        Context::ExpectedInit(expected) => {
+            return variable_called_as_function_init(location, name, variable_type, expected);
         }
         Context::Expected(expected) => {
             if expected == HType::Unit {
@@ -1672,15 +2017,27 @@ fn variable_called_as_function(
         Context::OperandCut {
             wanted,
             peer,
+            peer_wrapped,
             result,
             needed,
             kind,
             source,
             produces,
-            ..
         } => {
             let step = outer_need_step(kind, needed, result, source, produces);
             match wanted {
+                Some(wanted) if variable_type == wanted && peer == Some(HType::Unit) => {
+                    let unwrap = if peer_wrapped {
+                        "remove the parentheses around the `()` operand, "
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "remove the argument list after `{name}` to use its `{}` value as the operand, then {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type, {step}.",
+                        wanted.name(),
+                        operand_article(wanted)
+                    )
+                }
                 Some(wanted) if variable_type == wanted => format!(
                     "remove the argument list after `{name}` to use its `{}` value as the operand, {step}.",
                     wanted.name()
@@ -1705,6 +2062,36 @@ fn variable_called_as_function(
                 ),
             }
         },
+    };
+    Diagnostic::new(
+        codes::E1007,
+        *location,
+        format!("variable `{name}` cannot be called"),
+        reason,
+        help,
+    )
+}
+
+/// E1007 in an annotated `let` initializer: removing the argument list
+/// must produce the annotated type and keep the binding (recheck25 P2-04).
+fn variable_called_as_function_init(
+    location: &Location,
+    name: &str,
+    variable_type: HType,
+    expected: HType,
+) -> Diagnostic {
+    let reason = "a variable holds a value of type `Int` or `Bool`, and only declared functions can be called.";
+    let help = if variable_type == expected {
+        format!(
+            "remove the argument list after `{name}` to initialize the variable with its `{}` value, or rename the call to the function you meant.",
+            expected.name()
+        )
+    } else {
+        format!(
+            "remove the argument list after `{name}` and initialize the variable with a value of type `{}`, because `{name}` has type `{}`, or rename the call to the function you meant.",
+            expected.name(),
+            variable_type.name()
+        )
     };
     Diagnostic::new(
         codes::E1007,
@@ -1797,7 +2184,13 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
             "{declare} a value type and call it as `{name}(...)`, or call it as a statement `{name}(...);`."
         ),
         Context::Init => format!(
-            "{declare} a value type and call it as `{name}(...)` to initialize the variable, or call it as a statement `{name}(...);` first and then initialize the variable with a value such as `0`."
+            "{declare} a value type and call it as `{name}(...)` to initialize the variable, or declare it to return nothing and call it as a statement `{name}(...);` first and then initialize the variable with a value such as `0`."
+        ),
+        Context::ExpectedInit(expected) => format!(
+            "{declare} `{}` and call it as `{name}(...)` to initialize the variable, or declare it to return nothing and call it as a statement `{name}(...);` first and then initialize the variable with a value of type `{}` such as `{}`.",
+            expected.name(),
+            expected.name(),
+            sample_value(expected)
         ),
         Context::Expected(HType::Unit) | Context::Tail(HType::Unit) => format!(
             "declare the function at the top level to return nothing and call it as a statement `{name}(...);`, or declare it to return a value type and print the result in a statement."
@@ -1878,6 +2271,24 @@ fn wrong_argument_count(
             } else {
                 format!(
                     "{call} and compare its `{}` result, as in `{name}(...) > 0`, because a condition needs a `Bool`.",
+                    callee_return.name()
+                )
+            }
+        }
+        Context::ExpectedInit(needed) if needed != HType::Unit => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == needed {
+                format!("{call}.")
+            } else if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then initialize the variable with a value of type `{}` such as `{}`, because the function returns no value.",
+                    needed.name(),
+                    sample_value(needed)
+                )
+            } else {
+                format!(
+                    "{call}, then initialize the variable with a value of type `{}` instead, because `{name}(...)` returns `{}`.",
+                    needed.name(),
                     callee_return.name()
                 )
             }
@@ -2023,6 +2434,18 @@ fn wrong_argument_count(
                         operand_article(result)
                     )
                 }
+                Some(wanted) if callee_return == wanted && peer == Some(HType::Unit) => {
+                    let unwrap = if peer_wrapped {
+                        "remove the parentheses around the `()` operand, "
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{call} to produce {} value, then {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type, {step}.",
+                        type_article(wanted),
+                        operand_article(wanted)
+                    )
+                }
                 Some(wanted) if callee_return == wanted => {
                     format!(
                         "{call} and use its `{}` result as the operand, {step}.",
@@ -2147,7 +2570,7 @@ fn outer_value_need(context: Context) -> Option<(HType, NeedKind)> {
         // so the operand help must also say to print the result in a
         // statement (recheck17 R17-P2-02).
         Context::Tail(ty) => Some((ty, NeedKind::Tail)),
-        Context::Expected(ty) => Some((ty, NeedKind::Expected)),
+        Context::Expected(ty) | Context::ExpectedInit(ty) => Some((ty, NeedKind::Expected)),
         // An operand position of an enclosing operator requires the
         // operator's operand type, so an inner operator whose result is
         // another type can carry that requirement down (recheck12 A1).
@@ -2160,6 +2583,111 @@ fn outer_value_need(context: Context) -> Option<(HType, NeedKind)> {
     }
 }
 
+/// The edit an enclosing position still needs after an expression whose
+/// result type is `result` is repaired: an equality sibling that is unit or
+/// has another type is named with its replacement, and an outer position
+/// step is appended when the enclosing operator's result still cannot
+/// satisfy it (recheck25 P2-01).
+fn enclosing_operand_step(context: Context, result: HType) -> Option<String> {
+    match context.normalized() {
+        Context::OperandSame(Some(HType::Unit), claimed) => {
+            let text = if result == HType::Unit {
+                "call both operands as statements first and compare two values of the same type, because neither `()` operand can be compared".to_string()
+            } else {
+                let unwrap = if claimed {
+                    "remove the parentheses around the `()` operand, "
+                } else {
+                    ""
+                };
+                format!(
+                    "{unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                    operand_article(result)
+                )
+            };
+            Some(text)
+        }
+        Context::OperandSame(Some(ty), _) if ty != HType::Unit && result != ty => {
+            if result == HType::Unit {
+                Some(format!(
+                    "call the function as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                    operand_article(ty)
+                ))
+            } else {
+                Some(format!(
+                    "change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
+                    ty.name(),
+                    operand_article(result)
+                ))
+            }
+        }
+        Context::OperandSame(None, _) if result == HType::Unit => Some(
+            "call the function as a statement and compare two values of the same type, because unit cannot be an operand of `==` or `!=`"
+                .to_string(),
+        ),
+        Context::OperandCut {
+            wanted,
+            peer,
+            peer_wrapped,
+            result: outer_result,
+            needed,
+            kind,
+            source,
+            produces,
+        } => {
+            if let Some(ty) = wanted
+                && result != ty
+            {
+                let _ = peer_wrapped;
+                return Some(format!(
+                    "the operator needs an operand of type `{}`, so use {} instead, {}",
+                    ty.name(),
+                    operand_article(ty),
+                    outer_need_step(kind, needed, outer_result, source, produces)
+                        .trim_start_matches("and ")
+                ));
+            }
+            let mut clauses: Vec<String> = Vec::new();
+            match peer {
+                Some(HType::Unit) => {
+                    let unwrap = if peer_wrapped {
+                        "remove the parentheses around the `()` operand, "
+                    } else {
+                        ""
+                    };
+                    if outer_result == HType::Unit {
+                        clauses.push(format!(
+                            "{unwrap}call the `()` operand as a statement too, because unit cannot be an operand of `==` or `!=`"
+                        ));
+                    } else {
+                        clauses.push(format!(
+                            "{unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                            operand_article(outer_result)
+                        ));
+                    }
+                }
+                Some(ty) if ty != HType::Unit && outer_result != ty => {
+                    clauses.push(format!(
+                        "change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
+                        ty.name(),
+                        operand_article(outer_result)
+                    ));
+                }
+                _ => {}
+            }
+            if needed != outer_result {
+                let step = outer_need_step(kind, needed, outer_result, source, produces);
+                clauses.push(step.trim_start_matches("and ").to_string());
+            }
+            if clauses.is_empty() {
+                None
+            } else {
+                Some(clauses.join(", then "))
+            }
+        }
+        _ => None,
+    }
+}
+
 /// The operand context for a unary operator: when the operator sits inside an
 /// operand whose position already rejects an outer result, the outer
 /// mismatch is kept so the help names the operator the position actually
@@ -2168,6 +2696,8 @@ fn outer_value_need(context: Context) -> Option<(HType, NeedKind)> {
 /// operand type (recheck12 A1).
 fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType) -> Context {
     if let Context::OperandCut {
+        peer,
+        peer_wrapped,
         result: outer_result,
         needed,
         kind,
@@ -2177,8 +2707,8 @@ fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType)
     } = outer
     {
         return Context::OperandCut {
-            peer: None,
-            peer_wrapped: false,
+            peer,
+            peer_wrapped,
             wanted: Some(wanted),
             result: outer_result,
             needed,
@@ -2198,6 +2728,25 @@ fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType)
             result,
             needed,
             kind,
+            source,
+            produces,
+        };
+    }
+    // A unary operator inside a comparison with a known non-unit peer must
+    // still produce that peer's type, so its operand keeps the peer
+    // requirement (recheck25 P2-01).
+    if let Context::OperandSame(Some(ty), peer_wrapped) = outer
+        && ty != HType::Unit
+        && result != ty
+    {
+        let (source, produces) = unary_source(op);
+        return Context::OperandCut {
+            wanted: Some(wanted),
+            peer: Some(ty),
+            peer_wrapped,
+            result,
+            needed: ty,
+            kind: NeedKind::Operand,
             source,
             produces,
         };
@@ -2236,6 +2785,8 @@ fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> C
     // Keep an outer mismatch already recorded by an enclosing operator; this
     // operator only adds its direct operand requirement (recheck12 A1).
     if let Context::OperandCut {
+        peer,
+        peer_wrapped,
         result: outer_result,
         needed,
         kind,
@@ -2245,8 +2796,8 @@ fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> C
     } = outer
     {
         return Context::OperandCut {
-            peer: None,
-            peer_wrapped: false,
+            peer,
+            peer_wrapped,
             wanted: Some(wanted),
             result: outer_result,
             needed,
@@ -2345,7 +2896,12 @@ fn required_type(context: Context) -> Option<HType> {
     match context {
         Context::Condition => Some(HType::Bool),
         Context::Return(ty) if ty != HType::Unit => Some(ty),
-        Context::Expected(ty) | Context::Tail(ty) | Context::Operand(ty) if ty != HType::Unit => {
+        Context::Expected(ty)
+        | Context::ExpectedInit(ty)
+        | Context::Tail(ty)
+        | Context::Operand(ty)
+            if ty != HType::Unit =>
+        {
             Some(ty)
         }
         Context::OperandSame(Some(ty), _) if ty != HType::Unit => Some(ty),
@@ -2370,7 +2926,14 @@ fn binary_result_type(op: BinOp) -> HType {
     }
 }
 
-fn bad_unary_operand(location: Location, op: UnOp, operand: HType, context: Context) -> Diagnostic {
+fn bad_unary_operand(
+    location: Location,
+    op: UnOp,
+    operand: HType,
+    context: Context,
+    operand_wrapped: bool,
+) -> Diagnostic {
+    let context = context.normalized();
     let (symbol, wanted) = match op {
         UnOp::Neg => ("-", "Int"),
         UnOp::Not => ("!", "Bool"),
@@ -2385,8 +2948,12 @@ fn bad_unary_operand(location: Location, op: UnOp, operand: HType, context: Cont
         Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
     );
     let condition = context == Context::Condition;
+    // The enclosing operator's required operand type, when this expression
+    // is an operand of a cut: replacing the whole operator expression must
+    // produce that type, not the outer operator's result (recheck25 P2-03).
     let cut_step = match context {
         Context::OperandCut {
+            wanted: enclosing_wanted,
             needed,
             kind,
             source,
@@ -2398,6 +2965,7 @@ fn bad_unary_operand(location: Location, op: UnOp, operand: HType, context: Cont
             Some((
                 step.strip_prefix("and ").unwrap_or(&step).to_string(),
                 outer_result,
+                enclosing_wanted,
             ))
         }
         _ => None,
@@ -2410,17 +2978,28 @@ fn bad_unary_operand(location: Location, op: UnOp, operand: HType, context: Cont
     // position (`if -true {}`, `fn main() { !1 }`), fixing the operand would
     // still fail there, so the help names the type the position needs or
     // the print step (review-9a99154 3, recheck23 P2-04).
-    let help = if let Some((step, outer_result)) = cut_step {
-        if outer_result != result {
-            // The enclosing operator needs another type: fixing only this
-            // operand still leaves a wrong operand for it (recheck24 P2-04).
+    let help = if let Some((step, outer_result, enclosing_wanted)) = cut_step {
+        let _ = outer_result;
+        if let Some(ty) = enclosing_wanted
+            && ty != result
+        {
+            // The enclosing operator needs another type of this expression:
+            // fixing only this operand still leaves a wrong operand for it
+            // (recheck24 P2-04, recheck25 P2-03).
             format!(
                 "replace the `{symbol}` expression with an expression of type `{}`, then {step}.",
-                outer_result.name()
+                ty.name()
             )
         } else if operand == HType::Unit {
+            // Moving the call to a statement removes the operand, so the
+            // replacement value is named as well (recheck25 P2-04).
+            let unwrap = if operand_wrapped {
+                "remove the parentheses around the call, "
+            } else {
+                ""
+            };
             format!(
-                "use an expression that produces `{wanted}`, or call the function as a separate statement first, then {step}."
+                "replace the `()` operand with an expression of type `{wanted}`, or {unwrap}call the function as a separate statement first and use an expression of type `{wanted}` such as `0` as the operand, then {step}."
             )
         } else {
             format!("change the operand to `{wanted}`, then {step}.")
@@ -2442,21 +3021,23 @@ fn bad_unary_operand(location: Location, op: UnOp, operand: HType, context: Cont
                 .to_string()
         }
     } else if operand == HType::Unit {
+        let unwrap = if operand_wrapped {
+            "remove the parentheses around the call, "
+        } else {
+            ""
+        };
+        let value = if wanted == "Bool" { "false" } else { "0" };
         let base = format!(
-            "use an expression that produces `{wanted}`, or call the function as a separate statement instead."
+            "replace the `()` operand with an expression of type `{wanted}`, or {unwrap}call the function as a separate statement first and use a value such as `{value}` as the operand"
         );
         if condition {
-            base.replace(
-                "or call the function as a separate statement instead.",
-                "or call the function as a separate statement first, then write a `Bool` condition such as `0 < 1`.",
-            )
+            format!("{base}, then write a `Bool` condition such as `0 < 1`.")
         } else if unit_position {
-            base.replace(
-                "or call the function as a separate statement instead.",
-                "or call the function as a separate statement first, then print a value such as `0`.",
+            format!(
+                "{base}, then print the result in a statement, because the block's value must be `()`."
             )
         } else {
-            base
+            format!("{base}.")
         }
     } else if unit_position {
         format!(
@@ -2483,6 +3064,116 @@ fn bad_unary_operand(location: Location, op: UnOp, operand: HType, context: Cont
         format!("the `{symbol}` operator requires an operand of type `{wanted}`."),
         help,
     )
+}
+
+/// Rewrites the "or call the function as a separate statement instead"
+/// alternative of a binary-operand help into a complete edit for the
+/// surrounding position: the moved call leaves a hole that must be filled
+/// with a value, and a unit tail or initializer must still receive a
+/// complete value (recheck25 P2-04). Returns the rewritten help and whether
+/// the position's final step is already included.
+fn rewrite_statement_alternative(
+    help: &str,
+    context: Context,
+    result: HType,
+    lhs_unit_wrapped: bool,
+    rhs_unit_wrapped: bool,
+    operand_type: Option<HType>,
+) -> (String, bool) {
+    let context = context.normalized();
+    let unwrap = if lhs_unit_wrapped || rhs_unit_wrapped {
+        "remove the parentheses around the `()` operand, "
+    } else {
+        ""
+    };
+    let (replacement, handled_step) = match context {
+        Context::Condition => (
+            format!(
+                "or {unwrap}call the function as a separate statement first, then write a `Bool` condition such as `0 < 1`."
+            ),
+            true,
+        ),
+        Context::Init => (
+            format!(
+                "or {unwrap}call the function as a separate statement first, then initialize the variable with a value of type `{}` such as `{}`.",
+                result.name(),
+                sample_value(result)
+            ),
+            true,
+        ),
+        Context::ExpectedInit(ty) if ty != HType::Unit => (
+            format!(
+                "or {unwrap}call the function as a separate statement first, then initialize the variable with a value of type `{}` such as `{}`.",
+                ty.name(),
+                sample_value(ty)
+            ),
+            true,
+        ),
+        Context::Tail(HType::Unit) | Context::Expected(HType::Unit) => {
+            let value = match result {
+                HType::Int => "an `Int` expression such as `0 + 1`",
+                HType::Bool => "a `Bool` expression such as `0 < 1`",
+                HType::Unit => "a value",
+            };
+            (
+                format!(
+                    "or {unwrap}call the function as a separate statement first, then print {value} in a statement, because the block's value must be `()`."
+                ),
+                true,
+            )
+        }
+        Context::Expected(ty) | Context::Tail(ty) | Context::Return(ty) | Context::Operand(ty)
+            if ty != HType::Unit =>
+        {
+            (
+                format!(
+                    "or {unwrap}call the function as a separate statement first, then supply a value of type `{}` here.",
+                    ty.name()
+                ),
+                true,
+            )
+        }
+        Context::OperandSame(Some(ty), _) if ty != HType::Unit => (
+            format!(
+                "or {unwrap}call the function as a separate statement first, then supply a value of type `{}` here.",
+                ty.name()
+            ),
+            true,
+        ),
+        // An unconstrained value position (a `print` argument or an untyped
+        // operand): the moved call still needs a replacement for the operand
+        // (recheck25 P2-04).
+        Context::Value => (
+            match operand_type {
+                Some(ty) if ty != HType::Unit => format!(
+                    "or {unwrap}call the function as a separate statement first, then use {} as the operand.",
+                    operand_article(ty)
+                ),
+                _ => format!(
+                    "or {unwrap}call the function as a separate statement first, then compare two values of the same type."
+                ),
+            },
+            true,
+        ),
+        _ => (String::new(), false),
+    };
+    if replacement.is_empty() {
+        return (help.to_string(), false);
+    }
+    let plural = replacement.replace(
+        "call the function as a separate statement first",
+        "call the functions as separate statements first",
+    );
+    let rewritten = help
+        .replace(
+            "or call the function as a separate statement instead.",
+            &replacement,
+        )
+        .replace(
+            "or call the functions as separate statements instead.",
+            &plural,
+        );
+    (rewritten, handled_step)
 }
 
 fn bad_binary_operands(
@@ -2531,34 +3222,24 @@ fn bad_binary_operands(
     if let Some(needed) = required {
         if needed != result {
             if let Context::OperandCut {
+                wanted: Some(enclosing_wanted),
                 result: outer_result,
                 ..
             } = context
-                && outer_result != result
+                && enclosing_wanted != result
             {
-                // The enclosing operator needs another operand type; fixing
-                // this operator's operands alone leaves it wrong (recheck24
-                // P2-04).
-                let fix = match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                        "make both operands `Int`"
-                    }
-                    BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                        "replace both operands with `Int` expressions"
-                    }
-                    BinOp::And | BinOp::Or => "make both operands `Bool`",
-                    BinOp::Eq | BinOp::Ne => {
-                        "make both operands the same type, either `Int` or `Bool`"
-                    }
-                };
+                // The enclosing operator needs another operand type for
+                // this expression; fixing this operator's operands alone
+                // leaves it wrong (recheck24 P2-04). The replacement type is
+                // that operand type, not the enclosing operator's result
+                // (recheck25 P2-03).
                 let (_, kind) = outer_value_need(context).unwrap_or((needed, NeedKind::Tail));
                 let (source, produces) = binary_source(op);
-                let _ = fix;
-                let step = outer_need_step(kind, needed, result, source, produces);
+                let step = outer_need_step(kind, needed, outer_result, source, produces);
                 let step = step.strip_prefix("and ").unwrap_or(&step);
                 let replace = format!(
                     "replace the `{symbol}` expression with {} instead, then {step}.",
-                    operand_article(outer_result)
+                    operand_article(enclosing_wanted)
                 );
                 return Diagnostic::new(
                     codes::E1104,
@@ -2642,18 +3323,19 @@ fn bad_binary_operands(
                     "make both operands `Int` and compare the result, as in `1 + 0 > 0`; `{symbol}` produces an `Int`, so compare it to get a `Bool`."
                 )
             };
-            let help = if matches!(context, Context::Condition) {
-                help.replace(
-                    "or call the function as a separate statement instead.",
-                    "or call the function as a separate statement first, then write a `Bool` condition such as `0 < 1`.",
-                )
-                .replace(
-                    "or call the functions as separate statements instead.",
-                    "or call the functions as separate statements first, then write a `Bool` condition such as `0 < 1`.",
-                )
+            let operand_type = if lhs == HType::Unit {
+                Some(rhs)
             } else {
-                help
+                Some(lhs)
             };
+            let (help, _) = rewrite_statement_alternative(
+                &help,
+                context,
+                result,
+                lhs == HType::Unit && lhs_wrapped,
+                rhs == HType::Unit && rhs_wrapped,
+                operand_type,
+            );
             return Diagnostic::new(
                 codes::E1104,
                 location,
@@ -2756,9 +3438,26 @@ fn bad_binary_operands(
     // The operand edit alone can still leave a wrong result type for the
     // surrounding position: a comparison in a unit tail produces `Bool`, and
     // a condition needs a complete condition after moving a call to a
-    // statement (recheck22 P2-03).
-    let help = match outer_value_need(context) {
-        Some((needed, kind)) if needed != result => {
+    // statement (recheck22 P2-03). The statement alternative is completed
+    // first so it fills the hole it leaves and carries the final step
+    // (recheck25 P2-04).
+    let operand_type = if lhs == HType::Unit {
+        Some(rhs)
+    } else {
+        Some(lhs)
+    };
+    let (mut help, handled_step) = rewrite_statement_alternative(
+        &help,
+        context,
+        result,
+        lhs == HType::Unit && lhs_wrapped,
+        rhs == HType::Unit && rhs_wrapped,
+        operand_type,
+    );
+    if !handled_step {
+        if let Some((needed, kind)) = outer_value_need(context)
+            && needed != result
+        {
             let (source, produces) = binary_source(op);
             let step = outer_need_step(kind, needed, result, source, produces);
             let step = step
@@ -2766,88 +3465,11 @@ fn bad_binary_operands(
                 .unwrap_or(&step)
                 .trim_end_matches('.')
                 .to_string();
-            // The operand edit ends with "instead."; joining another step
-            // after it reads better without that trailing word.
             let base = help.trim_end_matches('.');
             let base = base.strip_suffix(" instead").unwrap_or(base);
-            if needed == HType::Unit && result == HType::Bool {
-                // A comparison moved to statements leaves no condition or
-                // tail value: the separate-statement alternative must still
-                // compare two values and print the result (recheck23 P2-04).
-                // Drop the trailing print step from `step` when the base
-                // already names the comparison, so the sentence stays single.
-                let step = step.strip_prefix("then ").unwrap_or(&step).to_string();
-                let base = base
-                    .replace(
-                        "or call the function as a separate statement",
-                        "or call the function as a separate statement first and compare the two values again",
-                    )
-                    .replace(
-                        "or call the functions as separate statements",
-                        "or call the functions as separate statements first and compare the two values again",
-                    );
-                format!("{base}, then {step}.")
-            } else {
-                format!("{base}, then {step}.")
-            }
+            help = format!("{base}, then {step}.");
         }
-        _ => help,
-    };
-    let help = if matches!(context, Context::Condition) {
-        let unwrap = if (lhs == HType::Unit && lhs_wrapped) || (rhs == HType::Unit && rhs_wrapped) {
-            "remove the parentheses around the `()` operand, "
-        } else {
-            ""
-        };
-        help.replace(
-            "or call the function as a separate statement instead.",
-            &format!(
-                "or {unwrap}call the function as a separate statement first, then write a `Bool` condition such as `0 < 1`."
-            ),
-        )
-        .replace(
-            "or call the functions as separate statements instead.",
-            &format!(
-                "or {unwrap}call the functions as separate statements first, then write a `Bool` condition such as `0 < 1`."
-            ),
-        )
-    } else {
-        let needed_value = match context {
-            Context::Expected(ty)
-            | Context::Tail(ty)
-            | Context::Return(ty)
-            | Context::Operand(ty)
-                if ty != HType::Unit =>
-            {
-                Some(ty)
-            }
-            Context::OperandSame(Some(ty), _) if ty != HType::Unit => Some(ty),
-            _ => None,
-        };
-        let unwrap = if (lhs == HType::Unit && lhs_wrapped) || (rhs == HType::Unit && rhs_wrapped) {
-            "remove the parentheses around the `()` operand, "
-        } else {
-            ""
-        };
-        match needed_value {
-            Some(ty) => help
-                .replace(
-                    "or call the function as a separate statement instead.",
-                    &format!(
-                        "or {unwrap}call the function as a separate statement first, then supply a value of type `{}` here.",
-                        ty.name()
-                    ),
-                )
-                .replace(
-                    "or call the functions as separate statements instead.",
-                    &format!(
-                        "or {unwrap}call the functions as separate statements first, then supply a value of type `{}` here.",
-                        ty.name()
-                    ),
-                ),
-            None => help,
-        }
-    };
+    }
     Diagnostic::new(
         codes::E1104,
         location,
@@ -2890,6 +3512,90 @@ fn mismatch_in_operator_position(
             operand_article(expected),
             found.name()
         ),
+    };
+    Diagnostic::new(
+        codes::E1101,
+        location,
+        format!(
+            "type mismatch: expected `{}`, found `{}`",
+            expected.name(),
+            found.name()
+        ),
+        format!(
+            "a value of type `{}` cannot be used where `{}` is required; Reef has no implicit conversions.",
+            found.name(),
+            expected.name()
+        ),
+        help,
+    )
+}
+
+/// E1101 at a function's tail. Changing the declared return type is only a
+/// local edit when no `return` statement already returns a value of the old
+/// type; otherwise that edit must also change every return (recheck25
+/// P2-05).
+fn type_mismatch_in_tail(
+    location: Location,
+    expected: HType,
+    found: HType,
+    has_value_returns: bool,
+) -> Diagnostic {
+    let help = if has_value_returns {
+        format!(
+            "change the expression to produce `{}`, or change the expected type to `{}` and change every `return` statement to return a `{}` value.",
+            expected.name(),
+            found.name(),
+            found.name()
+        )
+    } else {
+        format!(
+            "change the expression to produce `{}`, or change the expected type to `{}`.",
+            expected.name(),
+            found.name()
+        )
+    };
+    Diagnostic::new(
+        codes::E1101,
+        location,
+        format!(
+            "type mismatch: expected `{}`, found `{}`",
+            expected.name(),
+            found.name()
+        ),
+        format!(
+            "a value of type `{}` cannot be used where `{}` is required; Reef has no implicit conversions.",
+            found.name(),
+            expected.name()
+        ),
+        help,
+    )
+}
+
+/// E1101 at the operand of `return`. Changing the declared return type must
+/// also update any reachable tail or other value returns, so the help names
+/// those edits when they exist (recheck25 P2-05).
+fn type_mismatch_in_return(
+    location: Location,
+    expected: HType,
+    found: HType,
+    body: &ast::Block,
+) -> Diagnostic {
+    let has_tail = body.tail.is_some() && block_completes(body);
+    // The current `return` is itself a value return; only another one or a
+    // reachable tail needs a second edit when the return type changes.
+    let has_other_returns = count_value_returns(body) > 1;
+    let help = if has_tail || has_other_returns {
+        format!(
+            "change the expression to produce `{}`, or change the expected type to `{}` and update every other `return` and the function's tail to match.",
+            expected.name(),
+            found.name()
+        )
+    } else {
+        format!(
+            "change the expression to produce `{}`, or change the expected type to `{}`.",
+            expected.name(),
+            found.name()
+        )
     };
     Diagnostic::new(
         codes::E1101,
@@ -3017,6 +3723,20 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
                 expected.name()
             ),
         ),
+        Context::ExpectedInit(expected) if expected != HType::Unit => Diagnostic::new(
+            codes::E1105,
+            location,
+            "expression produces no value",
+            format!(
+                "the expression has type `()`, so it cannot be used where `{}` is required.",
+                expected.name()
+            ),
+            format!(
+                "call the function as a statement first, then initialize the variable with a value of type `{}` such as `{}`.",
+                expected.name(),
+                sample_value(expected)
+            ),
+        ),
         Context::Expected(expected) if expected != HType::Unit => Diagnostic::new(
             codes::E1105,
             location,
@@ -3063,6 +3783,92 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
                 )
             },
         ),
+        Context::OperandSame(Some(HType::Unit), wrapped) => {
+            let unwrap = if wrapped {
+                "remove the parentheses around the call, "
+            } else {
+                ""
+            };
+            Diagnostic::new(
+                codes::E1105,
+                location,
+                "expression produces no value",
+                "the expression has type `()`, so it cannot be used where a value is required.",
+                format!(
+                    "{unwrap}call both operands as statements first and compare two values of the same type, because neither `()` operand can be compared."
+                ),
+            )
+        }
+        Context::OperandCut {
+            wanted,
+            peer,
+            peer_wrapped,
+            result,
+            needed,
+            kind,
+            source,
+            produces,
+        } => {
+            let step = outer_need_step(kind, needed, result, source, produces);
+            let reason = match wanted {
+                Some(ty) => format!(
+                    "the expression has type `()`, so it cannot be used where `{}` is required.",
+                    ty.name()
+                ),
+                None => {
+                    "the expression has type `()`, so it cannot be used where a value is required."
+                        .to_string()
+                }
+            };
+            let help = match (wanted, peer) {
+                (Some(ty), Some(HType::Unit)) => {
+                    let unwrap = if peer_wrapped {
+                        "remove the parentheses around the `()` operand, "
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "call the function as a separate statement first, then use {} as the operand, {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type, {step}.",
+                        operand_article(ty),
+                        operand_article(ty)
+                    )
+                }
+                (Some(ty), Some(other)) if other != HType::Unit && other != ty => format!(
+                    "call the function as a separate statement first, then use {} as the operand and change the `{}` operand to {} so both operands of `==` or `!=` have the same type, {step}.",
+                    operand_article(ty),
+                    other.name(),
+                    operand_article(ty)
+                ),
+                (Some(ty), _) => format!(
+                    "call the function as a separate statement first, then use {} here, {step}.",
+                    operand_article(ty)
+                ),
+                (None, Some(HType::Unit)) => {
+                    let unwrap = if peer_wrapped {
+                        "remove the parentheses around the `()` operand, "
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "call the function as a separate statement first, {unwrap}call the `()` operand as a statement too, then compare two values of the same type, either `Int` or `Bool`, {step}."
+                    )
+                }
+                (None, Some(ty)) => format!(
+                    "call the function as a separate statement first, then use {} here, {step}.",
+                    operand_article(ty)
+                ),
+                (None, None) => format!(
+                    "call the function as a separate statement first, then use a value here, {step}."
+                ),
+            };
+            Diagnostic::new(
+                codes::E1105,
+                location,
+                "expression produces no value",
+                reason,
+                help,
+            )
+        }
         _ => unit_where_value(location),
     }
 }
@@ -3100,7 +3906,21 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
     } else {
         "keep the `print(...);` as a statement"
     };
-    match context {
+    match context.normalized() {
+        Context::ExpectedInit(expected) if expected != HType::Unit => Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            format!(
+                "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
+                expected.name()
+            ),
+            format!(
+                "{statement}, then initialize the variable with a value of type `{}` such as `{}`.",
+                expected.name(),
+                sample_value(expected)
+            ),
+        ),
         Context::Tail(expected) if expected != HType::Unit => Diagnostic::new(
             codes::E1111,
             location,
@@ -3230,16 +4050,6 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
             produces,
         } => {
             let step = outer_need_step(kind, needed, result, source, produces);
-            let operand_text = match wanted {
-                Some(ty) => operand_article(ty),
-                None if peer == Some(HType::Unit) && peer_wrapped => {
-                    "a comparable value after removing the parentheses around the `()` operand and calling the unit function as a statement".to_string()
-                }
-                None if peer == Some(HType::Unit) => {
-                    "a comparable value after calling the unit function as a statement".to_string()
-                }
-                None => "a comparable expression".to_string(),
-            };
             let reason = match wanted {
                 Some(ty) => format!(
                     "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
@@ -3248,12 +4058,56 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
                 None => "`print` writes a line and produces no value, so it cannot be an operand."
                     .to_string(),
             };
+            // A comparison with a unit sibling must move both calls to
+            // statements and compare two values; with a known value sibling
+            // only this operand is replaced (recheck25 P2-02).
+            let help = match (wanted, peer) {
+                (Some(ty), Some(HType::Unit)) => {
+                    let unwrap = if peer_wrapped {
+                        "remove the parentheses around the `()` operand, "
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{statement}, then use {} as the operand, {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type, {step}.",
+                        operand_article(ty),
+                        operand_article(ty)
+                    )
+                }
+                (Some(ty), Some(other)) if other != HType::Unit && other != ty => format!(
+                    "{statement}, then use {} as the operand and change the `{}` operand to {} so both operands of `==` or `!=` have the same type, {step}.",
+                    operand_article(ty),
+                    other.name(),
+                    operand_article(ty)
+                ),
+                (Some(ty), _) => format!(
+                    "{statement}, then use {} as the operand instead, {step}.",
+                    operand_article(ty)
+                ),
+                (None, Some(HType::Unit)) => {
+                    let unwrap = if peer_wrapped {
+                        "remove the parentheses around the `()` operand, "
+                    } else {
+                        ""
+                    };
+                    format!(
+                        "{statement}, {unwrap}call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`, {step}."
+                    )
+                }
+                (None, Some(ty)) => format!(
+                    "{statement}, then use {} as the operand instead, {step}.",
+                    operand_article(ty)
+                ),
+                (None, None) => format!(
+                    "{statement}, then use a comparable expression as the operand instead, {step}."
+                ),
+            };
             Diagnostic::new(
                 codes::E1111,
                 location,
                 "`print` cannot be used where a value is required",
                 reason,
-                format!("{statement}, then use {operand_text} as the operand instead, {step}."),
+                help,
             )
         }
         Context::Init => Diagnostic::new(
@@ -3320,7 +4174,21 @@ fn unit_where_value_parenthesised(
     if !is_parenthesised(wrapped) {
         return unit_where_value_in(location, context);
     }
-    match context {
+    match context.normalized() {
+        Context::ExpectedInit(expected) if expected != HType::Unit => Diagnostic::new(
+            codes::E1105,
+            location,
+            "expression produces no value",
+            format!(
+                "the expression has type `()`, so it cannot be used where `{}` is required.",
+                expected.name()
+            ),
+            format!(
+                "remove the parentheses around the call, run it as a statement first, then initialize the variable with a value of type `{}` such as `{}`.",
+                expected.name(),
+                sample_value(expected)
+            ),
+        ),
         Context::Expected(expected) if expected != HType::Unit => Diagnostic::new(
             codes::E1105,
             location,
@@ -3443,15 +4311,21 @@ fn string_outside_print(location: Location, context: Context) -> Diagnostic {
                 expected.name()
             ),
             Context::Condition => {
-                "a string is not a value; print the text in a separate statement first, then write a `Bool` condition such as `x < 0`."
+                "a string is not a value; print the text in a separate statement first, then write a `Bool` condition such as `0 < 1`."
                     .to_string()
             }
             Context::Init => {
                 "a string is not a value; print the text with `print(\"...\");` as a statement first, then initialize the variable with a value such as `0`."
                     .to_string()
             }
+            Context::ExpectedInit(expected) => format!(
+                "{print_text} then initialize the variable with a value of type `{}` such as `{}`.",
+                expected.name(),
+                sample_value(expected)
+            ),
             Context::Operand(wanted) => format!(
-                "a string is not a value; use {} operand, or print the text with `print(...);` instead.",
+                "a string is not a value; use {} operand, or print the text with `print(...);` as a statement first, then use {} operand.",
+                type_article(wanted),
                 type_article(wanted)
             ),
             Context::OperandSame(Some(HType::Unit), wrapped) => {
@@ -3549,7 +4423,27 @@ fn assign_to_immutable(location: &Location, name: &str) -> Diagnostic {
     )
 }
 
-fn bare_return_in_value_function(location: &Location, return_type: HType) -> Diagnostic {
+fn bare_return_in_value_function(
+    location: &Location,
+    return_type: HType,
+    body: &ast::Block,
+) -> Diagnostic {
+    // Removing the return type is a local edit only when no reachable tail
+    // or other value return would then produce a value in a unit function
+    // (recheck25 P2-05).
+    let tail_is_reachable = body.tail.is_some() && block_completes(body);
+    let other_value_returns = block_has_value_return(body);
+    let help = if tail_is_reachable || other_value_returns {
+        format!(
+            "return a value of type `{}`, as in `return {};`.",
+            return_type.name(),
+            sample_value(return_type)
+        )
+    } else {
+        format!(
+            "return a value, as in `return value;`, or remove the return type so the function returns nothing and write `return;` without a value."
+        )
+    };
     Diagnostic::new(
         codes::E1107,
         *location,
@@ -3558,9 +4452,7 @@ fn bare_return_in_value_function(location: &Location, return_type: HType) -> Dia
             return_type.name()
         ),
         "a function that declares a return type must return a value of that type.",
-        format!(
-            "return a value, as in `return value;`, or remove the return type so the function returns nothing and write `return;` without a value."
-        ),
+        help,
     )
 }
 
@@ -4386,8 +5278,8 @@ fn main() { }");
         assert_eq!(d.code, codes::E1008);
         assert!(
             d.help.contains("statement")
-                && d.help.contains("compare the other operand")
-                && d.help.contains("`Int` or `Bool`"),
+                && d.help
+                    .contains("replace this operand with a `Bool` expression"),
             "{}",
             d.help
         );
@@ -4399,7 +5291,12 @@ fn main() { }");
             "help is more than one sentence: {}",
             d.help
         );
-        assert!(d.help.contains("`Int` or `Bool`"), "{}", d.help);
+        assert!(
+            d.help
+                .contains("replace this operand with a `Bool` expression"),
+            "{}",
+            d.help
+        );
         assert!(checked("fn g() {} fn main() { g(); print(false == true); }").is_ok());
         let d = err("fn g() -> Int { 1 } fn main() { print(g != true); }");
         assert_eq!(d.code, codes::E1008);
@@ -4945,7 +5842,8 @@ fn main() { }"
         assert_eq!(d.code, codes::E1103);
         assert!(
             d.help.contains("pass exactly 1 argument to `log`")
-                && d.help.contains("supply a value of type `Int`")
+                && d.help
+                    .contains("initialize the variable with a value of type `Int` such as `0`")
                 && d.help.contains("returns no value"),
             "{}",
             d.help
@@ -5116,7 +6014,7 @@ fn main() { if log() == 1 { } }");
         assert!(
             d.help.contains("pass exactly 1 argument to `log`")
                 && d.help.contains("call it as a statement first")
-                && d.help.contains("compare two values of the same type"),
+                && d.help.contains("compare an `Int` value"),
             "{}",
             d.help
         );
@@ -5256,7 +6154,9 @@ fn main() { log(1); if 0 < 1 { } }"
 fn main() { print(g == g()); }");
         assert_eq!(d.code, codes::E1008);
         assert!(
-            d.help.contains("compare the other operand") && d.help.contains("`Int` or `Bool`"),
+            d.help
+                .contains("replace the `()` operand with a value of type `Int` or `Bool`")
+                && d.help.contains("neither `()` operand can be compared"),
             "{}",
             d.help
         );
@@ -5358,12 +6258,14 @@ fn main() { }");
         let d = err("fn main() { let missing: Int = 0; missing + 1 }");
         assert_eq!(d.code, codes::E1101);
 
-        // A name on either side of `==` in a unit tail gets both steps.
+        // A name on either side of `==` in a unit tail gets both steps:
+        // the right side is a literal `Int`, so only an `Int` declaration
+        // makes the comparison check (recheck25 P2-02).
         let d = err("fn main() { missing == 1 }");
         assert_eq!(d.code, codes::E1001);
         assert!(
             d.help.contains("let missing: Int = ...;")
-                && d.help.contains("let missing: Bool = ...;")
+                && !d.help.contains("let missing: Bool = ...;")
                 && d.help.contains(
                     "print the result in a statement, because the block's value must be `()`"
                 ),
@@ -5372,13 +6274,13 @@ fn main() { }");
         );
         assert!(checked("fn main() { let missing: Int = 0; print(missing == 1); }").is_ok());
 
-        // Before the other operand's type is known, both comparable types
-        // are named, in a `print` argument and in a value tail alike.
+        // The right side is a literal `Int`, so only an `Int` declaration
+        // makes the comparison check (recheck25 P2-02).
         let d = err("fn main() { print(missing == 1); }");
         assert_eq!(d.code, codes::E1001);
         assert!(
             d.help.contains("let missing: Int = ...;")
-                && d.help.contains("let missing: Bool = ...;"),
+                && !d.help.contains("let missing: Bool = ...;"),
             "{}",
             d.help
         );
@@ -5388,7 +6290,7 @@ fn main() { }");
         assert_eq!(d.code, codes::E1001);
         assert!(
             d.help.contains("let missing: Int = ...;")
-                && d.help.contains("let missing: Bool = ...;")
+                && !d.help.contains("let missing: Bool = ...;")
                 && d.help.contains("tail value of type `Int`"),
             "{}",
             d.help
@@ -5442,7 +6344,7 @@ fn main() { if log() == true { } }");
         assert_eq!(d.code, codes::E1103);
         assert!(
             d.help.contains("call it as a statement first")
-                && d.help.contains("compare two values of the same type"),
+                && d.help.contains("compare a `Bool` value"),
             "{}",
             d.help
         );
@@ -5742,13 +6644,14 @@ fn main() { if 0 == n(1) { } }"
         let d = err("fn g() { }\nfn g2() { }\nfn main() { g() == g2() }");
         assert_eq!(d.code, codes::E1104);
         assert!(d.help.contains("replace both `()` operands"), "{}", d.help);
-        // P2-02: an arity error on one side while the sibling is still
-        // unknown: the advice cannot promise one comparable value, because
-        // the sibling may itself be unit.
+        // P2-02: an arity error on one side while the sibling is unit:
+        // the help names both statements and the comparison edit
+        // (recheck25 P2-01).
         let d = err("fn log(x: Int) { }\nfn g() { }\nfn main() { if log() == g() { } }");
         assert_eq!(d.code, codes::E1103);
         assert!(
-            d.help.contains("call it as a statement first")
+            d.help
+                .contains("call both it and the `()` operand as statements first")
                 && d.help.contains("compare two values of the same type")
                 && d.help.contains("unit cannot be an operand of `==` or `!=`"),
             "{}",
@@ -5822,10 +6725,9 @@ fn main() { if 0 == n(1) { } }"
         let d = err("fn n(x: Int) -> Int { x }\nfn main() { n() == true }");
         assert_eq!(d.code, codes::E1103);
         assert!(
-            d.help
-                .contains("compare its `Int` result with another `Int` expression")
+            d.help.contains("to produce an `Int`")
                 && d.help
-                    .contains("replacing the other operand if it has another type"),
+                    .contains("replace the `Bool` operand with an `Int` expression"),
             "{}",
             d.help
         );
@@ -5839,10 +6741,9 @@ fn main() { if 0 == n(1) { } }"
         let d = err("fn log(x: Int) { }\nfn g() { }\nfn main() { log() != g() }");
         assert_eq!(d.code, codes::E1103);
         assert!(
-            d.help.contains("call it as a statement first")
-                && d.help.contains("compare two values of the same type")
-                && d.help
-                    .contains("replacing the other operand if it is not a value"),
+            d.help
+                .contains("call both it and the `()` operand as statements first")
+                && d.help.contains("compare two values of the same type"),
             "{}",
             d.help
         );
@@ -5925,8 +6826,8 @@ fn main() { if 0 == n(1) { } }"
         let d = err("fn g() { }\nfn main() { g() == print(1) }");
         assert_eq!(d.code, codes::E1111);
         assert!(
-            d.help
-                .contains("after calling the unit function as a statement"),
+            d.help.contains("call the unit function as a statement too")
+                && d.help.contains("compare two values of the same type"),
             "{}",
             d.help
         );
@@ -5944,9 +6845,9 @@ fn main() { if 0 == n(1) { } }"
         assert!(
             d.help
                 .contains("replace the `()` operand with an `Int` expression")
-                && d.help.contains(
-                    "then print the result in a statement, because the block's value must be `()`"
-                ),
+                && d.help
+                    .contains("print a `Bool` expression such as `0 < 1` in a statement")
+                && d.help.contains("because the block's value must be `()`"),
             "{}",
             d.help
         );
@@ -6155,9 +7056,10 @@ fn main() { if 0 == n(1) { } }"
         let d = err("fn g() { }\nfn main() { if !g() { } }");
         assert_eq!(d.code, codes::E1104);
         assert!(
-            d.help.contains(
-                "or call the function as a separate statement first, then write a `Bool` condition"
-            ),
+            d.help
+                .contains("call the function as a separate statement first")
+                && d.help
+                    .contains("then write a `Bool` condition such as `0 < 1`"),
             "{}",
             d.help
         );
@@ -6183,9 +7085,10 @@ fn main() { if 0 == n(1) { } }"
         let d = err("fn g() { }\nfn main() { g() < true }");
         assert_eq!(d.code, codes::E1104);
         assert!(
-            d.help.contains(
-                "call the function as a separate statement first and compare the two values again"
-            ) && d.help.contains("then print the result in a statement"),
+            d.help
+                .contains("call the function as a separate statement first")
+                && d.help
+                    .contains("print a `Bool` expression such as `0 < 1` in a statement"),
             "{}",
             d.help
         );
@@ -6365,7 +7268,7 @@ fn main() { if 0 == n(1) { } }"
         assert_eq!(d.code, codes::E1008);
         assert!(
             d.help
-                .contains("replace it with an `Int` or `Bool` expression")
+                .contains("replace this operand with a `Bool` expression")
                 && !d.help.contains("to produce a `()` operand"),
             "{}",
             d.help
@@ -6406,6 +7309,321 @@ fn main() { if 0 == n(1) { } }"
         assert!(
             checked("fn f() { return; }\nfn main() { }").is_ok(),
             "the named edit checks"
+        );
+    }
+
+    // recheck25 P2-01 through P2-05: the help for a nested argument,
+    // unary or binary child, direct equality operand, initializer move and
+    // signature change names every edit the surrounding position still needs.
+    #[test]
+    fn enclosing_position_and_signature_help_are_legal() {
+        // P2-01: an argument error inside a call that is an operand of a
+        // comparison with a unit sibling names the sibling edit too, in both
+        // operand orders.
+        for source in [
+            "fn g() {}\nfn n(x: Int) -> Int { x }\nfn main() { if g() == n(g()) {} }",
+            "fn g() {}\nfn n(x: Int) -> Int { x }\nfn main() { if n(g()) == g() {} }",
+        ] {
+            let d = err(source);
+            assert_eq!(d.code, codes::E1105, "{source}: {}", d.help);
+            assert!(
+                d.help.contains("call the `()` operand as a statement")
+                    && d.help.contains("replace it with an `Int` expression"),
+                "{source}: {}",
+                d.help
+            );
+        }
+        assert!(
+            checked(
+                "fn g() {}\nfn n(x: Int) -> Int { x }\nfn main() { g(); g(); if 0 == n(0) {} }"
+            )
+            .is_ok()
+        );
+        assert!(
+            checked(
+                "fn g() {}\nfn n(x: Int) -> Int { x }\nfn main() { g(); g(); if n(0) == 0 {} }"
+            )
+            .is_ok()
+        );
+        let d = err("fn g() {}\nfn n(x: Int) -> Int { x }\nfn main() { if g() == n(print(1)) {} }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help.contains("call the `()` operand as a statement"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked(
+                "fn g() {}\nfn n(x: Int) -> Int { x }\nfn main() { g(); print(1); if 0 == n(0) {} }"
+            )
+            .is_ok()
+        );
+        let d = err("fn g() {}\nfn n(x: Int) -> Int { x }\nfn main() { if g() == n(n()) {} }");
+        assert_eq!(d.code, codes::E1103);
+        assert!(
+            d.help.contains("call the `()` operand as a statement"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn g() {}\nfn n(x: Int) -> Int { x }\nfn main() { g(); if 0 == n(n(1)) {} }")
+                .is_ok()
+        );
+        // A unary child of a comparison with a known peer carries the peer
+        // mismatch into the E1103 help.
+        for source in [
+            "fn b(x: Int) -> Bool { true }\nfn main() { if 1 == !b() {} }",
+            "fn b(x: Int) -> Bool { true }\nfn main() { if !b() == 1 {} }",
+        ] {
+            let d = err(source);
+            assert_eq!(d.code, codes::E1103, "{source}: {}", d.help);
+            assert!(
+                d.help
+                    .contains("change the `Int` operand to a `Bool` expression"),
+                "{source}: {}",
+                d.help
+            );
+        }
+        assert!(
+            checked("fn b(x: Int) -> Bool { true }\nfn main() { if false == !b(1) {} }").is_ok()
+        );
+        // A nested binary child keeps the comparison's unit peer.
+        for source in [
+            "fn b(x: Int) -> Bool { true }\nfn g() {}\nfn main() { g() == (true && b()) }",
+            "fn b(x: Int) -> Bool { true }\nfn g() {}\nfn main() { (true && b()) == g() }",
+        ] {
+            let d = err(source);
+            assert_eq!(d.code, codes::E1103, "{source}: {}", d.help);
+            assert!(
+                d.help.contains("call the `()` operand as a statement")
+                    && d.help.contains("replace it with a `Bool` expression"),
+                "{source}: {}",
+                d.help
+            );
+        }
+        assert!(
+            checked("fn b(x: Int) -> Bool { true }\nfn g() {}\nfn main() { g(); print(true == (true && b(1))); }")
+                .is_ok()
+        );
+
+        // P2-02: direct equality operands select both edits before the
+        // outer print step.
+        let d = err("fn one() -> Int { 1 }\nfn main() { one == true }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(
+            d.help.contains("change the `Bool` operand to `Int`")
+                && d.help.contains("print the result in a statement"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn one() -> Int { 1 }\nfn main() { print(one() == 0); }").is_ok());
+        let d = err("fn main() { let x = 1; x() == true }");
+        assert_eq!(d.code, codes::E1007);
+        assert!(
+            d.help.contains("remove the argument list after `x`")
+                && d.help.contains("change the `Bool` operand to `Int`"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { let x = 1; print(x == 0); }").is_ok());
+        let d = err("fn main() { true == missing }");
+        assert_eq!(d.code, codes::E1001);
+        assert!(
+            d.help.contains("let missing: Bool = ...;")
+                && !d.help.contains("let missing: Int = ...;")
+                && d.help.contains("print the result in a statement"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn main() { let missing: Bool = false; print(true == missing); }").is_ok()
+        );
+        let d = err("fn g() {}\nfn main() { g() == g }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(
+            d.help.contains("call both")
+                || d.help.contains("call the `()` operand as a statement too"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn g() {}\nfn main() { g(); g(); print(0 == 0); }").is_ok());
+        for source in [
+            "fn g() {}\nfn main() { print(1) == g() }",
+            "fn g() {}\nfn main() { g() == print(1) }",
+            "fn g() {}\nfn main() { \"s\" == g() }",
+        ] {
+            let d = err(source);
+            assert!(
+                d.help.contains("compare two values of the same type"),
+                "{source}: {}",
+                d.help
+            );
+        }
+        assert!(checked("fn g() {}\nfn main() { print(1); g(); print(0 == 0); }").is_ok());
+        assert!(checked("fn g() {}\nfn main() { g(); print(1); print(0 == 0); }").is_ok());
+
+        // P2-03: an operator inside an outer operator whose result type
+        // differs from its operand type names the operand type.
+        for (source, fix) in [
+            ("fn main() { (true + 1) < 2 }", "make both operands `Int`"),
+            ("fn main() { 2 > (true + 1) }", "make both operands `Int`"),
+            ("fn main() { (-true) < 2 }", "change the operand to `Int`"),
+            ("fn main() { 2 > (-true) }", "change the operand to `Int`"),
+        ] {
+            let d = err(source);
+            assert_eq!(d.code, codes::E1104, "{source}: {}", d.help);
+            assert!(
+                d.help.contains(fix) && d.help.contains("print the result"),
+                "{source}: {}",
+                d.help
+            );
+            assert!(
+                !d.help.contains("a `Bool` expression instead"),
+                "{source}: {}",
+                d.help
+            );
+        }
+        assert!(checked("fn main() { print(0 < 2); }").is_ok());
+        assert!(checked("fn main() { print((-1) < 2); }").is_ok());
+
+        // P2-04: moving a call to a statement keeps the binding and the
+        // surrounding value in every initializer position.
+        let d = err("fn g() {}\nfn main() { let x: Int = g; print(x); }");
+        assert_eq!(d.code, codes::E1008);
+        assert!(
+            d.help
+                .contains("initialize the variable with a value of type `Int` such as `0`"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn g() {}\nfn main() { g(); let x: Int = 0; print(x); }").is_ok());
+        let d = err("fn main() { let x = missing(); print(x); }");
+        assert_eq!(d.code, codes::E1002);
+        assert!(
+            d.help
+                .contains("declare it to return nothing and call it as a statement"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn missing() {}\nfn main() { missing(); let x = 0; print(x); }").is_ok());
+        for source in [
+            "fn g() {}\nfn main() { let x = g() + 1; print(x); }",
+            "fn g() {}\nfn main() { let x = 1 + g(); print(x); }",
+        ] {
+            let d = err(source);
+            assert_eq!(d.code, codes::E1104, "{source}: {}", d.help);
+            assert!(
+                d.help.contains("separate statement first")
+                    && d.help
+                        .contains("initialize the variable with a value of type `Int` such as `0`"),
+                "{source}: {}",
+                d.help
+            );
+        }
+        assert!(checked("fn g() {}\nfn main() { g(); let x = 0; print(x); }").is_ok());
+        let d = err("fn g() {}\nfn main() { let x: Bool = g() + 1; print(x); }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help.contains("supply a value of type `Bool`"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn g() {}\nfn main() { g(); let x: Bool = 0 < 1; print(x); }").is_ok());
+        let d = err("fn g() {}\nfn main() { let x: Int = -(g()); print(x); }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help.contains("remove the parentheses around the call")
+                && d.help.contains("use a value such as `0` as the operand"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn g() {}\nfn main() { g(); let x: Int = -0; print(x); }").is_ok());
+        let d = err("fn main() { let x = \"s\" + 1; print(x); }");
+        assert_eq!(d.code, codes::E1109);
+        assert!(
+            d.help
+                .contains("as a statement first, then use an `Int` operand"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { print(\"s\"); let x = 0 + 1; print(x); }").is_ok());
+        let d = err("fn g() {}\nfn main() { g() + 1 }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help
+                .contains("print an `Int` expression such as `0 + 1` in a statement"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn g() {}\nfn main() { g(); print(0 + 1); }").is_ok());
+        let d = err("fn g() {}\nfn main() { g() < true }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help
+                .contains("print a `Bool` expression such as `0 < 1` in a statement"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn g() {}\nfn main() { g(); print(0 < 1); }").is_ok());
+        let d = err("fn g() {}\nfn main() { if (g()) + 1 {} }");
+        assert_eq!(d.code, codes::E1104);
+        assert!(
+            d.help
+                .contains("remove the parentheses around the `()` operand"),
+            "{}",
+            d.help
+        );
+        let d = err("fn main() { if \"s\" {} }");
+        assert_eq!(d.code, codes::E1109);
+        assert!(
+            d.help.contains("such as `0 < 1`") && !d.help.contains("x < 0"),
+            "{}",
+            d.help
+        );
+
+        // P2-05: a signature-change option accounts for existing returns,
+        // the reachable tail and removed parameter uses.
+        let d = err("fn f(c: Bool) -> Int { if c { return; } 1 }\nfn main() { }");
+        assert_eq!(d.code, codes::E1107);
+        assert!(
+            d.help.contains("return 0;") && !d.help.contains("remove the return type"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn f(c: Bool) -> Int { if c { return 0; } 1 }\nfn main() { }").is_ok());
+        let d = err("fn f(c: Bool) -> Int { if c { return 1; } true }\nfn main() { }");
+        assert_eq!(d.code, codes::E1101);
+        assert!(
+            d.help
+                .contains("change every `return` statement to return a `Bool` value"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn f(c: Bool) -> Bool { if c { return true; } true }\nfn main() { }").is_ok()
+        );
+        let d = err("fn main(x: Int) { print(x); }");
+        assert_eq!(d.code, codes::E1006);
+        assert!(
+            d.help.contains("let x = 0;") && d.help.contains("before its use"),
+            "{}",
+            d.help
+        );
+        assert!(checked("fn main() { let x = 0; print(x); }").is_ok());
+        let d = err("fn main(x: Int) { }");
+        assert_eq!(d.code, codes::E1006);
+        assert!(
+            d.help == "declare `main` as `fn main() { ... }`.",
+            "{}",
+            d.help
+        );
+        let d = err("fn main() -> Int { 1 }");
+        assert_eq!(d.code, codes::E1006);
+        assert!(
+            d.help
+                .contains("print or remove the returned value in the body"),
+            "{}",
+            d.help
         );
     }
 }
