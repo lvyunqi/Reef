@@ -116,22 +116,40 @@ expression's own shape:
   and write `fn main() { }`, because completing it would fail `E1006`; a
   `main` that closed its list with parameters or declared a return type
   (`fn main(x: Int)`, `fn main() -> Int`, or inside its body) asks to remove
-  them; a value tail in a unit function or `main` (`fn main() { 1`) is told
+  them, including a `main` with parameters that ends after `->`; a value
+  tail in a unit function or `main` (`fn main() { 1`) is told
   to print it or remove the value rather than close the block with a
   value; a `return` value at end of file names the unit `return;` or the
-  mismatched replacement (`fn main() { return 1`, `fn f() -> Int { return
-  true`); an `Int` condition (`if 1`, `while (1`) names a `Bool` comparison
-  and the owed block, and an annotated `let` with a mismatched literal
-  (`let x: Bool = 1`) names the replacement; and a bare `return` at end
-  of file offers `;` without a value in a unit function but a value in a
-  function that declares a return type, because a bare `return;` there
-  would fail `E1107`. Early end-of-file completions open the constructs
-  they name: `fn main` asks for `() { }`, `fn f(x` for `: Int) { }`, `fn f()
-  ->` for a type plus `{ }` and a tail, `print` for `()` and the owed
-  closers, and `let` / `let x:` for a name/type, `=`, initializer and `;`.
-  A call argument list at end of file also offers removing the argument
-  when the callee may take none. An end-of-file position that M1
-  restricts further names the restriction: `fn main(` asks for `) {}`;
+  mismatched replacement through the value's groups (`fn main() { return 1`,
+  `fn f() -> Int { return (true)`), and a `return` inside a nested block
+  counts each inner brace once before the tail value; an `Int` condition
+  (`if 1`, `while (1`, an `else if 1` branch or a closed `if ((1))`) names a
+  `Bool` comparison and the owed block, and a group inside a condition whose
+  type is `Int` replaces the condition instead of closing the group; an
+  annotated `let` with a mismatched literal through parentheses
+  (`let x: Bool = (1)`) names the replacement; a `print` used in a condition
+  names moving the statement and replacing the condition; and a bare
+  `return` at end of file offers `;` without a value in a unit function but
+  a value in a function that declares a return type, because a bare
+  `return;` there would fail `E1107`. An unfinished parenthesised expression
+  counts every open `(` in the completion and reads the enclosing operator
+  rather than the inner literal, so `1 < (2` in a `Bool` function closes the
+  group instead of rewriting `2`, and a grouped `print` in a value function
+  names the statement plus the tail value. Early end-of-file completions
+  open the constructs they name: `fn main` asks for `() { }`, `fn` asks for
+  a name plus `() { }`, `fn print` also names the rename, `fn f(x` for
+  `: Int) { }`, `fn f(x: Int,` for the whole next parameter `y: Int` plus
+  `) { }`, `fn f() ->` names `Int { 0 }` or `Bool { true }`, `print` for
+  `()` and the owed closers, and `let` / `let x:` for a name/type, `=`,
+  initializer and `;`. A call argument list at end of file distinguishes a
+  pending element after a trailing comma (`print(1,` or `pair(1,`) from a
+  finished argument list (`print(1`), names `print` rather than a generic
+  callee, and for a declared callee reads its arity and parameter types:
+  `pair(1` names the missing `, 0`, `g(1` on a zero-parameter callee names
+  removing the extra argument, and a `print` nested as an argument of
+  another call names moving the statement and passing a value. An
+  end-of-file position that M1 restricts further names the restriction:
+  `fn main(` asks for `) {}`;
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a
