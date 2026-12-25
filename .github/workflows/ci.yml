@@ -122,6 +122,7 @@ jobs:
           import math
           import os
           import statistics
+          import subprocess
           import sys
           from pathlib import Path
 
@@ -256,6 +257,23 @@ jobs:
                   "cannot read the installed compiler %s to verify the "
                   "records: %s" % (installed_compiler, error)
               )
+          # The compiler version the producer records comes from the
+          # installed binary's `--version` output; recompute it here so a
+          # record cannot name an arbitrary compiler version (recheck26
+          # P2-13).
+          try:
+              expected_compiler_version = subprocess.run(
+                  [str(installed_compiler), "--version"],
+                  stdout=subprocess.PIPE,
+                  stderr=subprocess.PIPE,
+                  text=True,
+                  check=False,
+              ).stdout.strip()
+          except OSError as error:
+              fail("cannot run the installed compiler to verify the records: %s" % error)
+          expected_cpu_count = os.cpu_count()
+          if type(expected_cpu_count) is not int or expected_cpu_count <= 0:
+              fail("cannot determine the host's CPU count for the records")
           # The run URL the producer derives from the runner variables.
           server = os.environ.get("GITHUB_SERVER_URL", "")
           repository = os.environ.get("GITHUB_REPOSITORY", "")
@@ -414,18 +432,40 @@ jobs:
                       % (path, environment.get("time_tool")),
                   )
               cpu_count = environment.get("cpu_count")
-              if cpu_count is not None and (type(cpu_count) is not int or cpu_count <= 0):
-                  fail("%s records cpu_count %r, expected a positive integer" % (path, cpu_count))
-              device = environment.get("output_filesystem_device")
-              if type(device) is not int or device < 0:
+              if not exact_int(cpu_count, expected_cpu_count):
                   fail(
-                      "%s records output_filesystem_device %r, expected a non-negative integer"
-                      % (path, device),
+                      "%s records cpu_count %r, expected the host CPU count %d"
+                      % (path, cpu_count, expected_cpu_count),
                   )
-              if not nonempty_str(environment.get("output_filesystem")):
-                  fail("%s environment field output_filesystem is missing" % path)
-              if not nonempty_str(environment.get("compiler_version")):
-                  fail("%s environment field compiler_version is missing" % path)
+              # The output filesystem device and mount describe the attempt's
+              # own output directory, which still exists in this job; compare
+              # them with the current host instead of checking only their
+              # shape (recheck26 P2-13).
+              attempt_output_root = expected_work / "output"
+              try:
+                  expected_device = os.stat(attempt_output_root).st_dev
+                  expected_filesystem = _mb.mount_point_for(attempt_output_root)
+              except OSError as error:
+                  fail(
+                      "cannot stat the attempt output directory %s to verify the records: %s"
+                      % (attempt_output_root, error),
+                  )
+              device = environment.get("output_filesystem_device")
+              if type(device) is not int or device != expected_device:
+                  fail(
+                      "%s records output_filesystem_device %r, expected the output directory device %d"
+                      % (path, device, expected_device),
+                  )
+              if environment.get("output_filesystem") != expected_filesystem:
+                  fail(
+                      "%s records output_filesystem %r, expected the output directory filesystem %r"
+                      % (path, environment.get("output_filesystem"), expected_filesystem),
+                  )
+              if environment.get("compiler_version") != expected_compiler_version:
+                  fail(
+                      "%s records compiler_version %r, expected the installed compiler's version %r"
+                      % (path, environment.get("compiler_version"), expected_compiler_version),
+                  )
               generated_digest = environment.get("generated_workload_sha256")
               if not hex64(generated_digest):
                   fail("%s environment generated_workload_sha256 is not a digest" % path)
@@ -460,19 +500,25 @@ jobs:
                           producer_inputs_digest,
                       ),
                   )
-              identity = (
-                  environment["github_sha"],
-                  environment["compiler_sha256"],
-                  environment["inputs_lock_manifest_digest"],
-                  environment["generated_workload_sha256"],
-                  environment["compiler_version"],
+              identity_fields = (
+                  "github_sha",
+                  "compiler_sha256",
+                  "inputs_lock_manifest_digest",
+                  "generated_workload_sha256",
+                  "compiler_version",
               )
+              identity = tuple(environment.get(field) for field in identity_fields)
               if common is None:
                   common = identity
               elif identity != common:
+                  differing = [
+                      field
+                      for field, value, first in zip(identity_fields, identity, common)
+                      if value != first
+                  ]
                   fail(
-                      "%s records a different revision, compiler, inputs or generated digest"
-                      % path
+                      "%s records a different %s from the earlier attempts"
+                      % (path, ", ".join(differing)),
                   )
               workloads = data.get("workloads")
               if not isinstance(workloads, list):
@@ -802,16 +848,30 @@ jobs:
 
           pattern = re.compile(r"^attempt-\d+/(report\.json|summary\.md)$")
           attempt_pattern = re.compile(r"^attempt-(0|[1-9][0-9]*)$")
-          manifest_path.unlink(missing_ok=True)
-          if upload_root.exists():
-              shutil.rmtree(upload_root)
+          problem = None
+          try:
+              manifest_path.unlink(missing_ok=True)
+              if upload_root.exists():
+                  shutil.rmtree(upload_root)
+          except OSError as error:
+              problem = "cannot clear the previous upload directory: %s" % error
+              # Both paths are attempted independently so one failure does
+              # not leave the other behind (recheck26 P3-02).
+              try:
+                  if upload_root.exists():
+                      shutil.rmtree(upload_root)
+              except OSError:
+                  pass
+              try:
+                  manifest_path.unlink(missing_ok=True)
+              except OSError:
+                  pass
           expected_paths = sorted(
               "attempt-%d/%s" % (n, name)
               for n in range(1, expected_attempts + 1)
               for name in ("report.json", "summary.md")
           )
           expected_set = set(expected_paths)
-          problem = None
           # Validate the complete set BEFORE copying anything, and gate the
           # upload step on this step's success, so a staged file left in the
           # upload directory cannot reach the artifact when this step fails
@@ -889,7 +949,11 @@ jobs:
           entries = []
           staging = upload_root.with_name(upload_root.name + ".tmp")
           if staging.exists():
-              shutil.rmtree(staging)
+              try:
+                  shutil.rmtree(staging)
+              except OSError as error:
+                  if problem is None:
+                      problem = "cannot clear the previous staging directory: %s" % error
           if problem is None and found:
               try:
                   for relative, path in found:
@@ -909,7 +973,14 @@ jobs:
                   problem = "cannot stage the measurement records: %s" % error
                   entries = []
           if problem is not None or not entries:
-              shutil.rmtree(staging, ignore_errors=True)
+              if staging.exists():
+                  shutil.rmtree(staging, ignore_errors=True)
+              if staging.exists():
+                  note = "the staging directory remains at %s" % staging
+                  if problem is None:
+                      problem = note
+                  else:
+                      problem = "%s (%s)" % (problem, note)
           publication_problem = None
           if problem is None and entries:
               manifest = {
@@ -932,12 +1003,17 @@ jobs:
                       manifest_path.unlink(missing_ok=True)
                   except OSError as cleanup_error:
                       cleanup_notes.append("manifest: %s" % cleanup_error)
-                  try:
-                      shutil.rmtree(staging, ignore_errors=True)
-                  except OSError as cleanup_error:
-                      cleanup_notes.append("staging: %s" % cleanup_error)
+                  shutil.rmtree(staging, ignore_errors=True)
+                  if staging.exists():
+                      cleanup_notes.append(
+                          "staging tree remains at %s" % staging
+                      )
+                  if manifest_path.exists():
+                      cleanup_notes.append(
+                          "manifest remains at %s" % manifest_path
+                      )
                   if cleanup_notes:
-                      publication_problem += " (cleanup also failed: %s)" % "; ".join(
+                      publication_problem += " (cleanup incomplete: %s)" % "; ".join(
                           cleanup_notes
                       )
           lines_out = ["", "#### Measurement records", ""]
