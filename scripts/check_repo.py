@@ -861,7 +861,12 @@ def closure_opens(tokens: list[tuple[str, str]], index: int) -> bool:
             return False
         return value in "([{,=;!&+-*/%<>:"
     if kind == "ident":
-        return value in ("return", "let", "move", "in", "async")
+        if value in ("return", "let", "move", "in", "async", "break"):
+            return True
+        # A loop label sits between `break` and the closure: the tokenizer
+        # emits the label as an ident after a separate `'` punct token.
+        if index >= 2 and tokens[index - 2] == ("ident", "break"):
+            return True
     return False
 
 
@@ -1048,10 +1053,27 @@ def disabled_statement_end(tokens: list[tuple[str, str]], index: int) -> int | N
     cursor = close
     if cursor < len(tokens) and tokens[cursor] == ("punct", "{"):
         return group_end(tokens, cursor)
+    # A block-ended statement (if/while/loop/match, possibly followed by an
+    # else block) ends at its last block, not at the next top-level
+    # semicolon: consuming to a later semicolon would swallow the live
+    # statement that follows (recheck23 P2-07).
+    block_statement = cursor < len(tokens) and tokens[cursor][0] == "ident" and tokens[cursor][1] in (
+        "if", "while", "loop", "match", "for", "unsafe"
+    )
     depth = 0
     while cursor < len(tokens):
         kind, value = tokens[cursor]
-        if kind == "punct" and value in "([{":
+        if kind == "punct" and value == "{":
+            if depth == 0 and block_statement:
+                after = group_end(tokens, cursor)
+                if after is not None:
+                    next_is_else = after < len(tokens) and tokens[after] == ("ident", "else")
+                    if not next_is_else:
+                        return after
+                    cursor = after
+                    continue
+            depth += 1
+        elif kind == "punct" and value in "([":
             depth += 1
         elif kind == "punct" and value in ")]}":
             if depth == 0:
@@ -1075,56 +1097,8 @@ def loads_fixture(tokens: list[tuple[str, str]], fixture: str) -> bool:
     the whole body untrusted: no row can rely on a partial scan, matching
     the Rust traceability check (recheck21 P2-09).
     """
-    index = 0
-    matched = False
-    unsupported = False
-    while index < len(tokens):
-        kind, value = tokens[index]
-        if kind == "ident" and value == "fn":
-            body_kind, open_at = item_body(tokens, index + 2)
-            if body_kind == "brace" and open_at is not None:
-                after = group_end(tokens, open_at)
-                if after is None:
-                    return False
-                index = after
-                continue
-            if body_kind == "unsupported":
-                return False
-        if kind == "punct" and value == "#":
-            after = disabled_statement_end(tokens, index)
-            if after is not None:
-                index = after
-                continue
-        if kind == "ident" and deferred_block_end(tokens, index) is not None:
-            index = deferred_block_end(tokens, index)
-            continue
-        if kind == "ident":
-            after = skip_macro_tree(tokens, index)
-            if after is not None:
-                index = after
-                continue
-        if kind == "punct" and value == "|":
-            after = closure_end(tokens, index)
-            if after is not None:
-                index = after
-                continue
-        if kind == "ident" and value in ("build_and_run_fixture", "copy_fixture", "check_golden"):
-            # A bare function name (`let _helper = build_and_run_fixture;`) is
-            # a reference, not a call, and says nothing about the owner's
-            # fixture (recheck22 P2-08).
-            if index + 1 < len(tokens) and tokens[index + 1] == ("punct", "("):
-                args = call_string_arguments(tokens, index)
-                slot = 0 if value in ("build_and_run_fixture", "check_golden") else 1
-                if len(args) <= slot or args[slot] is None:
-                    unsupported = True
-                else:
-                    try:
-                        if decode_literal(args[slot]) == fixture:
-                            matched = True
-                    except ValueError:
-                        unsupported = True
-        index += 1
-    return matched and not unsupported
+    matched, unsupported = loader_status(tokens)
+    return fixture in matched and not unsupported
 
 
 def deferred_block_end(tokens: list[tuple[str, str]], index: int) -> int | None:
@@ -1234,205 +1208,330 @@ def statement_end(tokens: list[tuple[str, str]], start: int) -> int:
     return index
 
 
+def loader_status(tokens: list[tuple[str, str]]) -> tuple[set[str], bool]:
+    """Returns (fixtures loaded, unsupported) for a test body.
+
+    A loader call whose name slot is not a whole literal makes the whole body
+    untrusted: no row can rely on a partial scan, matching the Rust
+    traceability check (recheck21 P2-09, recheck23 P2-11).
+    """
+    matched: set[str] = set()
+    unsupported = False
+    index = 0
+    while index < len(tokens):
+        kind, value = tokens[index]
+        if kind == "ident" and value == "fn":
+            body_kind, open_at = item_body(tokens, index + 2)
+            if body_kind == "brace" and open_at is not None:
+                after = group_end(tokens, open_at)
+                if after is None:
+                    return matched, True
+                index = after
+                continue
+            if body_kind == "unsupported":
+                return matched, True
+        if kind == "punct" and value == "#":
+            after = disabled_statement_end(tokens, index)
+            if after is not None:
+                index = after
+                continue
+        if kind == "ident" and deferred_block_end(tokens, index) is not None:
+            index = deferred_block_end(tokens, index)
+            continue
+        if kind == "ident":
+            after = skip_macro_tree(tokens, index)
+            if after is not None:
+                index = after
+                continue
+        if kind == "punct" and value == "|":
+            after = closure_end(tokens, index)
+            if after is not None:
+                index = after
+                continue
+        if kind == "ident" and value in ("build_and_run_fixture", "copy_fixture", "check_golden"):
+            if index + 1 < len(tokens) and tokens[index + 1] == ("punct", "("):
+                args = call_string_arguments(tokens, index)
+                slot = 0 if value in ("build_and_run_fixture", "check_golden") else 1
+                if len(args) <= slot or args[slot] is None:
+                    unsupported = True
+                else:
+                    try:
+                        matched.add(decode_literal(args[slot]))
+                    except ValueError:
+                        unsupported = True
+        index += 1
+    return matched, unsupported
+
+
 def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
     """Returns the stdout literals a test asserts for a fixture's own run.
 
-    The test body is tokenized. Only a `let NAME = build_and_run_fixture("...")`
-    or `let NAME = copy_fixture(..., "...")` pattern binds NAME to the
-    fixture it passes; let bindings are tracked per lexical block, the way
-    Rust scopes them, so a shadowing `let` in an inner block does not change
-    the outer binding (recheck21 P2-06). A `let` with a type annotation or
-    any other initializer ends the name's binding, and an assignment ends
-    it too. An `assert_ran` or `assert_trapped` on NAME counts only while
-    NAME still holds that loader result (recheck17 P2-04). Only a whole
-    string literal in the stdout slot counts; a literal that is part of a
-    larger expression (a method call, an operator) is not the asserted
-    bytes (recheck21 P2-07). Nested fn items, closures, async bodies and
-    inert macro token trees are skipped: a binding or assertion written
-    there is not evaluated in the test's own scope (recheck20, recheck21
-    P2-08).
+    The test body is tokenized and scanned with Rust's lexical scopes: a
+    block gets a fresh scope, a `let` binding is installed in the current
+    scope only after its initializer has been scanned, and a pattern in an
+    `if let`/`while let` header, a `match` arm or a `for` loop shadows the
+    same name inside its body (recheck21 P2-06, recheck22 P2-06, recheck23
+    P2-09 and P2-10). An `assert_ran` or `assert_trapped` on NAME counts
+    only while NAME still holds that loader result (recheck17 P2-04). Only a
+    whole string literal in the stdout slot counts (recheck21 P2-07). Nested
+    fn items, closures, async bodies and inert macro token trees are skipped
+    (recheck20, recheck21 P2-08). A body with an unsupported loader call
+    yields no assertions, matching the Rust traceability check (recheck23
+    P2-11).
     """
     tokens = function_body(rust_tokens(path.read_text(encoding="utf-8")), test)
     if tokens is None:
         return []
-    scopes: list[dict[str, str | None]] = [{}]
+    matched, unsupported = loader_status(tokens)
+    if unsupported:
+        return []
+    results: list[str] = []
 
-    def lookup(name: str) -> str | None:
+    def lookup(scopes: list[dict[str, str | None]], name: str) -> str | None:
         for scope in reversed(scopes):
             if name in scope:
                 return scope[name]
         return None
 
-    def assign(name: str, value: str | None) -> None:
-        for scope in reversed(scopes):
-            if name in scope:
-                scope[name] = value
-                return
-        scopes[-1][name] = value
-
-    results: list[str] = []
-    # Assignments that take effect only after their initializer is scanned, so
-    # an assertion on the old binding inside the initializer still sees it
-    # (recheck22 P2-06).
-    deferred: list[tuple[int, str, str | None]] = []
-    # Pattern names from an `if let`/`while let` header, bound to None in the
-    # block that follows.
-    pending_scope: list[str] = []
-    i = 0
-    while i < len(tokens):
-        while deferred and deferred[0][0] <= i:
-            _, dvar, dbound = deferred.pop(0)
-            scopes[-1][dvar] = dbound
-        kind, value = tokens[i]
-        if kind == "ident" and value == "fn":
-            body_kind, open_at = item_body(tokens, i + 2)
-            if body_kind == "brace" and open_at is not None:
-                after = group_end(tokens, open_at)
-                if after is None:
-                    break
-                i = after
-                continue
-            if body_kind == "unsupported":
-                break
-        # A macro token tree is text passed to the macro, never evaluated in
-        # the test's own scope; an unknown macro may defer its argument, so
-        # the whole tree is skipped (recheck21 P2-08).
-        if kind == "ident":
-            after = skip_macro_tree(tokens, i)
-            if after is not None:
-                i = after
-                continue
-            after = deferred_block_end(tokens, i)
-            if after is not None:
-                i = after
-                continue
-        if kind == "punct" and value == "|":
-            after = closure_end(tokens, i)
-            if after is not None:
-                i = after
-                continue
-        if kind == "punct" and value == "#":
-            after = disabled_statement_end(tokens, i)
-            if after is not None:
-                i = after
-                continue
-        if kind == "punct" and value == "{":
-            after = group_end(tokens, i)
-            if after is None:
-                break
-            scope: dict[str, str | None] = {}
-            for name in pending_scope:
-                scope[name] = None
-            pending_scope.clear()
-            scopes.append(scope)
-            i += 1
-            continue
-        if kind == "punct" and value == "}":
-            if len(scopes) > 1:
-                scopes.pop()
-            i += 1
-            continue
-        if kind == "ident" and value == "let":
-            cursor = i + 1
-            in_condition = i > 0 and tokens[i - 1] == ("ident", "if") or (
-                i > 0 and tokens[i - 1] == ("ident", "while")
-            )
-            if cursor < len(tokens) and tokens[cursor] == ("ident", "mut"):
-                cursor += 1
-            # A pattern binding (`let (run,) = ...`, `if let Some(run) = ...`)
-            # introduces a new binding: every name in the pattern is
-            # conservatively invalidated, and inside an `if let`/`while let`
-            # header the invalidation applies to the block that follows
-            # (recheck22 P2-06). A plain binding is an identifier followed
-            # directly by `=` or `:`.
-            simple_binding = (
-                cursor + 1 < len(tokens)
-                and tokens[cursor][0] == "ident"
-                and tokens[cursor + 1] in (("punct", "="), ("punct", ":"))
-            )
-            if not simple_binding:
-                pattern_names = pattern_binding_names(tokens, cursor)
-                if in_condition:
-                    pending_scope.extend(pattern_names)
-                else:
-                    for name in pattern_names:
-                        assign(name, None)
-                i = cursor + 1
-                continue
-            if cursor < len(tokens) and tokens[cursor][0] == "ident":
-                var = tokens[cursor][1]
-                annotated = False
-                probe = cursor + 1
-                if probe < len(tokens) and tokens[probe] == ("punct", ":"):
-                    type_start = probe + 1
-                    probe += 1
-                    while probe < len(tokens) and tokens[probe] not in (("punct", "="), ("punct", ";")):
-                        probe += 1
-                    # `Run` is the loader's own return type, so `let r: Run =
-                    # build_and_run_fixture(...)` is a normal binding; any
-                    # other annotation ends the loader association.
-                    type_tokens = tokens[type_start:probe]
-                    annotated = not (len(type_tokens) == 1 and type_tokens[0] == ("ident", "Run"))
-                if probe < len(tokens) and tokens[probe] == ("punct", "="):
-                    bound: str | None = None
-                    rhs = probe + 1
-                    if (
-                        not annotated
-                        and rhs < len(tokens)
-                        and tokens[rhs][0] == "ident"
-                        and tokens[rhs][1] in ("build_and_run_fixture", "copy_fixture")
-                        and rhs + 1 < len(tokens)
-                        and tokens[rhs + 1] == ("punct", "(")
-                    ):
-                        call_end = group_end(tokens, rhs + 1)
-                        loader_args = (
-                            assert_call_arguments(tokens, rhs) if call_end is not None else None
-                        )
-                        slot = 0 if tokens[rhs][1] == "build_and_run_fixture" else 1
-                        if loader_args is not None and len(loader_args) > slot:
-                            literal = bare_string(loader_args[slot])
-                            if literal is not None:
-                                try:
-                                    bound = decode_literal(literal)
-                                except ValueError:
-                                    bound = None
-                    # Install the binding only after its initializer has been
-                    # scanned, so an assertion on the previous binding inside
-                    # the initializer still sees it (recheck22 P2-06).
-                    init_end = statement_end(tokens, rhs)
-                    if init_end > rhs + 1:
-                        deferred.append((init_end, var, bound))
-                    else:
-                        scopes[-1][var] = bound
-                    i = cursor + 1
+    def scan(start: int, end: int, scopes: list[dict[str, str | None]]) -> None:
+        i = start
+        while i < end:
+            kind, value = tokens[i]
+            if kind == "ident" and value == "fn":
+                body_kind, open_at = item_body(tokens, i + 2)
+                if body_kind == "brace" and open_at is not None:
+                    after = group_end(tokens, open_at)
+                    if after is None:
+                        return
+                    i = after
                     continue
-        if (
-            kind == "ident"
-            and i + 1 < len(tokens)
-            and tokens[i + 1] == ("punct", "=")
-            and not (i > 0 and tokens[i - 1] == ("ident", "fn"))
-        ):
-            if lookup(value) is not None or any(value in scope for scope in scopes):
-                assign(value, None)
+                if body_kind == "unsupported":
+                    return
+            if kind == "ident":
+                after = skip_macro_tree(tokens, i)
+                if after is not None:
+                    i = after
+                    continue
+                after = deferred_block_end(tokens, i)
+                if after is not None:
+                    i = after
+                    continue
+            if kind == "punct" and value == "|":
+                after = closure_end(tokens, i)
+                if after is not None:
+                    i = after
+                    continue
+            if kind == "punct" and value == "#":
+                after = disabled_statement_end(tokens, i)
+                if after is not None:
+                    i = after
+                    continue
+            if kind == "punct" and value == "{":
+                after = group_end(tokens, i)
+                if after is None:
+                    return
+                scopes.append({})
+                scan(i + 1, after - 1, scopes)
+                scopes.pop()
+                i = after
+                continue
+            if kind == "ident" and value in ("if", "while"):
+                # `if let PAT = INIT { BODY }` / `while let ...`: the pattern
+                # shadows names only inside the body block, never inside the
+                # initializer (recheck23 P2-10).
+                if i + 1 < end and tokens[i + 1] == ("ident", "let"):
+                    j = i + 2
+                    depth = 0
+                    while j < end:
+                        tok = tokens[j]
+                        if tok in (("punct", "("), ("punct", "[")):
+                            depth += 1
+                        elif tok in (("punct", ")"), ("punct", "]")):
+                            depth -= 1
+                        elif tok == ("punct", "=") and depth == 0:
+                            break
+                        j += 1
+                    if j < end and tokens[j] == ("punct", "="):
+                        k = j + 1
+                        depth = 0
+                        while k < end:
+                            tok = tokens[k]
+                            if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
+                                if tok == ("punct", "{") and depth == 0:
+                                    break
+                                depth += 1
+                            elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
+                                depth -= 1
+                            k += 1
+                        scan(j + 1, k, scopes)
+                        if k < end and tokens[k] == ("punct", "{"):
+                            after = group_end(tokens, k)
+                            if after is None:
+                                return
+                            names = pattern_binding_names(tokens, i + 2)
+                            scopes.append({name: None for name in names})
+                            scan(k + 1, after - 1, scopes)
+                            scopes.pop()
+                            i = after
+                            continue
+                i += 1
+                continue
+            if kind == "ident" and value == "let":
+                cursor = i + 1
+                if cursor < end and tokens[cursor] == ("ident", "mut"):
+                    cursor += 1
+                simple = (
+                    cursor + 1 < end
+                    and tokens[cursor][0] == "ident"
+                    and tokens[cursor + 1] in (("punct", "="), ("punct", ":"))
+                )
+                if not simple:
+                    # A pattern binding: find the `=` at depth 0, scan the
+                    # initializer first, then bind the pattern names in the
+                    # current scope (recheck23 P2-09, P2-10).
+                    j = cursor
+                    depth = 0
+                    while j < end:
+                        tok = tokens[j]
+                        if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
+                            depth += 1
+                        elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
+                            depth -= 1
+                        elif tok == ("punct", "=") and depth == 0:
+                            break
+                        j += 1
+                    if j < end and tokens[j] == ("punct", "="):
+                        init_end = min(statement_end(tokens, j + 1), end)
+                        scan(j + 1, init_end, scopes)
+                        for name in pattern_binding_names(tokens, cursor):
+                            scopes[-1][name] = None
+                        i = init_end
+                        continue
+                if cursor < end and tokens[cursor][0] == "ident":
+                    var = tokens[cursor][1]
+                    annotated = False
+                    probe = cursor + 1
+                    if probe < end and tokens[probe] == ("punct", ":"):
+                        type_start = probe + 1
+                        probe += 1
+                        while probe < end and tokens[probe] not in (("punct", "="), ("punct", ";")):
+                            probe += 1
+                        type_tokens = tokens[type_start:probe]
+                        annotated = not (
+                            len(type_tokens) == 1 and type_tokens[0] == ("ident", "Run")
+                        )
+                    if probe < end and tokens[probe] == ("punct", "="):
+                        bound: str | None = None
+                        rhs = probe + 1
+                        if (
+                            not annotated
+                            and rhs < end
+                            and tokens[rhs][0] == "ident"
+                            and tokens[rhs][1] in ("build_and_run_fixture", "copy_fixture")
+                            and rhs + 1 < end
+                            and tokens[rhs + 1] == ("punct", "(")
+                        ):
+                            call_end = group_end(tokens, rhs + 1)
+                            loader_args = (
+                                assert_call_arguments(tokens, rhs) if call_end is not None else None
+                            )
+                            slot = 0 if tokens[rhs][1] == "build_and_run_fixture" else 1
+                            if loader_args is not None and len(loader_args) > slot:
+                                literal = bare_string(loader_args[slot])
+                                if literal is not None:
+                                    try:
+                                        bound = decode_literal(literal)
+                                    except ValueError:
+                                        bound = None
+                        init_end = min(statement_end(tokens, rhs), end)
+                        scan(rhs, init_end, scopes)
+                        scopes[-1][var] = bound
+                        i = init_end
+                        continue
+            if kind == "ident" and value in ("match", "for"):
+                # Conservative shadowing: names introduced by an arm pattern
+                # or a `for` pattern are bound to None inside the construct's
+                # block so an outer loader binding is not credited through
+                # them (recheck23 P2-10).
+                j = i + 1
+                depth = 0
+                while j < end:
+                    tok = tokens[j]
+                    if tok in (("punct", "("), ("punct", "[")):
+                        depth += 1
+                    elif tok in (("punct", ")"), ("punct", "]")):
+                        depth -= 1
+                    elif tok == ("punct", "{") and depth == 0:
+                        break
+                    j += 1
+                if j < end and tokens[j] == ("punct", "{"):
+                    after = group_end(tokens, j)
+                    if after is None:
+                        return
+                    pattern_names: set[str] = set()
+                    if value == "for":
+                        pattern_names.update(pattern_binding_names(tokens, i + 1))
+                    else:
+                        # Every arm pattern before `=>` at depth 0.
+                        arm = j + 1
+                        while arm < after - 1:
+                            tok = tokens[arm]
+                            if tok == ("punct", "{"):
+                                after_inner = group_end(tokens, arm)
+                                if after_inner is not None:
+                                    arm = after_inner
+                                    continue
+                            if tok == ("punct", "=") and arm + 1 < after and tokens[arm + 1] == ("punct", ">"):
+                                # Walk back to the start of the pattern.
+                                start = arm - 1
+                                d = 0
+                                while start > j:
+                                    t = tokens[start]
+                                    if t in (("punct", ")"), ("punct", "]"), ("punct", "}")):
+                                        d += 1
+                                    elif t in (("punct", "("), ("punct", "["), ("punct", "{")):
+                                        if d == 0:
+                                            break
+                                        d -= 1
+                                    elif t == ("punct", ",") and d == 0:
+                                        break
+                                    start -= 1
+                                pattern_names.update(pattern_binding_names(tokens, start + 1))
+                                arm += 2
+                                continue
+                            arm += 1
+                    scopes.append({name: None for name in pattern_names})
+                    scan(j + 1, after - 1, scopes)
+                    scopes.pop()
+                    i = after
+                    continue
+                i += 1
+                continue
+            if kind == "ident" and value in ("assert_ran", "assert_trapped"):
+                parsed = parse_assert(tokens, i, with_status=(value == "assert_ran"))
+                if parsed is not None:
+                    var, literal = parsed
+                    if lookup(scopes, var) == fixture and literal is not None:
+                        results.append(decode_literal(literal))
+                i += 1
+                continue
+            if (
+                kind == "ident"
+                and i + 1 < end
+                and tokens[i + 1] == ("punct", "=")
+                and not (i > 0 and tokens[i - 1] == ("ident", "fn"))
+            ):
+                # An assignment ends the name's loader binding in every scope
+                # that holds it.
+                for scope in reversed(scopes):
+                    if value in scope:
+                        scope[value] = None
+                        break
+                i += 1
+                continue
             i += 1
-            continue
-        if kind == "ident" and value == "assert_ran":
-            parsed = parse_assert(tokens, i, with_status=True)
-            if parsed is not None:
-                var, literal = parsed
-                if lookup(var) == fixture and literal is not None:
-                    results.append(decode_literal(literal))
-            i += 1
-            continue
-        if kind == "ident" and value == "assert_trapped":
-            parsed = parse_assert(tokens, i, with_status=False)
-            if parsed is not None:
-                var, literal = parsed
-                if lookup(var) == fixture and literal is not None:
-                    results.append(decode_literal(literal))
-            i += 1
-            continue
-        i += 1
+
+    scan(0, len(tokens), [{}])
     return results
 
 
@@ -1751,6 +1850,68 @@ def self_test() -> None:
     )
     if assert_ok(in_match, "owner", "hello.rf") != ["hello\n"]:
         fail("scan self-check: an assertion inside a match arm is the test's own")
+    # recheck23 P2-07/P2-08: disabled block-ended statements and closures
+    # returned by break are not evidence, while a live loader after a
+    # disabled block is still seen.
+    if load_ok(
+        '#[test]\nfn owner() { #[cfg(any())] { let _ = 0; build_and_run_fixture("hello.rf"); } }\n',
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: a loader after a statement inside a disabled block must not count")
+    if not load_ok(
+        '#[test]\nfn owner() { #[cfg(any())] { let _ = 0; } build_and_run_fixture("hello.rf"); }\n',
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: a live loader after a disabled block must count")
+    if not load_ok(
+        '#[test]\nfn owner() { #[cfg(any())] if true {} build_and_run_fixture("hello.rf"); }\n',
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: a live loader after a disabled if must count")
+    if load_ok(
+        '#[test]\nfn owner() { drop(loop { break || { build_and_run_fixture("hello.rf"); }; }); }\n',
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: a closure returned by break must not count")
+    # recheck23 P2-09/P2-10/P2-11: nested bindings, pattern bindings and an
+    # unsupported loader must not credit a fixture's stdout.
+    nested = (
+        '#[test]\nfn owner() {\n'
+        '    let run = build_and_run_fixture("hello.rf");\n'
+        '    let _x = { let run = build_and_run_fixture("div_zero.rf"); '
+        'assert_trapped(&run, "before\\n", "err"); };\n'
+        '    assert_ran(&run, 0, "hello\\n");\n'
+        '}\n'
+    )
+    if assert_ok(nested, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: a nested binding must not steal the outer assertion")
+    if assert_ok(nested, "owner", "div_zero.rf") != ["before\n"]:
+        fail("scan self-check: a nested binding owns its own assertion")
+    if_let = (
+        '#[test]\nfn owner() {\n'
+        '    let run = build_and_run_fixture("hello.rf");\n'
+        '    if let Some(run) = Some({ build_and_run_fixture("div_zero.rf") }) { '
+        'assert_trapped(&run, "before\\n", "err"); }\n'
+        '    assert_ran(&run, 0, "hello\\n");\n'
+        '}\n'
+    )
+    if assert_ok(if_let, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: an if-let pattern shadows inside its body only")
+    if assert_ok(if_let, "owner", "div_zero.rf") != []:
+        fail("scan self-check: an if-let body sees the shadowing binding")
+    unsupported = (
+        '#[test]\nfn owner() {\n'
+        '    let n = "fib.rf"; build_and_run_fixture(n);\n'
+        '    let run = build_and_run_fixture("hello.rf");\n'
+        '    assert_ran(&run, 0, "hello\\n");\n'
+        '}\n'
+    )
+    if assert_ok(unsupported, "owner", "hello.rf") != []:
+        fail("scan self-check: an unsupported loader poisons the stdout rows too")
 
 
 self_test()

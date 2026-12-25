@@ -4199,7 +4199,17 @@ fn closure_opens(tokens: &[RustToken], index: usize) -> bool {
                 | ':'
         ),
         Some(RustToken::Ident(word)) => {
-            matches!(word.as_str(), "return" | "let" | "move" | "in" | "async")
+            if matches!(
+                word.as_str(),
+                "return" | "let" | "move" | "in" | "async" | "break"
+            ) {
+                return true;
+            }
+            // A loop label sits between `break` and the closure: the
+            // tokenizer skips the `'` and leaves the label ident, so the
+            // token two before the pipe is `break`.
+            index >= 2
+                && matches!(&tokens[index - 2], RustToken::Ident(before) if before == "break")
         }
         _ => false,
     }
@@ -4603,14 +4613,39 @@ fn disabled_statement_end(tokens: &[RustToken], index: usize) -> Option<usize> {
     if !cfg_definitely_false(&tokens[index + 2..close - 1]) {
         return None;
     }
-    let mut cursor = close + 1;
+    let mut cursor = close;
     if tokens.get(cursor) == Some(&RustToken::Punct('{')) {
         return group_end(tokens, cursor);
     }
+    // A block-ended statement (if/while/loop/match, possibly followed by an
+    // `else` block) ends at its last block, not at the next top-level
+    // semicolon: consuming to a later semicolon would swallow the live
+    // statement that follows (recheck23 P2-07).
+    let block_statement = matches!(
+        tokens.get(cursor),
+        Some(RustToken::Ident(word))
+            if matches!(word.as_str(), "if" | "while" | "loop" | "match" | "for" | "unsafe")
+    );
     let mut depth = 0usize;
     while cursor < tokens.len() {
         match &tokens[cursor] {
-            RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{') => depth += 1,
+            RustToken::Punct('(') | RustToken::Punct('[') => depth += 1,
+            RustToken::Punct('{') => {
+                if depth == 0 && block_statement {
+                    if let Some(after) = group_end(tokens, cursor) {
+                        let next_is_else = matches!(
+                            tokens.get(after),
+                            Some(RustToken::Ident(word)) if word == "else"
+                        );
+                        if !next_is_else {
+                            return Some(after);
+                        }
+                        cursor = after;
+                        continue;
+                    }
+                }
+                depth += 1;
+            }
             RustToken::Punct(')') | RustToken::Punct(']') | RustToken::Punct('}') => {
                 if depth == 0 {
                     return Some(cursor);
@@ -5473,5 +5508,29 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
     assert!(
         loads(fn_reference, "owner", "hello.rf"),
         "a function reference is not a call with an unsupported slot"
+    );
+    // recheck23 P2-07: a disabled block with a statement before the loader
+    // still hides the loader, and a live loader after a disabled block or a
+    // disabled block-ended statement is still seen.
+    let disabled_block_two = "#[test]\nfn owner() {\n    #[cfg(any())] { let _ = 0; build_and_run_fixture(\"hello.rf\"); }\n}\n";
+    assert!(
+        !loads(disabled_block_two, "owner", "hello.rf"),
+        "a loader after a statement inside a disabled block is not a load"
+    );
+    let disabled_then_live = "#[test]\nfn owner() {\n    #[cfg(any())] { let _ = 0; }\n    build_and_run_fixture(\"hello.rf\");\n}\n";
+    assert!(
+        loads(disabled_then_live, "owner", "hello.rf"),
+        "a live loader after a disabled block is a load"
+    );
+    let disabled_if_then_live = "#[test]\nfn owner() {\n    #[cfg(any())] if true {}\n    build_and_run_fixture(\"hello.rf\");\n}\n";
+    assert!(
+        loads(disabled_if_then_live, "owner", "hello.rf"),
+        "a live loader after a disabled block-ended statement is a load"
+    );
+    // recheck23 P2-08: a closure returned by `break` is not called.
+    let break_closure = "#[test]\nfn owner() { drop(loop { break || { build_and_run_fixture(\"hello.rf\"); }; }); }\n";
+    assert!(
+        !loads(break_closure, "owner", "hello.rf"),
+        "a closure returned by break is not executed"
     );
 }
