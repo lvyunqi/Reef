@@ -56,6 +56,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck23 P3-05 and P3-06: `m1-review.md` now says the frozen
+  `repo-checks` check failed only when a compared, non-ellipsis fragment
+  could no longer be found in order and keeps the current byte comparison
+  separate; the `REQ-072` conformance row links the four new repair tests
+  (`comparison_cut_names_each_operand_repair`,
+  `comparison_unit_peer_names_both_repairs`, `e1104_names_the_outer_position_step`,
+  `end_of_file_main_signature_and_tail_help_are_legal`), and the `E1108` gap
+  names the accepted `print` forms before limiting the two earlier rejections
+  to unit arguments and nested `print`.
 - recheck23 P2-12, P2-13 and P3-02, P3-03: the aggregation validator
   binds each attempt's `work_dir`, `inputs_dir` and `output_root` and every
   run's `input_path`, `output_dir` and `output_path` to that attempt
