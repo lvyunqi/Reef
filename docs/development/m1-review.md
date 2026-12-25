@@ -36,11 +36,13 @@ state, not new decisions. Behavior and rule text remain in the
 
 The checks each order relies on run in CI, so the review does not rest on a
 one-time manual check of the recorded revision: breaking a fixture or a test
-name fails `repo-checks`, and so does changing a listed expected value that
-the frozen checker compared — a value on a row whose test had one literal
-`assert_ran(&run, 0, "...")` call, matched in order as a substring — while a
-row the checker skipped, such as the `assert_trapped` trap row, was checked
-for existence only; breaking behavior fails the `compiler` job's suites. What
+name fails `repo-checks`, and so does a compared, non-ellipsis fragment that
+the frozen checker could no longer find in order — a value on a row whose test
+had one literal `assert_ran(&run, 0, "...")` call, matched in order as a
+substring — while a row the checker skipped, such as the `assert_trapped` trap
+row, was checked for existence only; a shorter fragment that is still found in
+order passes that check, and the current byte comparison is a later change.
+Breaking behavior fails the `compiler` job's suites. What
 runs, and when, is set by the workflow: the `compiler` job runs on pushes to
 `main`, pull requests that target it and manual dispatch, a superseded run
 can be cancelled, and the cold/unchanged comparison runs only on a manual
