@@ -142,6 +142,11 @@ enum Context {
     /// An expression with no type expectation of its own: an unannotated
     /// `let` initializer, a `print` argument, or an untyped operand.
     Value,
+    /// The initializer of an unannotated `let` binding: the position needs a
+    /// value type, and a help that moves a call or `print` to a statement
+    /// must keep the binding, so it also names the value to initialize it
+    /// with (recheck23 P2-05).
+    Init,
 }
 
 /// A checker for one function body.
@@ -309,7 +314,7 @@ impl Checker<'_> {
                         (init, annotation)
                     }
                     None => {
-                        let checked = self.value(init)?;
+                        let checked = self.value_in(init, Context::Init)?;
                         if checked.ty == HType::Unit {
                             return Err(unit_where_value_for_init(checked.location, init));
                         }
@@ -1448,7 +1453,7 @@ fn function_used_as_value(
                 )
             }
         }
-        Context::Value => {
+        Context::Value | Context::Init => {
             if function_type == HType::Unit {
                 format!("call the function as a statement `{name}(...);`; it returns no value.")
             } else {
@@ -1635,7 +1640,7 @@ fn variable_called_as_function(
                 )
             }
         }
-        Context::Value => format!(
+        Context::Value | Context::Init => format!(
             "remove the argument list after `{name}`, or rename the call to the function you meant."
         ),
         Context::OperandCut {
@@ -1752,7 +1757,7 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
                 }
             }
         }
-        Context::Value => format!(
+        Context::Value | Context::Init => format!(
             "{declare} a value type and call it as `{name}(...)`, or call it as a statement `{name}(...);`."
         ),
         Context::Expected(HType::Unit) | Context::Tail(HType::Unit) => format!(
@@ -1921,7 +1926,7 @@ fn wrong_argument_count(
         // or a `print` argument) accepts any value type, but not unit: after
         // the count is fixed, a unit callee still fails as a value
         // (recheck12 A2).
-        Context::Value => {
+        Context::Value | Context::Init => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
                 format!(
@@ -2002,6 +2007,10 @@ fn wrong_argument_count(
                         "{call} to produce {}, call the `()` operand as a statement too, and compare the result with another `{}` expression, {step}.",
                         type_article(ret),
                         ret.name()
+                    ),
+                    (Some(ty), HType::Unit) if peer_wrapped => format!(
+                        "{call}, then call it as a statement first, because the function returns no value, remove the parentheses around the `()` operand and call it as a statement too, and compare the result with another `{}` expression, {step}.",
+                        ty.name()
                     ),
                     (Some(ty), HType::Unit) => format!(
                         "{call}, then call it as a statement first, because the function returns no value, and compare the `{}` operand with another `{}` expression, {step}.",
@@ -2765,7 +2774,7 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
                 operand_article(wanted)
             ),
         ),
-        Context::OperandSame(Some(ty), _) if ty != HType::Unit => Diagnostic::new(
+        Context::OperandSame(Some(ty), wrapped) if ty != HType::Unit => Diagnostic::new(
             codes::E1105,
             location,
             "expression produces no value",
@@ -2773,10 +2782,17 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
                 "the expression has type `()`, so it cannot be used where `{}` is required.",
                 ty.name()
             ),
-            format!(
-                "call the function as a separate statement first, then use {} here.",
-                operand_article(ty)
-            ),
+            if wrapped {
+                format!(
+                    "remove the parentheses around the call, call it as a separate statement first, then use {} here.",
+                    operand_article(ty)
+                )
+            } else {
+                format!(
+                    "call the function as a separate statement first, then use {} here.",
+                    operand_article(ty)
+                )
+            },
         ),
         _ => unit_where_value(location),
     }
@@ -2906,7 +2922,23 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
                 operand_article(ty)
             ),
         ),
-        Context::OperandSame(_, _) => Diagnostic::new(
+        Context::OperandSame(Some(HType::Unit), wrapped) => {
+            let unwrap = if wrapped {
+                "remove the parentheses around the `()` operand, "
+            } else {
+                ""
+            };
+            Diagnostic::new(
+                codes::E1111,
+                location,
+                "`print` cannot be used where a value is required",
+                "`print` writes a line and produces no value, so it cannot be an operand.",
+                format!(
+                    "{statement}, {unwrap}call the unit function as a statement too, and compare two values of the same type, either `Int` or `Bool`."
+                ),
+            )
+        }
+        Context::OperandSame(None, _) => Diagnostic::new(
             codes::E1111,
             location,
             "`print` cannot be used where a value is required",
@@ -2921,16 +2953,19 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
         Context::OperandCut {
             wanted,
             peer,
+            peer_wrapped,
             result,
             needed,
             kind,
             source,
             produces,
-            ..
         } => {
             let step = outer_need_step(kind, needed, result, source, produces);
             let operand_text = match wanted {
                 Some(ty) => operand_article(ty),
+                None if peer == Some(HType::Unit) && peer_wrapped => {
+                    "a comparable value after removing the parentheses around the `()` operand and calling the unit function as a statement".to_string()
+                }
                 None if peer == Some(HType::Unit) => {
                     "a comparable value after calling the unit function as a statement".to_string()
                 }
@@ -2952,6 +2987,19 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
                 format!("{statement}, then use {operand_text} as the operand instead, {step}."),
             )
         }
+        Context::Init => Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            "`print` writes a line and produces no value, so it cannot initialize a variable.",
+            if parenthesised {
+                "remove the parentheses around the `print`, run it as a statement first, then initialize the variable with a value such as `0`."
+                    .to_string()
+            } else {
+                "run the `print(...);` as a statement first, then initialize the variable with a value such as `0`."
+                    .to_string()
+            },
+        ),
         _ if parenthesised => Diagnostic::new(
             codes::E1111,
             location,
@@ -2969,16 +3017,25 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
 /// goes through `unit_where_value_parenthesised` with `Expected`, which
 /// keeps the expected type in the help (recheck11 A5).
 fn unit_where_value_for_init(location: Location, init: &ast::Expr) -> Diagnostic {
+    // Moving the call to a statement drops the initializer, so the help names
+    // the value that keeps the binding instead of only saying to use the
+    // expression as a statement (recheck23 P2-05).
     if is_parenthesised(init) {
         return Diagnostic::new(
             codes::E1105,
             location,
             "expression produces no value",
             "the expression has type `()`, so it cannot initialize a variable.",
-            "remove the parentheses around the call and use it as a statement, or call a function that returns a value here.",
+            "remove the parentheses around the call, call it as a statement first, then initialize the variable with a value such as `0`.",
         );
     }
-    unit_where_value(location)
+    Diagnostic::new(
+        codes::E1105,
+        location,
+        "expression produces no value",
+        "the expression has type `()`, so it cannot initialize a variable.",
+        "call the function as a statement first, then initialize the variable with a value such as `0`.",
+    )
 }
 
 /// E1105 for a unit-valued expression that is wrapped in parentheses where a
@@ -3124,7 +3181,13 @@ fn string_outside_print(location: Location, context: Context) -> Diagnostic {
                 "a string is not a value; use {} operand, or print the text with `print(...);` instead.",
                 type_article(wanted)
             ),
-            Context::OperandSame(Some(HType::Unit), _) => "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement, and compare two values of the same type, either `Int` or `Bool`.".to_string(),
+            Context::OperandSame(Some(HType::Unit), wrapped) => {
+                if wrapped {
+                    "a string is not a value; print the text with `print(\"...\");` as a statement, remove the parentheses around the `()` operand, call the unit function as a statement, and compare two values of the same type, either `Int` or `Bool`.".to_string()
+                } else {
+                    "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement, and compare two values of the same type, either `Int` or `Bool`.".to_string()
+                }
+            }
             Context::OperandSame(Some(ty), _) => format!(
                 "a string is not a value; use {} operand, or print the text with `print(...);` instead.",
                 type_article(ty)
@@ -3141,20 +3204,24 @@ fn string_outside_print(location: Location, context: Context) -> Diagnostic {
             Context::OperandCut {
                 wanted,
                 peer,
+                peer_wrapped,
                 result,
                 needed,
                 kind,
                 source,
                 produces,
-                ..
             } => {
                 // The operand's type alone cannot fix the surrounding
                 // position: the operator produces `result` while the
                 // position needs `needed`, so the help names both edits.
                 // A unit or value peer still needs its own replacement
-                // (recheck22 P2-02).
+                // (recheck22 P2-02), and a grouped peer is unwrapped before
+                // it moves to a statement (recheck23 P3-01).
                 let step = outer_need_step(kind, needed, result, source, produces);
                 match (wanted, peer) {
+                    (None, Some(HType::Unit)) if peer_wrapped => format!(
+                        "a string is not a value; print the text with `print(\"...\");` as a statement, remove the parentheses around the `()` operand, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`, {step}."
+                    ),
                     (None, Some(HType::Unit)) => format!(
                         "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`, {step}."
                     ),
@@ -5656,5 +5723,100 @@ fn main() { if 0 == n(1) { } }"
             checked("fn g() { }\nfn main() { g(); if 0 < 1 { } }").is_ok(),
             "the named edit checks"
         );
+    }
+
+    // recheck23 P2-05: an E1105/E1111 in an unannotated `let` initializer must
+    // keep the binding in its help. Moving the call or `print` to a statement
+    // and leaving `let x = ;` would be E0201, and removing the binding leaves
+    // the later use undefined.
+    #[test]
+    fn let_initializer_help_keeps_the_binding() {
+        let d = err("fn g() { }\nfn main() { let x = g(); print(x); }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(
+            d.reason.contains("cannot initialize a variable")
+                && d.help
+                    .contains("initialize the variable with a value such as `0`"),
+            "{}: {}",
+            d.reason,
+            d.help
+        );
+        assert!(
+            checked("fn g() { }\nfn main() { g(); let x = 0; print(x); }").is_ok(),
+            "the named edit checks"
+        );
+        // A parenthesised unit call also names removing the parentheses first.
+        let d = err("fn g() { }\nfn main() { let x = (g()); print(x); }");
+        assert_eq!(d.code, codes::E1105);
+        assert!(
+            d.help.contains("remove the parentheses around the call")
+                && d.help
+                    .contains("initialize the variable with a value such as `0`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn g() { }\nfn main() { g(); let x = 0; print(x); }").is_ok(),
+            "the named edit checks"
+        );
+        // A `print` initializer keeps the binding too.
+        let d = err("fn main() { let x = print(1); print(x); }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.reason.contains("cannot initialize a variable")
+                && d.help
+                    .contains("initialize the variable with a value such as `0`"),
+            "{}: {}",
+            d.reason,
+            d.help
+        );
+        assert!(
+            checked("fn main() { print(1); let x = 0; print(x); }").is_ok(),
+            "the named edit checks"
+        );
+        // A parenthesised `print` initializer unwraps before the statement.
+        let d = err("fn main() { let x = (print(1)); print(x); }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help.contains("remove the parentheses around the `print`")
+                && d.help
+                    .contains("initialize the variable with a value such as `0`"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn main() { print(1); let x = 0; print(x); }").is_ok(),
+            "the named edit checks"
+        );
+    }
+
+    // recheck23 P3-01: a parenthesised peer in a comparison names the
+    // unwrapping step, because moving `(g());` verbatim would be E0202.
+    #[test]
+    fn wrapped_peer_names_the_unwrapping() {
+        let d = err("fn g() { }\nfn main() { if (g()) == \"s\" { } }");
+        assert_eq!(d.code, codes::E1109);
+        assert!(
+            d.help
+                .contains("remove the parentheses around the `()` operand"),
+            "{}",
+            d.help
+        );
+        assert!(
+            checked("fn g() { }\nfn main() { g(); print(\"s\"); if 0 == 0 { } }").is_ok(),
+            "the named edit checks"
+        );
+        let d = err("fn g() { }\nfn main() { print((g()) == print(1)); }");
+        assert_eq!(d.code, codes::E1111);
+        assert!(
+            d.help
+                .contains("remove the parentheses around the `()` operand"),
+            "{}",
+            d.help
+        );
+        // An ungrouped peer keeps the previous wording without the unwrapping.
+        let d = err("fn g() { }\nfn main() { if g() == \"s\" { } }");
+        assert_eq!(d.code, codes::E1109);
+        assert!(!d.help.contains("remove the parentheses"), "{}", d.help);
     }
 }

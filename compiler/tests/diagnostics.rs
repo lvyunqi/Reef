@@ -566,8 +566,8 @@ const CASES: &[Case] = &[
         line: 3,
         column: 13,
         message: "expression produces no value",
-        reason: "the expression has type `()`, so it cannot be used where a value is required.",
-        help: "call a function that returns a value here, or use this expression as a statement instead.",
+        reason: "the expression has type `()`, so it cannot initialize a variable.",
+        help: "call the function as a statement first, then initialize the variable with a value such as `0`.",
     },
     Case {
         name: "let_without_initializer",
@@ -896,8 +896,8 @@ const CASES: &[Case] = &[
         line: 2,
         column: 13,
         message: "`print` cannot be used where a value is required",
-        reason: "`print` writes a line and produces no value, so it may appear only as a statement or as the tail of a unit block.",
-        help: "move the `print` to statement position, or remove it from this expression.",
+        reason: "`print` writes a line and produces no value, so it cannot initialize a variable.",
+        help: "run the `print(...);` as a statement first, then initialize the variable with a value such as `0`.",
     },
     Case {
         name: "print_as_value_with_bad_argument",
