@@ -56,6 +56,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck23 P2-03 and P2-04: comparison help for a called variable, an
+  unknown function, a function name and a unit callee now names the peer
+  replacement when the other operand's type is known and differs; a unary
+  operand in a unit tail or a condition names the print or condition step
+  after fixing the operand, an arithmetic operator in a unit tail names the
+  print step, and a comparison in a unit tail names comparing the values
+  again before printing (`comparison_and_e1104_help_checks_in_context`).
 - recheck23 P3-05 and P3-06: `m1-review.md` now says the frozen
   `repo-checks` check failed only when a compared, non-ellipsis fragment
   could no longer be found in order and keeps the current byte comparison
