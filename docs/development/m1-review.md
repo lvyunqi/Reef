@@ -95,20 +95,26 @@ revision.
   test is declared and that a fixture is attributed only to a test whose
   body loads it. Both scans read a supported source pattern, not a proof
   of execution: they skip nested `fn` items, closures, `async` futures,
-  `if false` branches and macro token trees, and a loader whose name slot
-  is not a whole literal makes the body untrusted. That a test builds and
-  runs at all is established by the test run, not by these scans.
+  `if false` branches, disabled `#[cfg]` statements and macro token trees,
+  and a loader whose name slot is not a whole literal makes the body
+  untrusted. Python's ownership scan is a lexical model, not a Rust
+  compiler: it resolves simple bindings, pattern scopes and block-valued
+  headers, and withholds credit when a construct cannot be resolved
+  (recheck24 P2-08 through P2-11). That a test builds and runs at all is
+  established by the test run, not by these scans.
 - The diagnostic corpus has grown since the baseline; its count is asserted
   in the same test, so the current number is read from there rather than
   from this page.
 - The measurement described in [build guide](builds.md) now binds each
-  `report.json` to its attempt index, revision, compiler digest and inputs
-  digest, lists and uploads exactly the expected `attempt-N` records through
-  a manifest, and decodes `/proc/self/mountinfo` escapes before matching a
-  mount. At the reviewed revision the aggregation globbed
-  `attempt-*/report.json` and summarized whatever reports were present, with
-  no check of the record set; the binding and exact-set validation are later
-  changes.
+  `report.json` to its attempt index, revision, compiler digest, runner
+  variables and inputs digest, lists and uploads the planned `attempt-N`
+  records through a manifest, and decodes `/proc/self/mountinfo` escapes
+  before matching a mount. The complete-set rule applies when the
+  measurement step succeeded; after a failed measurement the guide describes
+  which canonical record files are retained (recheck23 P2-09, P3-02). At the
+  reviewed revision the aggregation globbed `attempt-*/report.json` and
+  summarized whatever reports were present, with no check of the record
+  set; the binding and set validation are later changes.
 
 ## What this review does not claim
 
