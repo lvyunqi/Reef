@@ -66,8 +66,10 @@ expression's own shape:
   a call or operator that is itself an operand of `==` or `!=` names the
   unit sibling's statement and replacement (or the conflicting sibling's
   type change) as well, and the case where the failing operand is on the
-  left uses the right side's syntax type as its peer; other nested forms
-  are not guaranteed to name every remaining edit;
+  left uses the right side's syntax type as its peer; other nested forms,
+  a second alternative that changes only one operand of a mixed-type
+  operator, and a `print` nested in a value position are not guaranteed to
+  name every remaining edit;
 - the replacement for an operator inside another operator produces the
   immediate enclosing operator's required operand type, not that
   operator's result type (`(true + 1) < 2` names an `Int` expression for the
@@ -109,14 +111,17 @@ expression's own shape:
   missing value-returning body names `{ 0 }` or `{ true }`; a nested block
   counts every inner brace before the tail value; and a grouped `print` or
   call is classified through its parentheses, with a statement form saying
-  to remove them first (`(print(1));` is not a statement). An end-of-file prefix that cannot be
-  completed into a legal program by appending text names the removal
-  instead, on every end-of-file path: a `main` parameter list that has
+  to remove them first (`(print(1));` is not a statement). An end-of-file
+  prefix that cannot be completed into a legal program by appending text
+  names the removal on the covered paths: a `main` parameter list that has
   already started (`fn main(x` or `fn main(x: Int,`) asks to remove the list
   and write `fn main() { }`, because completing it would fail `E1006`; a
   `main` that closed its list with parameters or declared a return type
   (`fn main(x: Int)`, `fn main() -> Int`, or inside its body) asks to remove
-  them, including a `main` with parameters that ends after `->`; a value
+  them, including a `main` with parameters that ends after `->`; the named
+  completion is checked as an edit to the prefix in the parser tests only
+  where the test applies it, and a path outside the listed prefixes is not
+  covered; a value
   tail in a unit function or `main` (`fn main() { 1`) is told
   to print it or remove the value rather than close the block with a
   value; a `return` value at end of file names the unit `return;` or the

@@ -62,13 +62,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
-- recheck27 P2-01 through P2-05 and P3-01: enclosing steps in the type
-  checker now use the call's actual result, so a unit callee is called as a
-  statement instead of printed (including unit tails, unit returns, a
-  comparison with a unit result, a parenthesised or `!`-wrapped condition and
-  a nested comparison operand), and a unit result already matching a unit
-  position adds no print step. A unit sibling in `==`/`!=` is replaced with
-  the enclosing operator's result type instead of the operand type, and an
+- recheck27 P2-01 through P2-05 and P3-01 (partial): for the tested
+  positions, enclosing steps in the type checker use the call's actual
+  result, so a unit callee is called as a statement instead of printed (a
+  direct argument in a call, a unit tail, a unit return, a comparison with a
+  unit result, a parenthesised or `!`-wrapped condition and a nested
+  comparison operand), and a unit result already matching a unit position
+  adds no print step. A unit sibling in `==`/`!=` is replaced with the
+  enclosing operator's result type instead of the operand type, and an
   identical-type clause is omitted instead of repeating the same type. The
   `main` signature help makes a removed-but-written parameter mutable,
   replaces a used `main()` result with a value in a `let` initializer or
@@ -79,8 +80,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   and ordering operands, shadowing bindings excluded) so a value-only edit is
   chosen when the declared type fits the uses and the annotation change when
   the uses require it. Samples in operator help use `0 < 1` instead of an
-  unbound `x`. A new sema test validates each corrected message against
-  checked repairs; golden diagnostics and `docs/spec/diagnostics.md` follow.
+  unbound `x`. A new sema test checks each corrected message against checked
+  repairs. Remaining gaps: a second alternative that changes only one
+  operand of a mixed-type operator (for example `print(g() + true)`) can
+  still fail on the other operand, some move-to-statement alternatives
+  omit the destination step, and a `print` nested in a value position can
+  still name only the inner argument. `docs/spec/diagnostics.md` limits
+  the claims to the tested positions.
 - recheck27 P2-06 through P2-09: the parser's end-of-file completion now
   counts every open `(` in a grouped expression, reads the enclosing
   operator's result type instead of the inner literal for `Bool`/`Int`
@@ -101,9 +107,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   inner `print` argument for moving the statement), parameter continuations
   name the whole next parameter, `fn` alone names a name plus `() { }`,
   `fn print` adds the rename, and `fn f() ->` gives separate `Int { 0 }`
-  and `Bool { true }` examples. The new parser test checks every named
-  completion end to end; `docs/spec/diagnostics.md` and the parser docs
-  describe the covered forms.
+  and `Bool { true }` examples. The new parser test checks the named
+  completion edits for the listed prefixes only, with the original
+  declarations kept where a completion depends on them; a changed callee
+  declaration or a form outside those prefixes is not covered.
+  `docs/spec/diagnostics.md` and the parser docs describe the covered forms.
 - recheck27 P2-11 through P2-15: both evidence scanners now treat a `for`
   pattern as ending at its top-level `in`, a `const`/`async` block and a
   generic argument containing `->` as header values, and a let-chain
@@ -114,16 +122,19 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   an assignment target recursively through grouping, fields, index places
   and destructuring tuples (ending the right side at a top-level comma), so
   `(run.stdout,) = ...`, `(run).stdout = ...`, `((run,),) = ...` and
-  `(run = D, { ... })` no longer preserve a stale binding. Both tokenizers
+  `(run = D, { ... })` clear the binding for the covered forms. Both tokenizers
   read a raw identifier `r#keyword` as one identifier distinct from the
   keyword, so a raw-keyword macro definition and invocation are skipped
   whole. The Rust scanner keeps raw and cooked strings apart, decodes only
   the simple escape set, stores complete decoded names in a set compared by
   equality with an independent unsupported flag instead of substring
-  matching a joined list, and reports an escape outside the simple set (such
-  as `.`) as unsupported on both sides. Python's self-check and the Rust
-  scanner tests cover each form, including the live-block and retention
-  controls.
+  matching a joined list, and reports an escape outside the simple set (a
+  hex escape such as `\x2e` included) as unsupported on both sides; a
+  scanning limitation outside the covered forms can still misclassify a
+  body. A `match` guard is scanned in the pattern scope, so an outer name
+  shadowed by an arm pattern is not credited there. Python's self-check and
+  the Rust scanner tests cover each listed form, including the live-block
+  and retention controls.
 - recheck27 P2-10 and P3-02: the unit function name inside an equality with
   a string or unresolved operand interpolates its name in the help instead
   of printing the literal `{name}` (with a checked repair control). The
@@ -144,10 +155,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   (`mount_point_for`) and the installed compiler's `--version` output, and
   rejects a record whose `cpu_count`, `output_filesystem_device`,
   `output_filesystem` or `compiler_version` disagrees; a cross-attempt
-  identity mismatch names the differing fields. The listing step reports a
-  failing cleanup of the previous upload or staging directory and any path
-  left behind after a publication or staging failure independently, instead
-  of letting it escape or be swallowed.
+  identity mismatch names the differing fields. The listing step reports
+  each cleanup failure of the previous manifest, upload or staging path with
+  its operation and path, and any path left behind after a publication or
+  staging failure, in the same summary instead of letting it escape or be
+  swallowed; a path that cannot be inspected is reported separately from a
+  confirmed remaining path.
 - recheck26 P2-08 through P2-12: both evidence scanners now classify a
   conditional or loop header by parsing the header expression itself:
   nested `if`/`while`/`for`/`match`/`loop` expressions, `if let`/`while let`
@@ -162,8 +175,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   parenthesised comparison operand. A keyword followed by `!` is no longer
   taken for a macro invocation on either side, so `if !build_and_run_fixture(n)...`
   poisons the body and a negated literal call counts. The Rust scanner
-  decodes simple string escapes in a loader name (`"hello\x2erf"`
-  matches the fixture) and both sides treat decimal-letter (Nl) characters
+  decodes simple string escapes in a loader name and reports an escape
+  outside that set as unsupported instead of guessing a spelling, and both
+  sides treat decimal-letter (Nl) characters
   such as U+2160 as identifier characters.
 - recheck26 P2-05 through P2-07: end-of-file completion tracks the
   expression form, the enclosing position and the tokens the missing text
@@ -247,8 +261,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   nested or signature forms remained (recheck26 P2-01 through P2-04).
   `docs/spec/diagnostics.md` describes the rules and
   `docs/spec/conformance.md` links the new tests.
-- recheck25 P2-06 and P2-07 (partial; the remaining forms were closed by
-  recheck26 P2-05 through P2-07): end-of-file completion is centralized
+- recheck25 P2-06 and P2-07 (partial; further forms were addressed by
+  recheck26 P2-05 through P2-07 and recheck27 P2-06 through P2-09, while
+  forms outside the listed prefixes remain): end-of-file completion is centralized
   over the open-closer stack, the illegal `main` signature flags and the
   enclosing return type for the listed prefixes. A grouped `print` or call
   is classified through its parentheses and a statement form says to
@@ -327,11 +342,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   selected semantic controls; they do not prove every completion passes the
   checker.
 - recheck24 P2-12 and P3-02: the aggregation validator now requires the
-  stored `compiler` path, `github_repository`, `github_server_url`,
-  `workflow_sha`, `github_ref` and `runner_os` to equal the runner's own
-  variables, and a failed listing is reported as "listing failed; upload
-  skipped" without claiming nothing was staged; a failure publishing the
-  manifest or renaming the staging tree removes the temporary tree.
+  stored `compiler` path, `github_repository`, `github_server_url` and
+  `runner_os` to equal the runner's own variables, and `workflow_sha` and
+  `github_ref` only when the runner supplies a nonempty value; a failed
+  listing is reported as "listing failed; upload skipped" without claiming
+  nothing was staged; a failure publishing the manifest or renaming the
+  staging tree attempts to remove the temporary tree, which can still fail
+  and is reported by recheck26 P3-02.
 - recheck24 P3-01 and P2-08 through P2-11: the scanners keep a loop
   label apostrophe so `break flag || { ... }` stays a live disjunction
   while a labelled `break 'outer || { ... }` closure is skipped; a
@@ -418,7 +435,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   each successful `summary.md` byte for byte with a fresh
   `write_summary` rendering of its own `report.json`, stages files only
   into a temporary directory renamed on success (a mid-copy I/O failure
-  leaves nothing in the upload tree), and the upload step is gated on
+  leaves the final upload tree empty, while temporary bytes can remain in the
+  staging tree), and the upload step is gated on
   the listing outcome so a failed listing cannot ship a partial tree;
   the confirmation distinguishes a failed listing from no records.
   `fail` is defined before the aggregation's first use, and
@@ -491,10 +509,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   with `always()` and would still have picked a staged file up; that
   behavior is historical. A failure while appending the job summary after
   the staged directory was renamed can leave the published tree on the
-  runner, but the gated upload action does not run. A non-canonical attempt
-  directory (`attempt-01`), an extra attempt beyond `MEASURE_REVISIONS`, an
-  empty `summary.md`, or a `summary.md` whose first lines do not name its
-  own attempt is rejected. The aggregation loads the generator from the
+  runner, but the gated upload action does not run. At that revision a
+  non-canonical attempt directory (`attempt-01`), an extra attempt beyond
+  `MEASURE_REVISIONS`, an empty `summary.md`, or a `summary.md` whose first
+  lines do not name its own attempt was rejected; the current listing
+  requires nonempty, freshly rendered summaries when the measurement step
+  succeeded, and after a failed measurement a zero-byte canonical summary is
+  accepted among the retained records. The aggregation loads the generator from the
   checked-out `scripts/measure_reef_build.py` and requires the recorded
   `generated_workload_sha256` to equal it, so a record cannot substitute a
   consistent self-chosen digest pair. `check_repo.py`'s scan self-check now

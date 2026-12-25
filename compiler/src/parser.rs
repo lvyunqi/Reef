@@ -4061,7 +4061,8 @@ fn main() { }")
     // parenthesis and reads the enclosing operator; a conditional return
     // counts its inner braces once; conditions and declarations in value
     // functions name the tail; argument, parameter and call completions
-    // stay legal. Every named completion is checked end to end.
+    // stay legal. Each named completion is checked against a program that
+    // keeps the declarations it depends on.
     #[test]
     fn end_of_file_group_and_argument_help_are_legal() {
         let d = parse_err("fn main() {} fn f() -> Int { ((1");
