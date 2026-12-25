@@ -57,7 +57,7 @@ const CASES: &[Case] = &[
         column: 15,
         message: "operator `+` cannot be applied to `Int` and `()`",
         reason: "the `+` operator requires two operands of type `Int`.",
-        help: "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.",
+        help: "replace the `()` operand with an `Int` expression, or call the function as a separate statement first, then initialize the variable with a value of type `Int` such as `0`.",
     },
     Case {
         name: "and_bool_int",
@@ -637,7 +637,7 @@ const CASES: &[Case] = &[
         column: 4,
         message: "`main` must take no parameters and declare no return type",
         reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
-        help: "declare `main` as `fn main() { ... }`.",
+        help: "declare `main` as `fn main() { ... }`, and print or remove the returned value in the body because `main` returns no value.",
     },
     Case {
         name: "main_with_int_return",
@@ -647,7 +647,7 @@ const CASES: &[Case] = &[
         column: 4,
         message: "`main` must take no parameters and declare no return type",
         reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
-        help: "declare `main` as `fn main() { ... }`.",
+        help: "declare `main` as `fn main() { ... }`, and print or remove the returned value in the body because `main` returns no value.",
     },
     Case {
         name: "main_with_parameter",
@@ -1139,7 +1139,7 @@ fn main() { }
         column: 11,
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
-        help: "a string is not a value; print the text in a separate statement first, then write a `Bool` condition such as `x < 0`.",
+        help: "a string is not a value; print the text in a separate statement first, then write a `Bool` condition such as `0 < 1`.",
     },
     Case {
         name: "string_in_condition",
@@ -1149,7 +1149,7 @@ fn main() { }
         column: 8,
         message: "string literal used outside a `print` argument",
         reason: "a string literal is not a value in Reef and may appear only directly as an argument of `print`.",
-        help: "a string is not a value; print the text in a separate statement first, then write a `Bool` condition such as `x < 0`.",
+        help: "a string is not a value; print the text in a separate statement first, then write a `Bool` condition such as `0 < 1`.",
     },
     Case {
         name: "string_returned",
@@ -1279,7 +1279,7 @@ fn main() { }
         column: 19,
         message: "undefined variable `missing`",
         reason: "no visible `let` binding or parameter has this name at this point in the program.",
-        help: "declare the variable with `let missing: Int = ...;` or `let missing: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type.",
+        help: "declare the variable with `let missing: Int = ...;` before this use, or fix the spelling.",
     },
     Case {
         name: "undefined_variable_in_unit_tail_comparison",
@@ -1289,7 +1289,7 @@ fn main() { }
         column: 13,
         message: "undefined variable `missing`",
         reason: "no visible `let` binding or parameter has this name at this point in the program.",
-        help: "declare the variable with `let missing: Int = ...;` or `let missing: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type, and print the result in a statement, because the block's value must be `()`.",
+        help: "declare the variable with `let missing: Int = ...;` before this use, or fix the spelling, and print the result in a statement, because the block's value must be `()`.",
     },
     Case {
         name: "undefined_variable_in_value_tail_comparison",
@@ -1299,7 +1299,7 @@ fn main() { }
         column: 17,
         message: "undefined variable `missing`",
         reason: "no visible `let` binding or parameter has this name at this point in the program.",
-        help: "declare the variable with `let missing: Int = ...;` or `let missing: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type, and give the function a tail value of type `Int` instead of the comparison, because a comparison produces a `Bool`.",
+        help: "declare the variable with `let missing: Int = ...;` before this use, or fix the spelling, and give the function a tail value of type `Int` instead of the comparison, because a comparison produces a `Bool`.",
     },
     Case {
         name: "unexpected_char",
