@@ -62,6 +62,29 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck27 P2-06 through P2-09: the parser's end-of-file completion now
+  counts every open `(` in a grouped expression, reads the enclosing
+  operator's result type instead of the inner literal for `Bool`/`Int`
+  tails, names the `print` statement plus tail value for a grouped `print`
+  in a value function, and keeps string literals inside nested blocks on the
+  `print` path. A conditional `return` counts the function body's own brace
+  once and adds the tail value after the inner block; a unit or `main`
+  `return` with a value only offers the removal, and a parenthesised
+  mismatched `return` value is unwrapped. Conditions follow `else if`
+  branches and parenthesised conditions, a group inside an `Int` condition
+  replaces the condition, `print` in a condition names moving the statement,
+  a value function's `let`/`print`/`if` completions add the tail value, an
+  annotated `let` mismatch unwraps parentheses, and every completion inside
+  an illegal `main` names the signature removal. Argument lists distinguish
+  a trailing comma from a finished list, name `print` rather than a generic
+  callee, read a declared callee's arity and parameter types (`pair(1`
+  asks for `, 0`, `g(1` on a zero-parameter callee for the removal, an
+  inner `print` argument for moving the statement), parameter continuations
+  name the whole next parameter, `fn` alone names a name plus `() { }`,
+  `fn print` adds the rename, and `fn f() ->` gives separate `Int { 0 }`
+  and `Bool { true }` examples. The new parser test checks every named
+  completion end to end; `docs/spec/diagnostics.md` and the parser docs
+  describe the covered forms.
 - recheck27 P2-11 through P2-15: both evidence scanners now treat a `for`
   pattern as ending at its top-level `in`, a `const`/`async` block and a
   generic argument containing `->` as header values, and a let-chain
