@@ -3638,6 +3638,10 @@ fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
                 tokens.push(RustToken::Other);
                 index = cursor;
             } else {
+                // A lifetime or loop label apostrophe is kept as its own
+                // token so `break 'outer || {}` can be told apart from
+                // `break flag || {}`, a live disjunction (recheck24 P3-01).
+                tokens.push(RustToken::Punct('\''));
                 index += 1;
             }
             continue;
@@ -4205,11 +4209,12 @@ fn closure_opens(tokens: &[RustToken], index: usize) -> bool {
             ) {
                 return true;
             }
-            // A loop label sits between `break` and the closure: the
-            // tokenizer skips the `'` and leaves the label ident, so the
-            // token two before the pipe is `break`.
-            index >= 2
-                && matches!(&tokens[index - 2], RustToken::Ident(before) if before == "break")
+            // A loop label sits between `break` and the closure as an
+            // apostrophe token followed by the label ident (recheck24
+            // P3-01). A bare ident after `break` is an operand of `||`.
+            index >= 3
+                && tokens.get(index - 2) == Some(&RustToken::Punct('\''))
+                && matches!(&tokens[index - 3], RustToken::Ident(before) if before == "break")
         }
         _ => false,
     }
@@ -4595,13 +4600,89 @@ fn collect_fixture_owners(
     }
 }
 
+/// Index just past a block-ended statement starting at `cursor`, or `None`.
+///
+/// A conditional's header may itself contain a block (`if { true } { ... }`,
+/// `match { Some(D) } { ... }`): a `{ ... }` group followed directly by
+/// another `{ ... }` is part of the header, and the last group is the body.
+/// An `else` chain is consumed whole (recheck24 P2-08).
+fn block_statement_end(tokens: &[RustToken], cursor: usize) -> Option<usize> {
+    let keyword = match tokens.get(cursor) {
+        Some(RustToken::Ident(word)) => word.as_str(),
+        _ => return None,
+    };
+    if !matches!(
+        keyword,
+        "if" | "while" | "loop" | "match" | "for" | "unsafe"
+    ) {
+        return None;
+    }
+    let mut index = cursor + 1;
+    // Optional loop label: `'label: loop { ... }`.
+    if tokens.get(index) == Some(&RustToken::Punct('\''))
+        && tokens.get(index + 2) == Some(&RustToken::Punct(':'))
+    {
+        index += 3;
+    }
+    if keyword == "loop" || keyword == "unsafe" {
+        return if tokens.get(index) == Some(&RustToken::Punct('{')) {
+            group_end(tokens, index)
+        } else {
+            None
+        };
+    }
+    fn body_after(tokens: &[RustToken], start: usize) -> Option<usize> {
+        let mut i = start;
+        while i < tokens.len() {
+            match &tokens[i] {
+                RustToken::Punct('{') => {
+                    let after = group_end(tokens, i)?;
+                    if tokens.get(after) == Some(&RustToken::Punct('{')) {
+                        // The group just closed was the header expression;
+                        // the next brace opens the body.
+                        i = after;
+                        continue;
+                    }
+                    return Some(after);
+                }
+                RustToken::Punct('(') | RustToken::Punct('[') => {
+                    i = group_end(tokens, i)?;
+                }
+                RustToken::Punct(';') | RustToken::Punct('}') | RustToken::Punct(')') => {
+                    return None;
+                }
+                _ => i += 1,
+            }
+        }
+        None
+    }
+    let mut after_body = body_after(tokens, index)?;
+    if keyword == "if" || keyword == "while" {
+        while matches!(tokens.get(after_body), Some(RustToken::Ident(word)) if word == "else") {
+            let nxt = after_body + 1;
+            if matches!(tokens.get(nxt), Some(RustToken::Ident(word)) if word == "if") {
+                after_body = block_statement_end(tokens, nxt)?;
+                continue;
+            }
+            if tokens.get(nxt) == Some(&RustToken::Punct('{')) {
+                after_body = group_end(tokens, nxt)?;
+                continue;
+            }
+            return None;
+        }
+    }
+    Some(after_body)
+}
+
 /// Returns the quoted fixture names a function body `tokens[start..end]`
 /// passes to a fixture-loading helper.
 /// If a disabled `#[cfg(...)]` attribute starts at `index`, return the
 /// index just past the statement or block it applies to; otherwise `None`.
 ///
 /// `#[cfg(any())] { ... }` and `#[cfg(any())] let x = ...;` never compile, so
-/// their tokens are not evidence (recheck22 P2-05).
+/// their tokens are not evidence (recheck22 P2-05). A run of attributes before
+/// one statement is skipped together, and a block-ended statement is consumed
+/// whole (recheck24 P2-08).
 fn disabled_statement_end(tokens: &[RustToken], index: usize) -> Option<usize> {
     if tokens.get(index) != Some(&RustToken::Punct('#')) {
         return None;
@@ -4614,38 +4695,28 @@ fn disabled_statement_end(tokens: &[RustToken], index: usize) -> Option<usize> {
         return None;
     }
     let mut cursor = close;
+    // Skip any further attributes attached to the same statement.
+    while tokens.get(cursor) == Some(&RustToken::Punct('#'))
+        && tokens.get(cursor + 1) == Some(&RustToken::Punct('['))
+    {
+        cursor = group_end(tokens, cursor + 1)?;
+    }
     if tokens.get(cursor) == Some(&RustToken::Punct('{')) {
         return group_end(tokens, cursor);
     }
-    // A block-ended statement (if/while/loop/match, possibly followed by an
-    // `else` block) ends at its last block, not at the next top-level
-    // semicolon: consuming to a later semicolon would swallow the live
-    // statement that follows (recheck23 P2-07).
-    let block_statement = matches!(
-        tokens.get(cursor),
-        Some(RustToken::Ident(word))
-            if matches!(word.as_str(), "if" | "while" | "loop" | "match" | "for" | "unsafe")
-    );
+    if let Some(after) = block_statement_end(tokens, cursor) {
+        return Some(after);
+    }
+    if matches!(tokens.get(cursor), Some(RustToken::Ident(word)) if matches!(word.as_str(), "if" | "while" | "loop" | "match" | "for" | "unsafe"))
+    {
+        // The boundary could not be resolved: withhold the rest as evidence
+        // rather than swallowing a live statement or exposing disabled code.
+        return Some(tokens.len());
+    }
     let mut depth = 0usize;
     while cursor < tokens.len() {
         match &tokens[cursor] {
-            RustToken::Punct('(') | RustToken::Punct('[') => depth += 1,
-            RustToken::Punct('{') => {
-                if depth == 0 && block_statement {
-                    if let Some(after) = group_end(tokens, cursor) {
-                        let next_is_else = matches!(
-                            tokens.get(after),
-                            Some(RustToken::Ident(word)) if word == "else"
-                        );
-                        if !next_is_else {
-                            return Some(after);
-                        }
-                        cursor = after;
-                        continue;
-                    }
-                }
-                depth += 1;
-            }
+            RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{') => depth += 1,
             RustToken::Punct(')') | RustToken::Punct(']') | RustToken::Punct('}') => {
                 if depth == 0 {
                     return Some(cursor);
@@ -5532,5 +5603,30 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
     assert!(
         !loads(break_closure, "owner", "hello.rf"),
         "a closure returned by break is not executed"
+    );
+    // recheck24 P3-01: `break flag || { ... }` is a live disjunction, not a
+    // closure; a labelled closure is still not called.
+    let break_disjunction = "#[test]\nfn owner() { let flag = false; let _ = loop { break flag || { build_and_run_fixture(\"hello.rf\"); true }; }; }\n";
+    assert!(
+        loads(break_disjunction, "owner", "hello.rf"),
+        "a disjunction after break is evaluated"
+    );
+    let break_label_closure = "#[test]\nfn owner() { drop(loop { break 'outer || { build_and_run_fixture(\"hello.rf\"); }; }); }\n";
+    assert!(
+        !loads(break_label_closure, "owner", "hello.rf"),
+        "a labelled closure returned by break is not executed"
+    );
+    // recheck24 P2-08: a disabled conditional whose header is a block hides
+    // its body, and an attribute run before a disabled `if` still stops at
+    // that statement.
+    let disabled_cond_block = "#[test]\nfn owner() { #[cfg(any())] if { true } { build_and_run_fixture(\"hello.rf\"); } }\n";
+    assert!(
+        !loads(disabled_cond_block, "owner", "hello.rf"),
+        "a loader in the body of a disabled conditional with a block header is not a load"
+    );
+    let disabled_attrs_live = "#[test]\nfn owner() { #[cfg(any())] #[allow(unused)] if true {} build_and_run_fixture(\"hello.rf\"); }\n";
+    assert!(
+        loads(disabled_attrs_live, "owner", "hello.rf"),
+        "a live loader after a disabled attributed conditional is a load"
     );
 }

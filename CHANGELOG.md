@@ -56,6 +56,17 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck24 P3-01 and P2-08 through P2-11: the scanners keep a loop
+  label apostrophe so `break flag || { ... }` stays a live disjunction
+  while a labelled `break 'outer || { ... }` closure is skipped; a
+  disabled conditional with a block header or an attribute run before it
+  is consumed whole. Python's `asserted_outputs` requires a supported
+  literal load of the fixture, distinguishes `fn(...)` function-pointer
+  types from `fn NAME` items, bounds a `for` pattern at `in`, scopes each
+  `match` arm separately, scans block-valued headers before the body,
+  installs a typed declaration shadow and invalidates destructuring
+  assignments, and credits a loader only when its call is the whole
+  initializer.
 - recheck23 P2-03 and P2-04: comparison help for a called variable, an
   unknown function, a function name and a unit callee now names the peer
   replacement when the other operand's type is known and differs; a unary

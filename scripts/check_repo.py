@@ -352,6 +352,10 @@ def rust_tokens(text: str) -> list[tuple[str, str]]:
                 tokens.append(("other", ""))
                 i = cursor
             else:
+                # A lifetime or loop label apostrophe is kept as its own
+                # token so `break 'outer || {}` can be told apart from
+                # `break flag || {}`, a live disjunction (recheck24 P3-01).
+                tokens.append(("punct", "'"))
                 i += 1
             continue
         if is_rust_ident_start(ch):
@@ -863,9 +867,14 @@ def closure_opens(tokens: list[tuple[str, str]], index: int) -> bool:
     if kind == "ident":
         if value in ("return", "let", "move", "in", "async", "break"):
             return True
-        # A loop label sits between `break` and the closure: the tokenizer
-        # emits the label as an ident after a separate `'` punct token.
-        if index >= 2 and tokens[index - 2] == ("ident", "break"):
+        # A loop label sits between `break` and the closure as a `'`
+        # token followed by the label ident (recheck24 P3-01). A bare ident
+        # after `break` is an operand of `||`, not a label.
+        if (
+            index >= 3
+            and tokens[index - 2] == ("punct", "'")
+            and tokens[index - 3] == ("ident", "break")
+        ):
             return True
     return False
 
@@ -1033,12 +1042,86 @@ def bare_string(argument: list[tuple[str, str]]) -> tuple[str, str] | None:
     return None
 
 
+def _block_statement_end(tokens: list[tuple[str, str]], cursor: int) -> int | None:
+    """Index just past a block-ended statement starting at cursor, or None.
+
+    A conditional's header may itself contain a block (`if { true } { ... }`,
+    `match { Some(D) } { ... }`, `for run in { [D] } { ... }`): a `{ ... }`
+    group followed directly by another `{ ... }` is part of the header, and
+    the last group is the body. An `else` chain is consumed whole
+    (recheck24 P2-08).
+    """
+    n = len(tokens)
+    if cursor >= n or tokens[cursor][0] != "ident":
+        return None
+    keyword = tokens[cursor][1]
+    if keyword not in ("if", "while", "loop", "match", "for", "unsafe"):
+        return None
+    index = cursor + 1
+    # An optional loop label: `'label: loop { ... }`.
+    if index + 2 < n and tokens[index] == ("punct", "'") and tokens[index + 2] == ("punct", ":"):
+        index += 3
+    if keyword == "loop" or keyword == "unsafe":
+        if index < n and tokens[index] == ("punct", "{"):
+            return group_end(tokens, index)
+        return None
+
+    def body_after(start: int) -> int | None:
+        i = start
+        while i < n:
+            token = tokens[i]
+            if token == ("punct", "{"):
+                after = group_end(tokens, i)
+                if after is None:
+                    return None
+                if after < n and tokens[after] == ("punct", "{"):
+                    # The group just closed was the header expression; the
+                    # next brace opens the body.
+                    i = after
+                    continue
+                return after
+            if token in (("punct", "("), ("punct", "[")):
+                after = group_end(tokens, i)
+                if after is None:
+                    return None
+                i = after
+                continue
+            if token in (("punct", ";"), ("punct", "}"), ("punct", ")")):
+                return None
+            i += 1
+        return None
+
+    after_body = body_after(index)
+    if after_body is None:
+        return None
+    if keyword in ("if", "while"):
+        # Consume any `else` / `else if` chain.
+        while after_body < n and tokens[after_body] == ("ident", "else"):
+            nxt = after_body + 1
+            if nxt < n and tokens[nxt] == ("ident", "if"):
+                nested = _block_statement_end(tokens, nxt)
+                if nested is None:
+                    return None
+                after_body = nested
+                continue
+            if nxt < n and tokens[nxt] == ("punct", "{"):
+                after = group_end(tokens, nxt)
+                if after is None:
+                    return None
+                after_body = after
+                continue
+            return None
+    return after_body
+
+
 def disabled_statement_end(tokens: list[tuple[str, str]], index: int) -> int | None:
     """If a disabled `#[cfg(...)]` attribute starts at index, return the index
     just past the statement or block it applies to; otherwise None.
 
     `#[cfg(any())] { ... }` and `#[cfg(any())] let x = ...;` never compile, so
-    their tokens are not evidence (recheck22 P2-05).
+    their tokens are not evidence (recheck22 P2-05). A run of attributes before
+    one statement is skipped together, and a block-ended statement is consumed
+    whole (recheck24 P2-08).
     """
     if index >= len(tokens) or tokens[index] != ("punct", "#"):
         return None
@@ -1051,29 +1134,27 @@ def disabled_statement_end(tokens: list[tuple[str, str]], index: int) -> int | N
     if not attribute_is_disabled(attr):
         return None
     cursor = close
+    # Skip any further attributes attached to the same statement.
+    while cursor + 1 < len(tokens) and tokens[cursor] == ("punct", "#") and tokens[cursor + 1] == ("punct", "["):
+        nxt = group_end(tokens, cursor + 1)
+        if nxt is None:
+            return None
+        cursor = nxt
     if cursor < len(tokens) and tokens[cursor] == ("punct", "{"):
         return group_end(tokens, cursor)
-    # A block-ended statement (if/while/loop/match, possibly followed by an
-    # else block) ends at its last block, not at the next top-level
-    # semicolon: consuming to a later semicolon would swallow the live
-    # statement that follows (recheck23 P2-07).
-    block_statement = cursor < len(tokens) and tokens[cursor][0] == "ident" and tokens[cursor][1] in (
+    block_end = _block_statement_end(tokens, cursor)
+    if block_end is not None:
+        return block_end
+    if cursor < len(tokens) and tokens[cursor][0] == "ident" and tokens[cursor][1] in (
         "if", "while", "loop", "match", "for", "unsafe"
-    )
+    ):
+        # The boundary could not be resolved: withhold the rest as evidence
+        # rather than swallowing a live statement or exposing disabled code.
+        return len(tokens)
     depth = 0
     while cursor < len(tokens):
         kind, value = tokens[cursor]
-        if kind == "punct" and value == "{":
-            if depth == 0 and block_statement:
-                after = group_end(tokens, cursor)
-                if after is not None:
-                    next_is_else = after < len(tokens) and tokens[after] == ("ident", "else")
-                    if not next_is_else:
-                        return after
-                    cursor = after
-                    continue
-            depth += 1
-        elif kind == "punct" and value in "([":
+        if kind == "punct" and value in "([{":
             depth += 1
         elif kind == "punct" and value in ")]}":
             if depth == 0:
@@ -1221,15 +1302,19 @@ def loader_status(tokens: list[tuple[str, str]]) -> tuple[set[str], bool]:
     while index < len(tokens):
         kind, value = tokens[index]
         if kind == "ident" and value == "fn":
-            body_kind, open_at = item_body(tokens, index + 2)
-            if body_kind == "brace" and open_at is not None:
-                after = group_end(tokens, open_at)
-                if after is None:
+            # Only `fn NAME` starts an item; `fn(...)` is a function-pointer
+            # type inside an annotation, so the initializer after it is still
+            # scanned (recheck24 P2-09).
+            if index + 1 < len(tokens) and tokens[index + 1][0] == "ident":
+                body_kind, open_at = item_body(tokens, index + 2)
+                if body_kind == "brace" and open_at is not None:
+                    after = group_end(tokens, open_at)
+                    if after is None:
+                        return matched, True
+                    index = after
+                    continue
+                if body_kind == "unsupported":
                     return matched, True
-                index = after
-                continue
-            if body_kind == "unsupported":
-                return matched, True
         if kind == "punct" and value == "#":
             after = disabled_statement_end(tokens, index)
             if after is not None:
@@ -1283,7 +1368,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
     if tokens is None:
         return []
     matched, unsupported = loader_status(tokens)
-    if unsupported:
+    if unsupported or fixture not in matched:
         return []
     results: list[str] = []
 
@@ -1293,20 +1378,71 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                 return scope[name]
         return None
 
+    def body_brace_after(start: int, end: int) -> int | None:
+        """Index of the body's opening brace after a header expression.
+
+        A brace group followed directly by another brace group is part of the
+        header (a block-valued scrutinee, initializer or iterator); the last
+        brace group is the body (recheck24 P2-10).
+        """
+        i = start
+        while i < end:
+            tok = tokens[i]
+            if tok == ("punct", "{"):
+                after = group_end(tokens, i)
+                if after is None:
+                    return None
+                if after < end and tokens[after] == ("punct", "{"):
+                    i = after
+                    continue
+                return i
+            if tok in (("punct", "("), ("punct", "[")):
+                after = group_end(tokens, i)
+                if after is None:
+                    return None
+                i = after
+                continue
+            if tok in (("punct", ";"), ("punct", "}"), ("punct", ")")):
+                return None
+            i += 1
+        return None
+
+    def loop_pattern_names(start: int, end: int) -> list[str]:
+        """Pattern names of a `for` loop, bounded at `in` (recheck24 P2-10)."""
+        depth = 0
+        i = start
+        while i < end:
+            tok = tokens[i]
+            if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
+                depth += 1
+            elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
+                depth -= 1
+            elif tok == ("ident", "in") and depth == 0:
+                return pattern_binding_names(tokens[start:i], 0)
+            i += 1
+        return []
+
+    def invalidate(scopes: list[dict[str, str | None]], name: str) -> None:
+        for scope in reversed(scopes):
+            if name in scope:
+                scope[name] = None
+                return
+
     def scan(start: int, end: int, scopes: list[dict[str, str | None]]) -> None:
         i = start
         while i < end:
             kind, value = tokens[i]
             if kind == "ident" and value == "fn":
-                body_kind, open_at = item_body(tokens, i + 2)
-                if body_kind == "brace" and open_at is not None:
-                    after = group_end(tokens, open_at)
-                    if after is None:
+                if i + 1 < len(tokens) and tokens[i + 1][0] == "ident":
+                    body_kind, open_at = item_body(tokens, i + 2)
+                    if body_kind == "brace" and open_at is not None:
+                        after = group_end(tokens, open_at)
+                        if after is None:
+                            return
+                        i = after
+                        continue
+                    if body_kind == "unsupported":
                         return
-                    i = after
-                    continue
-                if body_kind == "unsupported":
-                    return
             if kind == "ident":
                 after = skip_macro_tree(tokens, i)
                 if after is not None:
@@ -1338,33 +1474,23 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
             if kind == "ident" and value in ("if", "while"):
                 # `if let PAT = INIT { BODY }` / `while let ...`: the pattern
                 # shadows names only inside the body block, never inside the
-                # initializer (recheck23 P2-10).
+                # initializer (recheck23 P2-10, recheck24 P2-10).
                 if i + 1 < end and tokens[i + 1] == ("ident", "let"):
                     j = i + 2
                     depth = 0
                     while j < end:
                         tok = tokens[j]
-                        if tok in (("punct", "("), ("punct", "[")):
+                        if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
                             depth += 1
-                        elif tok in (("punct", ")"), ("punct", "]")):
+                        elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
                             depth -= 1
                         elif tok == ("punct", "=") and depth == 0:
                             break
                         j += 1
                     if j < end and tokens[j] == ("punct", "="):
-                        k = j + 1
-                        depth = 0
-                        while k < end:
-                            tok = tokens[k]
-                            if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
-                                if tok == ("punct", "{") and depth == 0:
-                                    break
-                                depth += 1
-                            elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
-                                depth -= 1
-                            k += 1
-                        scan(j + 1, k, scopes)
-                        if k < end and tokens[k] == ("punct", "{"):
+                        k = body_brace_after(j + 1, end)
+                        if k is not None:
+                            scan(j + 1, k, scopes)
                             after = group_end(tokens, k)
                             if after is None:
                                 return
@@ -1420,9 +1546,16 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                         annotated = not (
                             len(type_tokens) == 1 and type_tokens[0] == ("ident", "Run")
                         )
+                    if probe < end and tokens[probe] == ("punct", ";"):
+                        # A typed declaration without an initializer shadows
+                        # the name from here (recheck24 P2-11).
+                        scopes[-1][var] = None
+                        i = probe + 1
+                        continue
                     if probe < end and tokens[probe] == ("punct", "="):
                         bound: str | None = None
                         rhs = probe + 1
+                        init_end = min(statement_end(tokens, rhs), end)
                         if (
                             not annotated
                             and rhs < end
@@ -1436,73 +1569,99 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                                 assert_call_arguments(tokens, rhs) if call_end is not None else None
                             )
                             slot = 0 if tokens[rhs][1] == "build_and_run_fixture" else 1
-                            if loader_args is not None and len(loader_args) > slot:
+                            # The loader call must be the whole initializer; a
+                            # chained call uses its result only as a boolean or
+                            # intermediate value (recheck24 P2-11).
+                            whole = call_end is not None and (
+                                call_end == init_end
+                                or (
+                                    call_end + 1 == init_end
+                                    and tokens[call_end] == ("punct", ";")
+                                )
+                            )
+                            if whole and loader_args is not None and len(loader_args) > slot:
                                 literal = bare_string(loader_args[slot])
                                 if literal is not None:
                                     try:
                                         bound = decode_literal(literal)
                                     except ValueError:
                                         bound = None
-                        init_end = min(statement_end(tokens, rhs), end)
                         scan(rhs, init_end, scopes)
                         scopes[-1][var] = bound
                         i = init_end
                         continue
             if kind == "ident" and value in ("match", "for"):
-                # Conservative shadowing: names introduced by an arm pattern
-                # or a `for` pattern are bound to None inside the construct's
-                # block so an outer loader binding is not credited through
-                # them (recheck23 P2-10).
-                j = i + 1
-                depth = 0
-                while j < end:
-                    tok = tokens[j]
-                    if tok in (("punct", "("), ("punct", "[")):
-                        depth += 1
-                    elif tok in (("punct", ")"), ("punct", "]")):
-                        depth -= 1
-                    elif tok == ("punct", "{") and depth == 0:
-                        break
-                    j += 1
-                if j < end and tokens[j] == ("punct", "{"):
-                    after = group_end(tokens, j)
+                body = body_brace_after(i + 1, end)
+                if body is not None:
+                    after = group_end(tokens, body)
                     if after is None:
                         return
-                    pattern_names: set[str] = set()
                     if value == "for":
-                        pattern_names.update(pattern_binding_names(tokens, i + 1))
+                        # The iterator expression runs before the pattern
+                        # binds; only the loop body sees the shadowing names
+                        # (recheck24 P2-10).
+                        scan(i + 1, body, scopes)
+                        names = loop_pattern_names(i + 1, body)
+                        scopes.append({name: None for name in names})
+                        scan(body + 1, after - 1, scopes)
+                        scopes.pop()
                     else:
-                        # Every arm pattern before `=>` at depth 0.
-                        arm = j + 1
-                        while arm < after - 1:
-                            tok = tokens[arm]
-                            if tok == ("punct", "{"):
-                                after_inner = group_end(tokens, arm)
-                                if after_inner is not None:
-                                    arm = after_inner
-                                    continue
-                            if tok == ("punct", "=") and arm + 1 < after and tokens[arm + 1] == ("punct", ">"):
-                                # Walk back to the start of the pattern.
-                                start = arm - 1
-                                d = 0
-                                while start > j:
-                                    t = tokens[start]
-                                    if t in (("punct", ")"), ("punct", "]"), ("punct", "}")):
-                                        d += 1
-                                    elif t in (("punct", "("), ("punct", "["), ("punct", "{")):
-                                        if d == 0:
-                                            break
-                                        d -= 1
-                                    elif t == ("punct", ",") and d == 0:
+                        # The scrutinee runs with the outer bindings; each arm
+                        # gets its own pattern scope (recheck24 P2-10).
+                        scan(i + 1, body, scopes)
+                        arm = body + 1
+                        body_end = after - 1
+                        while arm < body_end:
+                            k = arm
+                            depth = 0
+                            while k < body_end:
+                                tok = tokens[k]
+                                if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
+                                    depth += 1
+                                elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
+                                    depth -= 1
+                                elif (
+                                    tok == ("punct", "=")
+                                    and k + 1 < body_end
+                                    and tokens[k + 1] == ("punct", ">")
+                                    and depth == 0
+                                ):
+                                    break
+                                k += 1
+                            if k >= body_end:
+                                break
+                            pat_start = arm
+                            while pat_start < k and tokens[pat_start] == ("punct", "|"):
+                                pat_start += 1
+                            names = (
+                                pattern_binding_names(tokens[pat_start:k], 0)
+                                if k > pat_start
+                                else []
+                            )
+                            b = k + 2
+                            if b < body_end and tokens[b] == ("punct", "{"):
+                                arm_after = group_end(tokens, b)
+                                if arm_after is None:
+                                    return
+                            else:
+                                j = b
+                                depth = 0
+                                while j < body_end:
+                                    tok = tokens[j]
+                                    if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
+                                        depth += 1
+                                    elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
+                                        depth -= 1
+                                    elif tok == ("punct", ",") and depth == 0:
                                         break
-                                    start -= 1
-                                pattern_names.update(pattern_binding_names(tokens, start + 1))
-                                arm += 2
-                                continue
-                            arm += 1
-                    scopes.append({name: None for name in pattern_names})
-                    scan(j + 1, after - 1, scopes)
-                    scopes.pop()
+                                    j += 1
+                                arm_after = j
+                            scopes.append({name: None for name in names})
+                            scan(b, min(arm_after, body_end), scopes)
+                            scopes.pop()
+                            arm = arm_after + 1 if arm_after < body_end and tokens[arm_after] == ("punct", ",") else arm_after
+                            if arm <= k:
+                                arm = k + 2
                     i = after
                     continue
                 i += 1
@@ -1515,18 +1674,24 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                         results.append(decode_literal(literal))
                 i += 1
                 continue
+            if kind == "punct" and value == "(":
+                # A destructuring assignment `(run,) = ...` invalidates each
+                # target (recheck24 P2-11).
+                close = group_end(tokens, i)
+                if close is not None and close < end and tokens[close] == ("punct", "="):
+                    for name in pattern_binding_names(tokens[i:close], 0):
+                        invalidate(scopes, name)
+                    i = close + 1
+                    continue
             if (
                 kind == "ident"
                 and i + 1 < end
                 and tokens[i + 1] == ("punct", "=")
                 and not (i > 0 and tokens[i - 1] == ("ident", "fn"))
             ):
-                # An assignment ends the name's loader binding in every scope
+                # An assignment ends the name's loader binding in the scope
                 # that holds it.
-                for scope in reversed(scopes):
-                    if value in scope:
-                        scope[value] = None
-                        break
+                invalidate(scopes, value)
                 i += 1
                 continue
             i += 1
@@ -1877,6 +2042,34 @@ def self_test() -> None:
         "hello.rf",
     ):
         fail("scan self-check: a closure returned by break must not count")
+    # recheck24 P3-01: a disjunction after break is live; a labelled closure
+    # is not called.
+    if not load_ok(
+        '#[test]\nfn owner() { let flag = false; let _ = loop { break flag || { build_and_run_fixture("hello.rf"); true }; }; }\n',
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: a disjunction after break must count")
+    if load_ok(
+        "#[test]\nfn owner() { drop(loop { break 'outer || { build_and_run_fixture(\"hello.rf\"); }; }); }\n",
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: a labelled closure returned by break must not count")
+    # recheck24 P2-08: a disabled conditional with a block header hides its
+    # body; an attribute run before a disabled if still stops there.
+    if load_ok(
+        '#[test]\nfn owner() { #[cfg(any())] if { true } { build_and_run_fixture("hello.rf"); } }\n',
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: a disabled conditional with a block header hides its body")
+    if not load_ok(
+        '#[test]\nfn owner() { #[cfg(any())] #[allow(unused)] if true {} build_and_run_fixture("hello.rf"); }\n',
+        "owner",
+        "hello.rf",
+    ):
+        fail("scan self-check: a live loader after a disabled attributed if must count")
     # recheck23 P2-09/P2-10/P2-11: nested bindings, pattern bindings and an
     # unsupported loader must not credit a fixture's stdout.
     nested = (
