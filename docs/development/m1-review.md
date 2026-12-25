@@ -98,10 +98,19 @@ revision.
   `if false` branches, disabled `#[cfg]` statements and macro token trees,
   and a loader whose name slot is not a whole literal makes the body
   untrusted. Python's ownership scan is a lexical model, not a Rust
-  compiler: it resolves simple bindings, pattern scopes and block-valued
-  headers, and withholds credit when a construct cannot be resolved
-  (recheck24 P2-08 through P2-11). That a test builds and runs at all is
-  established by the test run, not by these scans.
+  compiler: it installs a simple `let` binding after scanning its
+  initializer, shadows names bound by a pattern `let`, splits a
+  conditional or loop header from its body by whether the header
+  expression has a completed value, keeps a `match` arm's guard out of
+  the pattern bindings so it reads the outer scope, clears a name at a
+  tuple or array assignment target, and credits a loader only when its
+  call is the whole initializer (recheck24 P2-08 through P2-11, recheck25
+  P2-08 through P2-11). The Rust traceability check records only which fixtures a test
+  body loads and marks a body unsupported for an unreadable item boundary
+  or name slot; it does not track assertion ownership. Forms outside these
+  handled shapes can still receive credit, so neither scan proves that a
+  test asserts the row. That a test builds and runs at all is established
+  by the test run, not by these scans.
 - The diagnostic corpus has grown since the baseline; its count is asserted
   in the same test, so the current number is read from there rather than
   from this page.

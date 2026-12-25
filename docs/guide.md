@@ -59,7 +59,15 @@ gives expected bytes, it tokenizes the named test, binds the fixture to the
 loader call that passes it in the test's own lexical block, and reads the
 assertion on that same result variable until it is rebound, so a trap
 fixture cannot borrow the stdout of a later successful run and a shadowing
-binding in an inner block is not taken for the outer one. It decodes the
+binding in an inner block is not taken for the outer one. The ownership
+model is lexical: it binds a simple `let` initializer and shadows a
+pattern `let`, splits a conditional or loop header from its body by whether
+the header expression has a completed value, keeps a `match` arm's guard
+out of the pattern bindings so it reads the outer scope, ends a binding at a
+tuple or array assignment target, and credits a loader only when its call is
+the whole initializer.
+Forms outside these handled shapes can still receive credit, so the scan is
+a lexical check rather than a proof. It decodes the
 test's literal with the M1 escapes only and requires the row to match it
 byte for byte, so a wrong value, a missing line, an extra byte or an
 unsupported escape fails the job. The asserted stdout must be one whole
@@ -67,8 +75,10 @@ string literal: a literal that is only part of a larger expression is not
 creditable evidence. A `No stdout` row must name a test whose own body
 passes its fixture to a loader helper (`build_and_run_fixture`,
 `copy_fixture` or `check_golden`) at its name slot; a loader whose name
-slot is not a whole literal makes the body untrusted, on both this check
-and the Rust traceability check. It does not require an assertion on that
+slot is not a whole literal makes the body untrusted here, and the Rust
+traceability check marks a body with an unsupported loader call as unusable
+as well; only this check tracks which assertion literal belongs to the
+loaded result. It does not require an assertion on that
 load, because the row's test defines what happens instead. What counts as
 evidence is a supported source pattern, not proof of execution: the scan
 reads the test body's own code and does not look inside nested functions,
