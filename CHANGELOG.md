@@ -62,6 +62,23 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck26 P2-08 through P2-12: both evidence scanners now classify a
+  conditional or loop header by parsing the header expression itself:
+  nested `if`/`while`/`for`/`match`/`loop` expressions, `if let`/`while let`
+  patterns, turbofish generics, struct-pattern paths and every operator
+  (including `^`) stay inside the header, so a disabled header hides its
+  body and a live block after it is still counted. Python's
+  `asserted_outputs` evaluates `if let` chains in order (initializer in
+  the outer scope, pattern bindings for the remaining conditions and
+  body), scans a `match` guard in the pattern scope before the arm body,
+  and treats an assignment as scanning its right side first and then
+  invalidating the target, including result-field writes and excluding a
+  parenthesised comparison operand. A keyword followed by `!` is no longer
+  taken for a macro invocation on either side, so `if !build_and_run_fixture(n)...`
+  poisons the body and a negated literal call counts. The Rust scanner
+  decodes simple string escapes in a loader name (`"hello\x2erf"`
+  matches the fixture) and both sides treat decimal-letter (Nl) characters
+  such as U+2160 as identifier characters.
 - recheck26 P2-05 through P2-07: end-of-file completion tracks the
   expression form, the enclosing position and the tokens the missing text
   would open. A block-level statement candidate that a binary operator
