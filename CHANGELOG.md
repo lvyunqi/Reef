@@ -62,6 +62,26 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck27 P2-11 through P2-15: both evidence scanners now treat a `for`
+  pattern as ending at its top-level `in`, a `const`/`async` block and a
+  generic argument containing `->` as header values, and a let-chain
+  `let` after `&&` as part of the header, so a disabled header hides its
+  body and a live block after it is counted. Python's `asserted_outputs`
+  walks each top-level `&&` conjunction left to right and installs a
+  `let` pattern's bindings for later conjuncts and the body, and recognises
+  an assignment target recursively through grouping, fields, index places
+  and destructuring tuples (ending the right side at a top-level comma), so
+  `(run.stdout,) = ...`, `(run).stdout = ...`, `((run,),) = ...` and
+  `(run = D, { ... })` no longer preserve a stale binding. Both tokenizers
+  read a raw identifier `r#keyword` as one identifier distinct from the
+  keyword, so a raw-keyword macro definition and invocation are skipped
+  whole. The Rust scanner keeps raw and cooked strings apart, decodes only
+  the simple escape set, stores complete decoded names in a set compared by
+  equality with an independent unsupported flag instead of substring
+  matching a joined list, and reports an escape outside the simple set (such
+  as `.`) as unsupported on both sides. Python's self-check and the Rust
+  scanner tests cover each form, including the live-block and retention
+  controls.
 - recheck27 P2-10 and P3-02: the unit function name inside an equality with
   a string or unresolved operand interpolates its name in the help instead
   of printing the literal `{name}` (with a checked repair control). The

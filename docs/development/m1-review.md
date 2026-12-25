@@ -102,10 +102,13 @@ revision.
   initializer, shadows names bound by a pattern `let`, splits a
   conditional or loop header from its body by whether the header
   expression has a completed value, keeps a `match` arm's guard out of
-  the pattern bindings so it reads the outer scope, clears a name at a
-  tuple or array assignment target, and credits a loader only when its
-  call is the whole initializer (recheck24 P2-08 through P2-11, recheck25
-  P2-08 through P2-11). The Rust traceability check records only which fixtures a test
+  the pattern bindings so it reads the outer scope, clears a name at an
+  assignment target (a plain or field write, an index place, or a grouped
+  or destructuring tuple/array target), walks a `let` chain left to right
+  so a binding applies to later conjuncts and the body, and credits a
+  loader only when its call is the whole initializer (recheck24 P2-08
+  through P2-11, recheck25 P2-08 through P2-11, recheck27 P2-11 through
+  P2-15). The Rust traceability check records only which fixtures a test
   body loads and marks a body unsupported for an unreadable item boundary
   or name slot; it does not track assertion ownership. Forms outside these
   handled shapes can still receive credit, so neither scan proves that a
