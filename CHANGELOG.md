@@ -190,7 +190,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   review29 task 9 moves the operator result and operand rules onto
   `hir::HType` (`binary_result`, `binary_operand`, `unary_result`,
   `from_declared`) and has both the parser's syntactic view and the type
-  checker call the one implementation instead of keeping two copies.
+  checker call the one implementation instead of keeping two copies;
+  `binary_operand` now also drives the parser's operand constraint and the
+  checker's statement-operand choice, with `Unit` marking an equality pair.
   recheck28 P2-01 closes the position step for a unit call: when an
   argument fails, the enclosing initializer, `print` argument, return
   operand, unit return and comparison each name the value or statement the

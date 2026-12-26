@@ -551,15 +551,16 @@ impl Parser<'_> {
     /// `Bool`, and `==`/`!=` take the left operand's own type, leaving the
     /// choice open when that type is not known from syntax (review29 P2-02).
     fn binary_rhs_constraint(&self, op: BinOp, lhs: &Expr) -> Option<HType> {
-        match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Some(HType::Int),
-            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Some(HType::Int),
-            BinOp::And | BinOp::Or => Some(HType::Bool),
-            BinOp::Eq | BinOp::Ne => match self.static_type(lhs) {
+        // The operand rule comes from `HType::binary_operand`; `Eq`/`Ne`
+        // report `Unit` there because either value type fits, so those two
+        // take the left operand's own syntactic type (review29 P2-02, task 9).
+        match HType::binary_operand(op) {
+            HType::Unit => match self.static_type(lhs) {
                 Some(HType::Int) => Some(HType::Int),
                 Some(HType::Bool) => Some(HType::Bool),
                 _ => None,
             },
+            required => Some(required),
         }
     }
 

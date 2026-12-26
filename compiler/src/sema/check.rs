@@ -904,10 +904,7 @@ impl Checker<'_> {
                 .names
                 .get(name)
                 .map(|&index| function_return_type(&self.program.functions[index])),
-            ExprKind::Unary { op, .. } => Some(match op {
-                UnOp::Neg => HType::Int,
-                UnOp::Not => HType::Bool,
-            }),
+            ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
             ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
         }
     }
@@ -1065,10 +1062,7 @@ impl Checker<'_> {
                 op_loc,
                 operand,
             } => {
-                let (wanted, result) = match op {
-                    UnOp::Neg => (HType::Int, HType::Int),
-                    UnOp::Not => (HType::Bool, HType::Bool),
-                };
+                let (wanted, result) = (HType::unary_result(*op), HType::unary_result(*op));
                 // The operand is checked with the operator's requirement as
                 // its context, so a name-resolution help does not suggest an
                 // edit the operator would reject (REQ-072); the type error
@@ -1215,11 +1209,10 @@ fn check_binary_operand_types(
     rhs_wrapped: bool,
     context: Context,
 ) -> Result<HType, Diagnostic> {
-    use BinOp::*;
-    let operands_match = match op {
-        Add | Sub | Mul | Div | Rem | Lt | Le | Gt | Ge => lhs == rhs && lhs == HType::Int,
-        Eq | Ne => lhs == rhs && (lhs == HType::Int || lhs == HType::Bool),
-        And | Or => lhs == rhs && lhs == HType::Bool,
+    let operands_match = match HType::binary_operand(op) {
+        HType::Int | HType::Bool => lhs == rhs && lhs == HType::binary_operand(op),
+        // Equality accepts two operands of the same comparison type.
+        HType::Unit => lhs == rhs && matches!(lhs, HType::Int | HType::Bool),
     };
     if !operands_match {
         return Err(bad_binary_operands(
@@ -1233,11 +1226,7 @@ fn check_binary_operand_types(
             context,
         ));
     }
-    let result = match op {
-        Eq | Ne | Lt | Le | Gt | Ge | And | Or => HType::Bool,
-        Add | Sub | Mul | Div | Rem => HType::Int,
-    };
-    Ok(result)
+    Ok(HType::binary_result(op))
 }
 
 /// Returns the binary operator at the top of `expr` after stripping any
@@ -1578,22 +1567,8 @@ fn syntactic_main_type(expr: &ast::Expr) -> Option<HType> {
         ast::ExprKind::Int(_) => Some(HType::Int),
         ast::ExprKind::Bool(_) => Some(HType::Bool),
         ast::ExprKind::Paren(inner) => syntactic_main_type(inner),
-        ast::ExprKind::Unary { op, .. } => Some(match op {
-            ast::UnOp::Neg => HType::Int,
-            ast::UnOp::Not => HType::Bool,
-        }),
-        ast::ExprKind::Binary { op, .. } => Some(match op {
-            ast::BinOp::Add
-            | ast::BinOp::Sub
-            | ast::BinOp::Mul
-            | ast::BinOp::Div
-            | ast::BinOp::Rem
-            | ast::BinOp::Lt
-            | ast::BinOp::Le
-            | ast::BinOp::Gt
-            | ast::BinOp::Ge => HType::Int,
-            ast::BinOp::And | ast::BinOp::Or | ast::BinOp::Eq | ast::BinOp::Ne => HType::Bool,
-        }),
+        ast::ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
+        ast::ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
         _ => None,
     }
 }
@@ -1654,10 +1629,7 @@ fn main_call_shape(
             }
             ExprKind::Paren(inner) => visit(inner, shape, use_kind, functions, program),
             ExprKind::Unary { op, operand, .. } => {
-                let ty = Some(match op {
-                    UnOp::Neg => HType::Int,
-                    UnOp::Not => HType::Bool,
-                });
+                let ty = Some(HType::unary_result(*op));
                 visit(operand, shape, Some(MainUse::Expr(ty)), functions, program);
             }
             ExprKind::Binary { op, lhs, rhs, .. } => {
@@ -1682,19 +1654,7 @@ fn main_call_shape(
                         program,
                     );
                 } else {
-                    let ty = Some(match op {
-                        BinOp::Add
-                        | BinOp::Sub
-                        | BinOp::Mul
-                        | BinOp::Div
-                        | BinOp::Rem
-                        | BinOp::Lt
-                        | BinOp::Le
-                        | BinOp::Gt
-                        | BinOp::Ge => HType::Int,
-                        BinOp::And | BinOp::Or => HType::Bool,
-                        _ => unreachable!(),
-                    });
+                    let ty = Some(HType::binary_operand(*op));
                     visit(lhs, shape, Some(MainUse::Expr(ty)), functions, program);
                     visit(rhs, shape, Some(MainUse::Expr(ty)), functions, program);
                 }
@@ -3818,14 +3778,8 @@ fn bad_unary_operand(
         UnOp::Neg => ("-", "Int"),
         UnOp::Not => ("!", "Bool"),
     };
-    let wanted_ty = match op {
-        UnOp::Neg => HType::Int,
-        UnOp::Not => HType::Bool,
-    };
-    let result = match op {
-        UnOp::Neg => HType::Int,
-        UnOp::Not => HType::Bool,
-    };
+    let wanted_ty = HType::unary_result(op);
+    let result = HType::unary_result(op);
     let required = required_type(context);
     let unit_position = matches!(
         context,
@@ -4079,14 +4033,14 @@ fn rewrite_statement_alternative(
 /// `!=` either value type fits, so the non-unit sibling is named when it is
 /// a value type and the operand is otherwise unconstrained.
 fn statement_operand_type(op: BinOp, lhs: HType, rhs: HType) -> Option<HType> {
-    match op {
-        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Some(HType::Int),
-        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Some(HType::Int),
-        BinOp::And | BinOp::Or => Some(HType::Bool),
-        BinOp::Eq | BinOp::Ne => match (lhs, rhs) {
+    match HType::binary_operand(op) {
+        // `Eq`/`Ne` accept either value type, so the non-unit sibling names
+        // the operand type when one side is unit (review29 task 9).
+        HType::Unit => match (lhs, rhs) {
             (HType::Unit, other) | (other, HType::Unit) if other != HType::Unit => Some(other),
             _ => None,
         },
+        required => Some(required),
     }
 }
 

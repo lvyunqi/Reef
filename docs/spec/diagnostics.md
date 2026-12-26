@@ -64,7 +64,9 @@ expression's own shape:
 - the operator type rules live once on `hir::HType`: a binary operator's
   result and operand type, a unary operator's result, and the type a declared
   return type denotes are read through one implementation by both the parser's
-  syntactic view and the type checker, so the two cannot disagree;
+  syntactic view and the type checker, so the two cannot disagree. A binary
+  `operand` result of `Unit` marks an equality operator, which accepts two
+  operands of either comparison type and leaves the choice to the sibling;
 - a repair that the checker reports is verified by a library-level table in
   `compiler/tests/diagnostics.rs`: each row pairs a rejected program, its
   code and required help phrase, the repaired program and a legal nearby
