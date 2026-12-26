@@ -224,7 +224,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   count for the tracked binding until a reassignment or shadowing, so
   `let x = main(); let y = x; y == true` names `false`. Every control is a
   distinct legal program (not the repaired program itself), and two rows
-  cover the mixed `Bool`/`Int` samples and the alias use.
+  cover the mixed `Bool`/`Int` samples and the alias use. The parser now
+  pushes the visible binding's type as the constraint of an assignment's
+  value, so `x = (true` with `x: Int` names the `Int` replacement
+  (review30 P2-04).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
