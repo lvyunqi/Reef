@@ -908,7 +908,7 @@ impl Checker<'_> {
                 UnOp::Neg => HType::Int,
                 UnOp::Not => HType::Bool,
             }),
-            ExprKind::Binary { op, .. } => Some(binary_result_type(*op)),
+            ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
         }
     }
 
@@ -1110,7 +1110,7 @@ impl Checker<'_> {
                 // Each operand is checked with the operator's requirement as
                 // its context (REQ-072); the type error is still reported at
                 // the operator after both operands, in source order.
-                let result_type = binary_result_type(*op);
+                let result_type = HType::binary_result(*op);
                 let lhs_wrapped = is_parenthesised(lhs);
                 let rhs_wrapped = is_parenthesised(rhs);
                 let (lhs, rhs) = match op {
@@ -3807,22 +3807,6 @@ fn required_type(context: Context) -> Option<HType> {
     }
 }
 
-/// The type a binary operator produces when its operands have the right
-/// types.
-fn binary_result_type(op: BinOp) -> HType {
-    match op {
-        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => HType::Int,
-        BinOp::Eq
-        | BinOp::Ne
-        | BinOp::Lt
-        | BinOp::Le
-        | BinOp::Gt
-        | BinOp::Ge
-        | BinOp::And
-        | BinOp::Or => HType::Bool,
-    }
-}
-
 fn bad_unary_operand(
     location: Location,
     op: UnOp,
@@ -4123,7 +4107,7 @@ fn bad_binary_operands(
     let mixed = !unit_operand && lhs != rhs;
     let both_bool = lhs == HType::Bool && rhs == HType::Bool;
     let both_int = lhs == HType::Int && rhs == HType::Int;
-    let result = binary_result_type(op);
+    let result = HType::binary_result(op);
     // The reason is the operator's own rule, never a type the operator does
     // not require (recheck12 A3): `&&` and `||` require two `Bool` operands,
     // arithmetic and ordering require two `Int` operands, and `==` / `!=`
