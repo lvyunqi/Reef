@@ -347,6 +347,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `let x = main();` in `compiler/src/sema/check/binding_use.rs`, and the
   `()` operand in `compiler/src/sema/check/operator_diagnostic.rs`. No
   behavior change.
+  Two stale references in `docs/development/navigation.md` were corrected:
+  the type-rule row now points at `check_binary_operand_types` and
+  `operand_context.rs` (`operand_context`, `comparison_operand_context`)
+  instead of the never-existing `binary_operand_context`, and the
+  diagnostic row has the missing conjunction before the `flow.rs` entry.
+  The `m1-review.md` maintenance note no longer lists
+  `enclosing_call_results` as a separate stack; it was folded into the
+  call frame in #315. No behavior change.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

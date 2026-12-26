@@ -174,8 +174,9 @@ revision.
   written edits, not compiler-generated structured actions. The parser
   now stores each open call once in a `CallFrame` stack instead of three
   parallel stacks, while the remaining diagnostic-context state
-  (`open_closers`, `constraints`, `enclosing_results`,
-  `enclosing_call_results`, `locals`) is still separate.
+  (`open_closers`, `constraints`, `enclosing_results`, `locals`) is
+  still separate; the separate `enclosing_call_results` stack was folded
+  into the call frame in #315.
 
 ## What this review does not claim
 
