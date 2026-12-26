@@ -1541,6 +1541,15 @@ fn count_value_returns(block: &ast::Block) -> usize {
 #[derive(Default)]
 struct MainCallShape {
     with_arg: bool,
+    /// Whether a call to `main` from another function passes arguments, so
+    /// a removed parameter needs each call site's arguments removed too
+    /// (review29 P2-06).
+    other_with_arg: bool,
+    /// Whether another function consumes a `main` result as a value in a
+    /// `let` initializer or expression, so the signature change must name
+    /// that replacement as well (review29 P2-06).
+    other_let_types: Vec<Option<HType>>,
+    other_expr_types: Vec<Option<HType>>,
     /// Required types of `let` initializers that consume a `main` result;
     /// `None` stands for an unannotated binding (recheck28 P2-04).
     let_types: Vec<Option<HType>>,
@@ -1703,6 +1712,8 @@ fn main_call_shape(
         functions: &HashMap<String, usize>,
         program: &ast::Program,
         tail_consumed: bool,
+        own_body: bool,
+        tail_type: Option<HType>,
     ) {
         for statement in &block.statements {
             match statement {
@@ -1723,7 +1734,9 @@ fn main_call_shape(
                     // An expression statement discards the call's result.
                     visit(inner, shape, None, functions, program)
                 }
-                Stmt::Block(body) => walk(body, shape, params, functions, program, false),
+                Stmt::Block(body) => {
+                    walk(body, shape, params, functions, program, false, false, None)
+                }
                 Stmt::If {
                     branches,
                     else_block,
@@ -1736,10 +1749,10 @@ fn main_call_shape(
                             functions,
                             program,
                         );
-                        walk(body, shape, params, functions, program, false);
+                        walk(body, shape, params, functions, program, false, false, None);
                     }
                     if let Some(body) = else_block {
-                        walk(body, shape, params, functions, program, false);
+                        walk(body, shape, params, functions, program, false, false, None);
                     }
                 }
                 Stmt::While { cond, body } => {
@@ -1750,9 +1763,11 @@ fn main_call_shape(
                         functions,
                         program,
                     );
-                    walk(body, shape, params, functions, program, false);
+                    walk(body, shape, params, functions, program, false, false, None);
                 }
-                Stmt::Loop { body } => walk(body, shape, params, functions, program, false),
+                Stmt::Loop { body } => {
+                    walk(body, shape, params, functions, program, false, false, None)
+                }
                 Stmt::Return {
                     value: Some(value), ..
                 } => visit(value, shape, Some(MainUse::Expr(None)), functions, program),
@@ -1762,19 +1777,70 @@ fn main_call_shape(
         if let Some(tail) = &block.tail
             && tail_consumed
         {
-            // A tail call to `main` becomes a unit call, which already fits
-            // the repaired unit tail; only a call used as a value needs a
-            // replacement (recheck28 P2-04).
-            let tail_use = if is_main_call(tail) {
+            // A tail call to `main` in main's own body becomes a unit call,
+            // which already fits the repaired unit tail; in another
+            // function the call's result is that function's value and must
+            // be replaced (recheck28 P2-04, review29 P2-06).
+            let tail_use = if own_body && is_main_call(tail) {
                 None
             } else {
-                Some(MainUse::Expr(None))
+                Some(MainUse::Expr(tail_type))
             };
             visit(tail, shape, tail_use, functions, program);
         }
     }
-    walk(block, &mut shape, param_names, functions, program, true);
+    walk(
+        block,
+        &mut shape,
+        param_names,
+        functions,
+        program,
+        true,
+        true,
+        None,
+    );
+    // A call to `main` in another function is part of the same signature
+    // edit: after removing a parameter or a return type, that call must drop
+    // the arguments or replace the consumed result (review29 P2-06).
+    for other in &program.functions {
+        if std::ptr::eq(other, main_function_in(program)) {
+            continue;
+        }
+        let other_params: Vec<String> = other.params.iter().map(|p| p.name.clone()).collect();
+        let other_return = other.return_type.map(|ty| match ty {
+            ast::Type::Int => HType::Int,
+            ast::Type::Bool => HType::Bool,
+        });
+        let other_shape = {
+            let mut s = MainCallShape::default();
+            walk(
+                &other.body,
+                &mut s,
+                &other_params,
+                functions,
+                program,
+                true,
+                false,
+                other_return,
+            );
+            s
+        };
+        if other_shape.with_arg {
+            shape.other_with_arg = true;
+        }
+        shape.other_let_types.extend(other_shape.let_types);
+        shape.other_expr_types.extend(other_shape.expr_types);
+    }
     shape
+}
+
+/// The `main` declaration of the program, for comparing it by pointer.
+fn main_function_in(program: &ast::Program) -> &ast::Function {
+    program
+        .functions
+        .iter()
+        .find(|function| function.name == "main")
+        .expect("the checker already verified that `main` exists")
 }
 
 /// Whether `expr` is a call to `main`, possibly wrapped in parentheses.
@@ -1861,19 +1927,43 @@ fn bad_main_signature(function: &ast::Function, program: &ast::Program) -> Diagn
         Some(ast::Type::Bool) => Some(HType::Bool),
         None => None,
     };
-    if shape.with_arg {
+    if shape.with_arg || shape.other_with_arg {
         help.push_str(", and remove the argument from every call to `main`");
     }
-    if !shape.let_types.is_empty() {
-        let sample = main_sample(&shape.let_types, former);
+    let let_types: Vec<Option<HType>> = shape
+        .let_types
+        .iter()
+        .chain(shape.other_let_types.iter())
+        .copied()
+        .collect();
+    if !let_types.is_empty() {
+        let sample = main_sample(&let_types, former);
         help.push_str(&format!(
             ", and replace `main()` in the `let` initializer with a value such as `{sample}`"
         ));
     }
-    if !shape.expr_types.is_empty() {
-        let sample = main_sample(&shape.expr_types, former);
+    let expr_types: Vec<Option<HType>> = shape
+        .expr_types
+        .iter()
+        .chain(shape.other_expr_types.iter())
+        .copied()
+        .collect();
+    if !expr_types.is_empty() {
+        let sample = main_sample(&expr_types, former);
         help.push_str(&format!(
             ", and replace every other call to `main` whose result is used with a value such as `{sample}`"
+        ));
+    }
+    // A call to `main` in another function whose result is used also breaks
+    // when the return type is removed: name the extra edit even when
+    // `main`'s own body has no tail or value return (review29 P2-06).
+    if function.return_type.is_some() && (!expr_types.is_empty() || !let_types.is_empty()) && {
+        let has_tail = function.body.tail.is_some() && block_completes(&function.body);
+        !(has_tail || block_has_value_return(&function.body))
+    } {
+        let sample = main_sample(&expr_types, former);
+        help.push_str(&format!(
+            ", and replace the result of the call used in another function with a value such as `{sample}`"
         ));
     }
     help.push('.');

@@ -103,7 +103,9 @@ expression's own shape:
   `main` without parameters names a local `let` binding for each removed
   parameter the body still reads (mutable only when the body assigns to
   that parameter), or the value to print or remove when the removed return
-  type had one. A used `main()` result names the sample its position
+  type had one. Calls to `main` in other functions are part of the same
+  edit: a pass-argument call, a consumed result and another function's
+  `main()` tail are named too. A used `main()` result names the sample its position
   requires: a comparison or arithmetic operand, an `if` condition, a `let`
   annotation or a call argument picks `Int` or `Bool` accordingly, an
   unconstrained use falls back to the former return type, and a discarded
