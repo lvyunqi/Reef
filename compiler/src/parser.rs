@@ -1087,13 +1087,15 @@ impl Parser<'_> {
         // `print` is a keyword, but declaring `fn print` is a semantic error
         // (E1003 at the name), not a syntax error, so accept it here.
         if self.peek().kind == TokenKind::Eof {
+            let sample = self.fresh_function_name();
             return Err(Diagnostic::new(
                 codes::E0201,
                 self.peek().location,
                 "expected a function name, found end of file",
                 "the grammar of Reef does not allow this token here.",
-                "write a function name such as `f`, then `() { }` for its parameter list and body at the end of the file."
-                    .to_string(),
+                format!(
+                    "write a function name such as `{sample}`, then `() {{ }}` for its parameter list and body at the end of the file."
+                ),
             ));
         }
         let (name, name_loc) = match self.identifier("a function name") {
@@ -1128,7 +1130,7 @@ impl Parser<'_> {
         // `)` the fix must add (recheck10).
         self.open_closers.push(Closer::Body);
         self.open_closers.push(Closer::Paren);
-        let parameters = self.parameter_list(name == "main");
+        let parameters = self.parameter_list(&name);
         self.open_closers.pop();
         let params = parameters?;
         let is_main = name == "main";
@@ -1217,21 +1219,27 @@ impl Parser<'_> {
     ///
     /// Split from `function` so the caller can record the owed `)` in
     /// `open_closers` across every early return from the list (recheck10).
-    fn parameter_list(&mut self, is_main: bool) -> Result<Vec<Param>, Diagnostic> {
+    fn parameter_list(&mut self, function_name: &str) -> Result<Vec<Param>, Diagnostic> {
+        let is_main = function_name == "main";
         let mut params = Vec::new();
         if self.peek().kind == TokenKind::Eof {
             let location = self.peek().location;
             let help = if is_main {
                 "write `)` to close the parameter list at the end of the file, then `{}` for the body; `main` takes no parameters."
+                    .to_string()
+            } else if function_name == "print" {
+                "rename the function away from the reserved builtin `print`, then write `)` to close the empty parameter list at the end of the file and `{}` for the body."
+                    .to_string()
             } else {
                 "write `)` to close the empty parameter list at the end of the file, then `{}` for the body."
+                    .to_string()
             };
             return Err(Diagnostic::new(
                 codes::E0201,
                 location,
                 "expected a parameter name, found end of file",
                 "the grammar of Reef does not allow this token here.",
-                help.to_string(),
+                help,
             ));
         }
         if self.peek().kind != TokenKind::RParen {
@@ -1240,13 +1248,23 @@ impl Parser<'_> {
                     return Err(self.main_parameter_at_eof("a parameter name"));
                 }
                 if !is_main && self.peek().kind == TokenKind::Eof {
+                    let help = if function_name == "print" {
+                        format!(
+                            "rename the function away from the reserved builtin `print`, then write a parameter name with a type such as `{}`, `)` and `{{ }}` for the body at the end of the file.",
+                            self.fresh_parameter_sample(&params)
+                        )
+                    } else {
+                        format!(
+                            "write a parameter name with a type such as `{}`, then `)` and `{{ }}` for the body at the end of the file.",
+                            self.fresh_parameter_sample(&params)
+                        )
+                    };
                     return Err(Diagnostic::new(
                         codes::E0201,
                         self.peek().location,
                         "expected a parameter name, found end of file",
                         "the grammar of Reef does not allow this token here.",
-                        "write a parameter name with a type such as `y: Int`, then `)` and `{ }` for the body at the end of the file."
-                            .to_string(),
+                        help,
                     ));
                 }
                 let (param_name, param_loc) = self.identifier("a parameter name")?;
@@ -2255,6 +2273,56 @@ impl Parser<'_> {
     /// The name of the call whose argument list is being parsed.
     /// The parameter-type sample for the next argument of a declared
     /// callee, or `0` when the callee or its next parameter is unknown.
+    /// A function name for a completion sample that no declaration already
+    /// uses, so the suggested prefix is not a duplicate definition
+    /// (recheck28 P2-11).
+    fn fresh_function_name(&self) -> String {
+        for candidate in ["f", "g", "h", "i"] {
+            if !self.declared.contains_key(candidate) {
+                return candidate.to_string();
+            }
+        }
+        "f2".to_string()
+    }
+
+    /// A parameter name for a completion sample that the function does not
+    /// already declare, so the suggested prefix is not a duplicate name
+    /// (recheck28 P2-11).
+    fn fresh_parameter_sample(&self, params: &[Param]) -> &'static str {
+        for candidate in ["y: Int", "z: Int", "w: Int"] {
+            let name = candidate.split(':').next().unwrap_or(candidate);
+            if !params.iter().any(|param| param.name == name) {
+                return candidate;
+            }
+        }
+        "y: Int"
+    }
+
+    /// The typed samples for every argument still owed by a declared
+    /// callee after `given` arguments, joined for one suggestion. Unknown
+    /// callees and satisfied arities fall back to the next single sample
+    /// (recheck28 P2-09).
+    fn remaining_argument_samples(&self, given: usize) -> String {
+        let single = self.next_argument_sample(given);
+        let Some(callee) = self.current_call.as_deref() else {
+            return single.to_string();
+        };
+        let Some(sig) = self.declared.get(callee) else {
+            return single.to_string();
+        };
+        if given >= sig.params.len() {
+            return single.to_string();
+        }
+        let samples: Vec<&str> = sig.params[given..]
+            .iter()
+            .map(|ty| match ty {
+                Type::Int => "0",
+                Type::Bool => "false",
+            })
+            .collect();
+        samples.join(", ")
+    }
+
     fn next_argument_sample(&self, given: usize) -> &'static str {
         let Some(callee) = self.current_call.as_deref() else {
             return "0";
@@ -2359,30 +2427,46 @@ impl Parser<'_> {
                         // list now would leave `f(1,)`, which the grammar
                         // rejects, so name the missing argument and the
                         // closers of what is still open (recheck27 P2-09).
-                        let sample = self.next_argument_sample(args.len());
-                        let base = if let Some(block) = self.condition_base() {
-                            if self.current_call.as_deref() == Some("print") {
-                                self.eof_help_for(
-                                    &self.open_closers[..block],
-                                    "an expression",
-                                    &format!(
-                                        "write an argument after `,` (such as `{sample}`), move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`"
-                                    ),
-                                    &[Closer::Block],
-                                )
-                            } else {
-                                self.eof_help_for(
-                                    &self.open_closers[..block],
-                                    "an expression",
-                                    &format!("write an argument after `,` (such as `{sample}`)"),
-                                    &[Closer::Block],
-                                )
-                            }
+                        // A trailing comma still owes an argument, unless
+                        // the declared arity is already satisfied: then the
+                        // comma itself is what must go. The condition and
+                        // result type decide the rest of the edit, and the
+                        // closer list keeps naming every delimiter still
+                        // owed (recheck27 P2-09, recheck28 P2-09).
+                        let callee = self.current_call.clone();
+                        let is_print = callee.as_deref() == Some("print");
+                        let sig = callee
+                            .as_deref()
+                            .and_then(|name| self.declared.get(name).cloned());
+                        let owes_argument =
+                            is_print || sig.as_ref().map_or(true, |s| args.len() < s.params.len());
+                        let result = if is_print {
+                            Some(StaticType::Unit)
                         } else {
-                            let suffix =
-                                format!("write an argument after `,` (such as `{sample}`)");
-                            self.eof_help("an expression", &suffix, &[])
+                            sig.as_ref().map(|s| StaticType::from_declared(s.returns))
                         };
+                        let remaining = self.remaining_argument_samples(args.len());
+                        let mut suffix = if owes_argument {
+                            format!("write an argument after `,` (such as `{remaining}`)")
+                        } else {
+                            "remove the `,` after the last argument".to_string()
+                        };
+                        if self.condition_base().is_some() {
+                            match (is_print, result) {
+                                (true, _) => suffix.push_str(
+                                    ", write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
+                                ),
+                                (false, Some(StaticType::Unit)) => suffix.push_str(
+                                    ", write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
+                                ),
+                                (false, Some(StaticType::Int)) => suffix.push_str(
+                                    ", then compare the call's result with an `Int` value (such as `== 0`)",
+                                ),
+                                (false, Some(StaticType::Bool)) => {}
+                                (false, None) => {}
+                            }
+                        }
+                        let base = self.eof_help("an expression", &suffix, &[]);
                         self.call_stack.pop();
                         self.open_closers.pop();
                         return Err(Diagnostic::new(
@@ -4308,5 +4392,83 @@ fn main() { }"
         ));
         assert!(checks("fn main() {} fn f() -> Int { 0 }"));
         assert!(checks("fn main() {} fn f() -> Bool { true }"));
+    }
+    // recheck28 P2-09 and P2-11: a trailing comma completes the argument
+    // list to the declared arity and keeps every delimiter the condition
+    // still owes, a satisfied arity removes the comma instead, and a
+    // declaration sample never repeats a parameter name, a declared
+    // function name or the reserved builtin name.
+    #[test]
+    fn trailing_comma_and_declaration_samples_stay_legal() {
+        let d = parse_err("fn main() { print(1,");
+        assert!(
+            d.help.contains("write an argument after `,` (such as `0`)") && d.help.contains("`)`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { print(1, 0); }"));
+        let d = parse_err("fn n(x: Int) -> Int { x }\nfn main() { n(1,");
+        assert!(
+            d.help.contains("remove the `,` after the last argument"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn n(x: Int) -> Int { x }\nfn main() { n(1); }"));
+        let d = parse_err("fn triple(i: Int, j: Bool, k: Int) {}\nfn main() { triple(1,");
+        assert!(
+            d.help
+                .contains("write an argument after `,` (such as `false, 0`)")
+                && d.help.contains("`)`, `;` and `}`"),
+            "{}",
+            d.help
+        );
+        assert!(checks(
+            "fn triple(i: Int, j: Bool, k: Int) {}\nfn main() { triple(1, false, 0); }"
+        ));
+        let d = parse_err("fn pred(x: Int, y: Bool) -> Bool { y }\nfn main() { if pred(1,");
+        assert!(
+            d.help.contains("such as `false`")
+                && d.help
+                    .contains("then write `{ }` for the block after the condition")
+                && d.help
+                    .contains("close the remaining open blocks or parentheses with `)`"),
+            "{}",
+            d.help
+        );
+        assert!(checks(
+            "fn pred(x: Int, y: Bool) -> Bool { y }\nfn main() { if pred(1, false) { } }"
+        ));
+        let d = parse_err("fn main() { if print(1,");
+        assert!(
+            d.help
+                .contains("move the `print` statement before the condition")
+                && d.help.contains("`0 < 1`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn main() { print(1, 0); if 0 < 1 { } }"));
+        let d = parse_err("fn main() {} fn f(y: Int,");
+        assert!(
+            d.help.contains("such as `z: Int`") && !d.help.contains("`y: Int`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn f(y: Int, z: Int) { }\nfn main() { }"));
+        let d = parse_err("fn main() {} fn print(");
+        assert!(
+            d.help
+                .contains("rename the function away from the reserved builtin `print`")
+                && d.help.contains("`)`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn ok() { }\nfn main() { }"));
+        let d = parse_err("fn main() {} fn f() {} fn");
+        assert!(
+            d.help.contains("such as `g`") && !d.help.contains("such as `f`"),
+            "{}",
+            d.help
+        );
+        assert!(checks("fn f() {} fn g() { }\nfn main() { }"));
     }
 }
