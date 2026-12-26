@@ -318,6 +318,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   misplaced doc comments were restored to the function each describes
   (`outer_need_step`, `lower_first`, `enclosing_operand_step`); no
   behavior change.
+  The name and call diagnostics (`undefined_variable`,
+  `undefined_assignment_target`, `function_return_type`,
+  `function_used_as_value`, `function_used_as_value_init`,
+  `function_as_assignment_target`, `variable_called_as_function`,
+  `variable_called_as_function_init`, `unknown_callee` and
+  `wrong_argument_count`) moved to `sema/check/name_diagnostic.rs`;
+  behavior is unchanged.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
