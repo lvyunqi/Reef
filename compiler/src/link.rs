@@ -2419,7 +2419,7 @@ mod tests {
     }
 
     // A failed link whose cc wrapper left a nested directory at mode 0500
-    // holding a file must still remove the whole scratch tree: cleanup
+    // holding a file must still remove the whole scratch tree: cleanup()
     // restores owner access before removing a directory.
     #[cfg(unix)]
     #[test]

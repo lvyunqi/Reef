@@ -149,7 +149,7 @@ pub(super) fn name_use_in(
                     self.scope.push((bound.clone(), binding));
                     // A binding initialized from the tracked binding (or an
                     // alias) reads the same value, so uses of the alias
-                    // count for the tracked binding too (`let x = main;
+                    // count for the tracked binding too (`let x = main();
                     // let y = x; y == true`), until a type fixes the alias
                     // or a later binding shadows the name.
                     if self.reads_tracked(init) {
