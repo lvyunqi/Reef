@@ -2143,3 +2143,57 @@ fn main() { accept(true == (true",
         d.help
     );
 }
+
+// review29 P2-04: a `let` binding shadows an outer name or parameter for
+// the rest of its block, and an inner block restores the outer scope.
+#[test]
+fn let_binding_shadows_outer_name_in_group_completion() {
+    let d = parse_err(
+        "fn main() {}
+fn f(x: Int) -> Int { let x = true; return (x",
+    );
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "replace the value inside the parentheses with an expression of type `Int` (such as `0`)"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn main() {}
+fn f(x: Int) -> Int { let x = true; return (0); }"
+    ));
+    let d = parse_err(
+        "fn main() {}
+fn f(x: Int) -> Int { return (x",
+    );
+    assert!(
+        !d.help.contains("replace the value inside the parentheses"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn main() {}
+fn f(x: Int) -> Int { return (x); }"
+    ));
+    // An inner block's binding does not outlive the block.
+    let d = parse_err("fn main() { { let x = true; } let y: Int = (x");
+    assert!(
+        !d.help.contains("replace the value inside the parentheses"),
+        "{}",
+        d.help
+    );
+    // A shadowing initializer reads the earlier binding, then the new one
+    // takes its declared or inferred type.
+    let d = parse_err("fn main() { let x = 1; let x = x + 1; let y: Bool = (x");
+    assert!(
+        d.help
+            .contains("replace the value inside the parentheses with an expression of type `Bool`"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn main() { let x = 1; let x = x + 1; let y: Bool = (true); }"
+    ));
+}

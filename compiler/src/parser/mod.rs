@@ -1650,7 +1650,9 @@ impl Parser<'_> {
         self.block_depth += 1;
         self.function_block_depth += 1;
         self.open_closers.push(Closer::Brace);
+        let saved_locals = self.locals.len();
         let block = self.block_inner(location);
+        self.locals.truncate(saved_locals);
         self.open_closers.pop();
         self.function_block_depth -= 1;
         self.block_depth -= 1;
@@ -1926,6 +1928,18 @@ impl Parser<'_> {
             }
         }
         self.expect(&TokenKind::Semicolon, "`;` after the `let` initializer")?;
+        // The initializer is parsed before the new name exists (REQ-023), so
+        // register the binding now; the enclosing block restores the
+        // previous scope when it ends (review29 P2-04).
+        if let Some(binding_type) = ty
+            .map(|annotation| match annotation {
+                Type::Int => StaticType::Int,
+                Type::Bool => StaticType::Bool,
+            })
+            .or_else(|| self.static_type(&init))
+        {
+            self.locals.push((name.clone(), binding_type));
+        }
         Ok(Stmt::Let {
             location,
             name,
