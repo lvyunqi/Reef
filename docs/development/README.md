@@ -33,7 +33,7 @@ Route a change to that choice through the RFC process before implementation.
 | Invocation and input | [main.rs](../../compiler/src/main.rs), [driver.rs](../../compiler/src/driver.rs) | Usage and path checks precede reading. Source checking precedes backend selection. |
 | Source positions and tokens | [lexer.rs](../../compiler/src/lexer.rs) | Literal limits, line endings, character columns and the end-of-input position |
 | Syntax | [parser.rs](../../compiler/src/parser.rs), [ast.rs](../../compiler/src/ast.rs) | Precedence, statement and tail context, delimiters, nesting and source locations |
-| Names, types and control flow | [sema.rs](../../compiler/src/sema.rs), [hir.rs](../../compiler/src/hir.rs) | Scope, expected type, reachable exits and typed lowering. Preserve locations needed by traps. |
+| Names, types and control flow | [sema/mod.rs](../../compiler/src/sema/mod.rs), [hir.rs](../../compiler/src/hir.rs) | Scope, expected type, reachable exits and typed lowering. Preserve locations needed by traps. |
 | Object generation | [codegen.rs](../../compiler/src/codegen.rs) | Evaluation order, short circuiting, checked arithmetic, output bytes and target-specific calling conventions |
 | Linking and replacement | [link.rs](../../compiler/src/link.rs) | Validate the linked file before replacement. Preserve old output on failure and account for temporary files. |
 | Error reporting across stages | [diag.rs](../../compiler/src/diag.rs), [driver.rs](../../compiler/src/driver.rs) | Stable code, correct source position, useful help, text and JSON parity, separate driver errors |
