@@ -359,6 +359,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   bindings they silenced were either genuinely used later or an unused
   element of `cut_step` that is now dropped from the tuple). No
   behavior change.
+  The `Checker` implementation block (statements, conditions, expected
+  types, expression inference and the per-function checks) moved from
+  `sema/check.rs` to `sema/check/checker.rs`; `statement`,
+  `expected_tail` and `discarded` are `pub(super)` because the parent
+  module calls them. `sema/check.rs` now holds the entry point, the
+  shared types (`Binding`, `NeedKind`, `Context`, `Checker`) and the
+  shared helper functions. No behavior change.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
