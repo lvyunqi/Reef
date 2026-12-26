@@ -264,7 +264,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   The parser stores each open call once in a `CallFrame` stack (callee and
   argument index) instead of three parallel stacks, so a completion reads
   one frame per call (review30 engineering item 3), with a three-level
-  call test covering each frame's argument index.
+  call test covering each frame's argument index. Each frame also stores
+  the call's result type, so the separate enclosing-call-result stack is
+  gone and a group inside an argument reads the innermost known result
+  from the frame (review30 engineering item 3).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
