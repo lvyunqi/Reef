@@ -96,7 +96,11 @@ pub(super) fn name_use_in(
 
         fn block(&mut self, block: &ast::Block) {
             let saved = self.scope.len();
-            let saved_aliases = self.aliases.len();
+            // Alias updates in the block are scoped to it: a shadowing `let`
+            // or assignment may remove an outer alias with `retain`, which
+            // `truncate` alone could not undo. Keep the outer alias list and
+            // restore it when the block ends.
+            let saved_aliases = self.aliases.clone();
             let mut shadowed = false;
             for statement in &block.statements {
                 if shadowed {
@@ -113,7 +117,7 @@ pub(super) fn name_use_in(
                 self.expr(tail, Position::Free);
             }
             self.scope.truncate(saved);
-            self.aliases.truncate(saved_aliases);
+            self.aliases = saved_aliases;
         }
 
         /// Whether `expr` reads the tracked binding or one of its current
