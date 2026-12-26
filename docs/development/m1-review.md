@@ -131,6 +131,21 @@ revision.
   reviewed revision the aggregation globbed `attempt-*/report.json` and
   summarized whatever reports were present, with no check of the record
   set; the binding and set validation are later changes.
+- A second independent review at `4958e90` (the diagnostic-system and
+  completion pass that followed the earlier recheck cycles) reported six P2
+  findings and one P3: a nested call completion counted one closing `)`
+  twice, equality operands were treated as `Bool`, an outer call slot
+  overrode an inner operator's operand requirement, a shadowing `let` was
+  invisible to the parser, removing a `return` value still asked for its
+  parenthesis, `main` signature help ignored calls in other functions, and
+  generated sample names could repeat. They were fixed in #274 (`15d43db`),
+  #275 (`816a5b2`), #276 (`274b094`), #277 (`4578b0e`), #278 (`d1641fc`) and
+  #279 (`d5dd1b4`); the `main` branch at `d5dd1b4` passes `repo-checks` and
+  `compiler` (lib 134, cli 43, diagnostics 50, e2e 87 tests, all passing) in
+  the CI run for that revision. The checker-side constraint stack and the
+  parser's syntactic type view remain separate implementations of the
+  equality rule; a shared rule table and structured repair actions are
+  still open (the review's tasks 8-10) and are not claimed here.
 
 ## What this review does not claim
 
