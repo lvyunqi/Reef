@@ -3845,6 +3845,60 @@ fn main() { g(); print(false == (n(1) + 2 > 0)); }"
         .is_ok()
     );
 
+    // A call inside an operator operand: the operand step names the
+    // repaired side's own type, keeps the unit sibling replacement, and
+    // never ends with a dangling connector when the position needs no
+    // further step.
+    let d = err("fn g() { }
+fn b(x: Int) -> Bool { x == 0 }
+fn main() { let k = g() == (b(missing) + 1); }");
+    assert_eq!(d.code, codes::E1001);
+    assert!(
+        d.help.contains(
+            "the operator needs an operand of type `Int`, so use an `Int` expression instead, then call the `()` operand as a statement and replace it with an `Int` expression so both operands of `==` or `!=` have the same type."
+        ) && !d.help.ends_with(", .") && !d.help.contains("then ."),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn g() { }
+fn b(x: Int) -> Bool { x == 0 }
+fn main() { g(); let missing: Int = 0; let k = 0 == (missing + 1); }"
+        )
+        .is_ok()
+    );
+    // A comparison inside the operand names the `Bool` sibling instead.
+    let d = err("fn g() { }
+fn b(x: Int) -> Bool { x == 0 }
+fn main() { let k = g() == (b(missing) < 2); }");
+    assert_eq!(d.code, codes::E1001);
+    assert!(
+        d.help.contains("replace it with a `Bool` expression") && !d.help.contains(", ."),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn g() { }
+fn b(x: Int) -> Bool { x == 0 }
+fn main() { g(); let missing: Int = 0; let k = false == (missing < 2); }"
+        )
+        .is_ok()
+    );
+    // A grouped unit sibling is unwrapped before it moves.
+    let d = err("fn g() { }
+fn b(x: Int) -> Bool { x == 0 }
+fn main() { (g()) == (b(missing) + 1) }");
+    assert_eq!(d.code, codes::E1001);
+    assert!(
+        d.help
+            .contains("remove the parentheses around the `()` operand")
+            && !d.help.contains(", ."),
+        "{}",
+        d.help
+    );
+
     // A repaired call beside a known sibling keeps the comparison's step.
     let d = err("fn g() { }
 fn n(x: Int) -> Int { x }

@@ -366,6 +366,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   module calls them. `sema/check.rs` now holds the entry point, the
   shared types (`Binding`, `NeedKind`, `Context`, `Checker`) and the
   shared helper functions. No behavior change.
+  A call inside a nested operator whose operand type conflicts with the
+  enclosing operator (`g() == (b(missing) + 1)` where `b` returns `Bool`)
+  no longer ends its help with a dangling `, then .`: the operand step
+  joins its clauses instead, names the unit sibling replacement, and adds
+  the enclosing position step only when one is needed (REQ-072).
+  `docs/development/navigation.md` gained back the conjunction between
+  the `flow.rs` and `declaration_diagnostic.rs` entries.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
