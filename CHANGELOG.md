@@ -330,6 +330,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `collect_expr_names`, `block_has_value_return`, `body_calls_own_name`,
   `count_value_returns` and `block_has_bare_return`) moved to
   `sema/check/flow.rs`; behavior is unchanged.
+  The declaration diagnostics (`duplicate_function`,
+  `redeclare_print`, `missing_main`, `duplicate_param` and
+  `too_many_parameters`) moved to
+  `sema/check/declaration_diagnostic.rs`; behavior is unchanged.
   Remaining review-round markers were dropped from comments in
   `.github/workflows/ci.yml`, `scripts/check_repo.py`, `scripts/xid_ranges.txt`,
   `docs/spec/cli.md` and `docs/development/builds.md`, and the two broken
