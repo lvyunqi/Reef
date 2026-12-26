@@ -314,7 +314,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `mismatch_in_operator_position`, `type_mismatch_in_tail`,
   `type_mismatch_in_return` and
   `type_mismatch_in_unit_tail_with_bare_return`) moved to
-  `sema/check/operator_diagnostic.rs`; behavior is unchanged.
+  `sema/check/operator_diagnostic.rs`; behavior is unchanged. Three
+  misplaced doc comments were restored to the function each describes
+  (`outer_need_step`, `lower_first`, `enclosing_operand_step`); no
+  behavior change.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

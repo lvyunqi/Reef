@@ -33,11 +33,6 @@ pub(super) fn outer_value_need(context: Context) -> Option<(HType, NeedKind)> {
     }
 }
 
-/// The edit an enclosing position still needs after an expression whose
-/// result type is `result` is repaired: an equality sibling that is unit or
-/// has another type is named with its replacement, and an outer position
-/// step is appended when the enclosing operator's result still cannot
-/// satisfy it.
 /// The edit a plain surrounding position still needs when the enclosing
 /// call's own result type cannot satisfy it.
 pub(super) fn enclosing_position_step(context: Context, result: HType) -> Option<String> {
@@ -103,6 +98,11 @@ fn call_result_step(context: Context, needed: HType, result: HType) -> String {
     }
 }
 
+/// The edit an enclosing position still needs after an expression whose
+/// result type is `result` is repaired: an equality sibling that is unit or
+/// has another type is named with its replacement, and an outer position
+/// step is appended when the enclosing operator's result still cannot
+/// satisfy it.
 pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<String> {
     match context {
         Context::OperandSame(Some(HType::Unit), claimed) => {
