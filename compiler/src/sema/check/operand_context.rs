@@ -176,7 +176,6 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
             if let Some(ty) = wanted
                 && result != ty
             {
-                let _ = peer_wrapped;
                 return Some(format!(
                     "the operator needs an operand of type `{}`, so use {} instead, then {}",
                     ty.name(),

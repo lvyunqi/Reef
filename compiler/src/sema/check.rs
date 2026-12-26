@@ -984,7 +984,6 @@ impl Checker<'_> {
             }
             None => None,
         };
-        let _ = inner_argument;
         if let Some(clause) = clause {
             let help = diagnostic.help.trim_end_matches('.');
             diagnostic.help = format!("{help}, and {clause}.");
