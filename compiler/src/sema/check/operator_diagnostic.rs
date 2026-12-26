@@ -60,7 +60,7 @@ pub(super) fn bad_unary_operand(
     };
     let unit_return = context == Context::Return(HType::Unit);
     // No operator in M1 accepts a unit operand, so the generic "use an
-    // operator that accepts " advice would always fail again; a unit
+    // operator that accepts ()" advice would always fail again; a unit
     // operand comes from a call or print that belongs in its own statement.
     // When the operator's own result cannot satisfy the surrounding
     // position (`if -true {}`, `fn main() { !1 }`), fixing the operand would
