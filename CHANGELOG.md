@@ -302,7 +302,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   such as `recheck28 P2-10`, `review30 P2-01` and `reopened` were removed
   from the compiler and script comments, leaving the rules and boundaries
   they explained in place; the review rounds stay recorded in this file
-  and the review records. No behavior change.
+  and the review records. No behavior change. The operand and position
+  context helpers (`outer_value_need`, `enclosing_position_step`,
+  `call_result_step`, `enclosing_operand_step`, `unary_operand_context`,
+  `unary_source`, `binary_source`, `operand_context`,
+  `comparison_operand_context` and `required_type`) moved from
+  `sema/check.rs` to `sema/check/operand_context.rs`; behavior is
+  unchanged.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
