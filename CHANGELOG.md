@@ -282,7 +282,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   parsing methods (blocks, `let`, assignment, `if`/`while`/`loop`,
   `return`/`break`/`continue`) moved from `parser/mod.rs` to
   `parser/statements.rs`, leaving `parser/mod.rs` with expression and
-  call parsing; behavior is unchanged.
+  call parsing; behavior is unchanged. The argument-list parser and its
+  completion helpers (`arguments`, `eof_argument_list_help`,
+  `eof_help_with_outer`, `condition_steps`, `enclosing_argument_tail`,
+  `enclosing_slot_value`, `remaining_argument_samples`,
+  `next_argument_sample` and `slot_sample`) moved to
+  `parser/arguments.rs`, so `parser/mod.rs` keeps only expression and
+  top-level declaration parsing; behavior is unchanged.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
