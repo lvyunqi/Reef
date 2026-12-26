@@ -227,7 +227,7 @@ pub(super) fn body_calls_own_name(block: &ast::Block, name: &str) -> bool {
 }
 
 /// Counts the `return expr;` statements anywhere in the block.
-fn count_value_returns(block: &ast::Block) -> usize {
+pub(super) fn count_value_returns(block: &ast::Block) -> usize {
     let mut count = 0;
     for statement in &block.statements {
         match statement {
