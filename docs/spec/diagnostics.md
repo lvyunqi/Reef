@@ -70,9 +70,12 @@ expression's own shape:
   argument failed also carries the destination it no longer satisfies: a
   unit tail or a discarded statement adds nothing, while an initializer,
   `print` argument, `return` operand and comparison each name their value,
-  and a unit return operand adds the bare `return;`. Other nested forms and
-  a second alternative that changes only one operand of a mixed-type
-  operator are not guaranteed to name every remaining edit;
+  and a unit return operand adds the bare `return;`. The sibling of a
+  repaired comparison operand takes the type the inner operator produces,
+  so an arithmetic child asks for an `Int` sibling and a comparison child
+  asks for a `Bool` one. Other nested forms and a second alternative that
+  changes only one operand of a mixed-type operator are not guaranteed to
+  name every remaining edit;
 - the replacement for an operator inside another operator produces the
   immediate enclosing operator's required operand type, not that
   operator's result type (`(true + 1) < 2` names an `Int` expression for the
