@@ -12,8 +12,7 @@ fn parse_err(source: &str) -> Diagnostic {
 }
 
 /// Whether a completed source parses and passes the checker, so a test
-/// can show that a suggested end-of-file edit is legal end to end
-/// (recheck25 P2-07).
+/// can show that a suggested end-of-file edit is legal end to end.
 fn checks(source: &str) -> bool {
     match lex(source) {
         Ok(tokens) => match parse(&tokens) {
@@ -425,7 +424,7 @@ fn expression_statement_help_suggests_a_call_form() {
     assert!(!d.reason.contains("no effect"), "{}", d.reason);
 }
 
-// review-9a99154 3: E0201 help is actionable at the reported token. At
+// E0201 help is actionable at the reported token. At
 // the end of the file there is nothing to remove, so the help asks only
 // for the missing text; a missing `)` keeps the call statement.
 #[test]
@@ -470,7 +469,7 @@ print(1);
     assert!(parse(&lex("fn main() { let x = 1; }").unwrap()).is_ok());
 }
 
-// recheck9 item 2, recheck10: at end of file the help for a missing piece
+// ,: at end of file the help for a missing piece
 // names the still-open blocks, function parameter lists, or parentheses
 // as well, so a fix for the reported token does not leave the file
 // rejected for a missing closer.
@@ -500,8 +499,7 @@ fn end_of_file_help_names_remaining_closers() {
     assert!(d.help.contains("`}`"), "{}", d.help);
     assert!(parse(&lex("fn main() { print(1); }").unwrap()).is_ok());
     // A function parameter list cut off at end of file still owes its
-    // closing parenthesis, so the help for the missing `:` names it too
-    // (recheck10).
+    // closing parenthesis, so the help for the missing `:` names it too.
     let d = parse_err("fn f(x");
     assert_eq!(d.code, codes::E0201);
     assert!(
@@ -550,10 +548,10 @@ print(1);
         d.help
     );
     assert!(!d.help.contains("remaining open"), "{}", d.help);
-    // recheck11 A4: every open closer is counted, and only the innermost
+    // every open closer is counted, and only the innermost
     // one the message names is dropped. `print((1` owes two `)`, the
     // statement's `;` and a `}`, and the help lists the other `)`,
-    // the `;` and the `}` (recheck25 P2-07).
+    // the `;` and the `}`.
     let d = parse_err("fn main() { print((1");
     assert_eq!(d.code, codes::E0201);
     assert!(
@@ -590,7 +588,7 @@ print(1);
         d.help
     );
     assert!(parse(&lex("fn main() { { } }").unwrap()).is_ok());
-    // recheck12 A6: an end-of-file error offers a completion that
+    // an end-of-file error offers a completion that
     // carries every closer the completion itself opens, keeps the
     // alternative branches, and names the right edit for a `let` without
     // an initializer, a bad return type, and a bare `return` at EOF.
@@ -659,7 +657,7 @@ print(1);
         d.help
     );
     assert!(parse(&lex("fn main() { }").unwrap()).is_ok());
-    // recheck13 R13-01: an assignment whose value expression ends the
+    // an assignment whose value expression ends the
     // file owes the statement's `;` after the value's own closers and
     // before the enclosing `}`.
     let d = parse_err("fn main() { let mut x = 0; x = (1");
@@ -681,7 +679,7 @@ print(1);
         d.help
     );
     assert!(parse(&lex("fn main() { let mut x = 0; x = ((1)); }").unwrap()).is_ok());
-    // review30 P2-04: the assignment's value takes the visible target's
+    // the assignment's value takes the visible target's
     // type, so a mismatched group names that replacement instead of closing
     // into a type error.
     let d = parse_err("fn main() { let mut x = 0; x = (true");
@@ -717,7 +715,7 @@ print(1);
     assert!(parse(&lex("fn main() { let mut x = 0; x = 1; }").unwrap()).is_ok());
 }
 
-// recheck17 R17-P2-01: a `let` cut off at end of file owes more than
+// a `let` cut off at end of file owes more than
 // `=`: the initializer, its `;` and every still-open `}`. Naming only
 // `=` leads the reader to another E0201 for the missing brace.
 #[test]
@@ -764,14 +762,14 @@ fn end_of_file_let_help_names_every_owed_closer() {
     );
 }
 
-// recheck18 item 3: a `main` parameter list cut off at end of file is
+// a `main` parameter list cut off at end of file is
 // rejected by the grammar and, once completed, by the entry-point rule.
 // The help must name the removal, not only the closers, so following it
 // leaves a program the checker accepts.
 #[test]
 fn main_parameter_list_at_eof_names_the_removal() {
     // Each prefix reports the end-of-file position and keeps the
-    // removal advice (recheck21 P3-05).
+    // removal advice.
     for (source, column, message) in [
         ("fn main(x", 10, "expected `:` after the parameter name"),
         ("fn main(x:", 11, "expected a type, `Int` or `Bool`"),
@@ -831,8 +829,7 @@ fn main_parameter_list_at_eof_names_the_removal() {
 // A public caller can pass a slice that does not end with an end-of-file
 // token, or that has one in the middle. Each malformed stream is rejected
 // with a diagnostic at the start of the file instead of panicking while
-// reading the current token or silently ending the program early
-// (recheck18 API boundary, recheck21 P3-04).
+// reading the current token or silently ending the program early.
 #[test]
 fn empty_token_stream_is_rejected_without_panicking() {
     let help = "whose only end-of-file token is its last token";
@@ -867,7 +864,7 @@ fn empty_token_stream_is_rejected_without_panicking() {
     assert!(parse(&tokens).is_ok());
 }
 
-// recheck22 P2-04: an end-of-file prefix that cannot be completed into a
+// an end-of-file prefix that cannot be completed into a
 // legal program by appending text names the removal, and a tail or
 // return at end of file names the completion that passes the checker.
 #[test]
@@ -929,7 +926,7 @@ fn end_of_file_main_signature_and_tail_help_are_legal() {
         d.help
     );
     assert!(parse(&lex("fn f() -> Int { 1 }").unwrap()).is_ok());
-    // recheck25 P2-06: a mismatched literal names the replacement, a
+    // a mismatched literal names the replacement, a
     // grouped print or unit call is classified through parentheses, and
     // a call tail says closing is conditional on the declared type.
     let d = parse_err("fn main() {} fn f() -> Int { true");
@@ -951,7 +948,7 @@ fn end_of_file_main_signature_and_tail_help_are_legal() {
     assert!(checks(
         "fn main() {} fn g() -> Int { 1 } fn f() -> Int { g() }"
     ));
-    // recheck25 P2-06: a grouped unit expression is a valid unit tail,
+    // a grouped unit expression is a valid unit tail,
     // so terminating it as a statement means removing the parentheses
     // first. Each named completion parses and checks.
     let d = parse_err("fn main() { (print(1))");
@@ -1017,7 +1014,7 @@ fn end_of_file_main_signature_and_tail_help_are_legal() {
         d.help
     );
     assert!(checks("fn main() {} fn f() -> Int { 1 + (2) }"));
-    // recheck25 P2-07: a statement cut off at end of file in a
+    // a statement cut off at end of file in a
     // value-returning function still names the tail value before the
     // function body's own closing brace, and the completion checks.
     let d = parse_err("fn main() {} fn f() -> Int { let x = 1");
@@ -1185,7 +1182,7 @@ fn end_of_file_main_signature_and_tail_help_are_legal() {
         d.help
     );
     assert!(checks("fn main() {} fn f() { }"));
-    // recheck25 P2-07: three nested blocks, a missing body block and an
+    // three nested blocks, a missing body block and an
     // illegal main signature in a nested block.
     let d = parse_err("fn main() { { { 1");
     assert!(
@@ -1231,7 +1228,7 @@ fn end_of_file_main_signature_and_tail_help_are_legal() {
         "{}",
         d.help
     );
-    // recheck23 P2-06: a value tail in a `main` body names printing the
+    // a value tail in a `main` body names printing the
     // value and does not repeat the block's own `}`.
     let d = parse_err("fn main() { 1");
     assert_eq!(d.code, codes::E0201);
@@ -1243,7 +1240,7 @@ fn end_of_file_main_signature_and_tail_help_are_legal() {
         d.help
     );
     assert!(parse(&lex("fn main() { print(1); }").unwrap()).is_ok());
-    // recheck24 P2-07: a `print` or call tail in `main` only needs its
+    // a `print` or call tail in `main` only needs its
     // semicolon, and a value in a value-returning function names its
     // declared type.
     let d = parse_err("fn main() { print(1)");
@@ -1341,11 +1338,11 @@ fn end_of_file_main_signature_and_tail_help_are_legal() {
     );
 }
 
-// recheck26 P2-05 through P2-07: end-of-file help tracks the expression
+// end-of-file help tracks the expression
 // form, the enclosing position/branch, and the tokens the completion opens.
 #[test]
 fn end_of_file_expression_position_and_condition_help_are_legal() {
-    // P2-05: a statement candidate turned into a binary tail is not a
+    // a statement candidate turned into a binary tail is not a
     // statement; a grouped value in main/unit/value functions names the
     // print or typed replacement; a nested block value is discarded.
     let d = parse_err("fn one() -> Int { 1 }\nfn main() {} fn f() -> Int { one() + (2");
@@ -1395,7 +1392,7 @@ fn end_of_file_expression_position_and_condition_help_are_legal() {
     );
     assert!(checks("fn main() { { print(\"s\"); } }"));
 
-    // P2-06: a return in a branch still owes the function tail; `main`,
+    // a return in a branch still owes the function tail; `main`,
     // unit and mismatched returns are called out; conditions and
     // annotated initializers name their type; a no-argument callee names
     // removing the argument.
@@ -1448,7 +1445,7 @@ fn end_of_file_expression_position_and_condition_help_are_legal() {
         "fn main() {} fn g() -> Int { 1 } fn f() -> Int { g(); 0 }"
     ));
 
-    // P2-07: early EOF completions open the missing constructs.
+    // early EOF completions open the missing constructs.
     let d = parse_err("fn main");
     assert!(
         d.help.contains("write `() { }` after the function name"),
@@ -1492,7 +1489,7 @@ fn end_of_file_expression_position_and_condition_help_are_legal() {
     assert!(checks("fn main() { let x: Int = 0; }"));
 }
 
-// recheck27 P2-06 through P2-09: an unfinished group counts every open
+// an unfinished group counts every open
 // parenthesis and reads the enclosing operator; a conditional return
 // counts its inner braces once; conditions and declarations in value
 // functions name the tail; argument, parameter and call completions
@@ -1741,7 +1738,7 @@ fn main() { }"
     assert!(checks("fn main() {} fn f() -> Int { 0 }"));
     assert!(checks("fn main() {} fn f() -> Bool { true }"));
 }
-// recheck28 P2-09 and P2-11: a trailing comma completes the argument
+// a trailing comma completes the argument
 // list to the declared arity and keeps every delimiter the condition
 // still owes, a satisfied arity removes the comma instead, and a
 // declaration sample never repeats a parameter name, a declared
@@ -1820,7 +1817,7 @@ fn trailing_comma_and_declaration_samples_stay_legal() {
     assert!(checks("fn f() {} fn g() { }\nfn main() { }"));
 }
 
-// recheck28 P2-07: a group cut off at end of file checks its inner value
+// a group cut off at end of file checks its inner value
 // against the enclosing operator's operand or the call argument slot, not
 // only the function's return type.
 #[test]
@@ -1904,7 +1901,7 @@ fn main() {}"
     assert!(checks("fn main() {} fn f() -> Int { { 1 + (0) } 0 }"));
 }
 
-// recheck28 P2-08: an unfinished return, condition or binding group names
+// an unfinished return, condition or binding group names
 // the destination step it still needs, not only the next delimiter.
 #[test]
 fn unfinished_return_condition_and_binding_name_their_destination() {
@@ -1987,8 +1984,7 @@ fn unfinished_return_condition_and_binding_name_their_destination() {
     );
 
     // The constraint remembers which construct placed it: a `print` in a
-    // return value or an assignment names that construct, not a `let`
-    // (review30 P2-05).
+    // return value or an assignment names that construct, not a `let`.
     let d = parse_err("fn main() {} fn f() -> Int { return print(1");
     assert_eq!(d.code, codes::E0201);
     assert!(
@@ -2020,7 +2016,7 @@ fn unfinished_return_condition_and_binding_name_their_destination() {
     );
 }
 
-// recheck28 P2-10: nested argument completion keeps the enclosing call's
+// nested argument completion keeps the enclosing call's
 // parameter type, its remaining parameters and its condition step.
 #[test]
 fn nested_argument_completion_keeps_the_enclosing_slot() {
@@ -2112,7 +2108,7 @@ fn main() { if n(1) == 0 { } }"
     ));
 }
 
-// review29 P2-01: a nested argument completion names each closing `)` once,
+// a nested argument completion names each closing `)` once,
 // and applying the whole edit parses and checks.
 #[test]
 fn nested_argument_completion_names_each_closer_once() {
@@ -2149,7 +2145,7 @@ fn main() { pair(1, n(0)); }"
     ));
 }
 
-// review29 P2-02 and P2-03: an equality operand takes its sibling's
+// an equality operand takes its sibling's
 // syntactic type (leaving an unknown sibling open), and an inner operator's
 // operand requirement is nearer than the outer call's parameter slot.
 #[test]
@@ -2186,7 +2182,7 @@ fn main() { accept(1 < (2)); }"
     );
     assert!(checks("fn main() { let a = 1 == (0); }"));
 
-    // Reopened review29 P2-02/P2-03: the inner operand fits the equality
+    // the inner operand fits the equality
     // (`Int`), but the equality result is `Bool`, which the outer `Int`
     // argument slot cannot take, so the whole expression is replaced.
     let d = parse_err(
@@ -2207,7 +2203,7 @@ fn main() { accept(0); }"
     ));
 }
 
-// Reopened review29 P2-02/P2-03: a comparison whose result conflicts with the
+// a comparison whose result conflicts with the
 // outer call slot, let annotation or condition names replacing the whole
 // expression, while a matching slot still closes unchanged.
 #[test]
@@ -2340,7 +2336,7 @@ fn main() { accept(1 < (2)); }"
     assert!(checks("fn main() { if !(true) { } }"));
 }
 
-// review29 P2-04: a `let` binding shadows an outer name or parameter for
+// a `let` binding shadows an outer name or parameter for
 // the rest of its block, and an inner block restores the outer scope.
 #[test]
 fn let_binding_shadows_outer_name_in_group_completion() {
@@ -2394,7 +2390,7 @@ fn f(x: Int) -> Int { return (x); }"
     ));
 }
 
-// review29 P2-05: removing a `return` value at end of file also drops the
+// removing a `return` value at end of file also drops the
 // parentheses the value opened, so no `)` is still asked for.
 #[test]
 fn removed_return_value_drops_its_parenthesis_closers() {
@@ -2419,7 +2415,7 @@ fn main() { }"
     assert!(checks("fn main() { if true { return; } }"));
 }
 
-// review29 P3-01: generated function and parameter sample names skip
+// generated function and parameter sample names skip
 // every name the program already uses instead of repeating one.
 #[test]
 fn generated_sample_names_are_unique() {
@@ -2492,7 +2488,7 @@ fn main() { }"
     ));
 }
 
-// review30 P2-01: an inner call feeding an outer parameter slot does not
+// an inner call feeding an outer parameter slot does not
 // compare its `Int` result to make the condition a `Bool`; only a call that
 // carries the condition's own value, or an operator between them, decides.
 #[test]
@@ -2618,7 +2614,7 @@ fn main() { print(1); if pred(0) { } }"
     ));
 }
 
-// review30 P2-02: a trailing comma in a nested call closes the current call
+// a trailing comma in a nested call closes the current call
 // before naming the enclosing call's remaining parameter.
 #[test]
 fn nested_trailing_comma_closes_inner_call_before_outer_parameter() {
@@ -2662,7 +2658,7 @@ fn main() { if pred(n(1, 0), 0) { } }"
     ));
 }
 
-// review30 P3-01: a parameter list that already reached the limit names the
+// a parameter list that already reached the limit names the
 // removal instead of completing a parameter the checker would reject with
 // E0205.
 #[test]
@@ -2772,7 +2768,7 @@ fn parameter_limit_at_end_of_file_names_the_removal() {
     );
 }
 
-// review30 engineering item 3: a three-level call keeps each frame's
+// a three-level call keeps each frame's
 // argument index, so the completion names every enclosing call's remaining
 // parameters in source order and closes each `)` once.
 #[test]

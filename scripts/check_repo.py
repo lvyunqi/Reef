@@ -241,8 +241,7 @@ def guide_task_rows(text: str) -> tuple[list[tuple[str, str, str, int]], list[st
 # Unicode XID_Start and XID_Continue ranges, read from the shared table
 # scripts/xid_ranges.txt. The Rust scanner in compiler/tests/diagnostics.rs
 # reads the same file, so both scanners agree on identifier characters
-# regardless of the Python or Rust toolchain's own Unicode version
-# (recheck27 P2-14, P2-15, recheck28 P2-16).
+# regardless of the Python or Rust toolchain's own Unicode version.
 XID_START_RANGES: list[tuple[int, int]] = []
 XID_CONTINUE_RANGES: list[tuple[int, int]] = []
 
@@ -298,7 +297,7 @@ def rust_tokens(text: str) -> list[tuple[str, str]]:
     its raw contents with escapes intact, and r"..." / r#"..."# strings are
     one rawstr token. Because a comment starts only outside a string and a
     string starts only outside a comment, a /* inside a line comment or a
-    quote inside a comment cannot corrupt the scan (recheck17 P2-03..05).
+    quote inside a comment cannot corrupt the scan.
     """
     tokens: list[tuple[str, str]] = []
     i = 0
@@ -329,7 +328,7 @@ def rust_tokens(text: str) -> list[tuple[str, str]]:
         if ch == "r":
             # A raw identifier `r#keyword` is one identifier token, distinct
             # from the keyword: `r#if!(...)` stays a macro call and does not
-            # hit the keyword exclusions (recheck27 P2-14). Exactly one `#`
+            # hit the keyword exclusions. Exactly one `#`
             # opens a raw identifier; `r#"` stays a raw string.
             if (
                 i + 2 < n
@@ -406,7 +405,7 @@ def rust_tokens(text: str) -> list[tuple[str, str]]:
             else:
                 # A lifetime or loop label apostrophe is kept as its own
                 # token so `break 'outer || {}` can be told apart from
-                # `break flag || {}`, a live disjunction (recheck24 P3-01).
+                # `break flag || {}`, a live disjunction.
                 tokens.append(("punct", "'"))
                 i += 1
             continue
@@ -434,13 +433,13 @@ def skip_macro_tree(tokens: list[tuple[str, str]], index: int) -> int | None:
 
     A macro invocation such as stringify!(...) or macro_rules! name { ... }
     is one token tree passed to the macro; its contents are not code that
-    runs, so the scans skip it whole (recheck17 P2-07).
+    runs, so the scans skip it whole.
     """
     if index >= len(tokens) or tokens[index][0] not in ("ident", "rawident"):
         return None
     # A keyword followed by `!` is an operator, not a macro invocation
-    # (`if !build_and_run_fixture(n)...`; recheck26 P2-12). A raw identifier
-    # such as `r#if!` is a macro name, not the keyword (recheck27 P2-14).
+    # (`if !build_and_run_fixture(n)...`). A raw identifier
+    # such as `r#if!` is a macro name, not the keyword.
     if tokens[index][0] == "ident" and tokens[index][1] in (
         "if", "while", "match", "return", "let", "else", "loop", "for",
         "in", "break", "continue", "move", "unsafe", "as", "mut", "ref",
@@ -482,7 +481,7 @@ def function_body(tokens: list[tuple[str, str]], name: str) -> list[tuple[str, s
     under a cfg that is always false contributes nothing, so the body of a
     disabled same-named item is never paired with an enabled declaration,
     and two enabled items of the same name yield no body at all
-    (recheck21 P2-04). The walk descends into mod blocks and skips every
+    The walk descends into mod blocks and skips every
     function body, so a nested fn with the same name is not taken for the
     test and an inner item cannot supply the body. The body is the token
     slice between the opening brace and its matching closing brace.
@@ -604,7 +603,7 @@ def attribute_is_disabled(attr: list[tuple[str, str]]) -> bool:
 
     A `cfg_attr` whose condition is statically true applies its attribute,
     so `cfg_attr(all(), cfg(any()))` disables the item; a condition that is
-    unknown is treated as enabled (recheck22 P2-05).
+    unknown is treated as enabled.
     """
     if not attr or attr[0][0] != "ident":
         return False
@@ -630,8 +629,7 @@ def cfg_value(tokens: list[tuple[str, str]]) -> bool | None:
     if not tokens or tokens[0][0] != "ident":
         return None
     # A single optional trailing comma is valid in a cfg attribute list and
-    # in a bare boolean: `cfg(false,)` is still always false (recheck22
-    # P2-05).
+    # in a bare boolean: `cfg(false,)` is still always false.
     if len(tokens) > 1 and tokens[-1] == ("punct", ","):
         tokens = tokens[:-1]
     word = tokens[0][1]
@@ -725,7 +723,7 @@ def collect_items(
     can never pair a declaration with another item's evidence. An item under
     a cfg that is always false, or after an inner `#![cfg(...)]` that is
     always false, contributes nothing, and visibility words such as `pub`
-    keep the pending cfg (recheck21 P2-04, P2-05). Two enabled items with
+    keep the pending cfg. Two enabled items with
     the same name are ambiguous: no body is credited for that name.
     """
     pending_test = False
@@ -841,7 +839,7 @@ def test_declarations(path: Path) -> set[str]:
     function or a trait body is not a declaration. A test disabled by a cfg
     that is always false does not compile and is not declared; a target
     predicate such as cfg(unix) is unknown and keeps the declaration
-    (recheck17 P2-05, recheck20).
+
     """
     tokens = rust_tokens(path.read_text(encoding="utf-8"))
     names: set[str] = set()
@@ -854,7 +852,7 @@ def decode_m1_text(raw: str) -> str:
 
     Only \\n, \\t, \\r, \\0, \\\\ and \\" are accepted; any other escape raises
     ValueError instead of silently dropping the backslash, so a guide value
-    cannot compare equal to different bytes (recheck17 P2-04).
+    cannot compare equal to different bytes.
     """
     out: list[str] = []
     i = 0
@@ -932,7 +930,7 @@ def closure_opens(tokens: list[tuple[str, str]], index: int) -> bool:
         if value in ("return", "let", "move", "in", "async", "break"):
             return True
         # A loop label sits between `break` and the closure as a `'`
-        # token followed by the label ident (recheck24 P3-01). A bare ident
+        # token followed by the label ident. A bare ident
         # after `break` is an operand of `||`, not a label.
         if (
             index >= 3
@@ -1008,7 +1006,7 @@ def closure_end(tokens: list[tuple[str, str]], bar: int) -> int | None:
             and tokens[index + 1] == ("punct", ">")
         ):
             # `=>` at the closure body's depth means the leading bar was a
-            # match-arm pattern, not a closure (recheck21 P2-09).
+            # match-arm pattern, not a closure.
             return None
         elif kind == "punct" and value in ",;" and depth == 0:
             return index + 1
@@ -1034,7 +1032,7 @@ def block_tail(body: list[tuple[str, str]]) -> list[tuple[str, str]] | None:
                 return None
             # A block that stands at the tail position is the tail itself
             # (`{ { "x" } }`); a block followed by more tokens is a
-            # statement (recheck21 P2-09).
+            # statement.
             if index == tail_start and after == len(body):
                 return body[index:]
             if index == tail_start:
@@ -1057,7 +1055,7 @@ def block_tail(body: list[tuple[str, str]]) -> list[tuple[str, str]] | None:
             if after is not None:
                 # A macro call with a semicolon is a statement; one at the
                 # tail position is an expression whose value the block
-                # returns (recheck21 P2-09).
+                # returns.
                 if value == "macro_rules":
                     tail_start = after
                     index = after
@@ -1120,7 +1118,7 @@ def _for_in_end(tokens: list[tuple[str, str]], start: int, end: int) -> int | No
     """Index just past the top-level `in` of a `for` header, or None.
 
     A `for` pattern may itself contain braces (`for Run { .. } in [D]`), so
-    the iterator starts only after `in` (recheck27 P2-11).
+    the iterator starts only after `in`.
     """
     depth = 0
     i = start
@@ -1145,7 +1143,7 @@ def _expression_body_brace(
     block value when no value is pending and the body once a value exists;
     nested `if`/`while`/`for`/`match`/`loop` controls, `if let` patterns,
     turbofish generics and all operator tokens are consumed as part of the
-    header (recheck26 P2-08, P2-09).
+    header.
     """
 
     def skip_generic(i: int) -> int | None:
@@ -1156,7 +1154,7 @@ def _expression_body_brace(
                 depth += 1
             elif kind == "punct" and value == ">":
                 # `->` inside a generic argument (`None::<fn() -> bool>`)
-                # is an arrow, not the close of the list (recheck27 P2-11).
+                # is an arrow, not the close of the list.
                 if depth > 0 and i > 0 and tokens[i - 1] == ("punct", "-"):
                     i += 1
                     continue
@@ -1278,7 +1276,7 @@ def _expression_body_brace(
             continue
         if kind == "ident" and value in ("const", "async") and not have_value:
             # `const { ... }` and `async { ... }` are block values inside the
-            # header, not the statement body (recheck27 P2-11).
+            # header, not the statement body.
             j = i + 1
             if value == "async" and j < end and tokens[j] == ("ident", "move"):
                 j += 1
@@ -1311,7 +1309,7 @@ def _expression_body_brace(
         if kind == "punct" and value == "'":
             # A loop label or labeled block prefix (`'x: { ... }`,
             # `'x: loop { ... }`): the label is not a value; the construct
-            # after it supplies the value (recheck28 P2-12).
+            # after it supplies the value.
             if (
                 i + 2 < end
                 and tokens[i + 1][0] in ("ident", "rawident")
@@ -1328,7 +1326,7 @@ def _expression_body_brace(
             and not have_value
         ):
             # `<Ty as Trait>::Item` / `<Option<bool>>::None` starts a
-            # qualified path, not a comparison (recheck28 P2-12).
+            # qualified path, not a comparison.
             after = skip_angle(i)
             if (
                 after is not None
@@ -1349,8 +1347,7 @@ def _expression_body_brace(
             and tokens[i + 1] == ("punct", ".")
         ):
             # `..` / `..=` is a complete range value, so `for i in 0.. {}`
-            # has an iterator expression before the body brace (recheck28
-            # P2-12).
+            # has an iterator expression before the body brace.
             i += 2
             if i < end and tokens[i] == ("punct", "="):
                 i += 1
@@ -1396,7 +1393,7 @@ def _block_statement_end(tokens: list[tuple[str, str]], cursor: int) -> int | No
     `match { Some(D) } { ... }`, `for run in { [D] } { ... }`): a `{ ... }`
     group followed directly by another `{ ... }` is part of the header, and
     the last group is the body. An `else` chain is consumed whole
-    (recheck24 P2-08).
+
     """
     n = len(tokens)
     if cursor >= n or tokens[cursor][0] != "ident":
@@ -1449,9 +1446,9 @@ def disabled_statement_end(tokens: list[tuple[str, str]], index: int) -> int | N
     just past the statement or block it applies to; otherwise None.
 
     `#[cfg(any())] { ... }` and `#[cfg(any())] let x = ...;` never compile, so
-    their tokens are not evidence (recheck22 P2-05). A run of attributes before
+    their tokens are not evidence. A run of attributes before
     one statement is skipped together, and a block-ended statement is consumed
-    whole (recheck24 P2-08).
+    whole.
     """
     if index >= len(tokens) or tokens[index] != ("punct", "#"):
         return None
@@ -1501,12 +1498,12 @@ def loads_fixture(tokens: list[tuple[str, str]], fixture: str) -> bool:
 
     Nested fn items, closures, async bodies, `if false` bodies and macro
     token trees are skipped: a loader written there is not evaluated when
-    the test runs, so it is not a load (recheck17 P2-08, recheck20,
-    recheck21 P2-08, P2-09). The name argument is resolved through
+    the test runs, so it is not a load (
+    ). The name argument is resolved through
     redundant parentheses and a block tail, and only the helper's own name
     slot counts. A loader call whose name slot is not a whole literal makes
     the whole body untrusted: no row can rely on a partial scan, matching
-    the Rust traceability check (recheck21 P2-09).
+    the Rust traceability check.
     """
     matched, unsupported = loader_status(tokens)
     return fixture in matched and not unsupported
@@ -1580,12 +1577,12 @@ def assert_call_arguments(
 
 
 def pattern_binding_names(tokens: list[tuple[str, str]], start: int) -> list[str]:
-    """Names a `let` pattern introduces before its `=` (recheck22 P2-06).
+    """Names a `let` pattern introduces before its `=`.
 
     Only identifiers in binding position count: a path segment before `::`,
     a type/variant name before `(` or `{`, a field label before a single `:`
     and the wildcard `_` are not bindings; `ref` and `mut` are modifiers. A
-    raw identifier `r#name` binds the plain name `name` (recheck28 P2-13,
+    raw identifier `r#name` binds the plain name `name` (
     P2-15).
     """
     names: list[str] = []
@@ -1619,7 +1616,7 @@ def pattern_binding_names(tokens: list[tuple[str, str]], start: int) -> list[str
             if not (is_path or is_field or is_ctor or is_type_path) and value != "_":
                 # The tokenizer already stores a raw identifier by its logical
                 # name without `r#`, so both kinds contribute `value` directly
-                # (recheck28: compound pattern `Some(r#run)`).
+                # (compound pattern `Some(r#run)`).
                 names.append(value)
         index += 1
     return names
@@ -1648,7 +1645,7 @@ def loader_status(tokens: list[tuple[str, str]]) -> tuple[set[str], bool]:
 
     A loader call whose name slot is not a whole literal makes the whole body
     untrusted: no row can rely on a partial scan, matching the Rust
-    traceability check (recheck21 P2-09, recheck23 P2-11).
+    traceability check.
     """
     matched: set[str] = set()
     unsupported = False
@@ -1658,7 +1655,7 @@ def loader_status(tokens: list[tuple[str, str]]) -> tuple[set[str], bool]:
         if kind == "ident" and value == "fn":
             # Only `fn NAME` starts an item; `fn(...)` is a function-pointer
             # type inside an annotation, so the initializer after it is still
-            # scanned (recheck24 P2-09).
+            # scanned.
             if index + 1 < len(tokens) and tokens[index + 1][0] == "ident":
                 body_kind, open_at = item_body(tokens, index + 2)
                 if body_kind == "brace" and open_at is not None:
@@ -1709,13 +1706,13 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
     block gets a fresh scope, a `let` binding is installed in the current
     scope only after its initializer has been scanned, and a pattern in an
     `if let`/`while let` header, a `match` arm or a `for` loop shadows the
-    same name inside its body (recheck21 P2-06, recheck22 P2-06, recheck23
+    same name inside its body (
     P2-09 and P2-10). An `assert_ran` or `assert_trapped` on NAME counts
-    only while NAME still holds that loader result (recheck17 P2-04). Only a
-    whole string literal in the stdout slot counts (recheck21 P2-07). Nested
+    only while NAME still holds that loader result. Only a
+    whole string literal in the stdout slot counts. Nested
     fn items, closures, async bodies and inert macro token trees are skipped
-    (recheck20, recheck21 P2-08). A body with an unsupported loader call
-    yields no assertions, matching the Rust traceability check (recheck23
+    A body with an unsupported loader call
+    yields no assertions, matching the Rust traceability check (
     P2-11).
     """
     tokens = function_body(rust_tokens(path.read_text(encoding="utf-8")), test)
@@ -1733,7 +1730,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
         return None
 
     def loop_pattern_names(start: int, end: int) -> list[str]:
-        """Pattern names of a `for` loop, bounded at `in` (recheck24 P2-10)."""
+        """Pattern names of a `for` loop, bounded at `in`."""
         depth = 0
         i = start
         while i < end:
@@ -1787,8 +1784,8 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
         itself a place (recursively), including trailing field and index
         suffixes after a group like `(run).stdout` or `(run.stdout)[0]`. The
         index subexpressions are returned so the scan can evaluate them in
-        order before invalidating the written base (recheck27 P2-13,
-        recheck28 P2-14). A call `name(..)` and any non-place element
+        order before invalidating the written base (
+        ). A call `name(..)` and any non-place element
         (literal, comparison, method chain) is rejected.
         """
         if i >= stop:
@@ -1917,9 +1914,9 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
         Each top-level `&&` conjunction is scanned in order. A `let` conjunct
         scans its initializer with the names bound so far, then installs its
         pattern names for the later conjuncts and the body, which are popped
-        by the caller after the body (recheck27 P2-12). A `&&` prefix on a
+        by the caller after the body. A `&&` prefix on a
         reference pattern or borrowed initializer is not a conjunction
-        separator (recheck28 P2-13).
+        separator.
         """
         segs: list[tuple[int, int]] = []
         depth = 0
@@ -2014,8 +2011,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                 # `if`/`while` with an optional `let` chain: every top-level
                 # conjunction is scanned in order, each `let` binding its
                 # pattern only for the later conjuncts and the body, never
-                # for its own initializer or an earlier conjunct (recheck23
-                # P2-10, recheck24 P2-10, recheck26 P2-09, recheck27 P2-12).
+                # for its own initializer or an earlier conjunct.
                 k = _expression_body_brace(tokens, i + 1, end)
                 if k is not None:
                     after = group_end(tokens, k)
@@ -2045,7 +2041,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                 if not simple:
                     # A pattern binding: find the `=` at depth 0, scan the
                     # initializer first, then bind the pattern names in the
-                    # current scope (recheck23 P2-09, P2-10).
+                    # current scope.
                     j = cursor
                     depth = 0
                     while j < end:
@@ -2079,7 +2075,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                         )
                     if probe < end and tokens[probe] == ("punct", ";"):
                         # A typed declaration without an initializer shadows
-                        # the name from here (recheck24 P2-11).
+                        # the name from here.
                         scopes[-1][var] = None
                         i = probe + 1
                         continue
@@ -2102,7 +2098,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                             slot = 0 if tokens[rhs][1] == "build_and_run_fixture" else 1
                             # The loader call must be the whole initializer; a
                             # chained call uses its result only as a boolean or
-                            # intermediate value (recheck24 P2-11).
+                            # intermediate value.
                             whole = call_end is not None and (
                                 call_end == init_end
                                 or (
@@ -2136,8 +2132,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                         return
                     if value == "for":
                         # The pattern binds only inside the body; the iterator
-                        # expression runs with the outer bindings
-                        # (recheck24 P2-10, recheck27 P2-11).
+                        # expression runs with the outer bindings.
                         scan(header_start, body, scopes)
                         names = loop_pattern_names(i + 1, header_start)
                         scopes.append({name: None for name in names})
@@ -2145,7 +2140,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                         scopes.pop()
                     else:
                         # The scrutinee runs with the outer bindings; each arm
-                        # gets its own pattern scope (recheck24 P2-10).
+                        # gets its own pattern scope.
                         scan(i + 1, body, scopes)
                         arm = body + 1
                         body_end = after - 1
@@ -2172,7 +2167,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                             while pat_start < k and tokens[pat_start] == ("punct", "|"):
                                 pat_start += 1
                             # A guard `if COND` reads the outer scope: only the
-                            # pattern before it binds names (recheck25 P3-01).
+                            # pattern before it binds names.
                             pat_end = k
                             depth = 0
                             g = pat_start
@@ -2242,8 +2237,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                 # `((run,),) = ...`, `(run).stdout = ...`. The right side is
                 # scanned first so an old-value read keeps its credit, then the
                 # base names are invalidated; a parenthesised comparison
-                # `(run.status) == 0` is not an assignment (recheck24 P2-11,
-                # recheck25 P2-10, recheck26 P2-11, recheck27 P2-13).
+                # `(run.status) == 0` is not an assignment.
                 place = _place_at(i, end)
                 if place is not None:
                     past, tnames, texprs = place
@@ -2444,7 +2438,7 @@ if event == "pull_request":
 
 # Scan self-check: the parser helpers above are shared by the guide check,
 # and silent drift in them would let a wrong row pass. These fixtures are
-# the same shapes the Rust traceability tests pin (recheck21 P2-09); a
+# the same shapes the Rust traceability tests pin; a
 # change to one side must keep both tables agreeing.
 
 def self_test() -> None:
@@ -2582,7 +2576,7 @@ def self_test() -> None:
     )
     if assert_ok(in_match, "owner", "hello.rf") != ["hello\n"]:
         fail("scan self-check: an assertion inside a match arm is the test's own")
-    # recheck23 P2-07/P2-08: disabled block-ended statements and closures
+    # disabled block-ended statements and closures
     # returned by break are not evidence, while a live loader after a
     # disabled block is still seen.
     if load_ok(
@@ -2609,7 +2603,7 @@ def self_test() -> None:
         "hello.rf",
     ):
         fail("scan self-check: a closure returned by break must not count")
-    # recheck24 P3-01: a disjunction after break is live; a labelled closure
+    # a disjunction after break is live; a labelled closure
     # is not called.
     if not load_ok(
         '#[test]\nfn owner() { let flag = false; let _ = loop { break flag || { build_and_run_fixture("hello.rf"); true }; }; }\n',
@@ -2623,7 +2617,7 @@ def self_test() -> None:
         "hello.rf",
     ):
         fail("scan self-check: a labelled closure returned by break must not count")
-    # recheck24 P2-08: a disabled conditional with a block header hides its
+    # a disabled conditional with a block header hides its
     # body; an attribute run before a disabled if still stops there.
     if load_ok(
         '#[test]\nfn owner() { #[cfg(any())] if { true } { build_and_run_fixture("hello.rf"); } }\n',
@@ -2637,7 +2631,7 @@ def self_test() -> None:
         "hello.rf",
     ):
         fail("scan self-check: a live loader after a disabled attributed if must count")
-    # recheck25 P2-08: a continued or postfix header is still disabled, while
+    # a continued or postfix header is still disabled, while
     # a live block after a disabled conditional is seen.
     if load_ok(
         '#[test]\nfn owner() { #[cfg(any())] if { true } && true { build_and_run_fixture("hello.rf"); } }\n',
@@ -2657,7 +2651,7 @@ def self_test() -> None:
         "hello.rf",
     ):
         fail("scan self-check: a live block after a disabled conditional must count")
-    # recheck23 P2-09/P2-10/P2-11: nested bindings, pattern bindings and an
+    # nested bindings, pattern bindings and an
     # unsupported loader must not credit a fixture's stdout.
     nested = (
         '#[test]\nfn owner() {\n'
@@ -2692,7 +2686,7 @@ def self_test() -> None:
     )
     if assert_ok(unsupported, "owner", "hello.rf") != []:
         fail("scan self-check: an unsupported loader poisons the stdout rows too")
-    # recheck25 P2-09/P2-10/P3-01: a pattern body followed by a standalone
+    # a pattern body followed by a standalone
     # block, an array assignment target and a match guard.
     pattern_block = (
         '#[test]\nfn owner() {\n'
@@ -2725,7 +2719,7 @@ def self_test() -> None:
     if assert_ok(guard, "owner", "hello.rf") != ["hello\n"]:
         fail("scan self-check: a match guard reads the outer binding")
 
-    # recheck26 P2-08/P2-12: nested control headers, struct patterns and the
+    # nested control headers, struct patterns and the
     # xor operator stay disabled; a live block after a disabled if-let is seen;
     # a keyword followed by `!` is not a macro invocation.
     for source, why in [
@@ -2766,7 +2760,7 @@ def self_test() -> None:
         "hello.rf",
     ):
         fail("scan self-check: a negated literal condition is a load")
-    # P2-10/P2-11: a match guard's assertion and write are scanned; an
+    # a match guard's assertion and write are scanned; an
     # assignment scans its right side first; a field write and a parenthesised
     # comparison do not lose or keep credit wrongly.
     guard_assert = (
@@ -2819,7 +2813,7 @@ def self_test() -> None:
         "hello.rf",
     ):
         fail("scan self-check: a nested function with a decimal-letter name is not the owner's load")
-    # recheck27 P2-11, P2-12, P2-13, P2-14: disabled headers with struct
+    # disabled headers with struct
     # patterns, const blocks, generic arrows and async blocks stay hidden;
     # later let-chain bindings apply to later conjuncts and the body; grouped
     # and field targets invalidate their base; a raw-keyword macro is inert.
@@ -2936,7 +2930,7 @@ def self_test() -> None:
         fail("scan self-check: a let inside a plain if body does not leak out")
     if assert_ok(scoped, "owner", "div_zero.rf") != ["before\n"]:
         fail("scan self-check: the inner if binding keeps its own assertion and does not take the outer fixture's")
-    # recheck28 P2-12, P2-13, P2-14, P2-15, P2-17: labeled blocks, open-ended
+    # labeled blocks, open-ended
     # ranges and qualified paths stay inside a header; a reference pattern in
     # a let chain still finds its body; a field label in a struct pattern
     # does not shadow the outer name; index expressions run before the write

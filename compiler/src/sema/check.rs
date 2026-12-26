@@ -71,7 +71,7 @@ struct Binding {
 }
 
 /// Which surrounding position requires a value type, for the help of an
-/// undefined name inside an operator operand (recheck9 item 1).
+/// undefined name inside an operator operand.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum NeedKind {
     /// An `if` or `while` condition, which must be `Bool`.
@@ -83,7 +83,7 @@ enum NeedKind {
     /// An expression checked against an explicit expected type.
     Expected,
     /// An operand of an enclosing operator, which needs the operator's
-    /// operand type (recheck12 A1).
+    /// operand type.
     Operand,
 }
 
@@ -97,20 +97,20 @@ enum Context {
     Condition,
     /// The operand of `return expr;`, whose type is the function's return
     /// type: `Return(HType)` names it so a help can say whether a value or
-    /// a bare `return;` is required (recheck8 A6).
+    /// a bare `return;` is required.
     Return(HType),
     /// An expression checked against an explicit expected type.
     Expected(HType),
     /// The initializer of an annotated `let` binding: the expression must
     /// produce the annotated type and a help that moves a call to a
-    /// statement must still initialize the binding (recheck25 P2-04).
+    /// statement must still initialize the binding.
     ExpectedInit(HType),
     /// The tail expression of a function body that can complete normally,
     /// whose type is the function's declared return type (REQ-032). The
     /// help of a value-discarding mistake must keep a value of that type:
     /// moving a call or `print` to a statement leaves the function without
     /// its tail value (E1107), so the help names a statement plus a tail
-    /// expression or explicit return of the declared type (recheck6 A3).
+    /// expression or explicit return of the declared type.
     Tail(HType),
     /// An operand of an operator that requires the operand to have the
     /// given type: unary `-` and `!`, arithmetic and ordering, and
@@ -124,25 +124,23 @@ enum Context {
     /// surrounding position (a condition, `return`, tail, or expected type).
     /// `wanted` is the operand type the operator requires when it is known,
     /// `needed` is the type the position needs, and `kind` names the
-    /// position so the help can say how to satisfy it (recheck9 item 1).
+    /// position so the help can say how to satisfy it.
     OperandCut {
         wanted: Option<HType>,
         /// The other operand's type when this cut records an operand of
         /// `==` or `!=` and the sibling was already checked; `None` for
-        /// other operators and for a sibling whose type is not yet known
-        /// (recheck21 P2-01).
+        /// other operators and for a sibling whose type is not yet known.
         peer: Option<HType>,
         /// Whether that sibling call sits directly inside parentheses, so a
-        /// help that moves it to a statement also names the unwrapping
-        /// (recheck22 P3-01).
+        /// help that moves it to a statement also names the unwrapping.
         peer_wrapped: bool,
         /// The type the surrounding operator itself produces, which the
-        /// position rejects (recheck9 item 1).
+        /// position rejects.
         result: HType,
         /// The type the inner expression produces when its own operands are
         /// valid: the type a repaired operand or unit sibling must be
         /// replaced with, which is not the surrounding operator's result
-        /// when the inner operator produces another type (recheck28 P2-02).
+        /// when the inner operator produces another type.
         own: HType,
         needed: HType,
         kind: NeedKind,
@@ -159,7 +157,7 @@ enum Context {
     /// The initializer of an unannotated `let` binding: the position needs a
     /// value type, and a help that moves a call or `print` to a statement
     /// must keep the binding, so it also names the value to initialize it
-    /// with (recheck23 P2-05).
+    /// with.
     Init,
 }
 
@@ -177,7 +175,7 @@ struct Checker<'a> {
     program: &'a ast::Program,
     names: &'a HashMap<String, usize>,
     /// The body of the function being checked, for help that must account
-    /// for its returns and reachable tail (recheck25 P2-05).
+    /// for its returns and reachable tail.
     function_body: &'a ast::Block,
     /// Name of the function being checked, for recursive-call help.
     function_name: &'a str,
@@ -192,7 +190,7 @@ struct Checker<'a> {
     context: Context,
     /// Whether the expression currently being checked is wrapped in at least
     /// one pair of parentheses, so an E1103 help that moves a call to a
-    /// statement can also say to drop the parentheses (recheck12 A2).
+    /// statement can also say to drop the parentheses.
     parenthesised: bool,
 }
 
@@ -323,8 +321,7 @@ impl Checker<'_> {
                         let annotation = ast_type(*annotation);
                         // `expected_let_init` keeps the annotated context
                         // through the unit, print and undefined-name helpers,
-                        // so their help names the binding's value
-                        // (recheck26 P3-01).
+                        // so their help names the binding's value.
                         let init = self.expected_let_init(name, init, annotation)?;
                         (init, annotation)
                     }
@@ -462,9 +459,8 @@ impl Checker<'_> {
             // Check the arguments before rejecting the result type. A
             // condition needs a Bool, so the help names the statement plus a
             // Bool condition (print(1); if true { }) instead of leaving an
-            // empty condition behind (recheck11 A3). A parenthesised print in
-            // a condition is rejected the same way, naming the parentheses
-            // (recheck27 P2-01).
+            // empty condition behind. A parenthesised print in
+            // a condition is rejected the same way, naming the parentheses.
             if let Err(mut diagnostic) = self.print_arguments(args) {
                 let help = diagnostic.help.trim_end_matches('.');
                 let move_first = if wrapped {
@@ -501,7 +497,7 @@ impl Checker<'_> {
         // parenthesis group. A value position reached through another
         // expression (an operand of `(n() + 1) * 2`) is not wrapped itself,
         // so its help must not say to drop the surrounding group and change
-        // the precedence (recheck21 P3-02).
+        // the precedence.
         let was_parenthesised = self.parenthesised;
         self.parenthesised = false;
         let result = match &expr.kind {
@@ -566,7 +562,7 @@ impl Checker<'_> {
             if expected != HType::Unit {
                 // A `print` passed as an argument of a parenthesised call is
                 // not itself wrapped, so its help must not name the outer
-                // parentheses (recheck22 P3-01).
+                // parentheses.
                 let wrapped = is_parenthesised(expr);
                 return Err(print_where_value_in(
                     *kw_loc,
@@ -617,8 +613,7 @@ impl Checker<'_> {
 
     /// Checks an annotated `let` initializer against its annotation with
     /// the initializer context, so a help that moves a call or `print` to
-    /// a statement also names the value that keeps the binding
-    /// (recheck25 P2-04).
+    /// a statement also names the value that keeps the binding.
     fn expected_let_init(
         &mut self,
         name: &str,
@@ -668,8 +663,7 @@ impl Checker<'_> {
         let found_is_value = matches!(found, HType::Int | HType::Bool);
         // A read forces the binding's type; an assignment's value can be
         // changed too, so a conflicting assignment is named beside the
-        // binding edit instead of making the help fail again (recheck28
-        // P2-05).
+        // binding edit instead of making the help fail again.
         if found_is_value {
             let reads_bool = uses.bool_read;
             let reads_int = uses.int_read;
@@ -763,7 +757,7 @@ impl Checker<'_> {
 
     /// Checks the tail expression of a function body that can complete
     /// normally against the declared return type. On a mismatch the help
-    /// must keep the function's required value (recheck6 A3).
+    /// must keep the function's required value.
     fn expected_tail(
         &mut self,
         expr: &ast::Expr,
@@ -772,7 +766,7 @@ impl Checker<'_> {
         // A unit-returning function (including `main`) keeps the ordinary
         // unit-tail rules: `print` may be the tail and a parenthesised group
         // is transparent. Only a non-unit return type needs the tail-aware
-        // help that keeps the required value (recheck6 A3).
+        // help that keeps the required value.
         if expected == HType::Unit {
             return self.expected(expr, expected);
         }
@@ -904,7 +898,7 @@ impl Checker<'_> {
     /// The type an expression will have when it checks, read from the
     /// syntax and the visible bindings without reporting anything. Used
     /// only to enrich the help of an earlier operand's error with the
-    /// sibling's type (recheck25 P2-02).
+    /// sibling's type.
     fn probe_type(&self, expr: &ast::Expr) -> Option<HType> {
         match &expr.kind {
             ExprKind::Paren(inner) => self.probe_type(inner),
@@ -933,7 +927,7 @@ impl Checker<'_> {
     /// Appends the enclosing position's edit to a diagnostic raised inside
     /// an expression whose own result has type `result`: once the inner
     /// error is fixed, the enclosing operator or comparison may still need
-    /// its other operand repaired (recheck25 P2-01).
+    /// its other operand repaired.
     fn with_enclosing_step(&self, mut diagnostic: Diagnostic, result: HType) -> Diagnostic {
         let inner_argument = matches!(
             diagnostic.code,
@@ -1069,7 +1063,7 @@ impl Checker<'_> {
                 if let Err(diagnostic) = self.print_arguments(args) {
                     // A `print` argument error is reported at the argument;
                     // the `print` itself adds its own position step when it is
-                    // rejected as a value (recheck26 P2-01).
+                    // rejected as a value.
                     return Err(diagnostic);
                 }
                 Err(print_where_value_in(
@@ -1090,10 +1084,10 @@ impl Checker<'_> {
                 // itself is still reported at the operator, after the operand.
                 // When the unary result cannot satisfy the surrounding
                 // position (`if -x`), an undefined name inside the operand is
-                // told the position's need too (recheck9 item 1).
+                // told the position's need too.
                 // When the operator sits inside an operand whose surrounding
                 // position rejects an outer result, the operand carries that
-                // outer mismatch through as well (recheck12 A1).
+                // outer mismatch through as well.
                 let operand_wrapped = is_parenthesised(operand);
                 let operand_context = unary_operand_context(self.context, *op, wanted, result);
                 let operand = self.value_in(operand, operand_context)?;
@@ -1134,7 +1128,7 @@ impl Checker<'_> {
                         // checking the left one, so the left operand is checked
                         // once with its sibling as the peer. Rechecking a failed
                         // left operand a second time made a failing equality
-                        // chain cost exponential time (recheck26 P1-01).
+                        // chain cost exponential time.
                         let peer = self.probe_type(rhs);
                         let lhs_context = comparison_operand_context(
                             self.context,
@@ -1146,7 +1140,7 @@ impl Checker<'_> {
                         // including unit: unit can never be an operand of
                         // `==` or `!=`, so the help must say to replace the
                         // unit side instead of speaking of "the other side's
-                        // type" as if it could be matched (recheck8 A7).
+                        // type" as if it could be matched.
                         let rhs_context =
                             comparison_operand_context(self.context, Some(lhs.ty), lhs_wrapped);
                         let rhs = self.value_in(rhs, rhs_context)?;
@@ -1155,7 +1149,7 @@ impl Checker<'_> {
                     _ => {
                         // Every non-equality operator names one operand type,
                         // read from the shared `HType` rule so this check and
-                        // the parser cannot disagree (review30 item 9).
+                        // the parser cannot disagree.
                         let wanted = HType::binary_operand(*op);
                         let lhs_context = operand_context(self.context, *op, wanted, result_type);
                         let lhs = self.value_in(lhs, lhs_context)?;
@@ -1169,7 +1163,7 @@ impl Checker<'_> {
                 // is decided by the caller that holds the full expression,
                 // so a mismatch is reported at the start of that expression
                 // (for example the `(` of a parenthesised group) rather than
-                // at the operator inside it (recheck11 A1).
+                // at the operator inside it.
                 let result = check_binary_operand_types(
                     *op_loc,
                     *op,
@@ -1245,7 +1239,7 @@ fn check_binary_operand_types(
 /// Returns the binary operator at the top of `expr` after stripping any
 /// enclosing parentheses, so a result-type mismatch can keep the
 /// operator-aware help while still being reported at the start of the whole
-/// expression (recheck11 A1).
+/// expression.
 fn outer_binary_operator(expr: &ast::Expr) -> Option<BinOp> {
     match &expr.kind {
         ExprKind::Paren(inner) => outer_binary_operator(inner),
@@ -1379,7 +1373,7 @@ fn missing_main() -> Diagnostic {
 
 /// Collects the variable names used anywhere in a block, including
 /// assignment targets, so a signature-change help can name the bindings it
-/// removes (recheck25 P2-05).
+/// removes.
 fn collect_used_names(block: &ast::Block, used: &mut HashSet<String>) {
     for statement in &block.statements {
         match statement {
@@ -1448,8 +1442,7 @@ fn block_has_value_return(block: &ast::Block) -> bool {
 
 /// Whether the block uses the result of a call to the function named `name`
 /// anywhere: a call whose value is discarded does not depend on the return
-/// type (REQ-033), so it does not make a return-type change invalid
-/// (recheck27 P3-01).
+/// type (REQ-033), so it does not make a return-type change invalid.
 fn body_calls_own_name(block: &ast::Block, name: &str) -> bool {
     fn visit(expr: &ast::Expr, name: &str) -> bool {
         match &expr.kind {
@@ -1464,7 +1457,7 @@ fn body_calls_own_name(block: &ast::Block, name: &str) -> bool {
         }
     }
     // A discarded statement's own result is not used, but its arguments are
-    // consumed values (recheck28 P2-06).
+    // consumed values.
     fn visit_discarded(expr: &ast::Expr, name: &str) -> bool {
         match &expr.kind {
             ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
@@ -1475,8 +1468,7 @@ fn body_calls_own_name(block: &ast::Block, name: &str) -> bool {
         }
     }
     // A nested statement block's tail value is discarded, so a call there is
-    // not a consumed result; only the function body's own tail is used
-    // (recheck28 P3-01).
+    // not a consumed result; only the function body's own tail is used.
     fn walk_statements(block: &ast::Block, name: &str) -> bool {
         for statement in &block.statements {
             let hit = match statement {
@@ -1563,10 +1555,10 @@ fn too_many_parameters(location: &Location, name: &str, found: usize) -> Diagnos
 
 /// The second half of a help for a name inside an operator operand whose
 /// result cannot satisfy the surrounding position: how to make the position
-/// valid as well as the operand (recheck9 item 1).
+/// valid as well as the operand.
 /// Joins a leading clause and a trailing step clause into one sentence: an
 /// empty step adds nothing, and a base ending in `, then` keeps its
-/// connective, so no `, .` is left behind (recheck28 P3-01).
+/// connective, so no `, .` is left behind.
 fn join_step(base: &str, step: &str) -> String {
     let base = base.trim_end_matches('.');
     let step = step.trim();
@@ -1640,8 +1632,7 @@ fn outer_need_step(
                 .to_string()
         }
         // The type already matches the position: nothing is left to change,
-        // so no clause is appended instead of restating the same type
-        // (recheck27 P3-01).
+        // so no clause is appended instead of restating the same type.
         _ if needed == result => String::new(),
         _ => format!(
             "and make the expression produce `{}` instead of `{}`",
@@ -1706,8 +1697,8 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                 // The operand's type alone cannot make the surrounding
                 // expression valid: the operator produces `result`, but the
                 // position needs `needed`, so the help names both steps
-                // (recheck9 item 1). A unit peer also needs its own
-                // replacement (recheck22 P2-02).
+                // A unit peer also needs its own
+                // replacement.
                 let declared = match wanted {
                     Some(ty) => format!(
                         "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling",
@@ -1717,7 +1708,7 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                         "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, and replace the `()` operand with a value of the same type"
                     ),
                     // The sibling's type is known: only a declaration of
-                    // that type makes the comparison check (recheck25 P2-02).
+                    // that type makes the comparison check.
                     None if let Some(ty) = peer => format!(
                         "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling",
                         ty.name()
@@ -1730,7 +1721,7 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                 // The unit sibling is replaced with the type the repaired
                 // inner expression has, not the enclosing operator's own
                 // result: `g() == (missing + 2)` needs an `Int` sibling while
-                // `g() == (missing < 2)` needs a `Bool` one (recheck28 P2-02).
+                // `g() == (missing < 2)` needs a `Bool` one.
                 let replacement = if own == HType::Unit { result } else { own };
                 let peer_clause = match (peer, wanted) {
                     (Some(HType::Unit), Some(_)) if replacement != HType::Unit => format!(
@@ -1882,8 +1873,8 @@ fn function_used_as_value(
             Some(HType::Unit) => {
                 // The other operand is unit: both sides need a real value
                 // type, because matching `()` would only produce E1104
-                // (recheck8 A7). A function name here must become a value or
-                // a call too (recheck24 P2-02).
+                // A function name here must become a value or
+                // a call too.
                 if function_type == HType::Unit {
                     format!(
                         "call the function as a statement `{name}(...);` and replace the `()` operand with a value of type `Int` or `Bool`, then compare two values of the same type, because neither `()` operand can be compared."
@@ -1922,7 +1913,7 @@ fn function_used_as_value(
                 // known yet, so the help names an edit that does check: call
                 // the function and make the other operand its type, or
                 // replace the name with a value of the other operand's type.
-                // A unit function can never be an operand (recheck6 A2).
+                // A unit function can never be an operand.
                 if function_type == HType::Unit {
                     format!(
                         "call the function as a statement `{name}(...);`, compare the other operand with a value of the same type (replace it with an `Int` or `Bool` expression if it is not a value), because the function returns no value and neither side may be `()`."
@@ -2041,7 +2032,7 @@ fn function_used_as_value(
                 }
                 _ if function_type == HType::Unit && peer.is_some() => {
                     // The sibling takes the repaired side's own type, not the
-                    // comparison's `Bool` result (recheck28 P2-02).
+                    // comparison's `Bool` result.
                     join_step(
                         &format!(
                             "call the function as a statement `{name}(...);`, replace this operand with {} so both operands of `==` or `!=` have the same type",
@@ -2110,7 +2101,7 @@ fn function_used_as_value(
 
 /// E1008 in an annotated `let` initializer: the binding needs a value of
 /// the annotated type, so moving a unit call to a statement must also give
-/// the variable a value (recheck25 P2-04).
+/// the variable a value.
 fn function_used_as_value_init(
     location: &Location,
     name: &str,
@@ -2347,7 +2338,7 @@ fn variable_called_as_function(
 }
 
 /// E1007 in an annotated `let` initializer: removing the argument list
-/// must produce the annotated type and keep the binding (recheck25 P2-04).
+/// must produce the annotated type and keep the binding.
 fn variable_called_as_function_init(
     location: &Location,
     name: &str,
@@ -2380,7 +2371,7 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
     // Declaring the function or fixing the name is the first step; when the
     // position needs a particular type or the callee cannot satisfy it, the
     // help names the second step too: a return type plus a comparison for a
-    // condition (recheck12 A5), a statement form where a value is needed
+    // condition, a statement form where a value is needed
     // without a type, and the bare `return;` in a unit function.
     let declare = format!("declare the function at the top level with a return type of");
     let help = match context {
@@ -2388,7 +2379,7 @@ fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnost
             // In a function that returns nothing, no user function's result
             // can be returned directly: a unit callee is E1105 and a value
             // callee is E1101, so declaring the function and dropping the
-            // return value are both needed (review-9a99154 3, recheck8 A6).
+            // return value are both needed.
             format!(
                 "declare the function at the top level and call it as a statement `{name}(...);` before a bare `return;`, or remove the unused call and write `return;`."
             )
@@ -2506,8 +2497,7 @@ fn wrong_argument_count(
         Context::Return(needed) => {
             if needed == HType::Unit {
                 // A unit function cannot return a call at all: after fixing
-                // the argument count, `return g();` would be E1105
-                // (review-9a99154 3, recheck8 A6).
+                // the argument count, `return g();` would be E1105.
                 format!(
                     "pass exactly {expected} argument{plural} to `{name}` and call it as a statement `{name}(...);` before a bare `return;`, because a unit function cannot return a value."
                 )
@@ -2540,7 +2530,7 @@ fn wrong_argument_count(
         }
         // A position that needs a value type can still reject the call after
         // its argument count is fixed, when the callee returns another type
-        // (or unit); name that second step too (recheck11 A5).
+        // (or unit); name that second step too.
         Context::Condition => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Bool {
@@ -2628,7 +2618,7 @@ fn wrong_argument_count(
         // The other operand of `==` or `!=` is unit: unit can never be an
         // operand, so fixing the count alone still leaves the comparison
         // rejected (E1104). The help names both steps, because following
-        // only the first one leaves the program rejected (REQ-072, recheck20).
+        // only the first one leaves the program rejected (REQ-072).
         Context::OperandSame(Some(HType::Unit), peer_wrapped) => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
@@ -2655,8 +2645,7 @@ fn wrong_argument_count(
         }
         // An unconstrained value position (an unannotated `let` initializer
         // or a `print` argument) accepts any value type, but not unit: after
-        // the count is fixed, a unit callee still fails as a value
-        // (recheck12 A2).
+        // the count is fixed, a unit callee still fails as a value.
         Context::Value | Context::Init => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
@@ -2671,7 +2660,7 @@ fn wrong_argument_count(
         // callee still fails as an operand after the count is fixed, and so
         // does a value callee when the other side has another type. The help
         // names both steps, because following only the count leaves the
-        // comparison rejected (REQ-072, recheck18 item 1).
+        // comparison rejected (REQ-072).
         Context::OperandSame(None, _) => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
@@ -2689,7 +2678,7 @@ fn wrong_argument_count(
         // An operand of an operator whose own result cannot satisfy the
         // surrounding position: an operand with the wrong type would still
         // fail the operator after the count is fixed, and the outer position
-        // still needs its edit (recheck12 A2).
+        // still needs its edit.
         Context::OperandCut {
             wanted,
             peer,
@@ -2704,7 +2693,7 @@ fn wrong_argument_count(
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             let step = outer_need_step(kind, needed, result, source, produces);
             // The comparison's repaired side takes this operator's own result
-            // type, not the enclosing comparison's `Bool` (recheck28 P2-02).
+            // type, not the enclosing comparison's `Bool`.
             let repaired = if own == HType::Unit { result } else { own };
             match wanted {
                 Some(wanted)
@@ -2730,8 +2719,7 @@ fn wrong_argument_count(
                     };
                     // The unit sibling matches this operator's own result
                     // type, which is `Bool` for a comparison and `Int` for
-                    // arithmetic under one (recheck26 P2-02, recheck28
-                    // P2-02).
+                    // arithmetic under one.
                     join_step(
                         &format!(
                             "{call} to produce {} value, then {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
@@ -2766,8 +2754,7 @@ fn wrong_argument_count(
                 None => match (peer, callee_return) {
                     // A comparison cut whose sibling was already checked:
                     // naming only the count would leave the comparison
-                    // rejected, so each arm also names the operand edit
-                    // (recheck21 P2-01, recheck22 P2-01).
+                    // rejected, so each arm also names the operand edit.
                     (Some(HType::Unit), HType::Unit) if peer_wrapped => join_step(
                         &format!(
                             "{call}, remove the parentheses around the `()` operand, call both it and the call as statements first, and compare two values of the same type"
@@ -2834,7 +2821,7 @@ fn wrong_argument_count(
         }
         // A unit position (a unit function tail or a `main` tail): a callee
         // that returns a value still cannot be a unit tail after the count is
-        // fixed, so the call must become a statement (recheck12 A2).
+        // fixed, so the call must become a statement.
         Context::Expected(HType::Unit) => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
@@ -2887,23 +2874,21 @@ fn outer_value_need(context: Context) -> Option<(HType, NeedKind)> {
     match context {
         Context::Condition => Some((HType::Bool, NeedKind::Condition)),
         // A unit-returning function has no valid return operand, so the
-        // outer need is `()`: an operator's result can never satisfy it
-        // (recheck12 A1).
+        // outer need is `()`: an operator's result can never satisfy it.
         Context::Return(ty) => Some((ty, NeedKind::Return)),
         // A unit function tail (`main` or a function with no return type)
         // keeps its requirement through an operator: declaring the name alone
         // leaves `missing + 1` as a value where the block must produce `()`,
         // so the operand help must also say to print the result in a
-        // statement (recheck17 R17-P2-02).
+        // statement.
         Context::Tail(ty) => Some((ty, NeedKind::Tail)),
         Context::Expected(ty) | Context::ExpectedInit(ty) => Some((ty, NeedKind::Expected)),
         // An operand position of an enclosing operator requires the
         // operator's operand type, so an inner operator whose result is
-        // another type can carry that requirement down (recheck12 A1).
+        // another type can carry that requirement down.
         Context::Operand(ty) if ty != HType::Unit => Some((ty, NeedKind::Operand)),
         // An operator inside an already-cut operand keeps the outermost
-        // mismatch's need, so a second operator level cannot drop it
-        // (recheck11 A2, recheck12 A1).
+        // mismatch's need, so a second operator level cannot drop it.
         Context::OperandCut { needed, kind, .. } => Some((needed, kind)),
         _ => None,
     }
@@ -2913,9 +2898,9 @@ fn outer_value_need(context: Context) -> Option<(HType, NeedKind)> {
 /// result type is `result` is repaired: an equality sibling that is unit or
 /// has another type is named with its replacement, and an outer position
 /// step is appended when the enclosing operator's result still cannot
-/// satisfy it (recheck25 P2-01).
+/// satisfy it.
 /// The edit a plain surrounding position still needs when the enclosing
-/// call's own result type cannot satisfy it (recheck26 P2-01).
+/// call's own result type cannot satisfy it.
 fn enclosing_position_step(context: Context, result: HType) -> Option<String> {
     match context {
         Context::Condition if result == HType::Unit => Some(
@@ -2932,14 +2917,13 @@ fn enclosing_position_step(context: Context, result: HType) -> Option<String> {
             Some(call_result_step(context, needed, result)).filter(|step| !step.is_empty())
         }
         // An unannotated `let` initializer keeps its binding, so moving a unit
-        // call to a statement leaves a value to initialize it with
-        // (recheck28 P2-01).
+        // call to a statement leaves a value to initialize it with.
         Context::Init if result == HType::Unit => Some(
             "call it as a statement first, then initialize the variable with a value such as `0`, because the call returns no value"
                 .to_string(),
         ),
         // A `print` argument cannot be unit, so a moved call leaves a value to
-        // supply in its place (recheck28 P2-01).
+        // supply in its place.
         Context::Value if result == HType::Unit => Some(
             "call it as a separate statement first, then supply a value here, because the call returns no value"
                 .to_string(),
@@ -2954,7 +2938,7 @@ fn call_result_step(context: Context, needed: HType, result: HType) -> String {
     if needed == HType::Unit {
         // A unit call already satisfies a unit tail or statement, so only a
         // return operand still needs an edit: the operand goes and the
-        // statement stays (recheck28 P2-01).
+        // statement stays.
         if result == HType::Unit {
             return if matches!(context, Context::Return(_)) {
                 "call it as a statement first, then write `return;` without a value, because the call returns no value"
@@ -3048,8 +3032,7 @@ fn enclosing_operand_step(context: Context, result: HType) -> Option<String> {
             produces,
         } => {
             // The comparison's repaired side takes the inner expression's own
-            // type; the enclosing result still decides the position step
-            // (recheck28 P2-02).
+            // type; the enclosing result still decides the position step.
             let own_type = own;
             if let Some(ty) = wanted
                 && result != ty
@@ -3065,7 +3048,7 @@ fn enclosing_operand_step(context: Context, result: HType) -> Option<String> {
             }
             // The comparison itself has no operand requirement, so a
             // repaired side needs the same sibling and destination steps
-            // the comparison's own operand context names (recheck28 P2-01).
+            // the comparison's own operand context names.
             if wanted.is_none() {
                 let inner =
                     enclosing_operand_step(Context::OperandSame(peer, peer_wrapped), result)?;
@@ -3077,7 +3060,7 @@ fn enclosing_operand_step(context: Context, result: HType) -> Option<String> {
             }
             // The sibling must match the type of the expression being
             // repaired when that type is a value type; the comparison's own
-            // `Bool` result is only the fallback (recheck26 P2-01).
+            // `Bool` result is only the fallback.
             let repaired = if own_type != HType::Unit {
                 own_type
             } else if result != HType::Unit {
@@ -3132,7 +3115,7 @@ fn enclosing_operand_step(context: Context, result: HType) -> Option<String> {
 /// mismatch is kept so the help names the operator the position actually
 /// rejects; otherwise a conflict between the operator's own result and the
 /// surrounding position is recorded, and a compatible case keeps the plain
-/// operand type (recheck12 A1).
+/// operand type.
 fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType) -> Context {
     if let Context::OperandCut {
         peer,
@@ -3175,7 +3158,7 @@ fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType)
     }
     // A unary operator inside a comparison with a known non-unit peer must
     // still produce that peer's type, so its operand keeps the peer
-    // requirement (recheck25 P2-01).
+    // requirement.
     if let Context::OperandSame(Some(ty), peer_wrapped) = outer
         && (ty == HType::Unit || result != ty)
         && result != HType::Unit
@@ -3184,7 +3167,7 @@ fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType)
         // The peer field carries the comparison's requirement; when the peer
         // is a concrete type the unary cannot produce, the help changes that
         // peer rather than asking the unary to change its result type, so the
-        // outer step is empty (recheck28 P3-01).
+        // outer step is empty.
         let needed = if ty == HType::Unit { result } else { result };
         let kind = NeedKind::Operand;
         return Context::OperandCut {
@@ -3227,11 +3210,10 @@ fn binary_source(op: BinOp) -> (&'static str, &'static str) {
 /// The operand context for an operator whose operands must have `wanted`
 /// and whose own result is `result`: when the surrounding position needs a
 /// different type, the operand carries that fact so an undefined name is
-/// not told to declare a type that would still fail at the position
-/// (recheck9 item 1).
+/// not told to declare a type that would still fail at the position.
 fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> Context {
     // Keep an outer mismatch already recorded by an enclosing operator; this
-    // operator only adds its direct operand requirement (recheck12 A1).
+    // operator only adds its direct operand requirement.
     if let Context::OperandCut {
         peer,
         peer_wrapped,
@@ -3272,8 +3254,7 @@ fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> C
         };
     }
     // An operator inside a comparison with a known non-unit peer must still
-    // produce that peer's type, so its operands keep the peer requirement
-    // (recheck24 P2-01).
+    // produce that peer's type, so its operands keep the peer requirement.
     if let Context::OperandSame(Some(ty), peer_wrapped) = outer
         && (ty == HType::Unit || result != ty)
         && result != HType::Unit
@@ -3305,8 +3286,7 @@ fn comparison_operand_context(
     other_wrapped: bool,
 ) -> Context {
     // Keep an outer mismatch already recorded by an enclosing operator; the
-    // comparison operands only know that both sides must share one type
-    // (recheck12 A1).
+    // comparison operands only know that both sides must share one type.
     if let Context::OperandCut {
         result: outer_result,
         needed,
@@ -3389,7 +3369,7 @@ fn bad_unary_operand(
     let condition = context == Context::Condition;
     // The enclosing operator's required operand type, when this expression
     // is an operand of a cut: replacing the whole operator expression must
-    // produce that type, not the outer operator's result (recheck25 P2-03).
+    // produce that type, not the outer operator's result.
     let cut_step = match context {
         Context::OperandCut {
             wanted: enclosing_wanted,
@@ -3411,20 +3391,19 @@ fn bad_unary_operand(
     };
     let unit_return = context == Context::Return(HType::Unit);
     // No operator in M1 accepts a unit operand, so the generic "use an
-    // operator that accepts ()" advice would always fail again; a unit
+    // operator that accepts " advice would always fail again; a unit
     // operand comes from a call or print that belongs in its own statement.
     // When the operator's own result cannot satisfy the surrounding
     // position (`if -true {}`, `fn main() { !1 }`), fixing the operand would
     // still fail there, so the help names the type the position needs or
-    // the print step (review-9a99154 3, recheck23 P2-04).
+    // the print step.
     let help = if let Some((step, outer_result, enclosing_wanted)) = cut_step {
         let _ = outer_result;
         if let Some(ty) = enclosing_wanted
             && ty != result
         {
             // The enclosing operator needs another type of this expression:
-            // fixing only this operand still leaves a wrong operand for it
-            // (recheck24 P2-04, recheck25 P2-03).
+            // fixing only this operand still leaves a wrong operand for it.
             join_step(
                 &format!(
                     "replace the `{symbol}` expression with an expression of type `{}`, then",
@@ -3434,7 +3413,7 @@ fn bad_unary_operand(
             )
         } else if operand == HType::Unit {
             // Moving the call to a statement removes the operand, so the
-            // replacement value is named as well (recheck25 P2-04).
+            // replacement value is named as well.
             let unwrap = if operand_wrapped {
                 "remove the parentheses around the call, "
             } else {
@@ -3516,7 +3495,7 @@ fn bad_unary_operand(
 /// alternative of a binary-operand help into a complete edit for the
 /// surrounding position: the moved call leaves a hole that must be filled
 /// with a value, and a unit tail or initializer must still receive a
-/// complete value (recheck25 P2-04). Returns the rewritten help and whether
+/// complete value. Returns the rewritten help and whether
 /// the position's final step is already included.
 fn rewrite_statement_alternative(
     help: &str,
@@ -3527,7 +3506,7 @@ fn rewrite_statement_alternative(
     operand_type: Option<HType>,
 ) -> (String, bool) {
     // Keep the raw context: an annotated initializer's dedicated arm is only
-    // reachable without normalizing it to `Expected` first (recheck26 P3-01).
+    // reachable without normalizing it to `Expected` first.
     let unwrap = if lhs_unit_wrapped || rhs_unit_wrapped {
         "remove the parentheses around the `()` operand, "
     } else {
@@ -3589,8 +3568,7 @@ fn rewrite_statement_alternative(
             true,
         ),
         // An unconstrained value position (a `print` argument or an untyped
-        // operand): the moved call still needs a replacement for the operand
-        // (recheck25 P2-04).
+        // operand): the moved call still needs a replacement for the operand.
         Context::Value => (
             match operand_type {
                 Some(ty) if ty != HType::Unit => format!(
@@ -3623,20 +3601,19 @@ fn rewrite_statement_alternative(
             &plural,
         );
     // A replacement that matched no statement alternative did not add the
-    // position's final step, so the caller must still append it (recheck26
-    // P2-03).
+    // position's final step, so the caller must still append it.
     (rewritten.clone(), handled_step && rewritten != help)
 }
 
 /// The type the operator requires of its operands, used to complete the
 /// statement alternative: it comes from the operator, never from the
-/// sibling, which can have another type (recheck26 P2-03). For `==` and
+/// sibling, which can have another type. For `==` and
 /// `!=` either value type fits, so the non-unit sibling is named when it is
 /// a value type and the operand is otherwise unconstrained.
 fn statement_operand_type(op: BinOp, lhs: HType, rhs: HType) -> Option<HType> {
     match HType::binary_operand(op) {
         // `Eq`/`Ne` accept either value type, so the non-unit sibling names
-        // the operand type when one side is unit (review29 task 9).
+        // the operand type when one side is unit.
         HType::Unit => match (lhs, rhs) {
             (HType::Unit, other) | (other, HType::Unit) if other != HType::Unit => Some(other),
             _ => None,
@@ -3664,7 +3641,7 @@ fn bad_binary_operands(
     let both_int = lhs == HType::Int && rhs == HType::Int;
     let result = HType::binary_result(op);
     // The reason is the operator's own rule, never a type the operator does
-    // not require (recheck12 A3): `&&` and `||` require two `Bool` operands,
+    // not require: `&&` and `||` require two `Bool` operands,
     // arithmetic and ordering require two `Int` operands, and `==` / `!=`
     // require both operands to have the same type.
     let reason = match op {
@@ -3687,7 +3664,7 @@ fn bad_binary_operands(
     // position (`if true + false {}`, `fn f() -> Int { true && false }`),
     // fixing only the operands would still fail at the position; the help
     // names the type the position needs instead of a replacement that would
-    // change the result type to the wrong one (recheck12 A3).
+    // change the result type to the wrong one.
     if let Some(needed) = required {
         if needed != result {
             if let Context::OperandCut {
@@ -3699,9 +3676,8 @@ fn bad_binary_operands(
             {
                 // The enclosing operator needs another operand type for
                 // this expression; fixing this operator's operands alone
-                // leaves it wrong (recheck24 P2-04). The replacement type is
-                // that operand type, not the enclosing operator's result
-                // (recheck25 P2-03).
+                // leaves it wrong. The replacement type is
+                // that operand type, not the enclosing operator's result.
                 let (_, kind) = outer_value_need(context).unwrap_or((needed, NeedKind::Tail));
                 let (outer_source, outer_produces) = match context {
                     Context::OperandCut {
@@ -3734,8 +3710,7 @@ fn bad_binary_operands(
             let help = if needed == HType::Unit {
                 // The operator's result cannot be a unit value: fix the
                 // operands and then perform the position's step (print the
-                // result in a statement, or write `return;` after printing)
-                // (recheck22 P2-03).
+                // result in a statement, or write `return;` after printing).
                 let (_, kind) = outer_value_need(context).unwrap_or((needed, NeedKind::Tail));
                 let (source, produces) = binary_source(op);
                 let step = outer_need_step(kind, needed, result, source, produces);
@@ -3765,7 +3740,7 @@ fn bad_binary_operands(
             {
                 // An arithmetic operator in a unit tail produces an Int, not
                 // a unit value: fix the operands, then print the result in a
-                // statement (recheck23 P2-04).
+                // statement.
                 let fix = match op {
                     BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                         "make both operands `Int`"
@@ -3825,7 +3800,7 @@ fn bad_binary_operands(
     }
     // The operands do not match the operator's own rule and the result type
     // is fine for the position: the help names an edit that fixes the
-    // operands and keeps the result type (recheck12 A3).
+    // operands and keeps the result type.
     let help = match op {
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
             if both_unit {
@@ -3841,7 +3816,7 @@ fn bad_binary_operands(
                     Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
                 ) {
                     // Fixing the operand alone still leaves an `Int` where the
-                    // block must produce `()` (recheck28 P2-03).
+                    // block must produce `()`.
                     "replace the `()` operand with an `Int` expression and print the result in a statement; or call the function as a separate statement instead.".to_string()
                 } else {
                     "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.".to_string()
@@ -3854,7 +3829,7 @@ fn bad_binary_operands(
                 // Comparing two Bool values with `==` would produce a Bool,
                 // so it is only a valid edit when the position needs no
                 // particular type; in an `Int` position only the arithmetic
-                // edit keeps the result type (recheck12 A3).
+                // edit keeps the result type.
                 if required.is_none() {
                     "write `==` or `!=` to compare the two `Bool` values, or replace both operands with `Int` values to do arithmetic."
                         .to_string()
@@ -3877,7 +3852,7 @@ fn bad_binary_operands(
                     Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
                 ) {
                     // Fixing the operand alone still leaves an `Int` where the
-                    // block must produce `()` (recheck28 P2-03).
+                    // block must produce `()`.
                     "replace the `()` operand with an `Int` expression and print the result in a statement; or call the function as a separate statement instead.".to_string()
                 } else {
                     "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.".to_string()
@@ -3930,9 +3905,8 @@ fn bad_binary_operands(
     // The operand edit alone can still leave a wrong result type for the
     // surrounding position: a comparison in a unit tail produces `Bool`, and
     // a condition needs a complete condition after moving a call to a
-    // statement (recheck22 P2-03). The statement alternative is completed
-    // first so it fills the hole it leaves and carries the final step
-    // (recheck25 P2-04).
+    // statement. The statement alternative is completed
+    // first so it fills the hole it leaves and carries the final step.
     let operand_type = statement_operand_type(op, lhs, rhs);
     let (mut help, handled_step) = rewrite_statement_alternative(
         &help,
@@ -3974,7 +3948,7 @@ fn bad_binary_operands(
 /// The type-mismatch diagnostic for an operator whose own result type cannot
 /// satisfy a non-unit function tail: the operands may be valid, but the whole
 /// expression still produces the wrong type, so the help names the value the
-/// function needs (review-9a99154 3).
+/// function needs.
 fn mismatch_in_operator_position(
     location: Location,
     expected: HType,
@@ -4020,8 +3994,7 @@ fn mismatch_in_operator_position(
 
 /// E1101 at a function's tail. Changing the declared return type is only a
 /// local edit when no `return` statement already returns a value of the old
-/// type; otherwise that edit must also change every return (recheck25
-/// P2-05).
+/// type; otherwise that edit must also change every return.
 fn type_mismatch_in_tail(
     location: Location,
     expected: HType,
@@ -4067,7 +4040,7 @@ fn type_mismatch_in_tail(
 
 /// E1101 at the operand of `return`. Changing the declared return type must
 /// also update any reachable tail or other value returns, so the help names
-/// those edits when they exist (recheck25 P2-05).
+/// those edits when they exist.
 fn type_mismatch_in_return(
     location: Location,
     expected: HType,
@@ -4116,7 +4089,7 @@ fn type_mismatch_in_return(
 
 /// E1101 for a value tail in a unit function that already contains a bare
 /// `return;`: declaring a return type would break that return, so only the
-/// local edit is offered (recheck26 P2-04).
+/// local edit is offered.
 fn type_mismatch_in_unit_tail_with_bare_return(location: Location, found: HType) -> Diagnostic {
     Diagnostic::new(
         codes::E1101,

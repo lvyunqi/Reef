@@ -133,7 +133,7 @@ fn scopes_and_shadowing() {
     assert_eq!(d.code, codes::E1106);
     // The tail expression sees the bindings of its block.
     assert!(checked("fn f() -> Int { let a = 1; a }\nfn main() { }").is_ok());
-    // recheck5 05: the parser's E0202 help for a non-call statement names
+    // the parser's E0202 help for a non-call statement names
     // rewrites that also type check: a string goes into print(...), a
     // parenthesised call drops its parentheses, and another expression is
     // bound with let or printed. Each rewrite below is one the help
@@ -356,7 +356,7 @@ fn function_declaration_rules() {
     assert_eq!(d.code, codes::E1101);
     // REQ-032: a mismatched tail is reported at the start of the tail.
     assert_eq!(d.location, Location::new(1, 17));
-    // recheck11 A1: a parenthesised binary tail is reported at its
+    // a parenthesised binary tail is reported at its
     // opening parenthesis, and a parenthesised binary return operand at
     // its opening parenthesis too, not at the operator inside.
     let d = err("fn f() -> Bool { (1 + 2) }
@@ -663,7 +663,7 @@ fn diagnostic_help_suggestions_check() {
     );
     assert!(checked("fn g() { }\nfn main() { g(); let x = -1; }").is_ok());
 
-    // The recheck4 table: a function name in a return operand of a unit
+    // The table: a function name in a return operand of a unit
     // function no longer suggests "call it" alone (E1105) or a variable
     // of another type (E1101); the help names bare "return;" and the
     // statement form.
@@ -709,7 +709,7 @@ fn diagnostic_help_suggestions_check() {
     assert!(d.help.contains("g(...)"), "{}", d.help);
     assert!(checked("fn f() -> Int { return g(); }\nfn g() -> Int { 1 }\nfn main() { }").is_ok());
 
-    // recheck5 03: the operator's operand requirement reaches the
+    // the operator's operand requirement reaches the
     // diagnostic help. `-b()` must not be told to drop the argument list
     // (that is `-b` with a Bool, E1104); `1 + g` must not be told only to
     // call g (g returns Bool, still E1104); `g() + true` has a unit
@@ -735,7 +735,7 @@ fn diagnostic_help_suggestions_check() {
     assert!(d.help.contains("and the other operand"), "{}", d.help);
     assert!(checked("fn g() -> Int { 1 }\nfn main() { let x = g() + 2; }").is_ok());
 
-    // recheck5 04: a unit function's return operand and the unit tail of
+    // a unit function's return operand and the unit tail of
     // main suggest `return;` or a print statement, never a let value.
     let d = err("fn main() { return \"x\"; }");
     assert_eq!(d.code, codes::E1109);
@@ -774,7 +774,7 @@ fn diagnostic_help_suggestions_check() {
     assert!(d.help.contains("Bool"), "{}", d.help);
     assert!(checked("fn main() { if 1 < 2 { } }").is_ok());
 
-    // recheck6 A2: the left side of == / != gets help that checks with
+    // the left side of == /!= gets help that checks with
     // the original declarations and the other operand unchanged in type:
     // a unit function is never told to be called as an operand, a Bool
     // function is told to match the other side's type, and a variable
@@ -789,7 +789,7 @@ fn diagnostic_help_suggestions_check() {
         d.help
     );
     assert!(!d.help.contains("to produce a `()` operand"), "{}", d.help);
-    // recheck7 A8: the help is one sentence and keeps the comparison,
+    // the help is one sentence and keeps the comparison,
     // naming the same-type requirement of the other side.
     assert!(
         !d.help.contains(". "),
@@ -832,7 +832,7 @@ fn diagnostic_help_suggestions_check() {
     );
     assert!(checked("fn main() { let x = 1; print(true == true); }").is_ok());
 
-    // recheck6 A3: a non-unit function's tail keeps its required value
+    // a non-unit function's tail keeps its required value
     // in the help: a print tail, a unit call tail, a unit function name
     // or a wrong-typed name in a tail all name a statement plus a tail
     // or explicit return of the declared type, which checks.
@@ -869,8 +869,8 @@ fn diagnostic_help_suggestions_check() {
     assert!(checked("fn f() -> Int { print(\"x\"); 0 }\nfn main() { }").is_ok());
     // A unit-returning function's tail keeps the ordinary unit rule.
     assert!(checked("fn f() { print(1) }\nfn main() { }").is_ok());
-    // recheck7 A8: both operands unit names both positions and says to
-    // replace both; the same-type wording is required for == / !=.
+    // both operands unit names both positions and says to
+    // replace both; the same-type wording is required for == /!=.
     let d = err("fn g() { }\nfn main() { print(g() + g()); }");
     assert_eq!(d.code, codes::E1104);
     assert!(d.help.contains("both `()` operands"), "{}", d.help);
@@ -885,7 +885,7 @@ fn diagnostic_help_suggestions_check() {
     assert_eq!(d.code, codes::E1104);
     assert!(d.help.contains("both `()` operands"), "{}", d.help);
     assert!(checked("fn g() -> Bool { true }\nfn main() { print(g() && g()); }").is_ok());
-    // recheck7 A4: an argument error inside a non-unit tail calls does
+    // an argument error inside a non-unit tail calls does
     // not borrow the outer tail's help: the argument's own position
     // (E1105 generic, E1111 print statement) is named, and the fix keeps
     // the call `id(...)` intact.
@@ -932,7 +932,7 @@ fn diagnostic_help_suggestions_check() {
     );
     assert_eq!(d.code, codes::E1111);
     assert!(!d.help.contains("tail"), "{}", d.help);
-    // recheck7 A5: a typed annotation on a parenthesised unit
+    // a typed annotation on a parenthesised unit
     // initializer keeps the remove-parentheses help.
     let d = err("fn g() { }\nfn main() { let x: Int = ((g())); }");
     assert_eq!(d.code, codes::E1105);
@@ -945,7 +945,7 @@ fn diagnostic_help_suggestions_check() {
     let d = err("fn g() { }\nfn main() { let x: Int = g(); }");
     assert_eq!(d.code, codes::E1105);
     assert!(!d.help.contains("remove the parentheses"), "{}", d.help);
-    // recheck6 A3: a parenthesised unit initializer tells the reader to
+    // a parenthesised unit initializer tells the reader to
     // drop the parentheses before using the call as a statement, because
     // moving `((g()));` verbatim would be E0202.
     let d = err("fn g() { }\nfn main() { let x = ((g())); }");
@@ -956,12 +956,12 @@ fn diagnostic_help_suggestions_check() {
     let d = err("fn g() { }\nfn main() { let x = g(); }");
     assert_eq!(d.code, codes::E1105);
     assert!(!d.help.contains("remove the parentheses"), "{}", d.help);
-    // recheck6 A4: the two-sentence operand help is now one sentence.
+    // the two-sentence operand help is now one sentence.
     let d = err("fn main() { let b = true; print(b() + 1); }");
     assert_eq!(d.code, codes::E1007);
     assert_eq!(d.help.matches('.').count(), 1, "{}", d.help);
     assert!(d.help.ends_with('.'), "{}", d.help);
-    // recheck9 item 1: a name inside an operator operand whose result
+    // a name inside an operator operand whose result
     // cannot satisfy the surrounding position names both steps in its
     // help: the declaration that makes the operand valid and the edit
     // that makes the position valid. Each suggested fix checks.
@@ -973,7 +973,7 @@ fn diagnostic_help_suggestions_check() {
         d.help
     );
     assert!(checked("fn main() { let missing: Int = 1; if missing + 1 > 0 { } }").is_ok());
-    // recheck11 A2: a name two operator levels deep still carries the
+    // a name two operator levels deep still carries the
     // outer position's unmet need, so declaring the name alone no longer
     // leaves a non-Bool condition (or non-Int tail) behind.
     let d = err("fn main() { if missing * 2 + 1 { } }");
@@ -1107,7 +1107,7 @@ fn main() { }");
     assert_eq!(d.code, codes::E1001);
     assert!(!d.help.contains("instead of"));
 
-    // review-9a99154 3: when the operator's own result type cannot satisfy
+    // when the operator's own result type cannot satisfy
     // the position, the help names the type the position needs, and the
     // named edit checks. A `Bool` result in a condition or an `Int` tail
     // position is the case the operand help alone could not fix.
@@ -1123,7 +1123,7 @@ fn main() { }");
     let d = err("fn f() -> Int { return true && false; }
 fn main() { }");
     assert_eq!(d.code, codes::E1101);
-    // recheck11 A1: the mismatch is reported at the start of the
+    // the mismatch is reported at the start of the
     // returned expression, not at the operator inside it.
     assert_eq!(d.location, Location::new(1, 24));
     assert!(
@@ -1170,7 +1170,7 @@ fn main() { }"
     assert!(d.help.contains("Int"), "{}", d.help);
     assert!(checked("fn main() { let x = -1; }").is_ok());
 
-    // recheck8 A7: a unit operand of `==` or `!=` is named on the side
+    // a unit operand of `==` or `!=` is named on the side
     // where it sits, and the help replaces it (or both operands) with a
     // value of a comparable type. Both operators are checked.
     let d = err("fn g() { }
@@ -1223,7 +1223,7 @@ fn main() { g(); print(1 != 2); }"
         .is_ok()
     );
 
-    // review-9a99154 3, recheck8 A4: a parenthesised unit call in a
+    // ,: a parenthesised unit call in a
     // statement position and in a return operand drops the parentheses
     // before becoming a statement, and still supplies the required value.
     let d = err("fn g() { }
@@ -1303,7 +1303,7 @@ fn main() { g(); let x: Int = id(0); }"
         .is_ok()
     );
 
-    // review-9a99154 3, recheck8 A6: a call operand of `return` names the
+    // ,: a call operand of `return` names the
     // return position, and an unknown function names both steps of a
     // fix that checks.
     let d = err("fn g() { }
@@ -1338,7 +1338,7 @@ fn main() { }"
         )
         .is_ok()
     );
-    // recheck11 A5: after the argument count is fixed, a call whose
+    // after the argument count is fixed, a call whose
     // result still cannot satisfy the position names the second step.
     let d = err("fn log(n: Int) { }\nfn main() { let x: Int = log(); }");
     assert_eq!(d.code, codes::E1103);
@@ -1366,7 +1366,7 @@ fn main() { }"
     assert!(d.help == "pass exactly 1 argument to `m`.", "{}", d.help);
     assert!(checked("fn m(x: Int) -> Int { x }\nfn main() { let y: Int = m(1); }").is_ok());
     // An annotated `let` whose initializer is a unit call keeps the
-    // expected type in the E1105 help too (recheck11 A5).
+    // expected type in the E1105 help too.
     let d = err("fn g() { }\nfn main() { let x: Int = g(); }");
     assert_eq!(d.code, codes::E1105);
     assert!(
@@ -1386,7 +1386,7 @@ fn main() { }"
         d.help
     );
     assert!(checked("fn g() { }\nfn main() { g(); let x: Int = 0; }").is_ok());
-    // recheck12 A3: an operator's reason states its own rule, not a
+    // an operator's reason states its own rule, not a
     // type it does not require, and a result-type conflict never
     // suggests a replacement that produces the wrong result type.
     let d = err("fn main() { let n: Int = 1 && 2; }");
@@ -1425,7 +1425,7 @@ fn main() { }");
         "{}",
         d.help
     );
-    // recheck12 A1: a name inside nested operators carries the outermost
+    // a name inside nested operators carries the outermost
     // mismatch, so the help names the operator the position rejects.
     let d = err("fn f() -> Int { missing + 1 < 2 }
 fn main() { }");
@@ -1477,7 +1477,7 @@ fn main() { }"
     let d = err("fn main() { if missing * 2 < 1 { } }");
     assert_eq!(d.code, codes::E1001);
     assert!(!d.help.contains("compare the result"), "{}", d.help);
-    // recheck12 A2: fixing the argument count cannot leave the call
+    // fixing the argument count cannot leave the call
     // rejected at the same position; the E1103 help names the second
     // step for Value, OperandSame(None), OperandCut and Expected(Unit),
     // and a parenthesised call also says to drop the parentheses.
@@ -1596,7 +1596,7 @@ fn main() { log(1); if 0 < 1 { } }"
         )
         .is_ok()
     );
-    // recheck12 A4: a `print` in an operand keeps the operand type, a
+    // a `print` in an operand keeps the operand type, a
     // nested operand also names the outer step, and a parenthesised
     // `print` says to drop the parentheses first.
     let d = err("fn main() { let n = 1 + print(2); }");
@@ -1650,7 +1650,7 @@ fn main() { log(1); if 0 < 1 { } }"
         d.help
     );
     assert!(checked("fn main() { print(1); if true { } }").is_ok());
-    // recheck12 A5: name help in a comparison before the other side's
+    // name help in a comparison before the other side's
     // type is known never says "the other side's type" when the function
     // is unit; a unit function in a condition keeps the Bool condition;
     // and an unknown callee in any position names the second step.
@@ -1740,7 +1740,7 @@ fn main() { }");
     );
 }
 
-// recheck17 R17-P2-02: an undefined name inside an operand of a unit tail
+// an undefined name inside an operand of a unit tail
 // keeps the block's `()` requirement, and a name in the comparison of an
 // equality check names both comparable types while the other side's type
 // is still unknown. Each help names an edit that checks.
@@ -1764,7 +1764,7 @@ fn unit_tail_and_comparison_help_name_every_step() {
 
     // A name on either side of `==` in a unit tail gets both steps:
     // the right side is a literal `Int`, so only an `Int` declaration
-    // makes the comparison check (recheck25 P2-02).
+    // makes the comparison check.
     let d = err("fn main() { missing == 1 }");
     assert_eq!(d.code, codes::E1001);
     assert!(
@@ -1779,7 +1779,7 @@ fn unit_tail_and_comparison_help_name_every_step() {
     assert!(checked("fn main() { let missing: Int = 0; print(missing == 1); }").is_ok());
 
     // The right side is a literal `Int`, so only an `Int` declaration
-    // makes the comparison check (recheck25 P2-02).
+    // makes the comparison check.
     let d = err("fn main() { print(missing == 1); }");
     assert_eq!(d.code, codes::E1001);
     assert!(
@@ -1816,7 +1816,7 @@ fn main() { }"
     );
 }
 
-// recheck18 item 1: after the argument count is fixed, a value callee in
+// after the argument count is fixed, a value callee in
 // the left side of `==` or `!=` still needs the other operand to have the
 // same type, so the help names that second step instead of only the
 // count.
@@ -1920,7 +1920,7 @@ fn main() { if 0 == n(1) { } }"
     );
 }
 
-// recheck18 item 2: a help sentence never shows a formatting placeholder.
+// a help sentence never shows a formatting placeholder.
 #[test]
 fn help_text_never_contains_an_unsubstituted_placeholder() {
     // An arithmetic result in a `Bool` position whose operands are also
@@ -1937,14 +1937,14 @@ fn help_text_never_contains_an_unsubstituted_placeholder() {
     // The corpus check in `tests/diagnostics.rs` scans the expected
     // strings of its own cases; branches absent from the corpus are not
     // visited there, so this test pins the arithmetic branch and the
-    // renderers below cover the other help sources (recheck21 P3-03).
+    // renderers below cover the other help sources.
     assert!(
         checked("fn main() { if 1 + 0 > 0 { } }").is_ok(),
         "the named edit checks"
     );
 }
 
-// recheck20: help templates must agree with the article the type name
+// help templates must agree with the article the type name
 // needs. `Int` takes "an" and `Bool` or `()` take "a", so a template
 // that hard-codes the article reads "a `Int`" or "an `Bool`".
 #[test]
@@ -2026,12 +2026,12 @@ fn operand_help_articles_match_the_type_name() {
     );
 }
 
-// recheck21 P2-03 and P3-01: a help sentence that names a repair must
+// a help sentence that names a repair must
 // leave the program accepted after the repair is applied, and the
 // mismatched non-unit join must not repeat the conjunction.
 #[test]
 fn help_repairs_leave_the_program_accepted() {
-    // P3-01: the `and {step}` join no longer doubles the conjunction.
+    // the `and {step}` join no longer doubles the conjunction.
     let d = err("fn b(x: Int) -> Bool { true }\nfn main() { if b() + 1 { } }");
     assert_eq!(d.code, codes::E1103);
     assert!(
@@ -2056,7 +2056,7 @@ fn help_repairs_leave_the_program_accepted() {
         "the arithmetic condition edit checks"
     );
 
-    // P2-03(a): an unknown callee in a unit tail keeps a unit callee or
+    // an unknown callee in a unit tail keeps a unit callee or
     // moves the value into a statement; declaring a value-returning
     // function and calling it unchanged would still fail as a tail.
     let d = err("fn main() { missing() }");
@@ -2070,7 +2070,7 @@ fn help_repairs_leave_the_program_accepted() {
     assert!(checked("fn missing() { }\nfn main() { missing(); }").is_ok());
     assert!(checked("fn missing() -> Int { 1 }\nfn main() { print(missing()); }").is_ok());
 
-    // P2-03(b): a unit operand compared with a Bool operand needs both
+    // a unit operand compared with a Bool operand needs both
     // replacements, not only the unit side.
     let d = err("fn g() { }\nfn main() { if g() < true { } }");
     assert_eq!(d.code, codes::E1104);
@@ -2087,7 +2087,7 @@ fn help_repairs_leave_the_program_accepted() {
     assert_eq!(d.code, codes::E1104);
     assert!(d.help.contains("replace both `()` operands"), "{}", d.help);
 
-    // P2-03(c): a string compared with a unit operand names the print and
+    // a string compared with a unit operand names the print and
     // statement steps together with the comparable values.
     let d = err("fn g() { }\nfn main() { if g() == \"s\" { } }");
     assert_eq!(d.code, codes::E1109);
@@ -2103,7 +2103,7 @@ fn help_repairs_leave_the_program_accepted() {
         "the string comparison edit checks"
     );
 
-    // P2-03(d): a string inside an operator whose result cannot satisfy
+    // a string inside an operator whose result cannot satisfy
     // the condition names the operand edit and the comparing step.
     let d = err("fn main() { if \"s\" + 1 { } }");
     assert_eq!(d.code, codes::E1109);
@@ -2117,12 +2117,12 @@ fn help_repairs_leave_the_program_accepted() {
     assert!(checked("fn main() { print(\"s\"); if 1 + 1 > 0 { } }").is_ok());
 }
 
-// recheck21 P2-01, P2-02 and P3-02: a comparison cut keeps the sibling
+// a comparison cut keeps the sibling
 // operand's type, so an E1103 help names the operand edit as well, and
 // the parentheses advice follows the call that sits inside the group.
 #[test]
 fn comparison_cut_names_the_operand_and_keeps_the_group() {
-    // P2-01: a value callee beside a unit operand in a discarded tail.
+    // a value callee beside a unit operand in a discarded tail.
     let d = err("fn g() { }\nfn n(x: Int) -> Int { x }\nfn main() { g() == n() }");
     assert_eq!(d.code, codes::E1103);
     assert!(
@@ -2144,9 +2144,8 @@ fn comparison_cut_names_the_operand_and_keeps_the_group() {
     let d = err("fn g() { }\nfn g2() { }\nfn main() { g() == g2() }");
     assert_eq!(d.code, codes::E1104);
     assert!(d.help.contains("replace both `()` operands"), "{}", d.help);
-    // P2-02: an arity error on one side while the sibling is unit:
-    // the help names both statements and the comparison edit
-    // (recheck25 P2-01).
+    // an arity error on one side while the sibling is unit:
+    // the help names both statements and the comparison edit.
     let d = err("fn log(x: Int) { }\nfn g() { }\nfn main() { if log() == g() { } }");
     assert_eq!(d.code, codes::E1103);
     assert!(
@@ -2161,7 +2160,7 @@ fn comparison_cut_names_the_operand_and_keeps_the_group() {
         checked("fn log(x: Int) { }\nfn g() { }\nfn main() { log(1); g(); if 0 == 0 { } }").is_ok(),
         "the named edit checks"
     );
-    // P3-02: the group wraps the addition, so its parentheses must
+    // the group wraps the addition, so its parentheses must
     // survive; dropping them would change the precedence.
     let d = err("fn n(x: Int) -> Int { x }\nfn main() { let a = (n() + 1) * 2; print(a); }");
     assert_eq!(d.code, codes::E1103);
@@ -2176,8 +2175,7 @@ fn comparison_cut_names_the_operand_and_keeps_the_group() {
     assert_eq!(d.code, codes::E1103);
     assert!(d.help.contains("remove the parentheses"), "{}", d.help);
     // The parenthesised unit side of a comparison: moving `(g());`
-    // verbatim would be E0202, so the help names the unwrapping
-    // (recheck22 P3-01).
+    // verbatim would be E0202, so the help names the unwrapping.
     let d = err("fn g() { }\nfn log(x: Int) { }\nfn main() { if (g()) == log() { } }");
     assert_eq!(d.code, codes::E1103);
     assert!(
@@ -2195,7 +2193,7 @@ fn comparison_cut_names_the_operand_and_keeps_the_group() {
     );
 }
 
-// recheck22 P2-01 and P3-01: the comparison cut names the operand edit
+// the comparison cut names the operand edit
 // for a known mismatched peer, for an unknown peer, and unwraps a
 // parenthesised operand that has to move to a statement.
 #[test]
@@ -2262,7 +2260,7 @@ fn comparison_cut_names_each_operand_repair() {
     );
 }
 
-// recheck22 P2-02: every comparison diagnostic names the unit peer's
+// every comparison diagnostic names the unit peer's
 // replacement as well, not only the current operand's edit.
 #[test]
 fn comparison_unit_peer_names_both_repairs() {
@@ -2331,7 +2329,7 @@ fn comparison_unit_peer_names_both_repairs() {
     );
 }
 
-// recheck22 P2-03: an E1104 in a position that rejects the operator's
+// an E1104 in a position that rejects the operator's
 // result names the position's step too, and a condition alternative
 // supplies the missing condition.
 #[test]
@@ -2399,7 +2397,7 @@ fn e1104_names_the_outer_position_step() {
     );
 }
 
-// recheck23 P2-05: an E1105/E1111 in an unannotated `let` initializer must
+// an E1105/E1111 in an unannotated `let` initializer must
 // keep the binding in its help. Moving the call or `print` to a statement
 // and leaving `let x = ;` would be E0201, and removing the binding leaves
 // the later use undefined.
@@ -2464,7 +2462,7 @@ fn let_initializer_help_keeps_the_binding() {
     );
 }
 
-// recheck23 P3-01: a parenthesised peer in a comparison names the
+// a parenthesised peer in a comparison names the
 // unwrapping step, because moving `(g());` verbatim would be E0202.
 #[test]
 fn wrapped_peer_names_the_unwrapping() {
@@ -2494,7 +2492,7 @@ fn wrapped_peer_names_the_unwrapping() {
     assert!(!d.help.contains("remove the parentheses"), "{}", d.help);
 }
 
-// recheck23 P2-03 and P2-04: the remaining comparison and E1104 branches
+// the remaining comparison and E1104 branches
 // name an edit that passes the checker in its surrounding position.
 #[test]
 fn comparison_and_e1104_help_checks_in_context() {
@@ -2595,12 +2593,12 @@ fn comparison_and_e1104_help_checks_in_context() {
     );
 }
 
-// recheck24 P2-03, P2-04 and P2-05: grouped value peers, unary/binary
+// grouped value peers, unary/binary
 // positions and the Init wording for functions, unknown calls and strings.
 #[test]
 fn grouped_value_peer_and_init_help_are_legal() {
     // A grouped Int peer with a unit callee: the parenthesised value is
-    // kept, not unwrapped as a unit call (recheck24 P2-03).
+    // kept, not unwrapped as a unit call.
     let d = err("fn log(x: Int) { }\nfn main() { print((1) == log()); }");
     assert_eq!(d.code, codes::E1103);
     assert!(
@@ -2651,7 +2649,7 @@ fn grouped_value_peer_and_init_help_are_legal() {
         "the named edit checks"
     );
     // A typed let initializer: the statement alternative supplies a
-    // value of the expected type (recheck24 P2-04).
+    // value of the expected type.
     let d = err("fn g() { }\nfn main() { let x: Int = g() + 1; print(x); }");
     assert_eq!(d.code, codes::E1104);
     assert!(
@@ -2677,8 +2675,7 @@ fn grouped_value_peer_and_init_help_are_legal() {
         checked("fn g() { }\nfn main() { g(); if 0 < 1 { } }").is_ok(),
         "the named edit checks"
     );
-    // Init wording for a function name, an unknown call and a string
-    // (recheck24 P2-05).
+    // Init wording for a function name, an unknown call and a string.
     let d = err("fn g() { }\nfn main() { let x = g; print(x); }");
     assert_eq!(d.code, codes::E1008);
     assert!(
@@ -2726,7 +2723,7 @@ fn grouped_value_peer_and_init_help_are_legal() {
     );
 }
 
-// recheck24 P2-01, P2-02 and P2-06: a known comparison peer survives an
+// a known comparison peer survives an
 // inner operator, a same-type substitution is not offered for an unknown
 // peer, and the return-type alternative names every completing path.
 #[test]
@@ -2809,12 +2806,12 @@ fn nested_comparison_peer_and_return_help_are_legal() {
     );
 }
 
-// recheck25 P2-01 through P2-05: the help for a nested argument,
+// the help for a nested argument,
 // unary or binary child, direct equality operand, initializer move and
 // signature change names every edit the surrounding position still needs.
 #[test]
 fn enclosing_position_and_signature_help_are_legal() {
-    // P2-01: an argument error inside a call that is an operand of a
+    // an argument error inside a call that is an operand of a
     // comparison with a unit sibling names the sibling edit too, in both
     // operand orders.
     for source in [
@@ -2897,7 +2894,7 @@ fn enclosing_position_and_signature_help_are_legal() {
             .is_ok()
     );
 
-    // P2-02: direct equality operands select both edits before the
+    // direct equality operands select both edits before the
     // outer print step.
     let d = err("fn one() -> Int { 1 }\nfn main() { one == true }");
     assert_eq!(d.code, codes::E1008);
@@ -2950,7 +2947,7 @@ fn enclosing_position_and_signature_help_are_legal() {
     assert!(checked("fn g() {}\nfn main() { print(1); g(); print(0 == 0); }").is_ok());
     assert!(checked("fn g() {}\nfn main() { g(); print(1); print(0 == 0); }").is_ok());
 
-    // P2-03: an operator inside an outer operator whose result type
+    // an operator inside an outer operator whose result type
     // differs from its operand type names the operand type.
     for (source, fix) in [
         ("fn main() { (true + 1) < 2 }", "make both operands `Int`"),
@@ -2974,7 +2971,7 @@ fn enclosing_position_and_signature_help_are_legal() {
     assert!(checked("fn main() { print(0 < 2); }").is_ok());
     assert!(checked("fn main() { print((-1) < 2); }").is_ok());
 
-    // P2-04: moving a call to a statement keeps the binding and the
+    // moving a call to a statement keeps the binding and the
     // surrounding value in every initializer position.
     let d = err("fn g() {}\nfn main() { let x: Int = g; print(x); }");
     assert_eq!(d.code, codes::E1008);
@@ -3070,7 +3067,7 @@ fn enclosing_position_and_signature_help_are_legal() {
         d.help
     );
 
-    // P2-05: a signature-change option accounts for existing returns,
+    // a signature-change option accounts for existing returns,
     // the reachable tail and removed parameter uses.
     let d = err("fn f(c: Bool) -> Int { if c { return; } 1 }\nfn main() { }");
     assert_eq!(d.code, codes::E1107);
@@ -3114,7 +3111,7 @@ fn enclosing_position_and_signature_help_are_legal() {
     );
 }
 
-// recheck26 P1-01 and P3-01: an equality chain fails once at its leftmost
+// an equality chain fails once at its leftmost
 // operand without rechecking that subtree, and an annotated initializer
 // keeps its dedicated help reachable.
 #[test]
@@ -3162,11 +3159,11 @@ fn equality_chain_help_is_bounded_and_annotated_let_keeps_its_context() {
     assert!(checked("fn main() { let missing: Bool = false; let x: Bool = missing; }").is_ok());
 }
 
-// recheck26 P2-01 through P2-04: nested argument, operator, statement and
+// nested argument, operator, statement and
 // signature help names the enclosing position's remaining edits.
 #[test]
 fn enclosing_operator_and_signature_help_name_remaining_edits() {
-    // recheck27 P2-10: a unit function beside a string interpolates its
+    // a unit function beside a string interpolates its
     // own name instead of leaking the literal `{name}` placeholder.
     let d = err("fn g() { }\nfn main() { g == \"s\" }");
     assert_eq!(d.code, codes::E1008);
@@ -3188,7 +3185,7 @@ fn enclosing_operator_and_signature_help_name_remaining_edits() {
         "{}",
         d.help
     );
-    // P2-01: the argument repair uses the call's own result type for the
+    // the argument repair uses the call's own result type for the
     // sibling and keeps the enclosing position step.
     let d = err("fn g() { }\nfn n(x: Int) -> Int { x }\nfn main() { g() == n(g()) }");
     assert_eq!(d.code, codes::E1105);
@@ -3242,7 +3239,7 @@ fn enclosing_operator_and_signature_help_name_remaining_edits() {
     );
     assert!(checked("fn g() { }\nfn n(x: Int) -> Int { x }\nfn main() { print(n(0)); }").is_ok());
 
-    // P2-02: unit peer, nested operators and samples of the wanted type.
+    // unit peer, nested operators and samples of the wanted type.
     let d = err("fn b(x: Int) -> Bool { true }\nfn g() { }\nfn main() { if g() == !b() {} }");
     assert_eq!(d.code, codes::E1103);
     assert!(
@@ -3308,7 +3305,7 @@ fn enclosing_operator_and_signature_help_name_remaining_edits() {
         d.help
     );
 
-    // P2-03: statement alternatives carry the final step and use the
+    // statement alternatives carry the final step and use the
     // operator's operand type; same-type peers are not changed.
     let d = err("fn main() { true + 1 }");
     assert_eq!(d.code, codes::E1104);
@@ -3367,7 +3364,7 @@ fn enclosing_operator_and_signature_help_name_remaining_edits() {
         d.help
     );
 
-    // P2-04: signature and binding edits preserve the function and binding type.
+    // signature and binding edits preserve the function and binding type.
     let d = err("fn main(x: Int) { if x > 0 { main(x - 1); } }");
     assert_eq!(d.code, codes::E1006);
     assert!(
@@ -3426,13 +3423,13 @@ fn enclosing_operator_and_signature_help_name_remaining_edits() {
     );
 }
 
-// recheck27 P2-01 through P2-05 and P3-01: enclosing steps use the call's
+// enclosing steps use the call's
 // own result, unit returns and tails do not print, operand clauses name
 // distinct types, signature edits preserve bindings, and annotation help
 // follows the binding's real uses.
 #[test]
 fn recheck27_help_uses_callee_result_and_scope() {
-    // P2-01: a unit callee is called as a statement, not printed.
+    // a unit callee is called as a statement, not printed.
     let d = err("fn u(x: Int) { }\nfn g() { }\nfn main() { if u(g()) {} }");
     assert_eq!(d.code, codes::E1105);
     assert!(
@@ -3469,7 +3466,7 @@ fn recheck27_help_uses_callee_result_and_scope() {
         d.help
     );
 
-    // P2-02: the unit peer is replaced with the enclosing result type.
+    // the unit peer is replaced with the enclosing result type.
     let d = err("fn g() { }\nfn main() { g() == (missing < 2) }");
     assert_eq!(d.code, codes::E1001);
     assert!(
@@ -3482,7 +3479,7 @@ fn recheck27_help_uses_callee_result_and_scope() {
     );
     assert!(checked("fn g() { }\nfn main() { g(); print(false == (0 < 2)); }").is_ok());
 
-    // P3-01: no duplicated identical-type clause.
+    // no duplicated identical-type clause.
     let d = err("fn g() { }\nfn main() { g() == missing }");
     assert_eq!(d.code, codes::E1001);
     assert!(
@@ -3492,7 +3489,7 @@ fn recheck27_help_uses_callee_result_and_scope() {
         d.help
     );
 
-    // P2-04: a written removed parameter becomes mutable, and a used
+    // a written removed parameter becomes mutable, and a used
     // main result is replaced by a value rather than dropping the let.
     let d = err("fn main(x: Int) { x = 1; }");
     assert_eq!(d.code, codes::E1006);
@@ -3506,7 +3503,7 @@ fn recheck27_help_uses_callee_result_and_scope() {
         d.help
     );
 
-    // P2-05: the recursive guard covers explicit returns, a completing
+    // the recursive guard covers explicit returns, a completing
     // fallthrough adds a tail, and annotation help follows the uses.
     let d = err("fn f() -> Int { let x: Int = f(); return true; }\nfn main() { }");
     assert_eq!(d.code, codes::E1101);
@@ -3550,7 +3547,7 @@ fn recheck27_help_uses_callee_result_and_scope() {
     );
 }
 
-// recheck28 P3-01 and P2-03: joined steps never leave `, .`, a unary inside a
+// joined steps never leave `, .`, a unary inside a
 // comparison changes the comparison peer instead of contradicting its own
 // operand edit, a nested block tail is not a consumed call, and the moved-call
 // alternative and unit-tail operand advice each name a complete edit.
@@ -3637,7 +3634,7 @@ fn main() { print(g() + true); }");
     assert!(d.help.contains("0 < 1"), "{}", d.help);
 }
 
-// recheck28 P2-01: after an argument error inside a unit call is fixed, the
+// after an argument error inside a unit call is fixed, the
 // enclosing position still needs its own edit, and every help below names it.
 #[test]
 fn unit_call_argument_help_names_the_enclosing_position() {
@@ -3779,7 +3776,7 @@ fn main() { u(g()) }");
     );
 }
 
-// recheck28 P2-02: a repaired operand takes the type the inner operator
+// a repaired operand takes the type the inner operator
 // produces, not the enclosing comparison's `Bool` result.
 #[test]
 fn nested_operand_help_uses_the_inner_result_type() {
@@ -3869,7 +3866,7 @@ fn main() { g(); g(); print(0 == n(0)); }"
     );
 }
 
-// recheck28 P2-04: a consumed `main` result names a sample of the type its
+// a consumed `main` result names a sample of the type its
 // use requires, discarded calls and unit tails need no replacement, and only
 // a parameter the body writes becomes a mutable local.
 #[test]
@@ -3935,7 +3932,7 @@ fn main_signature_help_uses_each_result_type_and_discarded_tails() {
     assert!(checked("fn main() { let x = 0; let y: Int = 0; print(x); print(y); }").is_ok());
 }
 
-// recheck28 P2-05 and P2-06: annotation help starts at the declaring block
+// annotation help starts at the declaring block
 // and reads the binding's real uses (shadowing initializer, condition,
 // argument, tail, equality peer, assignment), and a discarded statement
 // call's argument or a completing path keeps the recursive and tail steps.
@@ -4027,7 +4024,7 @@ fn main() { }"
         d.help
     );
     assert!(checked("fn main() { let mut x: Bool = false; x = false; if x {} }").is_ok());
-    // review30 P3-02: every branch of the binding mismatch help is a
+    // every branch of the binding mismatch help is a
     // complete sentence ending with a period.
     for source in [
         "fn main() { let x: Int = true; print(x + 1); if x {} }",
@@ -4064,7 +4061,7 @@ fn main() { }"
         d.help
     );
 
-    // P2-06: a discarded statement call's argument is still consumed, so the
+    // a discarded statement call's argument is still consumed, so the
     // return type cannot simply change to Bool.
     let d = err("fn f() -> Int { u(f()); return true; } fn u(x: Int) {} fn main() {}");
     assert_eq!(d.code, codes::E1101);
@@ -4107,7 +4104,7 @@ fn main() { }"
     );
 }
 
-// review29 P2-06: changing the `main` signature accounts for calls to
+// changing the `main` signature accounts for calls to
 // `main` in other functions too: arguments, a consumed result and a tail.
 #[test]
 fn main_signature_help_names_calls_in_other_functions() {
@@ -4174,7 +4171,7 @@ fn main(n: Int) {}");
 
     // A unit tail call to `main` in another unit function becomes a legal
     // unit tail once the signature is repaired, so it is not replaced; the
-    // reopened review29 P2-06 case.
+    // case.
     let d = err("fn helper() { main() }
 fn main(n: Int) {}");
     assert_eq!(d.code, codes::E1006);
@@ -4191,8 +4188,7 @@ fn main() -> Int { 1 }");
     assert!(!d.help.contains("replace every other call"), "{}", d.help);
 
     // An equality sibling whose syntactic type is unknown still consumes
-    // the call's result, so the replacement is named (reopened review29
-    // P2-02/P2-06).
+    // the call's result, so the replacement is named.
     let d = err("fn helper(x: Int) -> Bool { main() == x }
 fn main() -> Int { 1 }");
     assert_eq!(d.code, codes::E1006);
@@ -4214,7 +4210,7 @@ fn main() { }"
     // A parameter or a value-returning call on the other side of an
     // equality fixes the sibling's type too, so a Bool parameter names
     // `false` rather than falling back to the former return type, and an
-    // Int parameter or an Int-returning call names `0` (review29 reopened).
+    // Int parameter or an Int-returning call names `0`.
     let d = err("fn helper(x: Bool) -> Bool { main() == x }
 fn main() -> Int { 1 }");
     assert_eq!(d.code, codes::E1006);
@@ -4264,7 +4260,7 @@ fn main() -> Bool { true }");
 
     // Local bindings visible at the equality fix the sibling type too,
     // with the initializer read before the binding is introduced and a
-    // shadowing binding hiding the outer name (reopened review29 P2-02).
+    // shadowing binding hiding the outer name.
     let d = err("fn helper() -> Bool { let x = true; main() == x }
 fn main() -> Int { 1 }");
     assert_eq!(d.code, codes::E1006);
@@ -4329,7 +4325,7 @@ fn main() -> Int { 1 }");
 
     // An unannotated binding initialized by `main()` takes the type its
     // uses in the block require, so a Bool use names `false` even when
-    // `main` formerly returned `Int` (reopened review29 P2-02/P2-06).
+    // `main` formerly returned `Int`.
     let d = err("fn helper() -> Bool { let x = main(); x == true }
 fn main() -> Int { 1 }");
     assert_eq!(d.code, codes::E1006);
@@ -4377,7 +4373,7 @@ fn main() -> Int { 1 }");
 
     // The nested-block case has an outer tail value and a checked repair,
     // and an inner shadowing binding restores the outer name after the
-    // block ends (reopened review29 P2-04/P2-06).
+    // block ends.
     let d = err(
         "fn helper() -> Bool { let x = true; { let x = 1; main() == x } true }
 fn main() -> Int { 1 }",
@@ -4417,8 +4413,7 @@ fn main() { }"
 
     // A comparison on the sibling side is `Bool`, not `Int`, so the sample
     // is `false`; and a `return` inside a nested block keeps the function's
-    // return type while the block's own tail stays discarded (reopened
-    // review29 task 9).
+    // return type while the block's own tail stays discarded.
     let d = err("fn helper() -> Bool { let x = main(); x == (1 < 2) }
 fn main() -> Bool { true }");
     assert!(
@@ -4471,7 +4466,7 @@ fn main() { }"
     // A nested block's discarded tail is not the function's return value,
     // so an `Int` use there still selects `0`; and an equality sibling that
     // is a parameter resolves through the shared syntactic type, so `x == b`
-    // with `b: Bool` selects `false` (reopened review29 P2-05/task 9).
+    // with `b: Bool` selects `false`.
     let d = err(
         "fn helper() -> Bool { { let x = main(); print(x + 1); x } true }
 fn main() -> Bool { true }",
@@ -4525,8 +4520,7 @@ fn main() -> Bool { true }");
     // A binding that shadows an outer parameter hides its type: an Int
     // use fixes the sample at `0` even though the self-comparison alone
     // names no type, and an explicit `return main();` in a value function
-    // names the function return type as the required sample (reopened
-    // review29 P2-05/task 9).
+    // names the function return type as the required sample.
     let d = err(
         "fn helper(x: Bool) -> Bool { let x = main(); print(x + 1); x == x }
 fn main() -> Bool { true }",
@@ -4573,7 +4567,7 @@ fn main() -> Bool { true }");
 
     // An assignment's value must fit the target binding's type, so
     // `b = main()` with `b: Bool` names `false` even when `main` formerly
-    // returned `Int`; an `Int` target names `0` (reopened review29 P2-05).
+    // returned `Int`; an `Int` target names `0`.
     let d = err("fn helper() -> Bool { let mut b = true; b = main(); b }
 fn main() -> Int { 1 }");
     assert_eq!(d.code, codes::E1006);
@@ -4614,7 +4608,7 @@ fn main() -> Bool { true }");
 
     // Assigning a `main()`-initialized binding to another binding gives the
     // initializer the target's type, so `b = x` with `b: Bool` names `false`
-    // even when `main` formerly returned `Int` (reopened review29 P2-05).
+    // even when `main` formerly returned `Int`.
     let d = err(
         "fn helper() -> Bool { let mut b = true; let x = main(); b = x; b }
 fn main() -> Int { 1 }",
@@ -4664,8 +4658,7 @@ fn main() -> Int { 1 }",
     );
 
     // One group of uses that needs both `Bool` and `Int` cannot share a
-    // single sample, so the clause names each type's value instead
-    // (reopened review29 P2-04).
+    // single sample, so the clause names each type's value instead.
     let d = err("fn helper() -> Int { let mut b = true; b = main(); main() }
 fn main() -> Int { 1 }");
     assert_eq!(d.code, codes::E1006);
@@ -4686,7 +4679,7 @@ fn main() { }"
 
     // A used call only in `main`'s own body must not also claim there is a
     // call in another function; a cross-function use is already covered by
-    // the single clause (reopened review29 P2-06).
+    // the single clause.
     let d = err("fn main() -> Int { let y = main(); }");
     assert_eq!(d.code, codes::E1006);
     assert!(
@@ -4710,8 +4703,7 @@ fn main() -> Int { }");
     assert!(!d.help.contains("another function"), "{}", d.help);
 
     // Copying a `main()`-initialized binding into another binding keeps the
-    // tracked value, so uses of the alias count for the tracked binding
-    // (reopened review29 P2-05).
+    // tracked value, so uses of the alias count for the tracked binding.
     let d = err(
         "fn helper() -> Bool { let x = main(); let y = x; y == true }
 fn main() -> Int { 1 }",

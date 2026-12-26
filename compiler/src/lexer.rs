@@ -200,7 +200,7 @@ impl Lexer {
     /// Advances one character and updates the position. A line feed starts a
     /// new line; every other character advances the column. The counters
     /// saturate at the largest value instead of wrapping, so a position is
-    /// always one-based (recheck8 A10).
+    /// always one-based.
     fn bump(&mut self) -> Option<char> {
         let ch = self.peek(0)?;
         self.index += 1;
@@ -326,10 +326,10 @@ impl Lexer {
                 // can begin an identifier: a Unicode digit such as U+0662 or
                 // a reserved word such as `fn` cannot (`1 + ٢` is E0101 and
                 // `1 + fn` does not parse), so those suffix characters must be
-                // removed or the number rewritten as decimal (recheck8 A8).
+                // removed or the number rewritten as decimal.
                 // An out-of-range digit string with an identifier suffix fails
                 // both the range rule and the suffix rule; its help names an
-                // in-range number first (recheck7 A7).
+                // in-range number first.
                 let suffix_can_start_name = suffix.chars().next().is_some_and(is_ident_start)
                     && !matches!(
                         suffix.as_str(),
@@ -646,7 +646,7 @@ mod tests {
         assert_eq!(d.location, Location::new(1, 5));
         let d = error("0x10");
         assert_eq!(d.code, codes::E0105);
-        // recheck7 A7: an out-of-range digit string with an identifier
+        // an out-of-range digit string with an identifier
         // suffix reports E0105 (the suffix rule is checked first) and its
         // help names an in-range number, because removing the suffix or
         // adding an operator would leave the oversized literal (E0104).
@@ -660,7 +660,7 @@ mod tests {
         assert!(!d.help.contains("in-range number"), "{}", d.help);
         assert!(d.help.contains("put an operator"), "{}", d.help);
 
-        // recheck8 A8: a suffix that cannot start an identifier cannot be
+        // a suffix that cannot start an identifier cannot be
         // separated by an operator, so the help asks to remove it instead.
         let d = error("12\u{662}");
         assert_eq!(d.code, codes::E0105);
@@ -757,7 +757,7 @@ mod tests {
         assert_eq!(error("let x = 1 | 2;").code, codes::E0101);
     }
 
-    // recheck8 A10: the one-based line and column counters are 64-bit and
+    // the one-based line and column counters are 64-bit and
     // saturate, so a source longer than u32 would not wrap or panic. The
     // counters are started at the largest value and one more character is
     // advanced, without allocating a huge source.

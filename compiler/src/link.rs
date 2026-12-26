@@ -75,14 +75,14 @@ impl ScratchDir {
 /// or search permission before failing. The directory belongs to this build
 /// (it sits in the output directory and was created exclusively by
 /// [`ScratchDir::create`]), so its owner bits are restored before the
-/// recursive removal is tried again (recheck8 A2). The returned error is the
+/// recursive removal is tried again. The returned error is the
 /// one from the final removal attempt.
 fn remove_scratch_dir(path: &Path) -> std::io::Result<()> {
     // A cc wrapper can leave a nested directory inside the scratch tree at
-    // mode 0500 holding files (recheck12 B1); such a tree cannot be removed
+    // mode 0500 holding files; such a tree cannot be removed
     // by an unprivileged process even when the scratch root is writable.
     // Restore the owner access bits over the whole tree first, then remove
-    // it (recheck28 follow-up P2). A missing tree is already gone.
+    // it. A missing tree is already gone.
     restore_owner_access(path);
     match fs::remove_dir_all(path) {
         Ok(()) => return Ok(()),
@@ -115,7 +115,7 @@ fn remove_scratch_dir(path: &Path) -> std::io::Result<()> {
 /// without owner write permission (for example `inner` at mode 0500 holding
 /// a file). The scratch directory is this build's own private directory, so
 /// its owner bits are restored before removal so the leftovers can be
-/// removed cleanly (recheck12 B1).
+/// removed cleanly.
 #[cfg(unix)]
 fn restore_owner_access(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
@@ -151,7 +151,7 @@ fn remove_tree_with_owner_access(path: &Path) -> std::io::Result<()> {
 ///
 /// An unreadable entry is a cleanup failure, not an empty directory: skipping
 /// it would let the re-scan report that nothing remains and commit the output
-/// over a leftover (recheck18 conditional item).
+/// over a leftover.
 fn entry_read_error_message(error: &std::io::Error, during_rescan: bool) -> String {
     if during_rescan {
         format!("cannot re-read the temporary directory: {error}")
@@ -168,7 +168,7 @@ type ScratchItem = std::io::Result<PathBuf>;
 ///
 /// Production wraps `std::fs::read_dir`; tests supply a scripted reader so
 /// a per-entry failure in the first pass and in the re-scan is exercised
-/// directly instead of through a message formatter (recheck21 P3-06).
+/// directly instead of through a message formatter.
 trait ScratchEntries {
     fn next_entry(&mut self) -> Option<ScratchItem>;
 }
@@ -226,10 +226,10 @@ fn remaining_entries_from(reader: &mut dyn ScratchEntries, partial_path: &Path) 
 /// list. Any other failure to enumerate it is returned as an error: the
 /// re-scan is the evidence that the cleanup left nothing behind, and reading
 /// a failure as an empty list would commit the output over a leftover
-/// (recheck18 conditional item). An entry that cannot be read is kept as a
+/// An entry that cannot be read is kept as a
 /// placeholder so the caller still reports a leftover. The production cleanup
 /// goes through `remove_scratch_leftovers_with` with injected readers, so this
-/// wrapper is kept for its direct tests (recheck21 P3-06).
+/// wrapper is kept for its direct tests.
 #[cfg(test)]
 fn remaining_entries(directory: &Path, partial_path: &Path) -> std::io::Result<Vec<String>> {
     let mut reader = match open_scratch_entries(directory) {
@@ -242,7 +242,7 @@ fn remaining_entries(directory: &Path, partial_path: &Path) -> std::io::Result<V
 
 /// Removes every entry of the scratch directory other than the candidate
 /// output `partial_path`, so a successful build leaves nothing behind in the
-/// working directory (REQ-087, recheck12 B1).
+/// working directory (REQ-087).
 ///
 /// A `cc` wrapper that reports success can still leave extra files or
 /// directories beside the linked output. They are removed before the output
@@ -250,9 +250,9 @@ fn remaining_entries(directory: &Path, partial_path: &Path) -> std::io::Result<V
 /// and the build fails before the rename, so the previous output keeps its
 /// bytes and permissions. An entry the re-scan cannot even read is the same
 /// kind of failure: the re-scan is the evidence that nothing remains
-/// (recheck18 conditional item). The two readers are injected so the
+/// The two readers are injected so the
 /// fallible iteration can be tested without a filesystem that fails
-/// mid-listing (recheck21 P3-06).
+/// mid-listing.
 fn remove_scratch_leftovers(scratch: &ScratchDir, partial_path: &Path) -> Result<(), String> {
     let path = scratch.path();
     remove_scratch_leftovers_with(
@@ -278,8 +278,7 @@ fn remove_scratch_leftovers_with(
     while let Some(item) = entries.next_entry() {
         // A directory entry that cannot be read is a cleanup failure, not an
         // empty directory: ignoring it would let the later re-scan report
-        // "nothing remains" and commit the output over a leftover
-        // (recheck18 conditional item).
+        // "nothing remains" and commit the output over a leftover.
         let path = match item {
             Ok(path) => path,
             Err(error) => {
@@ -330,15 +329,14 @@ fn remove_scratch_leftovers_with(
     remaining.sort();
     // A re-scanned name can contain a line break or a backslash; escape
     // each name like the removal message does, so REQ-077 still reports
-    // one driver-error line (recheck22 conditional risk 2).
+    // one driver-error line.
     let remaining_text = remaining
         .iter()
         .map(|name| crate::diag::escape_text(name))
         .collect::<Vec<_>>()
         .join("`, `");
     // An earlier entry error must not hide a name the re-scan still saw: both
-    // are reported on the same line so the driver error names what remains
-    // (recheck23 P3-04).
+    // are reported on the same line so the driver error names what remains.
     if let Some(message) = first_error {
         return Err(format!(
             "{message}; temporary directory still contains `{remaining_text}` after cleanup"
@@ -438,8 +436,7 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
         use std::os::unix::fs::PermissionsExt;
         if let Err(error) = object_file.set_permissions(fs::Permissions::from_mode(0o600)) {
             // Close the handle before cleanup so the file can be removed on
-            // every platform, and report a failed cleanup on the same line
-            // (review-9a99154 2).
+            // every platform, and report a failed cleanup on the same line.
             drop(object_file);
             let message = format!("cannot write temporary object file: {error}");
             return Err(with_cleanup_failure(
@@ -462,7 +459,7 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     // output (or another existing file), so a later chmod would change that
     // file's mode even when the build fails before the rename. Remember the
     // old output's identity so a shared inode is refused before any
-    // permission change (recheck6 B2).
+    // permission change.
     let previous_identity = file_identity(output_path);
     let status = Command::new("cc")
         .arg("-o")
@@ -474,8 +471,7 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
         Ok(output) => {
             // cc may quote the temporary output path, the object path, or
             // their directory in its stderr; escape every known path once
-            // before the message is collapsed to one line (REQ-090,
-            // recheck8 A1).
+            // before the message is collapsed to one line (REQ-090).
             let stderr_text = String::from_utf8_lossy(&output.stderr);
             // The known paths are the ones this build created for cc: the
             // partial output, the object file, their scratch directory, and
@@ -516,7 +512,7 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     // linker hard-linked it. Check this before anything reads or changes the
     // partial output's metadata: check_linked adds the owner read bit to a
     // 0200 file, and that chmod would alter the old output's mode even when
-    // the build then fails (recheck7 A1).
+    // the build then fails.
     if let Some(identity) = previous_identity
         && file_identity(&partial_path) == Some(identity)
     {
@@ -527,7 +523,7 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     }
     // The partial output must be a file this build created: a hard link made
     // by a cc wrapper has more than one name, and any chmod on it would
-    // change the other name too (recheck7 A1).
+    // change the other name too.
     #[cfg(unix)]
     if let Ok(metadata) = fs::symlink_metadata(&partial_path)
         && metadata.file_type().is_file()
@@ -620,10 +616,9 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
 ///
 /// The leftover cleanup runs before the rename, so a leftover that survives
 /// or an entry the re-scan cannot read fails the build while the previous
-/// output is still untouched (REQ-081, REQ-087, recheck12 B1). The cleanup
+/// output is still untouched (REQ-081, REQ-087). The cleanup
 /// step is a parameter so a test can inject a reader failure after the
-/// object file has been removed and observe that the rename never happens
-/// (recheck22 P3-06).
+/// object file has been removed and observe that the rename never happens.
 fn commit_output_with(
     output_path: &Path,
     output: &str,
@@ -635,7 +630,7 @@ fn commit_output_with(
     // other files in the working directory (REQ-087), so remove them before
     // the output is committed; if anything still remains, fail before the
     // rename so the previous output is untouched and the error names the
-    // leftover (recheck12 B1).
+    // leftover.
     remove_leftovers()?;
     // From here on the rename is the final commit step. If the scratch
     // directory cannot be removed afterwards, the new output is already in
@@ -657,14 +652,14 @@ fn commit_output_with(
 /// A failed link must not leave the intermediate object or a partial output
 /// behind (REQ-087). The directory is this build's own exclusive scratch
 /// directory, so its owner access bits are restored before the removal is
-/// tried again when a tool changed them (recheck8 A2). On success the
+/// tried again when a tool changed them. On success the
 /// directory is gone and `None` is returned; otherwise the error describes
 /// what remains.
 fn cleanup(scratch: &ScratchDir, object_path: &Path, partial_path: &Path) -> Option<String> {
     // Restore the scratch directory's owner access bits first when a tool
     // took them away: without write or search permission the files inside
     // cannot be removed either, and a successful restore must not leave a
-    // stale error behind (recheck8 A2).
+    // stale error behind.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -686,15 +681,14 @@ fn cleanup(scratch: &ScratchDir, object_path: &Path, partial_path: &Path) -> Opt
         // A cc wrapper can leave a directory at the partial output path; a
         // directory is removed recursively, while a symlink or a regular
         // file is removed as a single directory entry so a link's target is
-        // never touched (recheck8 C6).
+        // never touched.
         let is_directory = fs::symlink_metadata(path)
             .map(|metadata| metadata.file_type().is_dir())
             .unwrap_or(false);
         let result = if is_directory {
             // A failed cc wrapper can leave a nested directory at mode 0500
             // holding files; restore the owner access bits over the tree
-            // before removing it, as the success path already does
-            // (recheck28 P2).
+            // before removing it, as the success path already does.
             restore_owner_access(path);
             fs::remove_dir_all(path)
         } else {
@@ -727,7 +721,7 @@ fn cleanup(scratch: &ScratchDir, object_path: &Path, partial_path: &Path) -> Opt
 /// When the directory is gone nothing remains, so an earlier file error is
 /// dropped instead of naming a path that no longer exists; when the
 /// directory persists, the error names the file that is still there, or the
-/// directory itself (review-9a99154 2).
+/// directory itself.
 fn finish_cleanup(scratch: &ScratchDir, file_error: Option<(PathBuf, String)>) -> Option<String> {
     match remove_scratch_dir(scratch.path()) {
         Ok(()) => None,
@@ -746,7 +740,7 @@ fn finish_cleanup(scratch: &ScratchDir, file_error: Option<(PathBuf, String)>) -
 }
 
 /// Appends the cleanup failure, if any, to a link failure message so the
-/// driver error names the files that remain (recheck8 A2).
+/// driver error names the files that remain.
 fn with_cleanup_failure(message: String, cleanup_error: Option<String>) -> String {
     match cleanup_error {
         Some(error) => format!("{message}; {error}"),
@@ -805,7 +799,7 @@ const MAX_INTERPRETER_SIZE: u64 = 4096;
 /// not overflow; a `PT_LOAD` with `p_filesz > p_memsz`, and an `e_entry` that
 /// does not lie in an executable `PT_LOAD` segment are refused too. The
 /// program header table may not exceed 65536 bytes and must start at or after
-/// the end of the 64-byte ELF header (recheck12 C3); a `PT_INTERP` segment
+/// the end of the 64-byte ELF header; a `PT_INTERP` segment
 /// must be between 2 and 4096 bytes long, start with a non-NUL byte, and end
 /// with the NUL terminator (the loader rejects a trailing byte after the
 /// terminator or a segment longer than `PATH_MAX`). A 20-byte prefix, a
@@ -940,7 +934,7 @@ fn check_linked(partial: &Path) -> Result<(), String> {
                     has_loadable_segment = true;
                 }
                 // The entry point must lie inside an executable loadable
-                // segment that has file content (recheck8 B1). Without this,
+                // segment that has file content. Without this,
                 // a file whose header has an entry of 0 (or one outside every
                 // mapped range) would be accepted even though the kernel
                 // cannot start it.
@@ -955,7 +949,7 @@ fn check_linked(partial: &Path) -> Result<(), String> {
             }
             PT_INTERP => {
                 // A dynamic loader path must be non-empty and end with a NUL
-                // byte (recheck8 B1, review-9a99154 1, recheck11). The kernel
+                // byte. The kernel
                 // reads the segment into a `PATH_MAX` buffer, requires its
                 // length to be between 2 and 4096 bytes, and requires its
                 // last byte to be the NUL terminator; it uses the path up to
@@ -1053,7 +1047,7 @@ fn check_replaceable(output: &Path) -> Result<(), String> {
 /// known path that starts there is consumed and written in its escaped form.
 /// An escaped path is never scanned again, so a path whose own name contains
 /// a backslash (or a shorter known path that is a suffix of a longer one)
-/// cannot be escaped twice (recheck8 A1). Characters that do not start a
+/// cannot be escaped twice. Characters that do not start a
 /// known path are copied unchanged.
 fn escape_paths(text: &str, paths: &[&Path]) -> String {
     let mut entries: Vec<(String, String)> = Vec::new();
@@ -1107,8 +1101,7 @@ mod tests {
     ///
     /// The name carries a per-process counter so two tests never share a
     /// path and a stale directory from an interrupted run with the same pid
-    /// is not removed before it is known to belong to this test
-    /// (recheck23 P2-01).
+    /// is not removed before it is known to belong to this test.
     fn test_base(tag: &str) -> PathBuf {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -1483,8 +1476,8 @@ mod tests {
         );
 
         // 6. A dynamic executable whose PT_INTERP path (p_filesz 20) starts at
-        //    offset 250 in a 256-byte file: the PT_LOAD is valid, but the
-        //    loader path runs past EOF (recheck5 06).
+        //  offset 250 in a 256-byte file: the PT_LOAD is valid, but the
+        //  loader path runs past EOF.
         let mut bad_interp = two_loads_bytes();
         bad_interp[second..second + 4].copy_from_slice(&PT_INTERP.to_le_bytes());
         bad_interp[second + 8..second + 16].copy_from_slice(&250u64.to_le_bytes());
@@ -1510,7 +1503,7 @@ mod tests {
             "a PT_INTERP inside the file was refused"
         );
         // An empty PT_INTERP (p_filesz 0) has no loader path and is refused
-        // by its own branch, independently of the range check (recheck6 D2).
+        // by its own branch, independently of the range check.
         let mut empty_interp = two_loads_bytes();
         empty_interp[second..second + 4].copy_from_slice(&PT_INTERP.to_le_bytes());
         empty_interp[second + 8..second + 16].copy_from_slice(&128u64.to_le_bytes());
@@ -1554,8 +1547,8 @@ mod tests {
     // check_replaceable refuses an existing output that is not a regular
     // file or a symbolic link, without opening or building to it: a
     // directory, a FIFO, a Unix socket, and a character device path that is
-    // only inspected through its metadata are all rejected (REQ-081,
-    // recheck7 C4). The CLI test covers the same kinds through `reef build`.
+    // only inspected through its metadata are all rejected (REQ-081). The CLI test covers the same
+    // kinds through `reef build`.
     #[cfg(unix)]
     #[test]
     fn check_replaceable_refuses_special_outputs() {
@@ -1633,7 +1626,7 @@ mod tests {
     // escape_paths scans the text once and replaces each known path at its
     // position with the longest match, so an escaped backslash is never
     // scanned again and a directory that is a prefix of a file inside it is
-    // not escaped twice (REQ-090, recheck8 A1).
+    // not escaped twice (REQ-090).
     #[test]
     fn escape_paths_escapes_each_known_path_once_by_longest_match() {
         let scratch = Path::new("back\\slash/.reef-1-0");
@@ -1683,7 +1676,7 @@ mod tests {
     }
     // remove_scratch_dir restores the owner access bits when a tool made the
     // build's own scratch directory unreadable or unsearchable, and the
-    // ordinary removal still succeeds after the restore (recheck8 A2).
+    // ordinary removal still succeeds after the restore.
     #[cfg(unix)]
     #[test]
     fn remove_scratch_dir_restores_owner_permissions() {
@@ -1708,7 +1701,7 @@ mod tests {
 
     // The entry point of an ELF executable must lie inside an executable
     // PT_LOAD segment that has file content: an entry of 0, one past all
-    // segments, or one in a non-executable segment is refused (recheck8 B1).
+    // segments, or one in a non-executable segment is refused.
     #[test]
     fn check_linked_rejects_an_entry_point_outside_an_executable_segment() {
         let base = test_base("entry");
@@ -1725,7 +1718,7 @@ mod tests {
             "unexpected message: {message}"
         );
 
-        // recheck12 T3: the last address inside the 128-byte segment is
+        // the last address inside the 128-byte segment is
         // `p_vaddr + p_memsz - 1` and is accepted; one byte further, at
         // `p_vaddr + p_memsz`, and one byte beyond that are refused. On this
         // fixture p_filesz and p_memsz are both 128, so the file range and
@@ -1759,7 +1752,7 @@ mod tests {
 
         // A single candidate segment whose p_vaddr + p_memsz overflows: the
         // checked addition refuses it instead of wrapping into a range that
-        // appears to contain the entry (recheck12 T3). p_memsz is the largest
+        // appears to contain the entry. p_memsz is the largest
         // value that still keeps p_filesz <= p_memsz, so only the addition
         // can reject it.
         let mut overflow = valid.clone();
@@ -1774,7 +1767,7 @@ mod tests {
 
         // A segment with file content in its first 64 bytes and memory-only
         // bytes up to 256: an entry in the memory-only tail (offset 128) is
-        // judged by p_memsz, as REQ-087 states, and accepted (recheck12 T3).
+        // judged by p_memsz, as REQ-087 states, and accepted.
         let mut tail = valid.clone();
         tail[ph + 32..ph + 40].copy_from_slice(&64u64.to_le_bytes()); // p_filesz
         tail[ph + 40..ph + 48].copy_from_slice(&256u64.to_le_bytes()); // p_memsz
@@ -1813,8 +1806,7 @@ mod tests {
     }
 
     // A PT_INTERP path must be non-empty and NUL-terminated: a zero first
-    // byte, or a path with no zero byte inside the segment, is refused
-    // (recheck8 B1).
+    // byte, or a path with no zero byte inside the segment, is refused.
     #[test]
     fn check_linked_requires_a_nul_terminated_interpreter_path() {
         let base = test_base("interp-path");
@@ -1856,7 +1848,7 @@ mod tests {
         );
 
         // A byte after the terminator: the kernel requires the segment's
-        // last byte to be NUL, so this is refused (review-9a99154 1).
+        // last byte to be NUL, so this is refused.
         let trailing = write_elf_raw(&base, "interp-trailing", &build(b"/lib/ld.so\x00X"));
         let message =
             check_linked(&trailing).expect_err("a trailing byte after the terminator was accepted");
@@ -1865,7 +1857,7 @@ mod tests {
             "unexpected message: {message}"
         );
 
-        // recheck12 T3: the shortest valid segment, one non-NUL byte followed
+        // the shortest valid segment, one non-NUL byte followed
         // by its terminator, is accepted; the first-byte-only fault (a leading
         // NUL with a valid terminator at the end) is refused by the empty-path
         // rule alone, since `/lib/ld.so` followed by a byte and a NUL would be
@@ -1907,7 +1899,7 @@ mod tests {
         // between them are ignored by the kernel, which uses the path up to
         // its first NUL. So `/lib/ld.so\x00X\x00` (bytes after an earlier
         // NUL, with the segment still ending in NUL) is accepted, while
-        // `/lib/ld.so\x00X` (no final NUL) is refused above (recheck11).
+        // `/lib/ld.so\x00X` (no final NUL) is refused above.
         let internal = write_elf_raw(&base, "interp-internal", &build(b"/lib/ld.so\x00X\x00"));
         assert!(
             check_linked(&internal).is_ok(),
@@ -1929,7 +1921,7 @@ mod tests {
 
     // The kernel reads the PT_INTERP segment into a PATH_MAX buffer, so a
     // segment longer than 4096 bytes is refused even when its first byte is
-    // non-NUL and its last byte is NUL (review-9a99154 1).
+    // non-NUL and its last byte is NUL.
     #[test]
     fn check_linked_limits_the_interpreter_segment_length() {
         let base = test_base("interp-limit");
@@ -1983,8 +1975,7 @@ mod tests {
 
     // Linux refuses a program header table longer than 65536 bytes. A table
     // of 1171 entries (65576 bytes) is refused before it is read; 1170
-    // entries (65520 bytes) is the largest accepted table
-    // (review-9a99154 1).
+    // entries (65520 bytes) is the largest accepted table.
     #[test]
     fn check_linked_limits_the_program_header_table_size() {
         let base = test_base("phdr-limit");
@@ -2028,7 +2019,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    // recheck12 C3: Reef refuses a program header table that overlaps the
+    // Reef refuses a program header table that overlaps the
     // 64-byte ELF header, independently of whether the table would fit in the
     // file. On the 128-byte fixture a table of one 56-byte entry fits from
     // any offset up to 72, so `e_phoff` 63 and `e_phoff` 0 fail only the
@@ -2061,7 +2052,7 @@ mod tests {
     // finish_cleanup reports only what remains: when the scratch directory
     // is removed, a stale error about a file inside it is dropped; when the
     // directory cannot be removed, the error names the file that is still
-    // present, or the directory itself (review-9a99154 2).
+    // present, or the directory itself.
     #[cfg(unix)]
     #[test]
     fn finish_cleanup_reports_only_what_remains() {
@@ -2084,8 +2075,7 @@ mod tests {
         drop(scratch);
 
         // A nested directory at mode 0500 is restored before removal, so the
-        // whole tree goes away and a stale file error is dropped (recheck28
-        // P2).
+        // whole tree goes away and a stale file error is dropped.
         let scratch = ScratchDir::create(&base, &base.join("prog")).expect("create scratch");
         let path = scratch.path().to_path_buf();
         let inner = path.join("inner");
@@ -2154,7 +2144,7 @@ mod tests {
         }
         let _ = fs::remove_dir_all(&base);
     }
-    // recheck12 B1: a small file beside the candidate output is removed
+    // a small file beside the candidate output is removed
     // before the output is committed, and a nested directory without owner
     // write permission is restored and removed too; the candidate output is
     // left in place.
@@ -2185,7 +2175,7 @@ mod tests {
     // The re-scan's own enumeration failure must fail the cleanup instead of
     // reading as an empty directory: a scratch directory that cannot be
     // enumerated leaves the "nothing remains" evidence unproved
-    // (recheck18 conditional item). The path below is a regular file, so
+    // The path below is a regular file, so
     // enumerating it fails with a kind other than NotFound on every host that
     // can run the backend.
     #[test]
@@ -2234,7 +2224,7 @@ mod tests {
 
     // A directory entry that cannot be read while cleaning the scratch
     // directory is a cleanup failure on both passes, never skipped as if the
-    // directory were empty (recheck18 conditional item, recheck21 P3-06).
+    // directory were empty.
     // The injected readers fail mid-iteration, after a successful open, so
     // the fallible iteration itself is exercised instead of a message helper.
     #[test]
@@ -2279,7 +2269,7 @@ mod tests {
         assert_ne!(first, rescan, "the two passes are distinguishable");
     }
 
-    // recheck22 P3-06, recheck23 P2-01: the caller boundary. The first reader
+    // ,: the caller boundary. The first reader
     // yields nothing, so no real path is ever handed to the removal code; the
     // name is observed only on the re-scan, which is also the original late
     // entry risk. A name that holds a line break is escaped so REQ-077 stays
@@ -2313,7 +2303,7 @@ mod tests {
             remove_scratch_leftovers_with(&mut first, &mut rescan, &partial).is_err(),
             "a first-pass error still returns before the rename"
         );
-        // recheck23 P3-04: an earlier entry error must not hide a remaining
+        // an earlier entry error must not hide a remaining
         // name the re-scan saw; both are reported on the same line.
         let mut first = || -> std::io::Result<Box<dyn ScratchEntries>> {
             scripted(vec![Err(std::io::Error::new(
@@ -2335,7 +2325,7 @@ mod tests {
         let _ = fs::remove_dir_all(&base);
     }
 
-    // recheck22 P3-06: the commit step after the object file has been
+    // the commit step after the object file has been
     // removed. A leftover cleanup whose re-scan fails on an entry must stop
     // the build before the rename, so the previous output keeps its bytes,
     // mode and inode and the candidate stays in the scratch directory; a
@@ -2429,8 +2419,8 @@ mod tests {
     }
 
     // A failed link whose cc wrapper left a nested directory at mode 0500
-    // holding a file must still remove the whole scratch tree: cleanup()
-    // restores owner access before removing a directory (recheck28 P2).
+    // holding a file must still remove the whole scratch tree: cleanup
+    // restores owner access before removing a directory.
     #[cfg(unix)]
     #[test]
     fn cleanup_removes_a_tree_with_a_restricted_nested_directory() {

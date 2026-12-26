@@ -8,8 +8,7 @@ use super::*;
 
 /// How the binding named `name` is used where the checker can prove it:
 /// positions that force a type on a read or on an assigned value. A read
-/// fixes the binding's type; an assignment's value can be changed with it
-/// (recheck28 P2-05).
+/// fixes the binding's type; an assignment's value can be changed with it.
 #[derive(Clone, Copy, Default)]
 pub(super) struct NameUses {
     pub(super) bool_read: bool,
@@ -21,7 +20,7 @@ pub(super) struct NameUses {
 /// Collects how the binding named `name` introduced by the initializer
 /// `binding_init` is used, starting at the block that declares it and
 /// following lexical scopes so a later or inner shadowing `let` is not
-/// counted (recheck27 P3-01, recheck28 P2-05).
+/// counted.
 pub(super) fn name_use_in(
     block: &ast::Block,
     name: &str,
@@ -68,8 +67,7 @@ pub(super) fn name_use_in(
                         // inferring, so the tracked name is masked until a
                         // use fixes it; a self-comparison `x == x` then
                         // imposes no requirement and an outer parameter's
-                        // type does not leak into it (reopened review29
-                        // task 9).
+                        // type does not leak into it.
                         self.scope.push((bound.clone(), None));
                     }
                     continue;
@@ -151,10 +149,9 @@ pub(super) fn name_use_in(
                     self.scope.push((bound.clone(), binding));
                     // A binding initialized from the tracked binding (or an
                     // alias) reads the same value, so uses of the alias
-                    // count for the tracked binding too (`let x = main();
+                    // count for the tracked binding too (`let x = main;
                     // let y = x; y == true`), until a type fixes the alias
-                    // or a later binding shadows the name (reopened review29
-                    // P2-05).
+                    // or a later binding shadows the name.
                     if self.reads_tracked(init) {
                         self.aliases.retain(|(alias, _)| alias != bound);
                         self.aliases.push((bound.clone(), ty.map(ast_type)));
@@ -166,7 +163,7 @@ pub(super) fn name_use_in(
                     if name == self.name {
                         // The assigned value must have the binding's type, so
                         // the value's own type fixes the binding's type when
-                        // it is known (recheck28 P2-05).
+                        // it is known.
                         match syntactic_type(value, &self.scope, self.functions, self.program) {
                             Some(HType::Int) => self.uses.int_write = true,
                             Some(HType::Bool) => self.uses.bool_write = true,
@@ -176,8 +173,7 @@ pub(super) fn name_use_in(
                     } else {
                         // Assigning to another binding requires the value to
                         // fit that target's type, so `b = x` reads `x` in
-                        // `b`'s type even while `x` is being inferred
-                        // (reopened review29 P2-05).
+                        // `b`'s type even while `x` is being inferred.
                         let target = assignment_target_type(&self.scope, name);
                         self.expr(value, position_for(target));
                         // Assigning a tracked value to another binding makes
@@ -242,8 +238,7 @@ pub(super) fn name_use_in(
                     if matches!(op, BinOp::Eq | BinOp::Ne) {
                         // A comparison operand takes the sibling's type when
                         // it is known from syntax and the visible scope, so
-                        // `x == b` with a `Bool` parameter reads `x` as Bool
-                        // (recheck28 P2-05, reopened).
+                        // `x == b` with a `Bool` parameter reads `x` as Bool.
                         let rhs_type =
                             syntactic_type(rhs, &self.scope, self.functions, self.program);
                         let lhs_type =
@@ -322,7 +317,7 @@ pub(super) fn name_use_in(
         program,
     };
     // Find the declaring block: the outermost block that directly contains
-    // the `let` with this initializer (recheck28 P2-05).
+    // the `let` with this initializer.
     fn find_declaring<'a>(
         block: &'a ast::Block,
         name: &str,

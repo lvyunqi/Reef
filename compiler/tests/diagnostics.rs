@@ -1431,7 +1431,7 @@ fn main() { }
         reason: "a condition decides whether a block runs, so it must be a `Bool`.",
         help: "write a comparison such as `0 < 1`, or use a variable of type `Bool`.",
     },
-    // recheck12 T1: a binary result in a parenthesised group inside an
+    // a binary result in a parenthesised group inside an
     // annotated let, an assignment, and a call argument is reported at the
     // outermost `(` of the group, not at the operator inside it. The
     // argument case is the first `(` of the argument, not the call's own
@@ -2325,7 +2325,7 @@ fn parameter_limit_reports_its_diagnostic() {
     );
 }
 
-// Review30 P3-01 follow-up: an end-of-file parameter list that reached the
+// an end-of-file parameter list that reached the
 // limit names the removal and keeps the message of the syntax position it
 // stopped at.
 #[test]
@@ -2492,7 +2492,7 @@ fn text_path_escape_is_reversible_and_plain_paths_are_unchanged() {
 // REQ-033, REQ-071: a unit-valued call in a value position is E1105 at the
 // start of the expression as written, including any parentheses around the
 // call; the E1111 of a parenthesised print still points at the print
-// keyword. Both text and JSON forms are checked (recheck6 C1).
+// keyword. Both text and JSON forms are checked.
 
 #[test]
 fn parenthesised_unit_calls_report_the_outer_expression_start() {
@@ -2561,7 +2561,7 @@ fn parenthesised_unit_calls_report_the_outer_expression_start() {
 // REQ-070, REQ-071, REQ-077: the first error is chosen by phase before source
 // order: lexing runs over the whole file before parsing, parsing over the
 // whole file before checking, and the same-file refusal before the source is
-// read at all (recheck7 C3). Each case checks the status, the single error,
+// read at all. Each case checks the status, the single error,
 // and that an existing output keeps its content and mode.
 
 #[test]
@@ -2798,7 +2798,7 @@ fn every_registered_code_is_exercised() {
     // compiler's limits, which are not `const` data the table can hold. Build
     // those generated programs with the real binary and record the code each
     // reported, so deleting either test fails this coverage check instead of
-    // passing on a hand-inserted constant (recheck7 C5).
+    // passing on a hand-inserted constant.
     let mut covered: HashSet<String> = CASES.iter().map(|case| case.code.to_string()).collect();
     let dynamic_dir = TempDir::new("diag-dynamic-codes");
     let limit = reef::sema::MAX_FUNCTION_PARAMETERS as usize;
@@ -2934,7 +2934,7 @@ fn every_diagnostic_has_three_parts() {
         // placeholder such as `{symbol}`: the braces around an identifier
         // are never part of Reef's prose, which writes code in backticks.
         // The scan reads a whole identifier so a leftover such as `{type2}`
-        // or `{MAX}` is caught too (recheck21 P3-03).
+        // or `{MAX}` is caught too.
         for (label, field) in [
             ("message", case.message),
             ("reason", case.reason),
@@ -3206,7 +3206,7 @@ fn the_conformance_table_matches_the_requirements_in_the_spec() {
     // reference in its verified-by cell, and every backticked token with `::`
     // in that cell must be one. A row whose only reference is malformed (such
     // as `bogus::missing`) still satisfies a non-empty check but resolves to
-    // nothing; report it with its requirement id (recheck7 C5).
+    // nothing; report it with its requirement id.
     let problems = row_reference_problems(&conformance);
     assert!(
         problems.is_empty(),
@@ -3388,7 +3388,7 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
     // Record, for every test file, which fixture names each function body
     // passes to a fixture-loading helper. Comments and macro token trees are
     // dropped, so a fixture named only in a comment or inert macro text
-    // cannot satisfy the check (recheck8 C7, recheck17 P2-07).
+    // cannot satisfy the check.
     let mut bodies: HashMap<(String, String), FixtureRecord> = HashMap::new();
     let e2e_key = root
         .join("compiler")
@@ -3429,8 +3429,7 @@ fn the_conformance_table_attributes_fixtures_to_the_loading_test() {
         // reference sets the current owner, and a fixture that follows it
         // must be loaded by that test's body. The owner is recorded as the
         // file and the name, so a reference to one test file cannot be
-        // satisfied by a same-named function in another one (recheck17
-        // P2-07).
+        // satisfied by a same-named function in another one.
         let mut last_test: Option<(String, String)> = None;
         for token in backticked(verified) {
             if token.ends_with(".rf") {
@@ -3550,7 +3549,7 @@ fn checked_record(
 /// shared table `scripts/xid_ranges.txt` (generated from the unicode-ident
 /// crate, Unicode 18.0.0). The Python scanner in `scripts/check_repo.py`
 /// reads the same file, so both scanners agree on identifier characters
-/// regardless of the toolchain's own Unicode version (recheck28 P2-16).
+/// regardless of the toolchain's own Unicode version.
 fn xid_ranges() -> &'static (Vec<(u32, u32)>, Vec<(u32, u32)>) {
     static RANGES: std::sync::OnceLock<(Vec<(u32, u32)>, Vec<(u32, u32)>)> =
         std::sync::OnceLock::new();
@@ -3629,13 +3628,12 @@ enum RustToken {
     Ident(String),
     /// A raw identifier `r#keyword`: its logical name is the part after
     /// `r#`, while the token stays distinct from the keyword so `r#if!` is
-    /// a macro name and not the `if` keyword (recheck27 P2-14, recheck28
-    /// P2-15).
+    /// a macro name and not the `if` keyword.
     RawIdent(String),
     Str(String),
     /// A raw string `r"..."` / `r#"..."#`: its contents are literal, with
     /// no escape processing, so a raw and a cooked spelling of the same
-    /// characters are different tokens (recheck27 P2-15).
+    /// characters are different tokens.
     RawStr(String),
     Punct(char),
     Other,
@@ -3650,7 +3648,7 @@ enum RustToken {
 ///
 /// Comments and the contents of literals never produce tokens, so a
 /// `#[test]` or a function declaration written inside a comment or a
-/// multi-line string cannot be mistaken for code (recheck12 T5).
+/// multi-line string cannot be mistaken for code.
 fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
     let chars: Vec<char> = text.chars().collect();
     let mut tokens = Vec::new();
@@ -3687,7 +3685,7 @@ fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
         }
         // A raw identifier `r#keyword` is one identifier token, distinct from
         // the keyword: `r#if!(...)` stays a macro call and does not hit the
-        // keyword exclusions (recheck27 P2-14). Exactly one `#` opens a raw
+        // keyword exclusions. Exactly one `#` opens a raw
         // identifier; `r#"` stays a raw string.
         if ch == 'r'
             && chars.get(index + 1) == Some(&'#')
@@ -3817,7 +3815,7 @@ fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
             } else {
                 // A lifetime or loop label apostrophe is kept as its own
                 // token so `break 'outer || {}` can be told apart from
-                // `break flag || {}`, a live disjunction (recheck24 P3-01).
+                // `break flag || {}`, a live disjunction.
                 tokens.push(RustToken::Punct('\''));
                 index += 1;
             }
@@ -3827,7 +3825,7 @@ fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
         // set includes characters outside the alphabetic property, such as
         // U+2118 (SCRIPT CAPITAL P); missing them would tokenize a nested
         // `fn` name as punctuation and credit its loader to the enclosing
-        // function (recheck16 P2-04, recheck17 P2-06).
+        // function.
         if is_identifier_start(ch) {
             let start = index;
             index += 1;
@@ -3855,7 +3853,7 @@ fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
 ///
 /// A name is compared by whole-string equality, never as a substring of a
 /// joined list: a literal like `other"hello.rf"` must not satisfy a row for
-/// `hello.rf` (recheck27 P2-15). `unsupported` records an item boundary or a
+/// `hello.rf`. `unsupported` records an item boundary or a
 /// name slot the scan could not resolve, which invalidates the whole record
 /// instead of trusting a partial scan.
 #[derive(Debug, Clone, Default)]
@@ -3889,8 +3887,8 @@ enum BodyScan {
 /// Only a `fn` item in item scope counts: the walk descends into `mod`
 /// blocks and skips function bodies, other item bodies and macro token
 /// trees, so a `#[test] fn <name>` written inside a string, a comment, a
-/// macro invocation or another function is not a declaration (recheck17
-/// P2-07). Attributes such as `#[cfg(unix)]` may come before or after
+/// macro invocation or another function is not a declaration. Attributes such as `#[cfg(unix)]` may
+/// come before or after
 /// `#[test]`, `pub`, `async` or `unsafe` may sit between the attributes and
 /// `fn`, and a test disabled by a `cfg` that is always false does not run
 /// and is not declared.
@@ -3911,8 +3909,7 @@ fn declares_test_in(tokens: &[RustToken], start: usize, end: usize, name: &str) 
         {
             if let Some(close) = attribute_end(tokens, i + 1) {
                 // An inner `#![cfg(...)]` applies to the enclosing module:
-                // a cfg that is always false disables the whole scope
-                // (recheck21 P2-05).
+                // a cfg that is always false disables the whole scope.
                 let attr = &tokens[i + 3..close];
                 if cfg_definitely_false(attr) {
                     return false;
@@ -3936,7 +3933,7 @@ fn declares_test_in(tokens: &[RustToken], start: usize, end: usize, name: &str) 
         }
         // Visibility and function qualifiers sit between an attribute and
         // the `fn`, and must not clear a pending `#[cfg]` that disables the
-        // item (recheck21 P2-05).
+        // item.
         if let RustToken::Ident(word) = &tokens[i] {
             if word == "pub" {
                 i += 1;
@@ -4052,7 +4049,7 @@ fn attribute_end(tokens: &[RustToken], hash: usize) -> Option<usize> {
 ///
 /// Predicates that depend on the target or the build configuration are
 /// unknown and treated as enabled: a `#[cfg(unix)] #[test]` is a real test
-/// even though it does not run on every host (recheck17 P2-07).
+/// even though it does not run on every host.
 fn cfg_definitely_false(attr: &[RustToken]) -> bool {
     match attr.first() {
         Some(RustToken::Ident(word)) if word == "cfg" => {
@@ -4071,8 +4068,7 @@ fn cfg_definitely_false(attr: &[RustToken]) -> bool {
             cfg_expr(&attr[2..close - 1]) == Some(false)
         }
         // `#[cfg_attr(cond, cfg(...))]` applies its attribute when `cond` is
-        // statically true; an unknown condition is treated as enabled
-        // (recheck22 P2-05).
+        // statically true; an unknown condition is treated as enabled.
         Some(RustToken::Ident(word)) if word == "cfg_attr" => {
             if attr.get(1) != Some(&RustToken::Punct('(')) {
                 return false;
@@ -4101,7 +4097,7 @@ fn cfg_definitely_false(attr: &[RustToken]) -> bool {
 /// unknown because it depends on the target or the build configuration.
 fn cfg_expr(tokens: &[RustToken]) -> Option<bool> {
     // A single optional trailing comma is valid in a cfg pattern and in a
-    // bare boolean: `cfg(false,)` is still always false (recheck22 P2-05).
+    // bare boolean: `cfg(false,)` is still always false.
     let tokens = match tokens.last() {
         Some(RustToken::Punct(',')) => &tokens[..tokens.len() - 1],
         _ => tokens,
@@ -4243,7 +4239,7 @@ fn group_end(tokens: &[RustToken], open: usize) -> Option<usize> {
 /// parameters in `< ... >` and any delimited group in a type are skipped as
 /// wholes. Operators inside a type (`<<`, `>>`), a macro call in a return
 /// type (`-> unit!{}`) and a const generic argument (`Tag<{ 1 + 1 }>`)
-/// therefore cannot open or close the body (recheck17 P2-06). A signature
+/// therefore cannot open or close the body. A signature
 /// that ends without a body brace or a declaration semicolon is reported as
 /// unsupported rather than guessed at.
 fn item_body_brace(tokens: &[RustToken], start: usize) -> BodyScan {
@@ -4307,11 +4303,11 @@ fn item_body_brace(tokens: &[RustToken], start: usize) -> BodyScan {
 ///
 /// A token inside a macro's `( ... )`, `[ ... ]`, or `{ ... }` is text passed
 /// to the macro, not code that runs, so a helper named there is not a call
-/// and a `#[test] fn` there is not a declaration (recheck16 P2-05, recheck17
-/// P2-07). `macro_rules! name { ... }` is skipped the same way.
+/// and a `#[test] fn` there is not a declaration. `macro_rules! name { ... }` is skipped the same
+/// way.
 fn macro_token_tree_end(tokens: &[RustToken], ident: usize) -> Option<usize> {
     // A keyword followed by `!` is an operator, not a macro invocation
-    // (`if !build_and_run_fixture(n)...`; recheck26 P2-12).
+    // (`if !build_and_run_fixture(n)...`).
     if let Some(RustToken::Ident(word)) = tokens.get(ident)
         && matches!(
             word.as_str(),
@@ -4359,8 +4355,9 @@ fn macro_token_tree_end(tokens: &[RustToken], ident: usize) -> Option<usize> {
     group_end(tokens, cursor)
 }
 
-/// Index just past an `async { ... }` or `if false { ... }` block whose/// Index just past an `async { ... }` or `if false { ... }` block whose
-/// body does not run when the enclosing test runs (recheck21 P2-08).
+/// Index just past an `async { ... }` or `if false { ... }` block whose/// Index just past an
+/// `async { ... }` or `if false { ... }` block whose
+/// body does not run when the enclosing test runs.
 fn deferred_block_end(tokens: &[RustToken], index: usize) -> Option<usize> {
     match tokens.get(index) {
         Some(RustToken::Ident(word)) if word == "async" => {
@@ -4406,7 +4403,7 @@ fn deferred_block_end(tokens: &[RustToken], index: usize) -> Option<usize> {
 /// A closure's pipes follow directly on an expression position: the previous
 /// token is an operator, an opening delimiter, `=`, `,`, `;` or a keyword
 /// such as `move`. `||` after an expression (`a || f()`) is disjunction and
-/// its right side runs, so the scan must not skip it (recheck17 P2-07).
+/// its right side runs, so the scan must not skip it.
 fn closure_opens(tokens: &[RustToken], index: usize) -> bool {
     match index.checked_sub(1).and_then(|i| tokens.get(i)) {
         None => true,
@@ -4436,8 +4433,8 @@ fn closure_opens(tokens: &[RustToken], index: usize) -> bool {
                 return true;
             }
             // A loop label sits between `break` and the closure as an
-            // apostrophe token followed by the label ident (recheck24
-            // P3-01). A bare ident after `break` is an operand of `||`.
+            // apostrophe token followed by the label ident. A bare ident after `break` is an
+            // operand of `||`.
             index >= 3
                 && tokens.get(index - 2) == Some(&RustToken::Punct('\''))
                 && matches!(&tokens[index - 3], RustToken::Ident(before) if before == "break")
@@ -4451,7 +4448,7 @@ fn closure_opens(tokens: &[RustToken], index: usize) -> bool {
 ///
 /// The body runs to the end of its expression: a block body ends at its
 /// closing brace, and an expression body ends at the next `,`, `;` or
-/// closing delimiter at the closure's own nesting depth (recheck17 P2-07).
+/// closing delimiter at the closure's own nesting depth.
 /// A `match` arm's leading `|` pattern is not a closure: its `=>` is
 /// recognised and the arm is scanned as ordinary code.
 fn closure_end(tokens: &[RustToken], bar: usize) -> Option<usize> {
@@ -4530,7 +4527,7 @@ fn closure_end(tokens: &[RustToken], bar: usize) -> Option<usize> {
 /// `check_golden`, `1` for `copy_fixture`. The argument is used only when
 /// the whole argument is one string literal, optionally wrapped in
 /// redundant parentheses; a tuple element, a `let` binding inside a block
-/// or a macro argument is not the name slot (recheck17 P2-08). An argument
+/// or a macro argument is not the name slot. An argument
 /// that is some other expression is reported as unsupported so the record
 /// needs manual review instead of being silently accepted.
 fn loader_argument(tokens: &[RustToken], call: usize, slot: usize) -> Option<String> {
@@ -4576,9 +4573,9 @@ fn loader_argument(tokens: &[RustToken], call: usize, slot: usize) -> Option<Str
 /// Redundant parentheses around the argument are transparent. A block
 /// argument contributes only its tail expression: a `let` statement, a
 /// discarded inner block or a nested `fn` item inside the block is not the
-/// value the call receives (recheck17 P2-08). A raw string keeps its
+/// value the call receives. A raw string keeps its
 /// characters as written while an ordinary string decodes the simple escapes,
-/// so the two spellings stay distinct (recheck27 P2-15).
+/// so the two spellings stay distinct.
 fn bare_string(argument: &[RustToken]) -> Option<String> {
     if argument.is_empty() {
         return None;
@@ -4613,7 +4610,7 @@ fn bare_string(argument: &[RustToken]) -> Option<String> {
 /// Decodes the simple escapes `\\`, `\"`, `\n`, `\t`, `\r` and `\0` of an
 /// ordinary Rust string literal body, or returns `None` for any other
 /// escape so the caller records the load as unsupported instead of guessing
-/// a spelling (recheck27 P2-15).
+/// a spelling.
 fn decode_rust_string(value: &str) -> Option<String> {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
@@ -4640,7 +4637,7 @@ fn decode_rust_string(value: &str) -> Option<String> {
 ///
 /// A `let` or expression statement ends at its `;`; a nested `fn` item or a
 /// block statement ends at its closing brace without a `;`. Neither is part
-/// of the tail expression that follows (recheck17 P2-08).
+/// of the tail expression that follows.
 fn block_tail(body: &[RustToken]) -> Option<&[RustToken]> {
     let mut index = 0usize;
     let mut tail_start = 0usize;
@@ -4728,16 +4725,16 @@ fn block_tail(body: &[RustToken]) -> Option<&[RustToken]> {
 /// Item scope is the file's top level and the inside of `mod` blocks; a
 /// function body is skipped whole, and macro token trees are skipped in the
 /// file scan too, so a `fn` or a loader written inside a macro invocation
-/// or another function is neither a record nor a load (recheck17 P2-07).
+/// or another function is neither a record nor a load.
 /// Only the helpers with a name slot count: `build_and_run_fixture`,
 /// `copy_fixture` and `check_golden`. The body comes from the item parser's
 /// own boundaries, so a signature with operators, arrays, const generics or
-/// a macro type cannot drift into the body (recheck17 P2-06). Inside the
+/// a macro type cannot drift into the body. Inside the
 /// body the scan skips nested `fn` items, closures and inert macro token
-/// trees, and only the name slot of an argument list counts (recheck17
-/// P2-07/08). Each record stores the complete decoded names as a set
+/// trees, and only the name slot of an argument list counts. Each record stores the complete
+/// decoded names as a set
 /// compared by equality, plus an independent unsupported flag, so a quoted
-/// decoy or an unsupported escape cannot satisfy a row (recheck27 P2-15).
+/// decoy or an unsupported escape cannot satisfy a row.
 fn fixture_mentions(text: &str) -> HashMap<String, FixtureRecord> {
     let tokens = lex_rust_tokens(text);
     let mut bodies: HashMap<String, FixtureRecord> = HashMap::new();
@@ -4762,8 +4759,7 @@ fn collect_fixture_owners(
         {
             if let Some(close) = attribute_end(tokens, i + 1) {
                 // An inner `#![cfg(...)]` that is always false disables the
-                // whole scope, so no item in it contributes (recheck21
-                // P2-05).
+                // whole scope, so no item in it contributes.
                 if cfg_definitely_false(&tokens[i + 3..close]) {
                     return;
                 }
@@ -4775,7 +4771,7 @@ fn collect_fixture_owners(
             if let Some(close) = attribute_end(tokens, i) {
                 // An item under a cfg that is always false does not compile,
                 // so it must neither add a record nor overwrite an enabled
-                // item's record (recheck21 P2-04).
+                // item's record.
                 if cfg_definitely_false(&tokens[i + 2..close]) {
                     disabled = true;
                 }
@@ -4821,8 +4817,7 @@ fn collect_fixture_owners(
                                 let record = body_fixture_mentions(tokens, open + 1, after - 1);
                                 // Two enabled items with the same short name
                                 // are ambiguous; no row can rely on either
-                                // until qualified references are supported
-                                // (recheck21 P2-04).
+                                // until qualified references are supported.
                                 if bodies.contains_key(name) {
                                     bodies.insert(name.clone(), FixtureRecord::unsupported());
                                 } else {
@@ -4881,7 +4876,7 @@ fn collect_fixture_owners(
 /// A brace group belongs to the header while the condition, scrutinee or
 /// iterator has no completed value yet, or the previous token is an operator
 /// that expects a right operand; the body is the first brace group that
-/// follows a completed expression (recheck25 P2-08, P2-09).
+/// follows a completed expression.
 fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
     /// Skips a turbofish generic list `<...>` starting at `open`.
     fn skip_generic(tokens: &[RustToken], open: usize) -> Option<usize> {
@@ -4892,7 +4887,7 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
                 RustToken::Punct('<') => depth += 1,
                 RustToken::Punct('>') => {
                     // `->` inside a generic argument (`None::<fn() -> bool>`)
-                    // is an arrow, not the close of the list (recheck27 P2-11).
+                    // is an arrow, not the close of the list.
                     if depth > 0 && i > 0 && tokens[i - 1] == RustToken::Punct('-') {
                         i += 1;
                         continue;
@@ -5032,7 +5027,7 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
             }
             RustToken::Ident(word) if !have_value && (word == "const" || word == "async") => {
                 // `const { ... }` and `async { ... }` are block values inside
-                // the header, not the statement body (recheck27 P2-11).
+                // the header, not the statement body.
                 let mut j = i + 1;
                 if word == "async"
                     && matches!(tokens.get(j), Some(RustToken::Ident(next)) if next == "move")
@@ -5064,7 +5059,7 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
             RustToken::Punct('\'') => {
                 // A loop label or labeled block prefix (`'x: { ... }`,
                 // `'x: loop { ... }`): the label is not a value; the construct
-                // after it supplies the value (recheck28 P2-12).
+                // after it supplies the value.
                 if matches!(
                     tokens.get(i + 1),
                     Some(RustToken::Ident(_) | RustToken::RawIdent(_))
@@ -5084,7 +5079,7 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
                     }) =>
             {
                 // `<Ty as Trait>::Item` / `<Option<bool>>::None` starts a
-                // qualified path, not a comparison (recheck28 P2-12).
+                // qualified path, not a comparison.
                 let after = skip_angle(tokens, i)?;
                 let mut j = after + 2;
                 if matches!(
@@ -5100,8 +5095,7 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
             }
             RustToken::Punct('.') if tokens.get(i + 1) == Some(&RustToken::Punct('.')) => {
                 // `..` / `..=` is a complete range value, so `for i in 0.. {}`
-                // has an iterator expression before the body brace (recheck28
-                // P2-12).
+                // has an iterator expression before the body brace.
                 i += 2;
                 if tokens.get(i) == Some(&RustToken::Punct('=')) {
                     i += 1;
@@ -5182,7 +5176,7 @@ fn for_in_end(tokens: &[RustToken], start: usize, end: usize) -> Option<usize> {
 /// A conditional's header may itself contain a block (`if { true } { ... }`,
 /// `match { Some(D) } { ... }`): a `{ ... }` group followed directly by
 /// another `{ ... }` is part of the header, and the last group is the body.
-/// An `else` chain is consumed whole (recheck24 P2-08).
+/// An `else` chain is consumed whole.
 fn block_statement_end(tokens: &[RustToken], cursor: usize) -> Option<usize> {
     let keyword = match tokens.get(cursor) {
         Some(RustToken::Ident(word)) => word.as_str(),
@@ -5236,9 +5230,9 @@ fn block_statement_end(tokens: &[RustToken], cursor: usize) -> Option<usize> {
 /// index just past the statement or block it applies to; otherwise `None`.
 ///
 /// `#[cfg(any())] { ... }` and `#[cfg(any())] let x = ...;` never compile, so
-/// their tokens are not evidence (recheck22 P2-05). A run of attributes before
+/// their tokens are not evidence. A run of attributes before
 /// one statement is skipped together, and a block-ended statement is consumed
-/// whole (recheck24 P2-08).
+/// whole.
 fn disabled_statement_end(tokens: &[RustToken], index: usize) -> Option<usize> {
     if tokens.get(index) != Some(&RustToken::Punct('#')) {
         return None;
@@ -5323,7 +5317,7 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Fixt
         if let RustToken::Ident(_) | RustToken::RawIdent(_) = &tokens[k] {
             // Any macro token tree is text passed to the macro and never
             // evaluated in the test's own scope; an unknown macro may defer
-            // its argument, so the whole tree is skipped (recheck21 P2-08).
+            // its argument, so the whole tree is skipped.
             if let Some(after) = macro_token_tree_end(tokens, k) {
                 k = after;
                 continue;
@@ -5350,8 +5344,7 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Fixt
             {
                 // A macro invocation `name!(...)` is skipped whole by
                 // macro_token_tree_end above, so a preceding `!` here is
-                // unary negation of an ordinary call, not a macro
-                // (recheck25 P2-11).
+                // unary negation of an ordinary call, not a macro.
                 match loader_argument(tokens, k, slot) {
                     Some(name) => {
                         record.names.insert(name);
@@ -5365,7 +5358,7 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Fixt
     record
 }
 
-// recheck28 P2-12, P2-13, P2-15, P2-16, P2-17: labeled blocks, open-ended
+// labeled blocks, open-ended
 // ranges and qualified paths stay inside a header; a reference pattern in a
 // let chain still finds its body; raw identifiers name the same bindings as
 // their plain spellings; a combining mark continues an identifier; a block
@@ -5454,7 +5447,7 @@ fn owner() { build_and_run_fixture({ if true {} else {} \"hello.rf\" }); }
     );
 }
 
-// recheck8 C7: the fixture ownership check must not accept a mention in a
+// the fixture ownership check must not accept a mention in a
 // comment, and a `#[test]` inside a string is not a declaration.
 #[test]
 fn fixture_ownership_ignores_comments_and_strings() {
@@ -5483,7 +5476,7 @@ fn fixture_ownership_ignores_comments_and_strings() {
         "// #[test]\n// fn phantom() {}\n",
         "phantom"
     ));
-    // recheck12 T5: a block comment can hold a declaration-like sequence,
+    // a block comment can hold a declaration-like sequence,
     // and so can a multi-line raw or ordinary string literal. Neither is a
     // test declaration.
     let block_comment = "/*\n#[test]\nfn phantom() {}\n*/\n";
@@ -5520,7 +5513,7 @@ fn fixture_ownership_ignores_comments_and_strings() {
     );
     assert!(!declares_test(real_after_string, "hidden"));
 
-    // recheck12 T5: a fixture named in a plain `let` binding or a comment is
+    // a fixture named in a plain `let` binding or a comment is
     // not loaded by a fixture-loading call, while a call argument is.
     let stored_only = "#[test]\nfn loads() {\n    let label = \"arith.rf\";\n    // copy_fixture(&dir, \"arith.rf\");\n}\n";
     let bodies = fixture_mentions(stored_only);
@@ -5538,7 +5531,7 @@ fn fixture_ownership_ignores_comments_and_strings() {
     );
 }
 
-// recheck8 C7 / #176: a nested `fn` inside a test is its own scope. When the
+// / #176: a nested `fn` inside a test is its own scope. When the
 // inner function is never called, its loader call says nothing about what the
 // outer test loads, so it must not be attributed to the outer test (#177).
 #[test]
@@ -5657,7 +5650,7 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
         !outer.loads("arith.rf"),
         "a nested fn inside an argument list must not credit the outer test: {outer:?}"
     );
-    // recheck16 P2-04: a brace inside a const generic argument of the
+    // a brace inside a const generic argument of the
     // signature is not the body's opening brace, so the nested item is still
     // skipped and its loader is not credited to the outer test.
     let const_generic_brace = "#[test]\nfn outer() {\n    fn hidden() -> Tag<{ 1 + 1 }> {\n        build_and_run_fixture(\"arith.rf\");\n        1\n    }\n}\n";
@@ -5683,7 +5676,7 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
         "a nested function with a non-ASCII name must not credit the outer test: {outer:?}"
     );
 
-    // recheck16 P2-05: inert tokens are not evidence. A macro invocation,
+    // inert tokens are not evidence. A macro invocation,
     // an uncalled closure, and a string discarded in an argument block must
     // not credit the enclosing test.
     let macro_text =
@@ -5722,7 +5715,7 @@ fn fixture_ownership_excludes_uncalled_nested_functions() {
     );
 }
 
-// recheck17 P2-06 through P2-08: the ownership scan must read item
+// the ownership scan must read item
 // boundaries by groups, treat a macro token tree as inert, tell a closure
 // from the OR operator, and use only the helper's name slot. Each block
 // below is one counterexample from the review and its control.
@@ -5734,7 +5727,7 @@ fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
         record.loads(fixture)
     };
 
-    // P2-06: operators inside a parameter list's array length, a return
+    // operators inside a parameter list's array length, a return
     // type and a macro type do not shift the body's opening brace, so the
     // nested function stays skipped and the outer test keeps its own load.
     let shift_type = "#[test]\nfn owner() {\n    fn hidden(_: [u8; 1 << 1]) {\n        build_and_run_fixture(\"arith.rf\");\n    }\n    build_and_run_fixture(\"hello.rf\");\n}\n";
@@ -5794,7 +5787,7 @@ fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
         "a nested function named with U+2118 is skipped"
     );
 
-    // P2-07: a macro token tree at file scope is inert. It cannot add a
+    // a macro token tree at file scope is inert. It cannot add a
     // phantom test and cannot replace a real function's record.
     let file_scope_macro = "#[test]\nfn owner() { build_and_run_fixture(\"hello.rf\"); }\nconst _: &str = stringify!(#[test] fn owner() {\n    build_and_run_fixture(\"arith.rf\");\n});\n";
     let bodies = fixture_mentions(file_scope_macro);
@@ -5916,7 +5909,7 @@ fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
         "a macro definition never expands: {bodies:?}"
     );
 
-    // P2-08: only the helper's name slot counts. A tuple element, a
+    // only the helper's name slot counts. A tuple element, a
     // discarded inner block, a `let` binding and a temporary directory tag
     // are not the fixture the helper receives.
     let tuple_select = "#[test]\nfn owner() {\n    build_and_run_fixture((\"hello.rf\", stringify!(m!(\"arith.rf\"))).0);\n}\n";
@@ -5977,9 +5970,9 @@ fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
 /// A brace pair inside a backtick span is a placeholder only when the span
 /// starts with it (`` `{symbol}` `` or `` `{name}(...)` ``): a compact Reef
 /// code sample such as `` `fn f(x: Int) -> Int {x}` `` contains braces too
-/// and must not be flagged (recheck22 P3-02). The identifier follows the Rust
+/// and must not be flagged. The identifier follows the Rust
 /// identifier rules, so a Unicode name such as `{π}` is caught like `{type2}`
-/// and `{MAX}` (recheck21 P3-03).
+/// and `{MAX}`.
 fn shows_unsubstituted_placeholder(text: &str) -> bool {
     let chars: Vec<char> = text.chars().collect();
     let mut index = 0usize;
@@ -6014,7 +6007,7 @@ fn is_span_start(chars: &[char], index: usize) -> bool {
     index > 0 && chars[index - 1] == '`'
 }
 
-// recheck21 P3-03: the corpus scan must read a whole identifier, not stop at
+// the corpus scan must read a whole identifier, not stop at
 // the first digit or capital, and it must leave Reef code samples alone.
 #[test]
 fn placeholder_scan_reads_full_identifiers() {
@@ -6030,7 +6023,7 @@ fn placeholder_scan_reads_full_identifiers() {
     assert!(!shows_unsubstituted_placeholder(
         "empty {} and spaced { } braces"
     ));
-    // recheck22 P3-02: a compact Reef code sample in backticks is not a
+    // a compact Reef code sample in backticks is not a
     // placeholder, while a backticked placeholder and a Unicode identifier
     // still are.
     assert!(!shows_unsubstituted_placeholder(
@@ -6042,13 +6035,13 @@ fn placeholder_scan_reads_full_identifiers() {
     assert!(shows_unsubstituted_placeholder("use {π} here"));
 }
 
-// recheck21 P2-04 and P2-05: a test declaration and its fixture record come
+// a test declaration and its fixture record come
 // from the same enabled item. A disabled same-named item never contributes
 // its load or assertion, an always-false module hides its tests however the
 // attribute is written, and a visibility word keeps the pending cfg.
 #[test]
 fn disabled_items_do_not_supply_test_evidence() {
-    // P2-04: an enabled declaration with a disabled same-named item in
+    // an enabled declaration with a disabled same-named item in
     // either order must not borrow the disabled body's fixture.
     let disabled_first = "#[cfg(any())]\n#[test]\nfn owner() {\n    let r = build_and_run_fixture(\"hello.rf\");\n    assert_ran(&r, 0, \"hello\\n\");\n}\n#[test]\nfn owner() { let _ = build_and_run_fixture(\"div_zero.rf\"); }\n";
     assert!(declares_test(disabled_first, "owner"));
@@ -6075,7 +6068,7 @@ fn disabled_items_do_not_supply_test_evidence() {
         "two enabled same-named items must be recorded as unsupported: {bodies:?}"
     );
 
-    // P2-05: a disabled module hides its tests through `pub`, a trailing
+    // a disabled module hides its tests through `pub`, a trailing
     // comma in the attribute, and an inner `#![cfg(...)]`.
     assert!(
         !declares_test(
@@ -6116,7 +6109,7 @@ fn disabled_items_do_not_supply_test_evidence() {
     );
 }
 
-// recheck21 P2-08 and P2-09: a deferred body is not evidence, and the two
+// a deferred body is not evidence, and the two
 // scanners agree on the supported source patterns.
 fn loads(source: &str, owner: &str, fixture: &str) -> bool {
     let bodies = fixture_mentions(source);
@@ -6127,7 +6120,7 @@ fn loads(source: &str, owner: &str, fixture: &str) -> bool {
 
 #[test]
 fn deferred_bodies_are_not_evidence_and_scans_agree() {
-    // P2-08: an async future that is never polled, an `if false` branch and
+    // an async future that is never polled, an `if false` branch and
     // the argument of an unknown macro do not credit the enclosing test.
     let async_body = "#[test]\nfn owner() {\n    let _never = async { build_and_run_fixture(\"arith.rf\"); };\n    build_and_run_fixture(\"hello.rf\");\n}\n";
     assert!(
@@ -6150,7 +6143,7 @@ fn deferred_bodies_are_not_evidence_and_scans_agree() {
         !loads(unknown_macro, "owner", "arith.rf"),
         "an unknown macro's argument is not evaluated in the test's scope"
     );
-    // P2-09: a final block is kept as the tail, a macro statement before the
+    // a final block is kept as the tail, a macro statement before the
     // tail is a statement, and a match arm's leading bar is a pattern.
     let nested_block = "#[test]\nfn owner() { build_and_run_fixture({ { \"hello.rf\" } }); }\n";
     assert!(
@@ -6169,7 +6162,7 @@ fn deferred_bodies_are_not_evidence_and_scans_agree() {
         "a match arm's leading bar is a pattern, not a closure"
     );
     // An unsupported sibling load makes the whole body untrusted, even with
-    // a later literal load (recheck21 P2-09).
+    // a later literal load.
     let unsupported_sibling = "#[test]\nfn owner() { let n = \"fib.rf\"; build_and_run_fixture(n); build_and_run_fixture(\"hello.rf\"); }\n";
     let bodies = fixture_mentions(unsupported_sibling);
     let record = bodies.get("owner").expect("the owner is recorded");
@@ -6179,7 +6172,7 @@ fn deferred_bodies_are_not_evidence_and_scans_agree() {
     );
 }
 
-// recheck22 P2-05 and P2-07: a statically disabled cfg_attr or statement
+// a statically disabled cfg_attr or statement
 // block is not evidence, and a closure in a match arm is not executed.
 #[test]
 fn disabled_statements_and_arm_closures_are_not_evidence() {
@@ -6224,13 +6217,13 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
         "a parenthesised false condition does not run"
     );
     // A bare function reference beside a real load is not an unsupported
-    // slot (recheck22 P2-08).
+    // slot.
     let fn_reference = "#[test]\nfn owner() { let _h = build_and_run_fixture; build_and_run_fixture(\"hello.rf\"); }\n";
     assert!(
         loads(fn_reference, "owner", "hello.rf"),
         "a function reference is not a call with an unsupported slot"
     );
-    // recheck23 P2-07: a disabled block with a statement before the loader
+    // a disabled block with a statement before the loader
     // still hides the loader, and a live loader after a disabled block or a
     // disabled block-ended statement is still seen.
     let disabled_block_two = "#[test]\nfn owner() {\n    #[cfg(any())] { let _ = 0; build_and_run_fixture(\"hello.rf\"); }\n}\n";
@@ -6248,13 +6241,13 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
         loads(disabled_if_then_live, "owner", "hello.rf"),
         "a live loader after a disabled block-ended statement is a load"
     );
-    // recheck23 P2-08: a closure returned by `break` is not called.
+    // a closure returned by `break` is not called.
     let break_closure = "#[test]\nfn owner() { drop(loop { break || { build_and_run_fixture(\"hello.rf\"); }; }); }\n";
     assert!(
         !loads(break_closure, "owner", "hello.rf"),
         "a closure returned by break is not executed"
     );
-    // recheck24 P3-01: `break flag || { ... }` is a live disjunction, not a
+    // `break flag || { ... }` is a live disjunction, not a
     // closure; a labelled closure is still not called.
     let break_disjunction = "#[test]\nfn owner() { let flag = false; let _ = loop { break flag || { build_and_run_fixture(\"hello.rf\"); true }; }; }\n";
     assert!(
@@ -6266,7 +6259,7 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
         !loads(break_label_closure, "owner", "hello.rf"),
         "a labelled closure returned by break is not executed"
     );
-    // recheck24 P2-08: a disabled conditional whose header is a block hides
+    // a disabled conditional whose header is a block hides
     // its body, and an attribute run before a disabled `if` still stops at
     // that statement.
     let disabled_cond_block = "#[test]\nfn owner() { #[cfg(any())] if { true } { build_and_run_fixture(\"hello.rf\"); } }\n";
@@ -6279,7 +6272,7 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
         loads(disabled_attrs_live, "owner", "hello.rf"),
         "a live loader after a disabled attributed conditional is a load"
     );
-    // recheck25 P2-08: a disabled conditional whose condition continues with
+    // a disabled conditional whose condition continues with
     // an operator or postfix call hides its body, while a live block after a
     // disabled conditional is still seen.
     let disabled_cond_op = "#[test]\nfn owner() { #[cfg(any())] if { true } && true { build_and_run_fixture(\"hello.rf\"); } }\n";
@@ -6297,7 +6290,7 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
         loads(disabled_cond_then_block, "owner", "hello.rf"),
         "a live block after a disabled conditional is a load"
     );
-    // recheck25 P2-11: a negated loader call is still an ordinary call, so
+    // a negated loader call is still an ordinary call, so
     // its nonliteral slot poisons the body and its literal slot is a load.
     let negated_unsupported = "#[test]\nfn owner() { let n = \"fib.rf\"; let _ = !build_and_run_fixture(n).stdout.is_empty(); build_and_run_fixture(\"hello.rf\"); }\n";
     let bodies = fixture_mentions(negated_unsupported);
@@ -6319,7 +6312,7 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
         "a loader inside a macro token tree is not a load"
     );
 
-    // recheck26 P2-08 and P2-12: nested control headers and struct patterns
+    // nested control headers and struct patterns
     // stay disabled; a live block after a disabled if-let is seen; a keyword
     // followed by `!` is not a macro; a decimal-letter nested function name is
     // skipped; simple string escapes decode to the same spelling.
@@ -6361,7 +6354,7 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
         loads(keyword_bang_literal, "owner", "hello.rf"),
         "a negated literal condition is a load"
     );
-    // recheck27 P2-15: an escape outside the simple set makes the name slot
+    // an escape outside the simple set makes the name slot
     // unsupported instead of guessing a spelling; a quoted decoy name does
     // not satisfy a row for the inner text; raw and cooked spellings stay
     // distinct.
@@ -6417,7 +6410,7 @@ fn disabled_statements_and_arm_closures_are_not_evidence() {
     );
 }
 
-// recheck27 P2-11 and P2-14: a disabled header whose iterator or condition
+// a disabled header whose iterator or condition
 // uses a struct pattern, a const block or a generic function type hides its
 // body; a raw-keyword macro is a macro invocation and its argument is inert.
 #[test]
@@ -6463,7 +6456,7 @@ fn disabled_headers_and_raw_keyword_macros_are_not_evidence() {
     );
 }
 
-/// One diagnostic-repair example (review29 task 8/10): the failing program,
+/// One diagnostic-repair example: the failing program,
 /// the exact diagnostic fields it must produce, the edits applied to the
 /// failing source that fix it, and a nearby control program that is already
 /// legal. Each edit replaces the single occurrence of its `from` text with
@@ -6985,7 +6978,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
     reef::sema::check(&program).err()
 }
 
-/// Review29 tasks 8/10, strengthened after the second review: each repair
+/// tasks 8/10, strengthened after the second review: each repair
 /// row names the exact diagnostic fields, applies its edits to the failing
 /// source to produce the repaired program, checks that the rendered text and
 /// JSON forms carry the same fields, and re-runs the whole library pipeline

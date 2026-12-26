@@ -30,7 +30,7 @@ impl Parser<'_> {
     /// and `from_group = true`, so the group that would open the level past
     /// the bound is reported at that parenthesis rather than at the first
     /// token inside it, and is told to simplify the expression rather than
-    /// to remove blocks (recheck12 A7).
+    /// to remove blocks.
     fn expression_at(
         &mut self,
         location: Location,
@@ -48,12 +48,12 @@ impl Parser<'_> {
             // position, a leaf expression (a literal or a call argument
             // that has nothing to simplify) can only be brought under the
             // bound by removing an enclosing block; splitting `let`
-            // bindings moves the leaf without reducing the count (recheck7
-            // A6, recheck8 A9). If expression levels of their own (groups,
+            // bindings moves the leaf without reducing the count. If expression levels of their own
+            // (groups,
             // operators) are already open, the refused level is one of
             // those instead, so the expression help is the one that
             // applies; judging by the next token alone told a group's `(`
-            // to remove blocks (recheck11 A6).
+            // to remove blocks.
             let expression_levels = self.depth - self.block_depth;
             if !from_group
                 && (self.block_depth >= MAX_NESTING_DEPTH

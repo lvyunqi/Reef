@@ -98,7 +98,7 @@ diagnostic_codes! {
 ///
 /// Both fields are 64-bit so a source of any length the address space can
 /// hold keeps a one-based position: a `u32` counter would wrap or panic
-/// past 4,294,967,295 characters on one line or one file (recheck8 A10).
+/// past 4,294,967,295 characters on one line or one file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Location {
     /// One-based line number.
@@ -281,7 +281,7 @@ mod tests {
         assert_eq!(out, "\"a\\\"b\\\\c\\nd\\te\\u0001f\u{00e9}中\"");
     }
 
-    // recheck9: a position past `u32::MAX` and one at `u64::MAX` are
+    // a position past `u32::MAX` and one at `u64::MAX` are
     // rendered with every decimal digit in both the text location and the
     // JSON number; a cast to a narrower type anywhere would truncate them.
     #[test]

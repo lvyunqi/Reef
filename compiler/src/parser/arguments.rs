@@ -8,8 +8,7 @@ use super::*;
 impl Parser<'_> {
     /// The typed samples for every argument still owed by a declared
     /// callee after `given` arguments, joined for one suggestion. Unknown
-    /// callees and satisfied arities fall back to the next single sample
-    /// (recheck28 P2-09).
+    /// callees and satisfied arities fall back to the next single sample.
     fn remaining_argument_samples(&self, given: usize) -> String {
         let single = self.next_argument_sample(given);
         let Some(callee) = self.current_callee() else {
@@ -49,8 +48,8 @@ impl Parser<'_> {
 
     /// Describes what the calls enclosing the innermost argument list still
     /// need once that list closes: the remaining parameters of each enclosing
-    /// call and its closing `)`, innermost first (recheck28 P2-10). Returns
-    /// the text and how many `)` closers it already names (review29 P2-01).
+    /// call and its closing `)`, innermost first. Returns
+    /// the text and how many `)` closers it already names.
     fn enclosing_argument_tail(&self) -> (String, usize) {
         let frames = self.calls.len();
         if frames < 2 {
@@ -99,7 +98,7 @@ impl Parser<'_> {
 
     /// The end-of-file help for an argument list cut off after an argument:
     /// arity-aware for a declared callee, condition-aware for `print` inside
-    /// a condition, and a single sentence (recheck27 P2-09).
+    /// a condition, and a single sentence.
     fn eof_argument_list_help(&self, given: usize) -> String {
         let callee = self.current_callee();
         if let Some(block) = self.condition_base() {
@@ -117,8 +116,7 @@ impl Parser<'_> {
                 // `print` takes a variadic list; a finished list closes with
                 // `)`. When it sits inside another call's argument list, the
                 // `print(...)` itself must move to a statement (E1111) and
-                // the enclosing slot takes a value of its parameter type
-                // (recheck28 P2-10).
+                // the enclosing slot takes a value of its parameter type.
                 if self.calls.len() >= 2 {
                     let destination = if self.condition_base().is_some() {
                         "condition"
@@ -134,8 +132,7 @@ impl Parser<'_> {
                 // A `print` in a value position cannot be a value: name the
                 // value the position still needs after the statement moves,
                 // choosing the wording from the constraint's origin so a
-                // `return` value or assignment is not called a `let`
-                // (recheck28 P2-08, review30 P2-05).
+                // `return` value or assignment is not called a `let`.
                 if let Some(constraint) = self.enclosing_constraint()
                     && let Some(required) = constraint.required
                 {
@@ -194,10 +191,10 @@ impl Parser<'_> {
     }
 
     /// The completion steps a call whose argument list is cut off at end of
-    /// file still needs inside a condition (recheck28 P2-10). Returns the
+    /// file still needs inside a condition. Returns the
     /// step for the call's own position first, which must precede the
     /// enclosing calls' remaining parameters, and the step for the whole
-    /// condition second, after every enclosing call closes (review30 P2-01).
+    /// condition second, after every enclosing call closes.
     ///
     /// The call's own position is its innermost constraint. A call whose
     /// `Int` result fills a `Bool` operand or parameter is compared with an
@@ -209,7 +206,7 @@ impl Parser<'_> {
     /// compared when it produces an `Int` and moved when it produces unit.
     /// An inner call feeding an outer `Bool` parameter slot therefore never
     /// compares its own result, and an operator that already produces the
-    /// condition's `Bool` adds nothing (review30 P2-01).
+    /// condition's `Bool` adds nothing.
     fn condition_steps(&self) -> (Option<&'static str>, Option<&'static str>) {
         const COMPARE_CALL: &str =
             "then compare the call's result with an `Int` value (such as `== 0`)";
@@ -308,9 +305,9 @@ impl Parser<'_> {
     }
 
     /// `eof_help` plus the parameters the enclosing calls still owe once the
-    /// innermost argument list closes (recheck28 P2-10), and any condition
-    /// result step after them (review30 P2-01). The `)` each named enclosing
-    /// call will close is dropped from the owed list (review29 P2-01).
+    /// innermost argument list closes, and any condition
+    /// result step after them. The `)` each named enclosing
+    /// call will close is dropped from the owed list.
     fn eof_help_with_outer(&self, what: &str, suffix: &str) -> String {
         let (tail, named_parens) = self.enclosing_argument_tail();
         let (local_step, condition_step) = self.condition_steps();
@@ -393,13 +390,13 @@ impl Parser<'_> {
                         // A trailing comma still owes an argument: closing the
                         // list now would leave `f(1,)`, which the grammar
                         // rejects, so name the missing argument and the
-                        // closers of what is still open (recheck27 P2-09).
+                        // closers of what is still open.
                         // A trailing comma still owes an argument, unless
                         // the declared arity is already satisfied: then the
                         // comma itself is what must go. The condition and
                         // result type decide the rest of the edit, and the
                         // closer list keeps naming every delimiter still
-                        // owed (recheck27 P2-09, recheck28 P2-09).
+                        // owed.
                         let callee = self.current_callee();
                         let is_print = callee == Some("print");
                         let sig = callee.and_then(|name| self.declared.get(name).cloned());
@@ -414,7 +411,7 @@ impl Parser<'_> {
                         // A `print` inside another call's argument list cannot
                         // stay a nested value: closing it needs the move to a
                         // statement and a value of the enclosing parameter
-                        // type (recheck28 P2-10).
+                        // type.
                         let nested_print = is_print && self.calls.len() >= 2;
                         if nested_print {
                             let destination = if self.condition_base().is_some() {
@@ -430,7 +427,7 @@ impl Parser<'_> {
                         // Only a `print` that is itself the condition
                         // expression requires replacing the condition; an
                         // inner `print` feeding an outer `Bool` call does
-                        // not (review30 P2-01).
+                        // not.
                         let condition_is_print = is_print
                             && self.condition_base().is_some()
                             && self.calls.first().is_some_and(|f| f.callee == "print");
@@ -453,8 +450,7 @@ impl Parser<'_> {
                         // A trailing comma closes the current call before
                         // naming the enclosing calls' remaining parameters
                         // and the condition steps, so the completion stays in
-                        // the order the source must be written (review30
-                        // P2-02).
+                        // the order the source must be written.
                         let (tail, outer_named) = self.enclosing_argument_tail();
                         let current_named = if nested_print {
                             // The move sentence above already names the

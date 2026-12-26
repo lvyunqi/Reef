@@ -2276,7 +2276,7 @@ mod tests {
         assert!(!bytes.is_empty());
     }
 
-    // recheck9: a runtime trap location past `u32::MAX` and one at
+    // a runtime trap location past `u32::MAX` and one at
     // `u64::MAX` are written to the trap message table with every decimal
     // digit, so the message the program writes on standard error is not
     // truncated, and the object carries the complete message bytes.
