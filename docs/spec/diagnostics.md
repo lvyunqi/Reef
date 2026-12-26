@@ -115,8 +115,11 @@ expression's own shape:
   parameter the body still reads (mutable only when the body assigns to
   that parameter), or the value to print or remove when the removed return
   type had one. Calls to `main` in other functions are part of the same
-  edit: a pass-argument call, a consumed result and another function's
-  `main()` tail are named too. A used `main()` result names the sample its position
+  edit: a pass-argument call and a consumed result are named too, including
+  a `main()` operand of `==`/`!=` whose sibling has no syntactic type; a
+  `main()` tail call is named only when the enclosing function declares a
+  return type, because after the repair a unit function's `main()` tail is
+  a legal unit call. A used `main()` result names the sample its position
   requires: a comparison or arithmetic operand, an `if` condition, a `let`
   annotation or a call argument picks `Int` or `Bool` accordingly, an
   unconstrained use falls back to the former return type, and a discarded

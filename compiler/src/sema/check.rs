@@ -1636,20 +1636,21 @@ fn main_call_shape(
                 if matches!(op, BinOp::Eq | BinOp::Ne) {
                     // An equality operand takes the sibling's type when that
                     // type is clear from syntax; an unknown sibling leaves
-                    // the choice open (review29 P2-02).
+                    // the choice open but the operand is still consumed
+                    // (review29 P2-02, reopened).
                     let lhs_type = syntactic_main_type(lhs);
                     let rhs_type = syntactic_main_type(rhs);
                     visit(
                         lhs,
                         shape,
-                        rhs_type.map(|ty| MainUse::Expr(Some(ty))),
+                        Some(MainUse::Expr(rhs_type)),
                         functions,
                         program,
                     );
                     visit(
                         rhs,
                         shape,
-                        lhs_type.map(|ty| MainUse::Expr(Some(ty))),
+                        Some(MainUse::Expr(lhs_type)),
                         functions,
                         program,
                     );
@@ -1672,7 +1673,6 @@ fn main_call_shape(
         functions: &HashMap<String, usize>,
         program: &ast::Program,
         tail_consumed: bool,
-        own_body: bool,
         tail_type: Option<HType>,
     ) {
         for statement in &block.statements {
@@ -1694,9 +1694,7 @@ fn main_call_shape(
                     // An expression statement discards the call's result.
                     visit(inner, shape, None, functions, program)
                 }
-                Stmt::Block(body) => {
-                    walk(body, shape, params, functions, program, false, false, None)
-                }
+                Stmt::Block(body) => walk(body, shape, params, functions, program, false, None),
                 Stmt::If {
                     branches,
                     else_block,
@@ -1709,10 +1707,10 @@ fn main_call_shape(
                             functions,
                             program,
                         );
-                        walk(body, shape, params, functions, program, false, false, None);
+                        walk(body, shape, params, functions, program, false, None);
                     }
                     if let Some(body) = else_block {
-                        walk(body, shape, params, functions, program, false, false, None);
+                        walk(body, shape, params, functions, program, false, None);
                     }
                 }
                 Stmt::While { cond, body } => {
@@ -1723,11 +1721,9 @@ fn main_call_shape(
                         functions,
                         program,
                     );
-                    walk(body, shape, params, functions, program, false, false, None);
+                    walk(body, shape, params, functions, program, false, None);
                 }
-                Stmt::Loop { body } => {
-                    walk(body, shape, params, functions, program, false, false, None)
-                }
+                Stmt::Loop { body } => walk(body, shape, params, functions, program, false, None),
                 Stmt::Return {
                     value: Some(value), ..
                 } => visit(value, shape, Some(MainUse::Expr(None)), functions, program),
@@ -1737,11 +1733,13 @@ fn main_call_shape(
         if let Some(tail) = &block.tail
             && tail_consumed
         {
-            // A tail call to `main` in main's own body becomes a unit call,
-            // which already fits the repaired unit tail; in another
-            // function the call's result is that function's value and must
-            // be replaced (recheck28 P2-04, review29 P2-06).
-            let tail_use = if own_body && is_main_call(tail) {
+            // A tail call to `main` in a function that returns no value
+            // becomes a unit call, which already fits the repaired unit
+            // tail, whether that function is `main` itself or another
+            // unit function; in a function with a return type the call's
+            // result is that function's value and must be replaced
+            // (recheck28 P2-04, review29 P2-06, reopened).
+            let tail_use = if is_main_call(tail) && tail_type.is_none() {
                 None
             } else {
                 Some(MainUse::Expr(tail_type))
@@ -1755,7 +1753,6 @@ fn main_call_shape(
         param_names,
         functions,
         program,
-        true,
         true,
         None,
     );
@@ -1780,7 +1777,6 @@ fn main_call_shape(
                 functions,
                 program,
                 true,
-                false,
                 other_return,
             );
             s

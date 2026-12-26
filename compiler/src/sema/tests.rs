@@ -4142,4 +4142,43 @@ fn main(n: Int) {}");
         "{}",
         d.help
     );
+
+    // A unit tail call to `main` in another unit function becomes a legal
+    // unit tail once the signature is repaired, so it is not replaced; the
+    // reopened review29 P2-06 case.
+    let d = err("fn helper() { main() }
+fn main(n: Int) {}");
+    assert_eq!(d.code, codes::E1006);
+    assert!(!d.help.contains("replace every other call"), "{}", d.help);
+    assert!(
+        checked(
+            "fn helper() { main() }
+fn main() {}"
+        )
+        .is_ok()
+    );
+    let d = err("fn helper() { main() }
+fn main() -> Int { 1 }");
+    assert!(!d.help.contains("replace every other call"), "{}", d.help);
+
+    // An equality sibling whose syntactic type is unknown still consumes
+    // the call's result, so the replacement is named (reopened review29
+    // P2-02/P2-06).
+    let d = err("fn helper(x: Int) -> Bool { main() == x }
+fn main() -> Int { 1 }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `0`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper(x: Int) -> Bool { 0 == x }
+fn main() { }"
+        )
+        .is_ok()
+    );
 }

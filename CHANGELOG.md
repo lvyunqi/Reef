@@ -179,7 +179,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   restores the outer names. review29 P2-05 removes the parentheses of a
   removed `return` value from the owed closer list. review29 P2-06 walks
   every function for calls to `main`, so the signature help names a
-  pass-argument call, a consumed result and another function's tail call.
+  pass-argument call and a consumed result; after the follow-up fix, a
+  `main()` tail call is named only in a function that declares a return
+  type (a unit function's tail becomes a legal unit call), and an equality
+  operand whose sibling has no syntactic type still counts as consumed.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
