@@ -3967,6 +3967,65 @@ fn main() { g(); g(); print(0 == n(0)); }"
         )
         .is_ok()
     );
+
+    // A call whose own result already has the type the position needs:
+    // repairing its inner error is the whole edit, so the help names no
+    // return-type change in an annotated let, return, tail or argument.
+    for source in [
+        "fn id(x: Int) -> Int { x }
+fn main() { let a: Int = id(missing); }",
+        "fn id(x: Int) -> Int { x }
+fn f() -> Int { return id(missing); }
+fn main() { }",
+        "fn id(x: Int) -> Int { x }
+fn f() -> Int { id(missing) }
+fn main() { }",
+        "fn id(x: Int) -> Int { x }
+fn pair(y: Int) { }
+fn main() { pair(id(missing)); }",
+    ] {
+        let d = err(source);
+        assert_eq!(d.code, codes::E1001, "{source}");
+        assert_eq!(
+            d.help,
+            "declare the variable with `let missing: Int = ...;` before this use, or fix the spelling.",
+            "{source}"
+        );
+    }
+    let d = err("fn b(x: Int) -> Bool { x == 0 }
+fn main() { let a: Bool = b(missing); }");
+    assert_eq!(d.code, codes::E1001);
+    assert_eq!(
+        d.help,
+        "declare the variable with `let missing: Int = ...;` before this use, or fix the spelling."
+    );
+    // A mismatched return type still names the needed type.
+    let d = err("fn id(x: Int) -> Int { x }
+fn main() { let a: Bool = id(missing); }");
+    assert_eq!(d.code, codes::E1001);
+    assert!(
+        d.help
+            .contains("compare its result because the position needs a `Bool`"),
+        "{}",
+        d.help
+    );
+    let d = err("fn b(x: Int) -> Bool { x == 0 }
+fn main() { let a: Int = b(missing); }");
+    assert_eq!(d.code, codes::E1001);
+    assert!(
+        d.help.contains(
+            "use an `Int` expression instead of the call, because the call returns a `Bool`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn id(x: Int) -> Int { x }
+fn main() { let missing: Int = 1; let a: Int = id(missing); }"
+        )
+        .is_ok()
+    );
 }
 
 // a consumed `main` result names a sample of the type its

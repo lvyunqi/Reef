@@ -91,6 +91,11 @@ fn call_result_step(context: Context, needed: HType, result: HType) -> String {
             "call it as a statement first, then supply {} here, because the call returns no value",
             operand_article(needed)
         )
+    } else if needed == result {
+        // The call's own result already has the type the position needs, so
+        // repairing the call's inner error is the whole edit: nothing about
+        // the call's return type or position needs to change.
+        String::new()
     } else if needed == HType::Bool {
         "compare its result because the position needs a `Bool`".to_string()
     } else {

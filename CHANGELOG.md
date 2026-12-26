@@ -391,6 +391,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   id(missing)`) no longer drops the enclosing position step when the
   comparison's `Bool` result cannot satisfy an `Int` annotation or tail:
   the help now names the outer edit as well (review31 P2-01, REQ-072).
+  `call_result_step` now returns no position step when the call's own
+  non-unit result already matches the needed type, so an undefined name
+  in `let a: Int = id(missing);` no longer claims the call returns `Bool`
+  or asks to compare an already-`Bool` result; a mismatched return type
+  still names the needed type.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
