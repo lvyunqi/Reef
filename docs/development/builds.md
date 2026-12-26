@@ -32,8 +32,13 @@ space from an existing developer workspace.
 
 1. On a pull request or push to `main`, restore the exact key for the cache
    generation, OS, architecture, Rust pin and hash of the lockfile, both
-   manifests, optional Cargo configuration and workflow. No fallback keys
-   are configured. Fetch the locked Linux sources before timing the build.
+   manifests and optional Cargo configuration. The workflow file itself is
+   not part of the key, so a change to unrelated CI steps or documentation
+   does not invalidate the dependency cache; bump the generation suffix when
+   the toolchain pin or the storage contract changes. No fallback keys are
+   configured. Fetch the locked Linux sources before timing the build. The
+   build step also records the cache hit state and the restored target size
+   in the job summary, next to the build time and post-build target size.
 2. Build test executables, then run the full workspace suite on hits and
    misses alike. A cache hit only indicates archive restoration. Cargo can
    still decide to rebuild crates.

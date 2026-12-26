@@ -65,7 +65,11 @@ jobs:
             ${{ runner.temp }}/reef-target
             ${{ runner.temp }}/reef-cargo/registry/cache
             ${{ runner.temp }}/reef-cargo/registry/index
-          key: reef-v1-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'compiler/Cargo.toml', '.cargo/config.toml', '.github/workflows/ci.yml') }}
+          # The key pins the toolchain and the dependency inputs only: a change
+          # to unrelated workflow steps or docs must not invalidate the cache
+          # (M1 engineering pass). Bump the generation suffix when the storage
+          # contract (paths or cleanup) changes.
+          key: reef-v2-${{ runner.os }}-${{ runner.arch }}-1.97.0-${{ hashFiles('Cargo.lock', 'Cargo.toml', 'compiler/Cargo.toml', '.cargo/config.toml') }}
       - name: Fetch locked sources
         run: cargo fetch --locked --target x86_64-unknown-linux-gnu
       - name: Build tests and report time and disk use
@@ -83,6 +87,13 @@ jobs:
           }
           echo '| Test build | Time (ms) | Target (MiB) |' >> "$GITHUB_STEP_SUMMARY"
           echo '| --- | ---: | ---: |' >> "$GITHUB_STEP_SUMMARY"
+          echo "| Cache hit | ${CACHE_HIT:-false} | |" >> "$GITHUB_STEP_SUMMARY"
+          if [[ -d "$CARGO_TARGET_DIR" ]]; then
+            restored=$(du -sm "$CARGO_TARGET_DIR" | cut -f1)
+          else
+            restored=0
+          fi
+          echo "| Restored target (MiB) | $restored | |" >> "$GITHUB_STEP_SUMMARY"
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
             (
               export CARGO_TARGET_DIR="$RUNNER_TEMP/reef-baseline"
