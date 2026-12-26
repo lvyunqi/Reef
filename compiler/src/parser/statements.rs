@@ -288,16 +288,16 @@ impl Parser<'_> {
             Type::Int => HType::Int,
             Type::Bool => HType::Bool,
         });
-        if let Some(required) = initializer_requirement {
-            self.constraints.push(Constraint {
-                required: Some(required),
-                origin: ConstraintOrigin::LetInit,
-            });
-        }
+        // The initializer always needs a non-unit value, even without an
+        // annotation: an unannotated `let` pushes `required: None` so a
+        // `print` or unit call cut off at end of file still names moving the
+        // statement and initializing the binding.
+        self.constraints.push(Constraint {
+            required: initializer_requirement,
+            origin: ConstraintOrigin::LetInit,
+        });
         let init = self.expression();
-        if initializer_requirement.is_some() {
-            self.constraints.pop();
-        }
+        self.constraints.pop();
         self.open_closers.pop();
         let init = init?;
         if self.peek().kind == TokenKind::Eof {

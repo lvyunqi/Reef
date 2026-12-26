@@ -96,6 +96,34 @@ impl Parser<'_> {
         }
     }
 
+    /// The move-to-statement step for a `print` that sits as the whole value
+    /// of a `let` initializer, `return` value or assignment value (not a
+    /// condition and not a call argument), with no enclosing call.
+    fn print_value_position_step(&self) -> Option<String> {
+        let constraint = self.enclosing_constraint()?;
+        let (declared, sample) = match constraint.required {
+            Some(HType::Int) => ("Int", "0"),
+            Some(HType::Bool) => ("Bool", "false"),
+            _ => ("", ""),
+        };
+        match constraint.origin {
+            ConstraintOrigin::LetInit => Some(if declared.is_empty() {
+                "add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value such as `0`".to_string()
+            } else {
+                format!(
+                    "add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
+                )
+            }),
+            ConstraintOrigin::ReturnValue if !declared.is_empty() => Some(format!(
+                "add `)` to close the `print` call, write `;` after it, move the `print` before the `return`, and return a value of type `{declared}` (such as `{sample}`)"
+            )),
+            ConstraintOrigin::Assignment if !declared.is_empty() => Some(format!(
+                "add `)` to close the `print` call, write `;` after it, move the `print` before the assignment, and assign a value of type `{declared}` (such as `{sample}`)"
+            )),
+            _ => None,
+        }
+    }
+
     /// The end-of-file help for an argument list cut off after an argument:
     /// arity-aware for a declared callee, condition-aware for `print` inside
     /// a condition, and a single sentence.
@@ -133,32 +161,34 @@ impl Parser<'_> {
                 // value the position still needs after the statement moves,
                 // choosing the wording from the constraint's origin so a
                 // `return` value or assignment is not called a `let`.
-                if let Some(constraint) = self.enclosing_constraint()
-                    && let Some(required) = constraint.required
-                {
-                    let (declared, sample) = match required {
+                if let Some(constraint) = self.enclosing_constraint() {
+                    let typed = constraint.required.map(|required| match required {
                         HType::Int => ("Int", "0"),
                         HType::Bool => ("Bool", "false"),
                         HType::Unit => ("", ""),
+                    });
+                    let suffix = match (typed, constraint.origin) {
+                        (Some((declared, sample)), ConstraintOrigin::ReturnValue) => Some(format!(
+                            "add `)` to close the `print` call, write `;` after it, move the `print` before the `return`, and return a value of type `{declared}` (such as `{sample}`)"
+                        )),
+                        (Some((declared, sample)), ConstraintOrigin::Assignment) => Some(format!(
+                            "add `)` to close the `print` call, write `;` after it, move the `print` before the assignment, and assign a value of type `{declared}` (such as `{sample}`)"
+                        )),
+                        (Some((declared, sample)), ConstraintOrigin::LetInit) => Some(format!(
+                            "add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
+                        )),
+                        (Some((declared, sample)), ConstraintOrigin::Operand) => Some(format!(
+                            "add `)` to close the `print` call, write `;` after it, move the `print` before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
+                        )),
+                        (Some((declared, sample)), ConstraintOrigin::Argument) => Some(format!(
+                            "add `)` to close the `print` call, write `;` after it, move the `print` before the call, and pass a value of type `{declared}` (such as `{sample}`) instead"
+                        )),
+                        (None, ConstraintOrigin::LetInit) => Some(
+                            "add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value such as `0`".to_string()
+                        ),
+                        _ => None,
                     };
-                    if !declared.is_empty() {
-                        let suffix = match constraint.origin {
-                            ConstraintOrigin::ReturnValue => format!(
-                                "add `)` to close the `print` call, write `;` after it, move the `print` before the `return`, and return a value of type `{declared}` (such as `{sample}`)"
-                            ),
-                            ConstraintOrigin::Assignment => format!(
-                                "add `)` to close the `print` call, write `;` after it, move the `print` before the assignment, and assign a value of type `{declared}` (such as `{sample}`)"
-                            ),
-                            ConstraintOrigin::LetInit => format!(
-                                "add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
-                            ),
-                            ConstraintOrigin::Operand => format!(
-                                "add `)` to close the `print` call, write `;` after it, move the `print` before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
-                            ),
-                            ConstraintOrigin::Argument => format!(
-                                "add `)` to close the `print` call, write `;` after it, move the `print` before the call, and pass a value of type `{declared}` (such as `{sample}`) instead"
-                            ),
-                        };
+                    if let Some(suffix) = suffix {
                         return self.eof_help("`)`", &suffix, &[]);
                     }
                 }
@@ -436,11 +466,25 @@ impl Parser<'_> {
                                 ", write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
                             );
                         }
-                        let (local_step, condition_step) = if condition_is_print {
-                            (None, None)
-                        } else {
-                            self.condition_steps()
-                        };
+                        // A `print` that is the whole initializer/return value
+                        // or assignment value (not a condition and not inside
+                        // an enclosing call) must still move to a statement
+                        // and leave a value for that position.
+                        let value_print_step =
+                            if is_print && !condition_is_print && self.calls.len() == 1 {
+                                self.print_value_position_step()
+                            } else {
+                                None
+                            };
+                        if let Some(step) = &value_print_step {
+                            suffix.push_str(&format!(", {step}"));
+                        }
+                        let (local_step, condition_step) =
+                            if condition_is_print || value_print_step.is_some() {
+                                (None, None)
+                            } else {
+                                self.condition_steps()
+                            };
                         let local = local_step
                             .map(|step| format!(", {step}"))
                             .unwrap_or_default();

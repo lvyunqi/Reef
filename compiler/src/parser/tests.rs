@@ -2014,6 +2014,58 @@ fn unfinished_return_condition_and_binding_name_their_destination() {
         "{}",
         d.help
     );
+    // An unannotated `let` still requires a non-unit value, so a `print`
+    // initializer cut off at end of file names moving it to a statement and
+    // initializing the binding, and the trailing-comma form does too.
+    let d = parse_err("fn main() { let x = print(1");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains("move the `print` before the `let`")
+            && d.help
+                .contains("initialize the variable with a value such as `0`"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { print(1); let x = 0; }"));
+    let d = parse_err("fn main() { let x = print(1,");
+    assert!(
+        d.help.contains("write an argument after `,` (such as `0`)")
+            && d.help.contains("move the `print` before the `let`")
+            && d.help
+                .contains("initialize the variable with a value such as `0`"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { print(1, 0); let x = 0; }"));
+    let d = parse_err("fn main() { let x: Int = print(1,");
+    assert!(
+        d.help.contains("write an argument after `,` (such as `0`)")
+            && d.help.contains("move the `print` before the `let`")
+            && d.help
+                .contains("initialize the variable with a value of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    let d = parse_err("fn main() {} fn f() -> Int { return print(1,");
+    assert!(
+        d.help.contains("write an argument after `,` (such as `0`)")
+            && d.help.contains("move the `print` before the `return`")
+            && d.help
+                .contains("return a value of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn main() {} fn f() -> Int { print(1, 0); return 0; }"
+    ));
+    let d = parse_err("fn main() { let mut x = 0; x = print(1,");
+    assert!(
+        d.help.contains("move the `print` before the assignment")
+            && d.help
+                .contains("assign a value of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
 }
 
 // nested argument completion keeps the enclosing call's
