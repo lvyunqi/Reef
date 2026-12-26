@@ -1559,23 +1559,40 @@ enum MainUse {
     Expr(Option<HType>),
 }
 
-/// The type a literal or a simple operator-typed expression fixes from its
-/// syntax alone, for naming the sibling of a `main` call in an equality
-/// (review29 P2-02).
-fn syntactic_main_type(expr: &ast::Expr) -> Option<HType> {
+/// The type a literal, a parameter or a simple operator-typed expression
+/// fixes from its syntax alone, for naming the sibling of a `main` call in
+/// an equality (review29 P2-02, reopened: parameters and called functions
+/// count too).
+fn syntactic_main_type(
+    expr: &ast::Expr,
+    params: &[(String, HType)],
+    functions: &HashMap<String, usize>,
+    program: &ast::Program,
+) -> Option<HType> {
     match &expr.kind {
         ast::ExprKind::Int(_) => Some(HType::Int),
         ast::ExprKind::Bool(_) => Some(HType::Bool),
-        ast::ExprKind::Paren(inner) => syntactic_main_type(inner),
+        ast::ExprKind::Paren(inner) => syntactic_main_type(inner, params, functions, program),
         ast::ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
         ast::ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
+        ast::ExprKind::Var { name, .. } => params
+            .iter()
+            .rev()
+            .find(|(param, _)| param == name)
+            .map(|(_, ty)| *ty),
+        ast::ExprKind::Call { name, .. } => functions.get(name.as_str()).and_then(|&index| {
+            program.functions[index].return_type.map(|ty| match ty {
+                ast::Type::Int => HType::Int,
+                ast::Type::Bool => HType::Bool,
+            })
+        }),
         _ => None,
     }
 }
 
 fn main_call_shape(
     block: &ast::Block,
-    param_names: &[String],
+    param_names: &[(String, HType)],
     functions: &HashMap<String, usize>,
     program: &ast::Program,
 ) -> MainCallShape {
@@ -1590,6 +1607,7 @@ fn main_call_shape(
         expr: &ast::Expr,
         shape: &mut MainCallShape,
         use_kind: Option<MainUse>,
+        params: &[(String, HType)],
         functions: &HashMap<String, usize>,
         program: &ast::Program,
     ) {
@@ -1618,19 +1636,40 @@ fn main_call_shape(
                         });
                     for (i, arg) in args.iter().enumerate() {
                         let ty = param_types.as_ref().and_then(|v| v.get(i).copied());
-                        visit(arg, shape, Some(MainUse::Expr(ty)), functions, program);
+                        visit(
+                            arg,
+                            shape,
+                            Some(MainUse::Expr(ty)),
+                            params,
+                            functions,
+                            program,
+                        );
                     }
                 }
             }
             ExprKind::Print { args, .. } => {
                 for arg in args {
-                    visit(arg, shape, Some(MainUse::Expr(None)), functions, program);
+                    visit(
+                        arg,
+                        shape,
+                        Some(MainUse::Expr(None)),
+                        params,
+                        functions,
+                        program,
+                    );
                 }
             }
-            ExprKind::Paren(inner) => visit(inner, shape, use_kind, functions, program),
+            ExprKind::Paren(inner) => visit(inner, shape, use_kind, params, functions, program),
             ExprKind::Unary { op, operand, .. } => {
                 let ty = Some(HType::unary_result(*op));
-                visit(operand, shape, Some(MainUse::Expr(ty)), functions, program);
+                visit(
+                    operand,
+                    shape,
+                    Some(MainUse::Expr(ty)),
+                    params,
+                    functions,
+                    program,
+                );
             }
             ExprKind::Binary { op, lhs, rhs, .. } => {
                 if matches!(op, BinOp::Eq | BinOp::Ne) {
@@ -1638,12 +1677,13 @@ fn main_call_shape(
                     // type is clear from syntax; an unknown sibling leaves
                     // the choice open but the operand is still consumed
                     // (review29 P2-02, reopened).
-                    let lhs_type = syntactic_main_type(lhs);
-                    let rhs_type = syntactic_main_type(rhs);
+                    let lhs_type = syntactic_main_type(lhs, params, functions, program);
+                    let rhs_type = syntactic_main_type(rhs, params, functions, program);
                     visit(
                         lhs,
                         shape,
                         Some(MainUse::Expr(rhs_type)),
+                        params,
                         functions,
                         program,
                     );
@@ -1651,13 +1691,28 @@ fn main_call_shape(
                         rhs,
                         shape,
                         Some(MainUse::Expr(lhs_type)),
+                        params,
                         functions,
                         program,
                     );
                 } else {
                     let ty = Some(HType::binary_operand(*op));
-                    visit(lhs, shape, Some(MainUse::Expr(ty)), functions, program);
-                    visit(rhs, shape, Some(MainUse::Expr(ty)), functions, program);
+                    visit(
+                        lhs,
+                        shape,
+                        Some(MainUse::Expr(ty)),
+                        params,
+                        functions,
+                        program,
+                    );
+                    visit(
+                        rhs,
+                        shape,
+                        Some(MainUse::Expr(ty)),
+                        params,
+                        functions,
+                        program,
+                    );
                 }
             }
             _ => {}
@@ -1669,7 +1724,7 @@ fn main_call_shape(
     fn walk(
         block: &ast::Block,
         shape: &mut MainCallShape,
-        params: &[String],
+        params: &[(String, HType)],
         functions: &HashMap<String, usize>,
         program: &ast::Program,
         tail_consumed: bool,
@@ -1681,18 +1736,28 @@ fn main_call_shape(
                     init,
                     shape,
                     Some(MainUse::Let(ty.map(param_type))),
+                    params,
                     functions,
                     program,
                 ),
                 Stmt::Assign { name, value, .. } => {
-                    if params.iter().any(|param| param == name) && !shape.written.contains(name) {
+                    if params.iter().any(|(param, _)| param == name)
+                        && !shape.written.contains(name)
+                    {
                         shape.written.push(name.clone());
                     }
-                    visit(value, shape, Some(MainUse::Expr(None)), functions, program);
+                    visit(
+                        value,
+                        shape,
+                        Some(MainUse::Expr(None)),
+                        params,
+                        functions,
+                        program,
+                    );
                 }
                 Stmt::Expr { expr: inner } => {
                     // An expression statement discards the call's result.
-                    visit(inner, shape, None, functions, program)
+                    visit(inner, shape, None, params, functions, program)
                 }
                 Stmt::Block(body) => walk(body, shape, params, functions, program, false, None),
                 Stmt::If {
@@ -1704,6 +1769,7 @@ fn main_call_shape(
                             cond,
                             shape,
                             Some(MainUse::Expr(Some(HType::Bool))),
+                            params,
                             functions,
                             program,
                         );
@@ -1718,6 +1784,7 @@ fn main_call_shape(
                         cond,
                         shape,
                         Some(MainUse::Expr(Some(HType::Bool))),
+                        params,
                         functions,
                         program,
                     );
@@ -1726,7 +1793,14 @@ fn main_call_shape(
                 Stmt::Loop { body } => walk(body, shape, params, functions, program, false, None),
                 Stmt::Return {
                     value: Some(value), ..
-                } => visit(value, shape, Some(MainUse::Expr(None)), functions, program),
+                } => visit(
+                    value,
+                    shape,
+                    Some(MainUse::Expr(None)),
+                    params,
+                    functions,
+                    program,
+                ),
                 _ => {}
             }
         }
@@ -1744,7 +1818,7 @@ fn main_call_shape(
             } else {
                 Some(MainUse::Expr(tail_type))
             };
-            visit(tail, shape, tail_use, functions, program);
+            visit(tail, shape, tail_use, params, functions, program);
         }
     }
     walk(
@@ -1763,7 +1837,19 @@ fn main_call_shape(
         if std::ptr::eq(other, main_function_in(program)) {
             continue;
         }
-        let other_params: Vec<String> = other.params.iter().map(|p| p.name.clone()).collect();
+        let other_params: Vec<(String, HType)> = other
+            .params
+            .iter()
+            .map(|p| {
+                (
+                    p.name.clone(),
+                    match p.ty {
+                        ast::Type::Int => HType::Int,
+                        ast::Type::Bool => HType::Bool,
+                    },
+                )
+            })
+            .collect();
         let other_return = other.return_type.map(|ty| match ty {
             ast::Type::Int => HType::Int,
             ast::Type::Bool => HType::Bool,
@@ -1826,10 +1912,18 @@ fn main_sample(types: &[Option<HType>], former: Option<HType>) -> &'static str {
 
 fn bad_main_signature(function: &ast::Function, program: &ast::Program) -> Diagnostic {
     let location = &function.name_loc;
-    let param_names: Vec<String> = function
+    let param_names: Vec<(String, HType)> = function
         .params
         .iter()
-        .map(|param| param.name.clone())
+        .map(|param| {
+            (
+                param.name.clone(),
+                match param.ty {
+                    ast::Type::Int => HType::Int,
+                    ast::Type::Bool => HType::Bool,
+                },
+            )
+        })
         .collect();
     let functions: HashMap<String, usize> = program
         .functions
