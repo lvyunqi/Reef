@@ -292,7 +292,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   parser (`expression`, `expression_height`, `expression_at`,
   `enter_nesting_at`, `binary`, `unary` and `primary`) moved to
   `parser/expressions.rs`, so `parser/mod.rs` now keeps only functions,
-  declarations and shared helpers; behavior is unchanged.
+  declarations and shared helpers; behavior is unchanged. The misplaced
+  doc comments that had accrued on `fresh_function_name` since the module
+  split moved back to `next_argument_sample` and `arguments` in
+  `parser/arguments.rs`; no behavior change.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

@@ -31,6 +31,8 @@ impl Parser<'_> {
         samples.join(", ")
     }
 
+    /// The parameter-type sample for the next argument of a declared
+    /// callee, or `0` when the callee or its next parameter is unknown.
     fn next_argument_sample(&self, given: usize) -> &'static str {
         let Some(callee) = self.current_callee() else {
             return "0";
@@ -331,6 +333,12 @@ impl Parser<'_> {
         }
     }
 
+    /// Parses the argument list of a call after its opening `(` and consumes
+    /// the closing `)`.
+    ///
+    /// Returns the arguments and the number of levels the call adds below the
+    /// level it is parsed at: a call with no arguments adds none, and a call
+    /// with arguments adds one above its tallest argument.
     pub(super) fn arguments(&mut self, callee: &str) -> Result<(Vec<Expr>, u32), Diagnostic> {
         let mut args = Vec::new();
         self.open_closers.push(Closer::Paren);
