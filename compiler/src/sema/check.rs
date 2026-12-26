@@ -4,12 +4,7 @@ use crate::ast::{self, BinOp, ExprKind, Stmt, Type, UnOp};
 use crate::diag::{Diagnostic, Location, codes};
 use crate::hir::{self, HType};
 
-/// The largest number of parameters one function declaration may have.
-///
-/// The backend addresses a block's parameters with a 16-bit index, so a list
-/// longer than that cannot be compiled. The limit is set far below the
-/// backend's own bound, where no hand-written declaration comes near it.
-pub const MAX_FUNCTION_PARAMETERS: u32 = 1024;
+pub use crate::ast::MAX_FUNCTION_PARAMETERS;
 
 /// Checks a parsed program and lowers it to the typed intermediate form.
 pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {

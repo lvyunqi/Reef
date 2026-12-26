@@ -241,7 +241,9 @@ expression's own shape:
   removing the extra argument, and a `print` nested as an argument of
   another call names moving the statement and passing a value. An
   end-of-file position that M1 restricts further names the restriction:
-  `fn main(` asks for `) {}`;
+  `fn main(` asks for `) {}`, and a parameter list that already reached the
+  limit of 1024 names removing the trailing comma or the extra parameter
+  past the limit instead of completing one that `E0205` rejects;
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a

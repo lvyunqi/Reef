@@ -2661,3 +2661,93 @@ fn pred(x: Int, y: Int) -> Bool { true }
 fn main() { if pred(n(1, 0), 0) { } }"
     ));
 }
+
+// review30 P3-01: a parameter list that already reached the limit names the
+// removal instead of completing a parameter the checker would reject with
+// E0205.
+#[test]
+fn parameter_limit_at_end_of_file_names_the_removal() {
+    let params = |n: usize| -> String {
+        (0..n)
+            .map(|i| format!("p{i}: Int"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let limit = MAX_FUNCTION_PARAMETERS as usize;
+
+    let d = parse_err(&format!("fn f({},", params(limit)));
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains("remove the `,` after the last parameter")
+            && d.help.contains("at most 1024 parameters")
+            && !d.help.contains("write a parameter name"),
+        "{}",
+        d.help
+    );
+    assert!(checks(&format!(
+        "fn f({}) {{ }}\nfn main() {{ }}",
+        params(limit)
+    )));
+
+    // Below the limit the parameter completion is unchanged.
+    let d = parse_err(&format!("fn f({},", params(limit - 1)));
+    assert!(
+        d.help
+            .contains("write a parameter name with a type such as `y: Int`"),
+        "{}",
+        d.help
+    );
+    assert!(checks(&format!(
+        "fn f({}) {{ }}\nfn main() {{ }}",
+        params(limit)
+    )));
+
+    // A started extra parameter is removed together with its comma.
+    let d = parse_err(&format!("fn f({}, p", params(limit)));
+    assert!(
+        d.help
+            .contains("remove the `,` and the extra parameter past the limit of 1024"),
+        "{}",
+        d.help
+    );
+    assert!(!d.help.contains("write `:`"), "{}", d.help);
+    assert!(checks(&format!(
+        "fn f({}) {{ }}\nfn main() {{ }}",
+        params(limit)
+    )));
+
+    let d = parse_err(&format!("fn f({}, p: Int", params(limit)));
+    assert!(
+        d.help
+            .contains("remove the extra parameters past the limit of 1024"),
+        "{}",
+        d.help
+    );
+    assert!(
+        !d.help.contains("write `)` after the parameter list"),
+        "{}",
+        d.help
+    );
+    assert!(checks(&format!(
+        "fn f({}) {{ }}\nfn main() {{ }}",
+        params(limit)
+    )));
+
+    // A list that is already over the limit names removing the excess, and
+    // the reserved `print` name is still told to rename.
+    let d = parse_err(&format!("fn f({},", params(limit + 1)));
+    assert!(
+        d.help
+            .contains("remove the extra parameters past the limit of 1024"),
+        "{}",
+        d.help
+    );
+    let d = parse_err(&format!("fn print({},", params(limit)));
+    assert!(
+        d.help
+            .contains("rename the function away from the reserved builtin `print`")
+            && d.help.contains("remove the `,` after the last parameter"),
+        "{}",
+        d.help
+    );
+}

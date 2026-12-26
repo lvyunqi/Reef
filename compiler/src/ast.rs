@@ -7,6 +7,16 @@
 
 use crate::diag::Location;
 
+/// The largest number of parameters one function declaration may have
+/// (REQ-042).
+///
+/// The backend addresses a block's parameters with a 16-bit index, so a list
+/// longer than that cannot be compiled. The limit is set far below the
+/// backend's own bound, where no hand-written declaration comes near it. It
+/// lives in the syntax module because both the parser's end-of-file
+/// completions and the checker's declaration rules read it.
+pub const MAX_FUNCTION_PARAMETERS: u32 = 1024;
+
 /// A type that can be written in an annotation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Type {

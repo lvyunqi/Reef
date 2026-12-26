@@ -4,7 +4,10 @@
 //! first syntax error and reports it as a [`Diagnostic`]. The parser does not
 //! resolve names or types; it only checks the shape of the program.
 
-use crate::ast::{BinOp, Block, Expr, ExprKind, Function, Param, Program, Stmt, Type, UnOp};
+use crate::ast::{
+    BinOp, Block, Expr, ExprKind, Function, MAX_FUNCTION_PARAMETERS, Param, Program, Stmt, Type,
+    UnOp,
+};
 use crate::diag::{Diagnostic, Location, codes};
 use crate::hir::HType;
 use crate::lexer::{Token, TokenKind, describe};
@@ -1581,6 +1584,13 @@ impl Parser<'_> {
                     return Err(self.main_parameter_at_eof("a parameter name"));
                 }
                 if !is_main && self.peek().kind == TokenKind::Eof {
+                    if params.len() >= MAX_FUNCTION_PARAMETERS as usize {
+                        return Err(self.parameter_limit_at_eof(
+                            function_name,
+                            params.len(),
+                            false,
+                        ));
+                    }
                     let help = if function_name == "print" {
                         format!(
                             "rename the function away from the reserved builtin `print`, then write a parameter name with a type such as `{}`, `)` and `{{ }}` for the body at the end of the file.",
@@ -1610,6 +1620,9 @@ impl Parser<'_> {
                     return Err(self.main_parameter_at_eof("`:` after the parameter name"));
                 }
                 if !is_main && self.peek().kind == TokenKind::Eof {
+                    if params.len() >= MAX_FUNCTION_PARAMETERS as usize {
+                        return Err(self.parameter_limit_at_eof(function_name, params.len(), true));
+                    }
                     return Err(Diagnostic::new(
                         codes::E0201,
                         self.peek().location,
@@ -1623,6 +1636,12 @@ impl Parser<'_> {
                 if is_main && self.peek().kind == TokenKind::Eof {
                     return Err(self.main_parameter_at_eof("a type, `Int` or `Bool`"));
                 }
+                if !is_main
+                    && self.peek().kind == TokenKind::Eof
+                    && params.len() >= MAX_FUNCTION_PARAMETERS as usize
+                {
+                    return Err(self.parameter_limit_at_eof(function_name, params.len(), true));
+                }
                 let ty = self.type_name()?;
                 params.push(Param {
                     name: param_name,
@@ -1631,6 +1650,12 @@ impl Parser<'_> {
                 });
                 if is_main && self.peek().kind == TokenKind::Eof {
                     return Err(self.main_parameter_at_eof("`)` after the parameter list"));
+                }
+                if !is_main
+                    && self.peek().kind == TokenKind::Eof
+                    && params.len() > MAX_FUNCTION_PARAMETERS as usize
+                {
+                    return Err(self.parameter_limit_at_eof(function_name, params.len(), true));
                 }
                 if self.peek().kind == TokenKind::Comma {
                     self.bump();
@@ -1641,6 +1666,46 @@ impl Parser<'_> {
         }
         self.expect(&TokenKind::RParen, "`)` after the parameter list")?;
         Ok(params)
+    }
+
+    /// Reports an end-of-file completion inside a non-`main` parameter list
+    /// that already reached the limit of REQ-042: adding another parameter
+    /// would fail `E0205`, so the help names the removal that leaves a legal
+    /// declaration (review30 P3-01).
+    ///
+    /// `extra_started` is whether the next parameter has begun (its name or
+    /// `: type` is already written); removing only the comma would then leave
+    /// that parameter in the list. `given` is how many parameters are already
+    /// complete, so an already-oversized list names removing the excess ones.
+    fn parameter_limit_at_eof(
+        &self,
+        function_name: &str,
+        given: usize,
+        extra_started: bool,
+    ) -> Diagnostic {
+        let rename = if function_name == "print" {
+            "rename the function away from the reserved builtin `print`, and "
+        } else {
+            ""
+        };
+        let removal = if given > MAX_FUNCTION_PARAMETERS as usize {
+            format!("remove the extra parameters past the limit of {MAX_FUNCTION_PARAMETERS}")
+        } else if extra_started {
+            format!(
+                "remove the `,` and the extra parameter past the limit of {MAX_FUNCTION_PARAMETERS}"
+            )
+        } else {
+            "remove the `,` after the last parameter".to_string()
+        };
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected a parameter name, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            format!(
+                "{rename}{removal}, then write `)` to close the parameter list and `{{ }}` for the body at the end of the file; a function declaration may have at most {MAX_FUNCTION_PARAMETERS} parameters."
+            ),
+        )
     }
 
     /// Reports an end-of-file error inside a `main` parameter list once a
