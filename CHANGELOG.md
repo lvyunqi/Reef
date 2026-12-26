@@ -177,7 +177,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   review29 P2-04 records each `let` binding's type in its block scope, so a
   shadowing `let` decides a completion inside that block and an inner block
   restores the outer names. review29 P2-05 removes the parentheses of a
-  removed `return` value from the owed closer list.
+  removed `return` value from the owed closer list. review29 P2-06 walks
+  every function for calls to `main`, so the signature help names a
+  pass-argument call, a consumed result and another function's tail call.
   recheck28 P2-01 closes the position step for a unit call: when an
   argument fails, the enclosing initializer, `print` argument, return
   operand, unit return and comparison each name the value or statement the

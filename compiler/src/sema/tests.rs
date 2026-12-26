@@ -4077,3 +4077,69 @@ fn main() { }"
         .is_ok()
     );
 }
+
+// review29 P2-06: changing the `main` signature accounts for calls to
+// `main` in other functions too: arguments, a consumed result and a tail.
+#[test]
+fn main_signature_help_names_calls_in_other_functions() {
+    let d = err("fn helper() { main(1); }
+fn main(n: Int) {}");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help
+            .contains("remove the argument from every call to `main`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() { main(); }
+fn main() {}"
+        )
+        .is_ok()
+    );
+
+    let d = err("fn helper() -> Int { main() }
+fn main() -> Int { 1 }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `0`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Int { 0 }
+fn main() { }"
+        )
+        .is_ok()
+    );
+
+    let d = err("fn helper() { let x = main(); print(x); }
+fn main() -> Int { 1 }");
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `0`"),
+        "{}",
+        d.help
+    );
+    let d = err("fn helper() { if main() {} }
+fn main() -> Bool { true }");
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `false`"
+        ),
+        "{}",
+        d.help
+    );
+    // A discarded call in another function still needs no replacement.
+    let d = err("fn helper() { main(); }
+fn main(n: Int) {}");
+    assert!(
+        d.help == "declare `main` as `fn main() { ... }`.",
+        "{}",
+        d.help
+    );
+}
