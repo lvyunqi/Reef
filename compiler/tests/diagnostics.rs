@@ -6796,6 +6796,84 @@ fn main() -> Int { 1 }",
         control: "fn helper() -> Bool { let x = true; let y = x; y == true }
 fn main() { }",
     },
+    Repair {
+        name: "review30_assignment_constraint",
+        source: "fn main() { let mut x = 0; x = (true",
+        code: "E0201",
+        line: 1,
+        column: 37,
+        message: "expected `)` to close the parenthesised expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "replace the value inside the parentheses with an expression of type `Int` (such as `0`), write `)` to close the parenthesised expression at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("x = (true", "x = (0); }")],
+        control: "fn main() { let mut x = 0; x = 2; }",
+    },
+    Repair {
+        name: "review30_return_print_origin",
+        source: "fn main() {} fn f() -> Int { return print(1",
+        code: "E0201",
+        line: 1,
+        column: 44,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the `print` call, write `;` after it, move the `print` before the `return`, and return a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `}`.",
+        edits: &[("return print(1", "print(1); return 0; }")],
+        control: "fn main() {} fn f() -> Int { print(1); return 2; }",
+    },
+    Repair {
+        name: "review30_nested_condition",
+        source: "fn n(x: Int) -> Int { x }\nfn pred(x: Int) -> Bool { true }\nfn main() { if pred(n(1",
+        code: "E0201",
+        line: 3,
+        column: 24,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, add `)` to close the argument list at the end of the file, then write `{ }` for the block after the condition, then close the remaining open blocks or parentheses with `}`.",
+        edits: &[("if pred(n(1", "if pred(n(1)) { } }")],
+        control: "fn n(x: Int) -> Int { x }\nfn pred(x: Int) -> Bool { true }\nfn main() { if pred(2) { } }",
+    },
+    Repair {
+        name: "review30_nested_trailing_comma",
+        source: "fn n(x: Int, y: Int) -> Int { x }\nfn pair(x: Int, y: Bool) {}\nfn main() { pair(n(1,",
+        code: "E0201",
+        line: 3,
+        column: 22,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write an argument after `,` (such as `0`), add `)` to close the argument list, add `, false` for the remaining parameter and `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("pair(n(1,", "pair(n(1, 0), false); }")],
+        control: "fn n(x: Int, y: Int) -> Int { x }\nfn pair(x: Int, y: Bool) {}\nfn main() { pair(1, true); }",
+    },
+    Repair {
+        name: "review30_conflicting_assignment_help",
+        source: "fn main() { let mut x: Int = true; x = 1; if x {} }",
+        code: "E1101",
+        line: 1,
+        column: 30,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expected type to `Bool` and change the assigned value to a `Bool` value such as `false`; the binding is used where a `Bool` is required.",
+        edits: &[(
+            "let mut x: Int = true; x = 1;",
+            "let mut x: Bool = false; x = false;",
+        )],
+        control: "fn main() { let mut y: Bool = true; y = false; if y {} }",
+    },
+    Repair {
+        name: "review30_conflicting_use_help",
+        source: "fn main() { let x: Int = true; print(x + 1); if x {} }",
+        code: "E1101",
+        line: 1,
+        column: 26,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the binding and its uses to one type: the binding is used where both `Int` and `Bool` are required, so changing only the annotation or the initializer still leaves a use rejected.",
+        edits: &[(
+            "let x: Int = true; print(x + 1); if x {}",
+            "let x: Int = 1; print(x + 1); if x == 1 {}",
+        )],
+        control: "fn main() { let x: Int = 2; print(x + 2); if x == 2 {} }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -6834,7 +6912,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 28, "the repair table has 28 rows");
+    assert_eq!(REPAIRS.len(), 34, "the repair table has 34 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

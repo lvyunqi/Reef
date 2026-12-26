@@ -253,7 +253,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   engineering item 8). The binary operator arm in `sema/check.rs` now reads
   the operand type from `HType::binary_operand` instead of keeping its own
   operator table, so the checker and parser share one rule (review30
-  engineering item 9).
+  engineering item 9). The repair-verification table in
+  `compiler/tests/diagnostics.rs` gains six review30 rows: the assignment
+  value constraint, the `return print` origin, the nested condition and
+  nested trailing comma completions, and the two binding-conflict help
+  branches, each with a distinct legal control (review30 task 10).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
