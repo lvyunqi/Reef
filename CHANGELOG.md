@@ -156,7 +156,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   the binding, name the additional edits when uses conflict, and keep the
   recursive guard for a call whose result is discarded but whose arguments
   are consumed; a bare return with other value returns names the tail the
-  completing path still needs.
+  completing path still needs. recheck28 P2-07 checks a group cut off at
+  end of file against the type its enclosing operator operand or call
+  argument slot requires (with visible parameter types), naming the
+  replacement before the closer while a matching value still closes
+  unchanged.
   recheck28 P2-01 closes the position step for a unit call: when an
   argument fails, the enclosing initializer, `print` argument, return
   operand, unit return and comparison each name the value or statement the

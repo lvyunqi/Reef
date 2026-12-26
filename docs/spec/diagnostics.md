@@ -164,7 +164,11 @@ expression's own shape:
   counts every open `(` in the completion and reads the enclosing operator
   rather than the inner literal, so `1 < (2` in a `Bool` function closes the
   group instead of rewriting `2`, and a grouped `print` in a value function
-  names the statement plus the tail value. Early end-of-file completions
+  names the statement plus the tail value. A group whose inner value does
+  not fit the enclosing operator's operand or the call argument slot names
+  that replacement before the closer (`1 + (true` needs an `Int`, `!(1` a
+  `Bool`, a `Bool` parameter compared with `Int` and a call argument as its
+  declared parameter type), and a matching value still closes unchanged. Early end-of-file completions
   open the constructs they name: `fn main` asks for `() { }`, `fn` asks for
   a name plus `() { }`, `fn print` also names the rename, `fn f(x` for
   `: Int) { }`, `fn f(x: Int,` for the whole next parameter `y: Int` plus
