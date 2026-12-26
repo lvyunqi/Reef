@@ -61,6 +61,10 @@ expression's own shape:
   statement step its position needs; when the sibling's type is clear from
   its syntax the help names that type alone, as for `true == missing` or
   `missing == 1`;
+- the operator type rules live once on `hir::HType`: a binary operator's
+  result and operand type, a unary operator's result, and the type a declared
+  return type denotes are read through one implementation by both the parser's
+  syntactic view and the type checker, so the two cannot disagree;
 - a repair that the checker reports is verified by a library-level table in
   `compiler/tests/diagnostics.rs`: each row pairs a rejected program, its
   code and required help phrase, the repaired program and a legal nearby

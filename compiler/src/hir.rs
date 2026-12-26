@@ -6,7 +6,7 @@
 //! each `let` allocates the next free slot. Shadowing therefore needs no
 //! special handling: the newest binding simply has a new slot.
 
-use crate::ast::{BinOp, UnOp};
+use crate::ast::{BinOp, Type, UnOp};
 use crate::diag::Location;
 
 /// A type in the intermediate representation. `Unit` is the type of a block
@@ -28,6 +28,61 @@ impl HType {
             HType::Int => "Int",
             HType::Bool => "Bool",
             HType::Unit => "()",
+        }
+    }
+
+    /// The type a declared return type denotes, with no declaration as unit.
+    pub fn from_declared(returns: Option<Type>) -> Self {
+        match returns {
+            Some(Type::Int) => HType::Int,
+            Some(Type::Bool) => HType::Bool,
+            None => HType::Unit,
+        }
+    }
+
+    /// The type an operator produces from its operands, shared by the parser's
+    /// syntactic view and the type checker, so the two cannot disagree
+    /// (review29 task 9).
+    pub fn binary_result(op: BinOp) -> Self {
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => HType::Int,
+            BinOp::Eq
+            | BinOp::Ne
+            | BinOp::Lt
+            | BinOp::Le
+            | BinOp::Gt
+            | BinOp::Ge
+            | BinOp::And
+            | BinOp::Or => HType::Bool,
+        }
+    }
+
+    /// The type a unary operator produces: `-` yields `Int` and `!` yields
+    /// `Bool`.
+    pub fn unary_result(op: UnOp) -> Self {
+        match op {
+            UnOp::Neg => HType::Int,
+            UnOp::Not => HType::Bool,
+        }
+    }
+
+    /// The type an operator requires of each operand: `-`, arithmetic and
+    /// ordering need `Int`, `!` and `&&`/`||` need `Bool`.
+    pub fn binary_operand(op: BinOp) -> Self {
+        match op {
+            BinOp::Add
+            | BinOp::Sub
+            | BinOp::Mul
+            | BinOp::Div
+            | BinOp::Rem
+            | BinOp::Lt
+            | BinOp::Le
+            | BinOp::Gt
+            | BinOp::Ge => HType::Int,
+            BinOp::And | BinOp::Or => HType::Bool,
+            // Equality accepts two operands of the same type, so neither
+            // side is forced from the operator alone.
+            BinOp::Eq | BinOp::Ne => HType::Unit,
         }
     }
 }

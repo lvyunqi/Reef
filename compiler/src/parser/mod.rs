@@ -6,6 +6,7 @@
 
 use crate::ast::{BinOp, Block, Expr, ExprKind, Function, Param, Program, Stmt, Type, UnOp};
 use crate::diag::{Diagnostic, Location, codes};
+use crate::hir::HType;
 use crate::lexer::{Token, TokenKind, describe};
 
 /// Parses a token stream that ends with [`TokenKind::Eof`].
@@ -104,26 +105,6 @@ impl Closer {
             Closer::Paren => Some("`)`"),
             Closer::Semicolon | Closer::Stmt => Some("`;`"),
             Closer::Block | Closer::Body | Closer::ReturnValue | Closer::TailExpr => None,
-        }
-    }
-}
-
-/// The type a syntactic form will have when it checks, read without asking
-/// the type checker: enough to pick the right completion wording
-/// (recheck27 P2-06, P2-08).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum StaticType {
-    Int,
-    Bool,
-    Unit,
-}
-
-impl StaticType {
-    fn from_declared(returns: Option<Type>) -> Self {
-        match returns {
-            Some(Type::Int) => StaticType::Int,
-            Some(Type::Bool) => StaticType::Bool,
-            None => StaticType::Unit,
         }
     }
 }
@@ -320,7 +301,7 @@ struct Parser<'a> {
     /// operand is being parsed, outermost first, so a group cut off at end
     /// of file knows what the whole expression produces instead of guessing
     /// from the inner literal (recheck27 P2-06).
-    enclosing_results: Vec<StaticType>,
+    enclosing_results: Vec<HType>,
     /// Callees of the argument lists currently being parsed, innermost
     /// last, so an inner `print` argument list can tell it sits inside
     /// another call (recheck27 P2-09).
@@ -328,19 +309,19 @@ struct Parser<'a> {
     /// Visible local bindings in the function body being parsed, innermost
     /// last, so an unfinished group around a variable knows its type instead
     /// of reading it as an unknown (recheck28 P2-07).
-    locals: Vec<(String, StaticType)>,
+    locals: Vec<(String, HType)>,
     /// Type requirements of enclosing constructs in source order: operator
     /// operands, call argument slots, `let` annotations and return types,
     /// innermost last. `None` records a position that places no type
     /// requirement (a `print` argument or an equality operand whose sibling
     /// type is unknown), which hides any outer requirement from a group
     /// inside it (review29 P2-02, P2-03).
-    constraints: Vec<Option<StaticType>>,
+    constraints: Vec<Option<HType>>,
     /// Return types of the enclosing calls whose argument lists are being
     /// parsed, innermost last: the type the whole call produces, so a group
     /// inside an argument is not compared with the function's return type
     /// directly (recheck28 P2-07).
-    enclosing_call_results: Vec<StaticType>,
+    enclosing_call_results: Vec<HType>,
     /// The argument index currently being parsed in each call frame that is
     /// enclosing the innermost one, outermost first: a nested argument cut
     /// off at end of file completes the enclosing calls with the remaining
@@ -561,7 +542,7 @@ impl Parser<'_> {
     /// expression being parsed, from the ordered constraint stack: an inner
     /// operator's operand requirement is nearer than the outer call slot
     /// that contains it (recheck28 P2-07, review29 P2-03).
-    fn enclosing_requirement(&self) -> Option<StaticType> {
+    fn enclosing_requirement(&self) -> Option<HType> {
         self.constraints.last().copied().flatten()
     }
 
@@ -569,14 +550,14 @@ impl Parser<'_> {
     /// left operand: arithmetic and ordering need `Int`, `&&`/`||` need
     /// `Bool`, and `==`/`!=` take the left operand's own type, leaving the
     /// choice open when that type is not known from syntax (review29 P2-02).
-    fn binary_rhs_constraint(&self, op: BinOp, lhs: &Expr) -> Option<StaticType> {
+    fn binary_rhs_constraint(&self, op: BinOp, lhs: &Expr) -> Option<HType> {
         match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Some(StaticType::Int),
-            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Some(StaticType::Int),
-            BinOp::And | BinOp::Or => Some(StaticType::Bool),
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Some(HType::Int),
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Some(HType::Int),
+            BinOp::And | BinOp::Or => Some(HType::Bool),
             BinOp::Eq | BinOp::Ne => match self.static_type(lhs) {
-                Some(StaticType::Int) => Some(StaticType::Int),
-                Some(StaticType::Bool) => Some(StaticType::Bool),
+                Some(HType::Int) => Some(HType::Int),
+                Some(HType::Bool) => Some(HType::Bool),
                 _ => None,
             },
         }
@@ -586,7 +567,7 @@ impl Parser<'_> {
     /// list is being cut off: the call's own argument-slot entry is popped
     /// once its argument is parsed, so the innermost remaining constraint is
     /// the position the call sits in.
-    fn position_requirement(&self) -> Option<StaticType> {
+    fn position_requirement(&self) -> Option<HType> {
         self.enclosing_requirement()
     }
 
@@ -601,9 +582,9 @@ impl Parser<'_> {
             return None;
         }
         let (name, sample) = match required {
-            StaticType::Int => ("Int", "0"),
-            StaticType::Bool => ("Bool", "true"),
-            StaticType::Unit => return None,
+            HType::Int => ("Int", "0"),
+            HType::Bool => ("Bool", "true"),
+            HType::Unit => return None,
         };
         Some(format!(
             "replace the value inside the parentheses with an expression of type `{name}` (such as `{sample}`), "
@@ -651,10 +632,10 @@ impl Parser<'_> {
 
     /// The type a syntactic form will have when it checks, read from the
     /// syntax and the pre-scanned declarations without reporting anything.
-    fn static_type(&self, expr: &Expr) -> Option<StaticType> {
+    fn static_type(&self, expr: &Expr) -> Option<HType> {
         match &expr.kind {
-            ExprKind::Int(_) => Some(StaticType::Int),
-            ExprKind::Bool(_) => Some(StaticType::Bool),
+            ExprKind::Int(_) => Some(HType::Int),
+            ExprKind::Bool(_) => Some(HType::Bool),
             ExprKind::Str(_) => None,
             ExprKind::Var { name, .. } => self
                 .locals
@@ -665,19 +646,16 @@ impl Parser<'_> {
                 .or_else(|| {
                     self.declared
                         .get(name)
-                        .map(|sig| StaticType::from_declared(sig.returns))
+                        .map(|sig| HType::from_declared(sig.returns))
                 }),
             ExprKind::Call { name, .. } => self
                 .declared
                 .get(name)
-                .map(|sig| StaticType::from_declared(sig.returns)),
-            ExprKind::Print { .. } => Some(StaticType::Unit),
+                .map(|sig| HType::from_declared(sig.returns)),
+            ExprKind::Print { .. } => Some(HType::Unit),
             ExprKind::Paren(inner) => self.static_type(inner),
-            ExprKind::Unary { op, .. } => Some(match op {
-                UnOp::Neg => StaticType::Int,
-                UnOp::Not => StaticType::Bool,
-            }),
-            ExprKind::Binary { op, .. } => Some(binary_result_type(*op)),
+            ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
+            ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
         }
     }
 
@@ -743,11 +721,9 @@ impl Parser<'_> {
                 );
             }
             let matches = match (overall, self.function_return_type) {
-                (StaticType::Int, Some(Type::Int)) => Some(true),
-                (StaticType::Bool, Some(Type::Bool)) => Some(true),
-                (StaticType::Int, Some(Type::Bool)) | (StaticType::Bool, Some(Type::Int)) => {
-                    Some(false)
-                }
+                (HType::Int, Some(Type::Int)) => Some(true),
+                (HType::Bool, Some(Type::Bool)) => Some(true),
+                (HType::Int, Some(Type::Bool)) | (HType::Bool, Some(Type::Int)) => Some(false),
                 _ => None,
             };
             return match matches {
@@ -768,7 +744,7 @@ impl Parser<'_> {
             } else {
                 "this function returns no value"
             };
-            if matches!(inner_type, Some(StaticType::Unit)) {
+            if matches!(inner_type, Some(HType::Unit)) {
                 return format!("{close} and close the block with `}}`; {tail}.");
             }
             if inner_is_str {
@@ -785,16 +761,17 @@ impl Parser<'_> {
                 "replace the unfinished parenthesised expression with `print(\"...\");`, then write a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
             );
         }
-        if matches!(inner_type, Some(StaticType::Unit)) {
+        if matches!(inner_type, Some(HType::Unit)) {
             return format!(
                 "replace the unfinished parenthesised expression with `print(...);`, then write a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
             );
         }
         let matches = match (inner_type, self.function_return_type) {
-            (Some(StaticType::Int), Some(Type::Int)) => Some(true),
-            (Some(StaticType::Bool), Some(Type::Bool)) => Some(true),
-            (Some(StaticType::Int), Some(Type::Bool))
-            | (Some(StaticType::Bool), Some(Type::Int)) => Some(false),
+            (Some(HType::Int), Some(Type::Int)) => Some(true),
+            (Some(HType::Bool), Some(Type::Bool)) => Some(true),
+            (Some(HType::Int), Some(Type::Bool)) | (Some(HType::Bool), Some(Type::Int)) => {
+                Some(false)
+            }
             _ => None,
         };
         match matches {
@@ -875,7 +852,7 @@ impl Parser<'_> {
     /// it sits in (recheck27 P2-06, P2-08).
     fn eof_group_end_help(&self, inner: &Expr) -> String {
         if let Some(block) = self.condition_base() {
-            if matches!(self.static_type(inner), Some(StaticType::Int)) {
+            if matches!(self.static_type(inner), Some(HType::Int)) {
                 return self.eof_condition_in_group_help(block);
             }
             return String::new();
@@ -1002,9 +979,9 @@ impl Parser<'_> {
             );
         }
         let fits = match (self.static_type(value), self.function_return_type) {
-            (Some(StaticType::Int), Some(Type::Int)) => true,
-            (Some(StaticType::Bool), Some(Type::Bool)) => true,
-            (Some(StaticType::Int) | Some(StaticType::Bool) | Some(StaticType::Unit), _) => false,
+            (Some(HType::Int), Some(Type::Int)) => true,
+            (Some(HType::Bool), Some(Type::Bool)) => true,
+            (Some(HType::Int) | Some(HType::Bool) | Some(HType::Unit), _) => false,
             // A string literal is not a value: the return operand must be a
             // value of the declared type, so it calls for a replacement
             // (recheck28 P2-08).
@@ -1059,10 +1036,10 @@ impl Parser<'_> {
     /// completion the shared helper adds (recheck26 P2-06, recheck27 P2-08).
     fn eof_condition_help(&self, cond: &Expr) -> Option<Diagnostic> {
         let suffix = match self.static_type(cond) {
-            Some(StaticType::Int) => {
+            Some(HType::Int) => {
                 "replace the condition with a `Bool` comparison such as `0 < 1`".to_string()
             }
-            Some(StaticType::Unit) => match inner_kind(cond) {
+            Some(HType::Unit) => match inner_kind(cond) {
                 ExprKind::Print { .. } => {
                     "write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`"
                         .to_string()
@@ -1419,8 +1396,8 @@ impl Parser<'_> {
             self.locals.push((
                 param.name.clone(),
                 match param.ty {
-                    Type::Int => StaticType::Int,
-                    Type::Bool => StaticType::Bool,
+                    Type::Int => HType::Int,
+                    Type::Bool => HType::Bool,
                 },
             ));
         }
@@ -1860,8 +1837,8 @@ impl Parser<'_> {
         // (recheck12 A6: `fn main() { let n = (1` needs `);}`).
         self.open_closers.push(Closer::Semicolon);
         let initializer_requirement = ty.map(|annotation| match annotation {
-            Type::Int => StaticType::Int,
-            Type::Bool => StaticType::Bool,
+            Type::Int => HType::Int,
+            Type::Bool => HType::Bool,
         });
         if let Some(required) = initializer_requirement {
             self.constraints.push(Some(required));
@@ -1876,7 +1853,7 @@ impl Parser<'_> {
             if let Some(annotation) = ty {
                 let mismatch = matches!(
                     (self.static_type(&init), annotation),
-                    (Some(StaticType::Int), Type::Bool) | (Some(StaticType::Bool), Type::Int)
+                    (Some(HType::Int), Type::Bool) | (Some(HType::Bool), Type::Int)
                 );
                 if mismatch {
                     let declared = match annotation {
@@ -1905,7 +1882,7 @@ impl Parser<'_> {
             // A unit initializer (a `print` or a call that returns nothing)
             // cannot initialize a binding: move it to a statement and give
             // the binding a value (recheck28 P2-08).
-            if matches!(self.static_type(&init), Some(StaticType::Unit)) {
+            if matches!(self.static_type(&init), Some(HType::Unit)) {
                 let (declared, sample) = match ty {
                     Some(Type::Int) => ("Int", "0"),
                     Some(Type::Bool) => ("Bool", "false"),
@@ -1937,8 +1914,8 @@ impl Parser<'_> {
         // previous scope when it ends (review29 P2-04).
         if let Some(binding_type) = ty
             .map(|annotation| match annotation {
-                Type::Int => StaticType::Int,
-                Type::Bool => StaticType::Bool,
+                Type::Int => HType::Int,
+                Type::Bool => HType::Bool,
             })
             .or_else(|| self.static_type(&init))
         {
@@ -2151,8 +2128,8 @@ impl Parser<'_> {
             ));
         }
         let return_requirement = match self.function_return_type {
-            Some(Type::Int) if self.function_returns_value => Some(StaticType::Int),
-            Some(Type::Bool) if self.function_returns_value => Some(StaticType::Bool),
+            Some(Type::Int) if self.function_returns_value => Some(HType::Int),
+            Some(Type::Bool) if self.function_returns_value => Some(HType::Bool),
             _ => None,
         };
         if let Some(required) = return_requirement {
@@ -2325,7 +2302,7 @@ impl Parser<'_> {
             }
             self.depth += 1;
             self.bump();
-            self.enclosing_results.push(binary_result_type(op));
+            self.enclosing_results.push(HType::binary_result(op));
             let rhs_constraint = self.binary_rhs_constraint(op, &lhs);
             self.constraints.push(rhs_constraint);
             let rhs = self.binary(precedence + 1);
@@ -2377,8 +2354,8 @@ impl Parser<'_> {
         let count = operators.len() as u32;
         if let Some((op, _)) = operators.first() {
             let result = match op {
-                UnOp::Neg => StaticType::Int,
-                UnOp::Not => StaticType::Bool,
+                UnOp::Neg => HType::Int,
+                UnOp::Not => HType::Bool,
             };
             self.enclosing_results.push(result);
             self.constraints.push(Some(result));
@@ -2656,13 +2633,13 @@ impl Parser<'_> {
 
     /// The result type a call to `name` produces: unit for `print`, the
     /// declared return type for a declared callee, unknown otherwise.
-    fn call_result_type(&self, name: &str) -> Option<StaticType> {
+    fn call_result_type(&self, name: &str) -> Option<HType> {
         if name == "print" {
-            return Some(StaticType::Unit);
+            return Some(HType::Unit);
         }
         self.declared
             .get(name)
-            .map(|sig| StaticType::from_declared(sig.returns))
+            .map(|sig| HType::from_declared(sig.returns))
     }
 
     /// Describes what the calls enclosing the innermost argument list still
@@ -2708,9 +2685,9 @@ impl Parser<'_> {
     }
 
     /// The sample value for a required slot type, or `0` when unknown.
-    fn slot_sample(ty: Option<StaticType>) -> &'static str {
+    fn slot_sample(ty: Option<HType>) -> &'static str {
         match ty {
-            Some(StaticType::Bool) => "false",
+            Some(HType::Bool) => "false",
             _ => "0",
         }
     }
@@ -2749,9 +2726,9 @@ impl Parser<'_> {
                 // after the statement moves (recheck28 P2-08).
                 if let Some(required) = self.position_requirement() {
                     let (declared, sample) = match required {
-                        StaticType::Int => ("Int", "0"),
-                        StaticType::Bool => ("Bool", "false"),
-                        StaticType::Unit => ("", ""),
+                        HType::Int => ("Int", "0"),
+                        HType::Bool => ("Bool", "false"),
+                        HType::Unit => ("", ""),
                     };
                     if !declared.is_empty() {
                         return self.eof_help(
@@ -2810,10 +2787,10 @@ impl Parser<'_> {
             return base;
         }
         match name.and_then(|name| self.call_result_type(name)) {
-            Some(StaticType::Unit) => format!(
+            Some(HType::Unit) => format!(
                 "{base}, write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`"
             ),
-            Some(StaticType::Int) => format!(
+            Some(HType::Int) => format!(
                 "{base}, then compare the call's result with an `Int` value (such as `== 0`)"
             ),
             _ => base,
@@ -2835,15 +2812,13 @@ impl Parser<'_> {
                 .get(name)
                 .and_then(|sig| sig.params.get(index))
                 .map(|ty| match ty {
-                    Type::Int => StaticType::Int,
-                    Type::Bool => StaticType::Bool,
+                    Type::Int => HType::Int,
+                    Type::Bool => HType::Bool,
                 }),
             _ => None,
         };
         match slot {
-            Some(StaticType::Bool) => {
-                "pass a value of type `Bool` such as `false` instead".to_string()
-            }
+            Some(HType::Bool) => "pass a value of type `Bool` such as `false` instead".to_string(),
             _ => format!("pass a value such as `{}` instead", Self::slot_sample(slot)),
         }
     }
@@ -2884,19 +2859,19 @@ impl Parser<'_> {
                 let index = args.len();
                 self.declared.get(&callee).and_then(|sig| {
                     sig.params.get(index).map(|ty| match ty {
-                        Type::Int => StaticType::Int,
-                        Type::Bool => StaticType::Bool,
+                        Type::Int => HType::Int,
+                        Type::Bool => HType::Bool,
                     })
                 })
             });
             self.constraints.push(slot);
             let call_result = self.current_call.clone().and_then(|callee| {
                 if callee == "print" {
-                    return Some(StaticType::Unit);
+                    return Some(HType::Unit);
                 }
                 self.declared
                     .get(&callee)
-                    .map(|sig| StaticType::from_declared(sig.returns))
+                    .map(|sig| HType::from_declared(sig.returns))
             });
             if let Some(result) = call_result {
                 self.enclosing_call_results.push(result);
@@ -2940,9 +2915,9 @@ impl Parser<'_> {
                         let owes_argument =
                             is_print || sig.as_ref().map_or(true, |s| args.len() < s.params.len());
                         let result = if is_print {
-                            Some(StaticType::Unit)
+                            Some(HType::Unit)
                         } else {
-                            sig.as_ref().map(|s| StaticType::from_declared(s.returns))
+                            sig.as_ref().map(|s| HType::from_declared(s.returns))
                         };
                         let remaining = self.remaining_argument_samples(args.len());
                         let mut suffix = if owes_argument {
@@ -2963,13 +2938,13 @@ impl Parser<'_> {
                                 (true, _) => suffix.push_str(
                                     ", write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
                                 ),
-                                (false, Some(StaticType::Unit)) => suffix.push_str(
+                                (false, Some(HType::Unit)) => suffix.push_str(
                                     ", write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
                                 ),
-                                (false, Some(StaticType::Int)) => suffix.push_str(
+                                (false, Some(HType::Int)) => suffix.push_str(
                                     ", then compare the call's result with an `Int` value (such as `== 0`)",
                                 ),
-                                (false, Some(StaticType::Bool)) => {}
+                                (false, Some(HType::Bool)) => {}
                                 (false, None) => {}
                             }
                         }
@@ -3142,20 +3117,6 @@ fn starts_expression(kind: &TokenKind) -> bool {
             | TokenKind::Minus
             | TokenKind::Bang
     )
-}
-
-fn binary_result_type(op: BinOp) -> StaticType {
-    match op {
-        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => StaticType::Int,
-        BinOp::Eq
-        | BinOp::Ne
-        | BinOp::Lt
-        | BinOp::Le
-        | BinOp::Gt
-        | BinOp::Ge
-        | BinOp::And
-        | BinOp::Or => StaticType::Bool,
-    }
 }
 
 /// Returns the binary operator for a token and its precedence level, where a
