@@ -1,0 +1,926 @@
+//! The per-function semantic checker.
+//!
+//! `Checker` walks one function body: scopes, bindings, statements, the
+//! expected-type checks and expression inference. The diagnostics it
+//! raises come from the sibling modules.
+
+use super::*;
+
+impl Checker<'_> {
+    fn push_scope(&mut self) {
+        self.scopes.push(HashMap::new());
+    }
+
+    fn pop_scope(&mut self) {
+        self.scopes.pop();
+    }
+
+    fn allocate_slot(&mut self) -> u32 {
+        let slot = self.next_slot;
+        self.next_slot += 1;
+        slot
+    }
+
+    fn lookup(&self, name: &str) -> Option<Binding> {
+        for scope in self.scopes.iter().rev() {
+            if let Some(binding) = scope.get(name) {
+                return Some(*binding);
+            }
+        }
+        None
+    }
+
+    fn bind(&mut self, name: String, binding: Binding) {
+        if let Some(scope) = self.scopes.last_mut() {
+            scope.insert(name, binding);
+        }
+    }
+
+    pub(super) fn statement(&mut self, statement: &Stmt) -> Result<hir::Stmt, Diagnostic> {
+        match statement {
+            Stmt::Let {
+                name,
+                mutable,
+                ty,
+                init,
+                ..
+            } => {
+                let (init, binding_type) = match ty {
+                    Some(annotation) => {
+                        let annotation = ast_type(*annotation);
+                        // `expected_let_init` keeps the annotated context
+                        // through the unit, print and undefined-name helpers,
+                        // so their help names the binding's value.
+                        let init = self.expected_let_init(name, init, annotation)?;
+                        (init, annotation)
+                    }
+                    None => {
+                        let checked = self.value_in(init, Context::Init)?;
+                        if checked.ty == HType::Unit {
+                            return Err(unit_where_value_for_init(checked.location, init));
+                        }
+                        let ty = checked.ty;
+                        (checked, ty)
+                    }
+                };
+                let slot = self.allocate_slot();
+                self.bind(
+                    name.clone(),
+                    Binding {
+                        ty: binding_type,
+                        slot,
+                        mutable: *mutable,
+                    },
+                );
+                Ok(hir::Stmt::Let { slot, init })
+            }
+            Stmt::Assign {
+                name,
+                name_loc,
+                value,
+            } => {
+                let Some(binding) = self.lookup(name) else {
+                    return Err(if self.names.contains_key(name) {
+                        function_as_assignment_target(name_loc, name)
+                    } else {
+                        undefined_assignment_target(name_loc, name)
+                    });
+                };
+                if !binding.mutable {
+                    return Err(assign_to_immutable(name_loc, name));
+                }
+                let value = self.expected(value, binding.ty)?;
+                Ok(hir::Stmt::Assign {
+                    slot: binding.slot,
+                    value,
+                })
+            }
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                let mut checked = Vec::with_capacity(branches.len());
+                for (cond, body) in branches {
+                    let cond = self.condition(cond, "if")?;
+                    let body = self.discard_block(body)?;
+                    checked.push((cond, body));
+                }
+                let else_block = match else_block {
+                    Some(block) => Some(self.discard_block(block)?),
+                    None => None,
+                };
+                Ok(hir::Stmt::If {
+                    branches: checked,
+                    else_block,
+                })
+            }
+            Stmt::While { cond, body } => {
+                let cond = self.condition(cond, "while")?;
+                self.loop_depth += 1;
+                let body = self.discard_block(body)?;
+                self.loop_depth -= 1;
+                Ok(hir::Stmt::While { cond, body })
+            }
+            Stmt::Loop { body } => {
+                self.loop_depth += 1;
+                let body = self.discard_block(body)?;
+                self.loop_depth -= 1;
+                Ok(hir::Stmt::Loop { body })
+            }
+            Stmt::Return { kw_loc, value } => match value {
+                Some(value) => {
+                    let value = self.return_value(value)?;
+                    Ok(hir::Stmt::Return { value: Some(value) })
+                }
+                None => {
+                    if self.return_type != HType::Unit {
+                        return Err(bare_return_in_value_function(
+                            kw_loc,
+                            self.function_name,
+                            self.return_type,
+                            self.function_body,
+                        ));
+                    }
+                    Ok(hir::Stmt::Return { value: None })
+                }
+            },
+            Stmt::Break { kw_loc } => {
+                if self.loop_depth == 0 {
+                    return Err(loop_control_outside_loop(kw_loc, "break"));
+                }
+                Ok(hir::Stmt::Break)
+            }
+            Stmt::Continue { kw_loc } => {
+                if self.loop_depth == 0 {
+                    return Err(loop_control_outside_loop(kw_loc, "continue"));
+                }
+                Ok(hir::Stmt::Continue)
+            }
+            Stmt::Expr { expr } => Ok(hir::Stmt::Expr(self.discarded(expr)?)),
+            Stmt::Block(block) => Ok(hir::Stmt::Block(self.discard_block(block)?)),
+        }
+    }
+
+    /// Checks a block whose value is discarded.
+    fn discard_block(&mut self, block: &ast::Block) -> Result<hir::Block, Diagnostic> {
+        self.push_scope();
+        let mut statements = Vec::with_capacity(block.statements.len());
+        for statement in &block.statements {
+            statements.push(self.statement(statement)?);
+        }
+        let tail = match &block.tail {
+            Some(tail) => Some(self.discarded(tail)?),
+            None => None,
+        };
+        self.pop_scope();
+        Ok(hir::Block { statements, tail })
+    }
+
+    /// Checks a condition, which must have type `Bool`.
+    fn condition(&mut self, expr: &ast::Expr, keyword: &str) -> Result<hir::Expr, Diagnostic> {
+        let mut inner = expr;
+        let mut wrapped = false;
+        while let ExprKind::Paren(next) = &inner.kind {
+            wrapped = true;
+            inner = next;
+        }
+        if let ExprKind::Print { kw_loc, args } = &inner.kind {
+            // Check the arguments before rejecting the result type. A
+            // condition needs a Bool, so the help names the statement plus a
+            // Bool condition (print(1); if true { }) instead of leaving an
+            // empty condition behind. A parenthesised print in
+            // a condition is rejected the same way, naming the parentheses.
+            if let Err(mut diagnostic) = self.print_arguments(args) {
+                let help = diagnostic.help.trim_end_matches('.');
+                let move_first = if wrapped {
+                    "remove the parentheses around the `print` and move the `print(...);` to a statement first"
+                } else {
+                    "move the `print(...);` to a statement first"
+                };
+                diagnostic.help = format!(
+                    "{help}, then {move_first} and write a `Bool` condition such as `0 < 1`."
+                );
+                return Err(diagnostic);
+            }
+            return Err(print_where_value_in(*kw_loc, Context::Condition, wrapped));
+        }
+        let checked = self.value_in(expr, Context::Condition)?;
+        if checked.ty != HType::Bool {
+            return Err(non_bool_condition(checked.location, keyword, checked.ty));
+        }
+        Ok(checked)
+    }
+
+    /// Checks an expression in a position where a value is required, with no
+    /// expectation about which type it has.
+    fn value(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
+        self.value_in(expr, Context::Value)
+    }
+
+    /// Checks a value expression in `context` and restores the previous
+    /// context afterwards.
+    fn value_in(&mut self, expr: &ast::Expr, context: Context) -> Result<hir::Expr, Diagnostic> {
+        let previous = self.context;
+        self.context = context;
+        // The flag marks a call or `print` that sits directly inside a
+        // parenthesis group. A value position reached through another
+        // expression (an operand of `(n() + 1) * 2`) is not wrapped itself,
+        // so its help must not say to drop the surrounding group and change
+        // the precedence.
+        let was_parenthesised = self.parenthesised;
+        self.parenthesised = false;
+        let result = match &expr.kind {
+            ExprKind::Print { kw_loc, args } => {
+                // Check the arguments before rejecting the result type.
+                let parenthesised = self.parenthesised;
+                self.print_arguments(args)
+                    .and_then(|_| Err(print_where_value_in(*kw_loc, context, parenthesised)))
+            }
+            _ => self.infer(expr),
+        };
+        self.context = previous;
+        self.parenthesised = was_parenthesised;
+        result
+    }
+
+    /// Checks `expr` by inference in `context` and restores the previous
+    /// context afterwards.
+    fn infer_in(&mut self, expr: &ast::Expr, context: Context) -> Result<hir::Expr, Diagnostic> {
+        let previous = self.context;
+        self.context = context;
+        let was_parenthesised = self.parenthesised;
+        self.parenthesised = false;
+        let result = self.infer(expr);
+        self.context = previous;
+        self.parenthesised = was_parenthesised;
+        result
+    }
+
+    /// Checks an expression whose value is discarded: an expression statement,
+    /// or the tail of a block whose value is dropped. `print` is valid here
+    /// ([io.md](../../docs/spec/io.md) REQ-060), and any other expression is
+    /// checked for its own errors while its type is ignored. A parenthesised
+    /// group is transparent to this context, so a `print` written in a group
+    /// keeps the same validity.
+    pub(super) fn discarded(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
+        match &expr.kind {
+            ExprKind::Print { kw_loc, args } => {
+                let args = self.print_arguments(args)?;
+                Ok(hir::Expr {
+                    kind: hir::ExprKind::Print { args },
+                    ty: HType::Unit,
+                    location: *kw_loc,
+                })
+            }
+            ExprKind::Paren(inner) => {
+                let mut checked = self.discarded(inner)?;
+                checked.location = expr.location;
+                Ok(checked)
+            }
+            _ => self.infer_in(expr, Context::Discarded),
+        }
+    }
+
+    /// Checks an expression against an expected type. The expression's own
+    /// subexpressions are checked first, then its result against `expected`.
+    fn expected(&mut self, expr: &ast::Expr, expected: HType) -> Result<hir::Expr, Diagnostic> {
+        if let ExprKind::Print { kw_loc, args } = &expr.kind {
+            // Diagnostics ordering: an expression's own subexpressions are
+            // checked before its result against the expected type.
+            let args = self.print_arguments(args)?;
+            if expected != HType::Unit {
+                // A `print` passed as an argument of a parenthesised call is
+                // not itself wrapped, so its help must not name the outer
+                // parentheses.
+                let wrapped = is_parenthesised(expr);
+                return Err(print_where_value_in(
+                    *kw_loc,
+                    Context::Expected(expected),
+                    wrapped,
+                ));
+            }
+            return Ok(hir::Expr {
+                kind: hir::ExprKind::Print { args },
+                ty: HType::Unit,
+                location: *kw_loc,
+            });
+        }
+        // A parenthesised group is transparent to a unit tail: a group around
+        // `print` is valid where a bare `print` is (REQ-014, REQ-060). Other
+        // parenthesised expressions keep the ordinary type checking path.
+        if expected == HType::Unit
+            && is_parenthesised_print(expr)
+            && let ExprKind::Paren(inner) = &expr.kind
+        {
+            let mut checked = self.expected(inner, expected)?;
+            checked.location = expr.location;
+            return Ok(checked);
+        }
+        let checked = self.infer_in(expr, Context::Expected(expected))?;
+        let found = checked.ty;
+        if found == expected {
+            return Ok(checked);
+        }
+        if found == HType::Unit {
+            return Err(unit_where_value_parenthesised(
+                checked.location,
+                Context::Expected(expected),
+                expr,
+            ));
+        }
+        if self.is_main && expected == HType::Unit {
+            return Err(type_mismatch_in_main(checked.location, found));
+        }
+        if expected == HType::Unit && block_has_bare_return(self.function_body) {
+            return Err(type_mismatch_in_unit_tail_with_bare_return(
+                checked.location,
+                found,
+            ));
+        }
+        Err(type_mismatch(checked.location, expected, found))
+    }
+
+    /// Checks an annotated `let` initializer against its annotation with
+    /// the initializer context, so a help that moves a call or `print` to
+    /// a statement also names the value that keeps the binding.
+    fn expected_let_init(
+        &mut self,
+        name: &str,
+        expr: &ast::Expr,
+        expected: HType,
+    ) -> Result<hir::Expr, Diagnostic> {
+        if let ExprKind::Print { kw_loc, args } = &expr.kind {
+            self.print_arguments(args)?;
+            let wrapped = is_parenthesised(expr);
+            return Err(print_where_value_in(
+                *kw_loc,
+                Context::ExpectedInit(expected),
+                wrapped,
+            ));
+        }
+        let checked = self.infer_in(expr, Context::ExpectedInit(expected))?;
+        let found = checked.ty;
+        if found == expected {
+            return Ok(checked);
+        }
+        if found == HType::Unit {
+            return Err(unit_where_value_parenthesised(
+                checked.location,
+                Context::ExpectedInit(expected),
+                expr,
+            ));
+        }
+        let scope: Vec<(String, Option<HType>)> = self
+            .scopes
+            .iter()
+            .flat_map(|scope| {
+                scope
+                    .iter()
+                    .map(|(name, binding)| (name.clone(), Some(binding.ty)))
+            })
+            .collect();
+        let uses = name_use_in(
+            self.function_body,
+            name,
+            expr,
+            self.return_type,
+            true,
+            &scope,
+            self.names,
+            self.program,
+        );
+        let found_is_value = matches!(found, HType::Int | HType::Bool);
+        // A read forces the binding's type; an assignment's value can be
+        // changed too, so a conflicting assignment is named beside the
+        // binding edit instead of making the help fail again.
+        if found_is_value {
+            let reads_bool = uses.bool_read;
+            let reads_int = uses.int_read;
+            let writes_bool = uses.bool_write;
+            let writes_int = uses.int_write;
+            let needs_bool = reads_bool || writes_bool;
+            let needs_int = reads_int || writes_int;
+            let has_reads = reads_bool || reads_int;
+            let reason = |ty: HType| -> String {
+                if has_reads {
+                    format!("the binding is used where {} is required", type_article(ty))
+                } else {
+                    format!(
+                        "the binding is assigned where {} is required",
+                        type_article(ty)
+                    )
+                }
+            };
+            let mismatch = |help: String| {
+                Diagnostic::new(
+                    codes::E1101,
+                    checked.location,
+                    format!(
+                        "type mismatch: expected `{}`, found `{}`",
+                        expected.name(),
+                        found.name()
+                    ),
+                    format!(
+                        "a value of type `{}` cannot be used where `{}` is required; Reef has no implicit conversions.",
+                        found.name(),
+                        expected.name()
+                    ),
+                    help,
+                )
+            };
+            match (needs_bool, needs_int) {
+                (false, false) => {}
+                (true, true) => {
+                    if reads_bool && reads_int {
+                        return Err(mismatch(
+                            "change the binding and its uses to one type: the binding is used where both `Int` and `Bool` are required, so changing only the annotation or the initializer still leaves a use rejected.".to_string(),
+                        ));
+                    }
+                    if !reads_bool && !reads_int {
+                        return Err(mismatch(
+                            "change the binding and its assignments to one type: the binding is assigned both `Int` and `Bool` values, so changing only the annotation or the initializer still leaves an assignment rejected.".to_string(),
+                        ));
+                    }
+                    let target = if reads_bool { HType::Bool } else { HType::Int };
+                    let sample = sample_value(target);
+                    let article = type_article(target);
+                    if expected == target {
+                        return Err(mismatch(format!(
+                            "change the expression to produce `{}` such as `{}`, and change the assigned value to {} value such as `{}`; {}.",
+                            target.name(),
+                            sample,
+                            article,
+                            sample,
+                            reason(target)
+                        )));
+                    }
+                    return Err(mismatch(format!(
+                        "change the expected type to `{}` and change the assigned value to {} value such as `{}`; {}.",
+                        target.name(),
+                        article,
+                        sample,
+                        reason(target)
+                    )));
+                }
+                _ => {
+                    let target = if needs_bool { HType::Bool } else { HType::Int };
+                    let sample = sample_value(target);
+                    if expected == target {
+                        return Err(mismatch(format!(
+                            "change the expression to produce `{}` such as `{}`; {}.",
+                            target.name(),
+                            sample,
+                            reason(target)
+                        )));
+                    }
+                    return Err(mismatch(format!(
+                        "change the expected type to `{}`; {}.",
+                        target.name(),
+                        reason(target)
+                    )));
+                }
+            }
+        }
+        Err(type_mismatch(checked.location, expected, found))
+    }
+
+    /// Checks the tail expression of a function body that can complete
+    /// normally against the declared return type. On a mismatch the help
+    /// must keep the function's required value.
+    pub(super) fn expected_tail(
+        &mut self,
+        expr: &ast::Expr,
+        expected: HType,
+    ) -> Result<hir::Expr, Diagnostic> {
+        // A unit-returning function (including `main`) keeps the ordinary
+        // unit-tail rules: `print` may be the tail and a parenthesised group
+        // is transparent. Only a non-unit return type needs the tail-aware
+        // help that keeps the required value.
+        if expected == HType::Unit {
+            return self.expected(expr, expected);
+        }
+        if let ExprKind::Print { kw_loc, args } = &expr.kind {
+            self.print_arguments(args)?;
+            return Err(print_where_value_in(
+                *kw_loc,
+                Context::Tail(expected),
+                false,
+            ));
+        }
+        let checked = self.infer_in(expr, Context::Tail(expected))?;
+        let found = checked.ty;
+        if found == expected {
+            return Ok(checked);
+        }
+        if found == HType::Unit {
+            return Err(unit_where_value_parenthesised(
+                checked.location,
+                Context::Tail(expected),
+                expr,
+            ));
+        }
+        if self.is_main && expected == HType::Unit {
+            return Err(type_mismatch_in_main(checked.location, found));
+        }
+        if let Some(op) = outer_binary_operator(expr) {
+            return Err(mismatch_in_operator_position(
+                checked.location,
+                expected,
+                found,
+                op,
+                Context::Tail(expected),
+            ));
+        }
+        Err(type_mismatch_in_tail(
+            checked.location,
+            expected,
+            found,
+            block_has_value_return(self.function_body),
+            body_calls_own_name(self.function_body, self.function_name),
+        ))
+    }
+
+    /// Checks the operand of `return expr;` against the declared return type.
+    ///
+    /// A `print` expression is `E1111` at the `print` keyword, and a unit
+    /// expression is `E1105` at the start of the expression, in every
+    /// function including one that returns unit: a return operand is never a
+    /// unit-block tail (REQ-031).
+    fn return_value(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
+        let checked = self.value_in(expr, Context::Return(self.return_type))?;
+        if checked.ty == HType::Unit {
+            // No expression of type unit can be a return operand: in a
+            // function that returns unit, "call a function that returns a
+            // value" would produce E1101, so the help names the statement
+            // form and the bare `return;` instead (REQ-072).
+            let wrapped = is_parenthesised(expr);
+            if self.is_main || self.return_type == HType::Unit {
+                return Err(unit_in_unit_return(checked.location, wrapped));
+            }
+            return Err(unit_return_where_value(
+                checked.location,
+                self.return_type,
+                wrapped,
+            ));
+        }
+        if checked.ty == self.return_type {
+            return Ok(checked);
+        }
+        if self.is_main {
+            return Err(type_mismatch_in_main_return(checked.location, checked.ty));
+        }
+        if self.return_type == HType::Unit {
+            return Err(type_mismatch_in_unit_return(checked.location, checked.ty));
+        }
+        if let Some(op) = outer_binary_operator(expr) {
+            return Err(mismatch_in_operator_position(
+                checked.location,
+                self.return_type,
+                checked.ty,
+                op,
+                Context::Return(self.return_type),
+            ));
+        }
+        Err(type_mismatch_in_return(
+            checked.location,
+            self.return_type,
+            checked.ty,
+            self.function_body,
+            body_calls_own_name(self.function_body, self.function_name),
+        ))
+    }
+
+    fn print_arguments(&mut self, args: &[ast::Expr]) -> Result<Vec<hir::PrintArg>, Diagnostic> {
+        let mut checked = Vec::with_capacity(args.len());
+        for arg in args {
+            if let ExprKind::Print {
+                kw_loc,
+                args: inner,
+            } = &arg.kind
+            {
+                // Diagnostics ordering: a nested `print` is rejected for its
+                // result type only after its own arguments are checked, so a
+                // direct nested `print` and a parenthesised one report the
+                // same first error.
+                self.print_arguments(inner)?;
+                return Err(print_where_value(*kw_loc));
+            }
+            if let ExprKind::Str(bytes) = &arg.kind {
+                checked.push(hir::PrintArg::Str(bytes.clone()));
+                continue;
+            }
+            let value = self.value(arg)?;
+            match value.ty {
+                HType::Int | HType::Bool => checked.push(hir::PrintArg::Expr(value)),
+                HType::Unit => {
+                    return Err(unit_where_value_parenthesised(
+                        value.location,
+                        Context::Value,
+                        arg,
+                    ));
+                }
+            }
+        }
+        Ok(checked)
+    }
+
+    /// The type an expression will have when it checks, read from the
+    /// syntax and the visible bindings without reporting anything. Used
+    /// only to enrich the help of an earlier operand's error with the
+    /// sibling's type.
+    fn probe_type(&self, expr: &ast::Expr) -> Option<HType> {
+        match &expr.kind {
+            ExprKind::Paren(inner) => self.probe_type(inner),
+            ExprKind::Print { .. } => Some(HType::Unit),
+            ExprKind::Int(_) => Some(HType::Int),
+            ExprKind::Bool(_) => Some(HType::Bool),
+            ExprKind::Str(_) => None,
+            ExprKind::Var { name, .. } => {
+                if let Some(binding) = self.lookup(name) {
+                    Some(binding.ty)
+                } else {
+                    self.names
+                        .get(name)
+                        .map(|&index| function_return_type(&self.program.functions[index]))
+                }
+            }
+            ExprKind::Call { name, .. } => self
+                .names
+                .get(name)
+                .map(|&index| function_return_type(&self.program.functions[index])),
+            ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
+            ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
+        }
+    }
+
+    /// Appends the enclosing position's edit to a diagnostic raised inside
+    /// an expression whose own result has type `result`: once the inner
+    /// error is fixed, the enclosing operator or comparison may still need
+    /// its other operand repaired.
+    fn with_enclosing_step(&self, mut diagnostic: Diagnostic, result: HType) -> Diagnostic {
+        let inner_argument = matches!(
+            diagnostic.code,
+            codes::E1001
+                | codes::E1002
+                | codes::E1007
+                | codes::E1008
+                | codes::E1103
+                | codes::E1104
+                | codes::E1105
+                | codes::E1109
+                | codes::E1111
+        );
+        let clause = enclosing_operand_step(self.context, result)
+            .or_else(|| enclosing_position_step(self.context, result));
+        let unit_position = matches!(
+            self.context,
+            Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
+        );
+        let clause = match clause {
+            Some(clause) => Some(clause),
+            None if inner_argument
+                && matches!(result, HType::Unit)
+                && !unit_position
+                && !matches!(self.context, Context::Return(HType::Unit)) =>
+            {
+                enclosing_position_step(self.context, HType::Bool)
+            }
+            None => None,
+        };
+        if let Some(clause) = clause {
+            let help = diagnostic.help.trim_end_matches('.');
+            diagnostic.help = format!("{help}, and {clause}.");
+        }
+        diagnostic
+    }
+
+    fn infer(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
+        let location = expr.location;
+        match &expr.kind {
+            ExprKind::Int(value) => Ok(hir::Expr {
+                kind: hir::ExprKind::Int(*value),
+                ty: HType::Int,
+                location,
+            }),
+            ExprKind::Bool(value) => Ok(hir::Expr {
+                kind: hir::ExprKind::Bool(*value),
+                ty: HType::Bool,
+                location,
+            }),
+            ExprKind::Str(_) => Err(string_outside_print(location, self.context)),
+            ExprKind::Var { name, name_loc } => {
+                if let Some(binding) = self.lookup(name) {
+                    return Ok(hir::Expr {
+                        kind: hir::ExprKind::Var(binding.slot),
+                        ty: binding.ty,
+                        location,
+                    });
+                }
+                if let Some(&index) = self.names.get(name) {
+                    let function_type = function_return_type(&self.program.functions[index]);
+                    return Err(function_used_as_value(
+                        name_loc,
+                        name,
+                        function_type,
+                        self.context,
+                    ));
+                }
+                Err(undefined_variable(name_loc, name, self.context))
+            }
+            ExprKind::Call {
+                name,
+                callee_loc,
+                args,
+            } => {
+                // REQ-024: a name followed by `(` denotes a function, so a
+                // declared function wins over a visible variable of that name.
+                let Some(&index) = self.names.get(name) else {
+                    return Err(if let Some(binding) = self.lookup(name) {
+                        variable_called_as_function(callee_loc, name, binding.ty, self.context)
+                    } else {
+                        unknown_callee(callee_loc, name, self.context)
+                    });
+                };
+                let declared = &self.program.functions[index];
+                let params: Vec<HType> = declared.params.iter().map(|p| ast_type(p.ty)).collect();
+                if params.len() != args.len() {
+                    let callee_return = function_return_type(declared);
+                    return Err(wrong_argument_count(
+                        callee_loc,
+                        name,
+                        params.len(),
+                        args.len(),
+                        self.context,
+                        callee_return,
+                        self.parenthesised,
+                    ));
+                }
+                let callee_return = function_return_type(declared);
+                let mut checked = Vec::with_capacity(args.len());
+                for (arg, param_type) in args.iter().zip(params.iter()) {
+                    match self.expected(arg, *param_type) {
+                        Ok(value) => checked.push(value),
+                        Err(mut diagnostic) => {
+                            if diagnostic.code == codes::E1008
+                                && diagnostic.help.contains("returns no value")
+                            {
+                                let help = diagnostic.help.trim_end_matches('.');
+                                diagnostic.help = format!(
+                                    "{help}, then pass a value of type `{}` such as `{}` to `{name}`.",
+                                    param_type.name(),
+                                    sample_value(*param_type)
+                                );
+                            }
+                            return Err(self.with_enclosing_step(diagnostic, callee_return));
+                        }
+                    }
+                }
+                Ok(hir::Expr {
+                    kind: hir::ExprKind::Call {
+                        function: index,
+                        args: checked,
+                    },
+                    ty: callee_return,
+                    location,
+                })
+            }
+            ExprKind::Print { kw_loc, args } => {
+                // A parenthesised `print` reaches the checker here; keep the
+                // same argument-first ordering as the direct position, and
+                // keep the tail-aware help of a non-unit function (A3).
+                if let Err(diagnostic) = self.print_arguments(args) {
+                    // A `print` argument error is reported at the argument;
+                    // the `print` itself adds its own position step when it is
+                    // rejected as a value.
+                    return Err(diagnostic);
+                }
+                Err(print_where_value_in(
+                    *kw_loc,
+                    self.context,
+                    self.parenthesised,
+                ))
+            }
+            ExprKind::Unary {
+                op,
+                op_loc,
+                operand,
+            } => {
+                let (wanted, result) = (HType::unary_result(*op), HType::unary_result(*op));
+                // The operand is checked with the operator's requirement as
+                // its context, so a name-resolution help does not suggest an
+                // edit the operator would reject (REQ-072); the type error
+                // itself is still reported at the operator, after the operand.
+                // When the unary result cannot satisfy the surrounding
+                // position (`if -x`), an undefined name inside the operand is
+                // told the position's need too.
+                // When the operator sits inside an operand whose surrounding
+                // position rejects an outer result, the operand carries that
+                // outer mismatch through as well.
+                let operand_wrapped = is_parenthesised(operand);
+                let operand_context = unary_operand_context(self.context, *op, wanted, result);
+                let operand = self.value_in(operand, operand_context)?;
+                if operand.ty != wanted {
+                    return Err(bad_unary_operand(
+                        *op_loc,
+                        *op,
+                        operand.ty,
+                        self.context,
+                        operand_wrapped,
+                    ));
+                }
+                Ok(hir::Expr {
+                    kind: hir::ExprKind::Unary {
+                        op: *op,
+                        op_location: *op_loc,
+                        operand: Box::new(operand),
+                    },
+                    ty: result,
+                    location,
+                })
+            }
+            ExprKind::Binary {
+                op,
+                op_loc,
+                lhs,
+                rhs,
+            } => {
+                // Each operand is checked with the operator's requirement as
+                // its context (REQ-072); the type error is still reported at
+                // the operator after both operands, in source order.
+                let result_type = HType::binary_result(*op);
+                let lhs_wrapped = is_parenthesised(lhs);
+                let rhs_wrapped = is_parenthesised(rhs);
+                let (lhs, rhs) = match op {
+                    BinOp::Eq | BinOp::Ne => {
+                        // Read the right operand's type from the syntax before
+                        // checking the left one, so the left operand is checked
+                        // once with its sibling as the peer. Rechecking a failed
+                        // left operand a second time made a failing equality
+                        // chain cost exponential time.
+                        let peer = self.probe_type(rhs);
+                        let lhs_context = comparison_operand_context(
+                            self.context,
+                            peer,
+                            peer.is_some() && rhs_wrapped,
+                        );
+                        let lhs = self.value_in(lhs, lhs_context)?;
+                        // The right operand sees the left operand's type,
+                        // including unit: unit can never be an operand of
+                        // `==` or `!=`, so the help must say to replace the
+                        // unit side instead of speaking of "the other side's
+                        // type" as if it could be matched.
+                        let rhs_context =
+                            comparison_operand_context(self.context, Some(lhs.ty), lhs_wrapped);
+                        let rhs = self.value_in(rhs, rhs_context)?;
+                        (lhs, rhs)
+                    }
+                    _ => {
+                        // Every non-equality operator names one operand type,
+                        // read from the shared `HType` rule so this check and
+                        // the parser cannot disagree.
+                        let wanted = HType::binary_operand(*op);
+                        let lhs_context = operand_context(self.context, *op, wanted, result_type);
+                        let lhs = self.value_in(lhs, lhs_context)?;
+                        let rhs_context = operand_context(self.context, *op, wanted, result_type);
+                        let rhs = self.value_in(rhs, rhs_context)?;
+                        (lhs, rhs)
+                    }
+                };
+                // Only the operand types are decided here. Whether the
+                // operator's own result satisfies the surrounding position
+                // is decided by the caller that holds the full expression,
+                // so a mismatch is reported at the start of that expression
+                // (for example the `(` of a parenthesised group) rather than
+                // at the operator inside it.
+                let result = check_binary_operand_types(
+                    *op_loc,
+                    *op,
+                    lhs.ty,
+                    rhs.ty,
+                    lhs_wrapped,
+                    rhs_wrapped,
+                    self.context,
+                )?;
+                Ok(hir::Expr {
+                    kind: hir::ExprKind::Binary {
+                        op: *op,
+                        op_location: *op_loc,
+                        lhs: Box::new(lhs),
+                        rhs: Box::new(rhs),
+                    },
+                    ty: result,
+                    location,
+                })
+            }
+            ExprKind::Paren(inner) => {
+                let was_parenthesised = self.parenthesised;
+                self.parenthesised = true;
+                let result = self.infer(inner);
+                self.parenthesised = was_parenthesised;
+                let mut checked = result?;
+                checked.location = location;
+                Ok(checked)
+            }
+        }
+    }
+}
