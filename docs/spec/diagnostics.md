@@ -131,7 +131,9 @@ expression's own shape:
   return type, because after the repair a unit function's `main()` tail is
   a legal unit call. A used `main()` result names the sample its position
   requires: a comparison or arithmetic operand, an `if` condition, a `let`
-  annotation or a call argument picks `Int` or `Bool` accordingly, an
+  annotation or a call argument picks `Int` or `Bool` accordingly (a group
+  needing both names `false` for the `Bool` uses and `0` for the `Int`
+  uses instead of one sample), an
   unconstrained use falls back to the former return type, and a discarded
   statement or a call as the repaired unit tail adds no replacement;
 - an `E0201` at the end of the file asks for the missing text (there is
