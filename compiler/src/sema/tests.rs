@@ -4385,4 +4385,57 @@ fn main() { }"
         )
         .is_ok()
     );
+
+    // A comparison on the sibling side is `Bool`, not `Int`, so the sample
+    // is `false`; and a `return` inside a nested block keeps the function's
+    // return type while the block's own tail stays discarded (reopened
+    // review29 task 9).
+    let d = err("fn helper() -> Bool { let x = main(); x == (1 < 2) }
+fn main() -> Bool { true }");
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool { let x = false; x == (1 < 2) }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err("fn helper() -> Bool { let x = main(); x == (1 <= 2) }
+fn main() -> Int { 1 }");
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    let d = err("fn helper() -> Bool { let x = main(); print(x > 0); true }
+fn main() -> Bool { true }");
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `0`"),
+        "{}",
+        d.help
+    );
+    let d = err(
+        "fn helper(x: Bool) -> Bool { if x { let y = main(); return y; } false }
+fn main() -> Int { 1 }",
+    );
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper(x: Bool) -> Bool { if x { let y = false; return y; } false }
+fn main() { }"
+        )
+        .is_ok()
+    );
 }

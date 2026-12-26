@@ -198,7 +198,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   unit tail call stays unreplaced. An unannotated binding initialized by
   `main()` takes the type its uses in the block require, so
   `let x = main(); x == true` names `false` rather than the former
-  return type.
+  return type. The binding-use walk now takes operator result types from
+  `HType::binary_result`/`unary_result`, so a comparison sibling is `Bool`
+  (`x == (1 < 2)` names `false`), and a nested block keeps the enclosing
+  function's return type for a `return` inside it.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
