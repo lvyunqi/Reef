@@ -62,6 +62,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- M1 engineering pass: the dependency-cache key now covers the lockfile, both
+  manifests and optional Cargo configuration (plus the toolchain pin and
+  cache generation) instead of the whole workflow file, so editing unrelated
+  CI steps or docs no longer invalidates the cache. The build summary also
+  records the cache hit state and restored target size. The six unused
+  `PermissionsExt` imports in the CLI tests are gone, so the Linux test
+  build is warning-free.
+
 - recheck28 follow-up P2: the failure cleanup after a failed link restores the
   owner access bits over the whole scratch tree before removing a directory,
   and `remove_scratch_dir` does the same, so a nested directory a `cc`
