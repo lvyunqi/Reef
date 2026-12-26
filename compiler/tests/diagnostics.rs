@@ -6676,6 +6676,91 @@ fn main() -> Int { 1 }",
         control: "fn helper(x: Bool) -> Bool { false == x }
 fn main() { }",
     },
+    Repair {
+        name: "main_shadowed_binding_use",
+        source: "fn helper(x: Bool) -> Bool { let x = main(); print(x + 1); x == x }
+fn main() -> Bool { true }",
+        code: "E1006",
+        line: 2,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and print or remove the returned value in the body because `main` returns no value, and replace `main()` in the `let` initializer with a value such as `0`.",
+        edits: &[
+            ("let x = main();", "let x = 0;"),
+            ("fn main() -> Bool { true }", "fn main() { }"),
+        ],
+        control: "fn helper(x: Bool) -> Bool { let x = 0; print(x + 1); x == x }
+fn main() { }",
+    },
+    Repair {
+        name: "main_explicit_return",
+        source: "fn helper() -> Bool { return main(); }
+fn main() -> Int { 1 }",
+        code: "E1006",
+        line: 2,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and print or remove the returned value in the body because `main` returns no value, and replace every other call to `main` whose result is used with a value such as `false`.",
+        edits: &[
+            ("return main();", "return false;"),
+            ("fn main() -> Int { 1 }", "fn main() { }"),
+        ],
+        control: "fn helper() -> Bool { return false; }
+fn main() { }",
+    },
+    Repair {
+        name: "main_assigned_bool_target",
+        source: "fn helper() -> Bool { let mut b = true; b = main(); b }
+fn main() -> Int { 1 }",
+        code: "E1006",
+        line: 2,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and print or remove the returned value in the body because `main` returns no value, and replace every other call to `main` whose result is used with a value such as `false`.",
+        edits: &[
+            ("b = main();", "b = false;"),
+            ("fn main() -> Int { 1 }", "fn main() { }"),
+        ],
+        control: "fn helper() -> Bool { let mut b = true; b = false; b }
+fn main() { }",
+    },
+    Repair {
+        name: "main_indirect_assign_bool",
+        source: "fn helper() -> Bool { let mut b = true; let x = main(); b = x; b }
+fn main() -> Int { 1 }",
+        code: "E1006",
+        line: 2,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and print or remove the returned value in the body because `main` returns no value, and replace `main()` in the `let` initializer with a value such as `false`.",
+        edits: &[
+            ("let x = main();", "let x = false;"),
+            ("fn main() -> Int { 1 }", "fn main() { }"),
+        ],
+        control: "fn helper() -> Bool { let mut b = true; let x = false; b = x; b }
+fn main() { }",
+    },
+    Repair {
+        name: "main_inferred_bool_binding",
+        source: "fn helper() -> Bool { let x = main(); x == true }
+fn main() -> Int { 1 }",
+        code: "E1006",
+        line: 2,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and print or remove the returned value in the body because `main` returns no value, and replace `main()` in the `let` initializer with a value such as `false`.",
+        edits: &[
+            ("let x = main();", "let x = false;"),
+            ("fn main() -> Int { 1 }", "fn main() { }"),
+        ],
+        control: "fn helper() -> Bool { let x = false; x == true }
+fn main() { }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -6714,7 +6799,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 21, "the repair table has 21 rows");
+    assert_eq!(REPAIRS.len(), 26, "the repair table has 26 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

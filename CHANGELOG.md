@@ -222,12 +222,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   the source edits that produce the repaired program, and a legal nearby
   control; the test applies the edits, asserts the text and JSON renderings
   match those fields exactly, and re-checks both programs through the
-  compiler library. Five rows cover the reopened regressions: a unit tail
+  compiler library. Ten rows cover the reopened regressions: a unit tail
   `main()` in another function, an equality sibling whose type comes from
   an `Int` parameter and one from a `Bool` parameter under an `Int`
   former return type (expecting `false`, not the fallback `0`), the
-  enclosing result conflict in a call slot and the nested operator
-  conflict in a Boolean condition.
+  enclosing result conflict in a call slot, the nested operator conflict
+  in a Boolean condition, a shadowing binding that hides an outer
+  parameter, an explicit `return main();` in a value function, an
+  assignment to a `Bool` target, an indirect assignment through a
+  `main()`-initialized binding, and a `Bool` use of that binding.
   review29 task 9 moves the operator result and operand rules onto
   `hir::HType` (`binary_result`, `binary_operand`, `unary_result`,
   `from_declared`) and has both the parser's syntactic view and the type
