@@ -400,6 +400,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   ends, so a shadowing `let` inside the block no longer permanently drops
   an outer alias: `let x = main(); let y = x; { let y = 1; } y` still
   names `false` as the replacement sample.
+  An unannotated `let` now pushes a `LetInit` constraint with no fixed
+  type, so a `print` initializer cut off at end of file (`let x = print(1`)
+  names moving the `print` to a statement and initializing the variable
+  instead of only closing the call; the trailing-comma forms in an
+  unannotated or annotated `let`, a `return` and an assignment name the
+  same move and value step (review31 P2-05).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
