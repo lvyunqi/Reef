@@ -4582,4 +4582,55 @@ fn main() -> Bool { true }");
         "{}",
         d.help
     );
+
+    // Assigning a `main()`-initialized binding to another binding gives the
+    // initializer the target's type, so `b = x` with `b: Bool` names `false`
+    // even when `main` formerly returned `Int` (reopened review29 P2-05).
+    let d = err(
+        "fn helper() -> Bool { let mut b = true; let x = main(); b = x; b }
+fn main() -> Int { 1 }",
+    );
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool { let mut b = true; let x = false; b = x; b }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err(
+        "fn helper() -> Bool { let mut n = 1; let x = main(); n = x; n == 1 }
+fn main() -> Bool { true }",
+    );
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `0`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool { let mut n = 1; let x = 0; n = x; n == 1 }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    // Assigning a constant into the tracked binding still reads the target's
+    // type for the write, not the constant's syntax.
+    let d = err(
+        "fn helper() -> Bool { let mut b = true; let x = main(); b = 1; b }
+fn main() -> Int { 1 }",
+    );
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `0`"),
+        "{}",
+        d.help
+    );
 }

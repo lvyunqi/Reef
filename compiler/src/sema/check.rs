@@ -1605,6 +1605,18 @@ fn syntactic_type(
     }
 }
 
+/// The type a visible binding requires of an assigned value, shared by
+/// `main_call_shape` and the binding-use walk so both resolve an assignment
+/// target the same way: `locals` is the visible scope, innermost last, and
+/// a shadowing binding with no known type hides the outer name.
+fn assignment_target_type(locals: &[(String, Option<HType>)], name: &str) -> Option<HType> {
+    locals
+        .iter()
+        .rev()
+        .find(|(local, _)| local == name)
+        .and_then(|(_, ty)| *ty)
+}
+
 fn main_call_shape(
     block: &ast::Block,
     param_names: &[(String, HType)],
@@ -1801,11 +1813,7 @@ fn main_call_shape(
                     // `main()` assigned to a `Bool` local names `false`
                     // rather than the former return type (reopened review29
                     // P2-05).
-                    let target_type = scope
-                        .iter()
-                        .rev()
-                        .find(|(local, _)| local == name)
-                        .and_then(|(_, ty)| *ty);
+                    let target_type = assignment_target_type(&scope, name);
                     visit(
                         value,
                         shape,
@@ -4872,8 +4880,15 @@ fn name_use_in(
                             Some(HType::Bool) => self.uses.bool_write = true,
                             _ => {}
                         }
+                        self.expr(value, Position::Free);
+                    } else {
+                        // Assigning to another binding requires the value to
+                        // fit that target's type, so `b = x` reads `x` in
+                        // `b`'s type even while `x` is being inferred
+                        // (reopened review29 P2-05).
+                        let target = assignment_target_type(&self.scope, name);
+                        self.expr(value, position_for(target));
                     }
-                    self.expr(value, Position::Free);
                 }
                 Stmt::Expr { expr } => self.expr(expr, Position::Free),
                 Stmt::Block(body) => self.block(body),
