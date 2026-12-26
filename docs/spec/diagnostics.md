@@ -173,7 +173,12 @@ expression's own shape:
   not fit the enclosing operator's operand or the call argument slot names
   that replacement before the closer (`1 + (true` needs an `Int`, `!(1` a
   `Bool`, a `Bool` parameter compared with `Int` and a call argument as its
-  declared parameter type), and a matching value still closes unchanged. Early end-of-file completions
+  declared parameter type), and a matching value still closes unchanged.
+  The type requirement comes from the innermost enclosing construct: an
+  operator's operand applies before the call slot around it, and an `==` or
+  `!=` operand takes its sibling's syntactic type when that is clear, so
+  `1 == (2` and `accept(1 < (2` close unchanged while `true == (1` needs a
+  `Bool` replacement. Early end-of-file completions
   open the constructs they name: `fn main` asks for `() { }`, `fn` asks for
   a name plus `() { }`, `fn print` also names the rename, `fn f(x` for
   `: Int) { }`, `fn f(x: Int,` for the whole next parameter `y: Int` plus

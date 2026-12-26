@@ -47,11 +47,10 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         function_main_has_return_type: false,
         declared: scan_function_signatures(tokens),
         enclosing_results: Vec::new(),
-        enclosing_operands: Vec::new(),
         call_stack: Vec::new(),
         arg_indices: Vec::new(),
         locals: Vec::new(),
-        enclosing_slots: Vec::new(),
+        constraints: Vec::new(),
         enclosing_call_results: Vec::new(),
     };
     parser.program()
@@ -322,11 +321,6 @@ struct Parser<'a> {
     /// of file knows what the whole expression produces instead of guessing
     /// from the inner literal (recheck27 P2-06).
     enclosing_results: Vec<StaticType>,
-    /// The operand type each enclosing operator requires of the expression
-    /// it wraps, outermost first, so a group cut off at end of file checks
-    /// its inner value against the operand slot instead of only the outer
-    /// result (recheck28 P2-07).
-    enclosing_operands: Vec<StaticType>,
     /// Callees of the argument lists currently being parsed, innermost
     /// last, so an inner `print` argument list can tell it sits inside
     /// another call (recheck27 P2-09).
@@ -335,10 +329,13 @@ struct Parser<'a> {
     /// last, so an unfinished group around a variable knows its type instead
     /// of reading it as an unknown (recheck28 P2-07).
     locals: Vec<(String, StaticType)>,
-    /// Parameter types of the enclosing calls at each argument slot taken by
-    /// the expression being parsed, outermost first: `None` for `print` or
-    /// an undeclared callee (recheck28 P2-07).
-    enclosing_slots: Vec<Option<StaticType>>,
+    /// Type requirements of enclosing constructs in source order: operator
+    /// operands, call argument slots, `let` annotations and return types,
+    /// innermost last. `None` records a position that places no type
+    /// requirement (a `print` argument or an equality operand whose sibling
+    /// type is unknown), which hides any outer requirement from a group
+    /// inside it (review29 P2-02, P2-03).
+    constraints: Vec<Option<StaticType>>,
     /// Return types of the enclosing calls whose argument lists are being
     /// parsed, innermost last: the type the whole call produces, so a group
     /// inside an argument is not compared with the function's return type
@@ -561,13 +558,36 @@ impl Parser<'_> {
     }
 
     /// The type the innermost enclosing construct requires of the
-    /// expression being parsed: a call argument slot first, then an
-    /// operator operand (recheck28 P2-07).
+    /// expression being parsed, from the ordered constraint stack: an inner
+    /// operator's operand requirement is nearer than the outer call slot
+    /// that contains it (recheck28 P2-07, review29 P2-03).
     fn enclosing_requirement(&self) -> Option<StaticType> {
-        if let Some(slot) = self.enclosing_slots.last() {
-            return *slot;
+        self.constraints.last().copied().flatten()
+    }
+
+    /// The requirement of the operand to the right of `op` given the parsed
+    /// left operand: arithmetic and ordering need `Int`, `&&`/`||` need
+    /// `Bool`, and `==`/`!=` take the left operand's own type, leaving the
+    /// choice open when that type is not known from syntax (review29 P2-02).
+    fn binary_rhs_constraint(&self, op: BinOp, lhs: &Expr) -> Option<StaticType> {
+        match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Some(StaticType::Int),
+            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => Some(StaticType::Int),
+            BinOp::And | BinOp::Or => Some(StaticType::Bool),
+            BinOp::Eq | BinOp::Ne => match self.static_type(lhs) {
+                Some(StaticType::Int) => Some(StaticType::Int),
+                Some(StaticType::Bool) => Some(StaticType::Bool),
+                _ => None,
+            },
         }
-        self.enclosing_operands.last().copied()
+    }
+
+    /// The type the surrounding position requires of the call whose argument
+    /// list is being cut off: the call's own argument-slot entry is popped
+    /// once its argument is parsed, so the innermost remaining constraint is
+    /// the position the call sits in.
+    fn position_requirement(&self) -> Option<StaticType> {
+        self.enclosing_requirement()
     }
 
     /// When the expression inside an unfinished group has a type different
@@ -1838,11 +1858,11 @@ impl Parser<'_> {
             Type::Bool => StaticType::Bool,
         });
         if let Some(required) = initializer_requirement {
-            self.enclosing_operands.push(required);
+            self.constraints.push(Some(required));
         }
         let init = self.expression();
         if initializer_requirement.is_some() {
-            self.enclosing_operands.pop();
+            self.constraints.pop();
         }
         self.open_closers.pop();
         let init = init?;
@@ -2118,20 +2138,20 @@ impl Parser<'_> {
             _ => None,
         };
         if let Some(required) = return_requirement {
-            self.enclosing_operands.push(required);
+            self.constraints.push(Some(required));
         }
         let value = match self.expression() {
             Ok(value) => value,
             Err(diagnostic) => {
                 if return_requirement.is_some() {
-                    self.enclosing_operands.pop();
+                    self.constraints.pop();
                 }
                 self.open_closers.pop();
                 return Err(diagnostic);
             }
         };
         if return_requirement.is_some() {
-            self.enclosing_operands.pop();
+            self.constraints.pop();
         }
         if self.peek().kind == TokenKind::Eof {
             let tail = self.after_return_value_eof(&value);
@@ -2288,9 +2308,10 @@ impl Parser<'_> {
             self.depth += 1;
             self.bump();
             self.enclosing_results.push(binary_result_type(op));
-            self.enclosing_operands.push(binary_operand_type(op));
+            let rhs_constraint = self.binary_rhs_constraint(op, &lhs);
+            self.constraints.push(rhs_constraint);
             let rhs = self.binary(precedence + 1);
-            self.enclosing_operands.pop();
+            self.constraints.pop();
             self.enclosing_results.pop();
             self.depth -= 1;
             let (rhs, rhs_height) = rhs?;
@@ -2342,11 +2363,11 @@ impl Parser<'_> {
                 UnOp::Not => StaticType::Bool,
             };
             self.enclosing_results.push(result);
-            self.enclosing_operands.push(result);
+            self.constraints.push(Some(result));
         }
         let result = self.primary();
         if !operators.is_empty() {
-            self.enclosing_operands.pop();
+            self.constraints.pop();
             self.enclosing_results.pop();
         }
         self.depth -= count;
@@ -2690,7 +2711,7 @@ impl Parser<'_> {
                 // A `print` inside an annotated initializer cannot be a
                 // value: name the declaration value the binding still needs
                 // after the statement moves (recheck28 P2-08).
-                if let Some(required) = self.enclosing_operands.last().copied() {
+                if let Some(required) = self.position_requirement() {
                     let (declared, sample) = match required {
                         StaticType::Int => ("Int", "0"),
                         StaticType::Bool => ("Bool", "false"),
@@ -2832,7 +2853,7 @@ impl Parser<'_> {
                     })
                 })
             });
-            self.enclosing_slots.push(slot);
+            self.constraints.push(slot);
             let call_result = self.current_call.clone().and_then(|callee| {
                 if callee == "print" {
                     return Some(StaticType::Unit);
@@ -2850,7 +2871,7 @@ impl Parser<'_> {
             if call_result.is_some() {
                 self.enclosing_call_results.pop();
             }
-            self.enclosing_slots.pop();
+            self.constraints.pop();
             let (arg, height) = match arg_result {
                 Ok(found) => found,
                 Err(diagnostic) => {
@@ -3085,25 +3106,6 @@ fn starts_expression(kind: &TokenKind) -> bool {
             | TokenKind::Minus
             | TokenKind::Bang
     )
-}
-
-/// The type an operator produces from its operands, where the context is
-/// known without checking them.
-/// The type a binary operator requires of each of its operands, for an
-/// unfinished group cut off at end of file (recheck28 P2-07).
-fn binary_operand_type(op: BinOp) -> StaticType {
-    match op {
-        BinOp::Add
-        | BinOp::Sub
-        | BinOp::Mul
-        | BinOp::Div
-        | BinOp::Rem
-        | BinOp::Lt
-        | BinOp::Le
-        | BinOp::Gt
-        | BinOp::Ge => StaticType::Int,
-        BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne => StaticType::Bool,
-    }
 }
 
 fn binary_result_type(op: BinOp) -> StaticType {
