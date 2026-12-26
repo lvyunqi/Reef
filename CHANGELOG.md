@@ -182,6 +182,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   pass-argument call, a consumed result and another function's tail call.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
+  review29 tasks 8/10 add a repair-verification table to
+  `compiler/tests/diagnostics.rs`: each row pairs a rejected program with
+  its code and required help phrase, the repaired program and a legal
+  nearby control, and the test checks the text and JSON renderings agree
+  before re-checking both programs through the compiler library.
   recheck28 P2-01 closes the position step for a unit call: when an
   argument fails, the enclosing initializer, `print` argument, return
   operand, unit return and comparison each name the value or statement the
