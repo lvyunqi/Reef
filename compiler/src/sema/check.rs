@@ -1138,18 +1138,10 @@ impl Checker<'_> {
                         (lhs, rhs)
                     }
                     _ => {
-                        let wanted = match op {
-                            BinOp::Add
-                            | BinOp::Sub
-                            | BinOp::Mul
-                            | BinOp::Div
-                            | BinOp::Rem
-                            | BinOp::Lt
-                            | BinOp::Le
-                            | BinOp::Gt
-                            | BinOp::Ge => HType::Int,
-                            BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne => HType::Bool,
-                        };
+                        // Every non-equality operator names one operand type,
+                        // read from the shared `HType` rule so this check and
+                        // the parser cannot disagree (review30 item 9).
+                        let wanted = HType::binary_operand(*op);
                         let lhs_context = operand_context(self.context, *op, wanted, result_type);
                         let lhs = self.value_in(lhs, lhs_context)?;
                         let rhs_context = operand_context(self.context, *op, wanted, result_type);

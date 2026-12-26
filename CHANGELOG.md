@@ -250,7 +250,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   (review30 P3-01). `main_call_shape` looks up the `main` declaration once
   before walking the other functions, so an illegal `main` signature in a
   large program no longer scans every function quadratically (review30
-  engineering item 8).
+  engineering item 8). The binary operator arm in `sema/check.rs` now reads
+  the operand type from `HType::binary_operand` instead of keeping its own
+  operator table, so the checker and parser share one rule (review30
+  engineering item 9).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
