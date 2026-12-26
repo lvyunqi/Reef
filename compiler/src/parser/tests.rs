@@ -1798,3 +1798,87 @@ fn trailing_comma_and_declaration_samples_stay_legal() {
     );
     assert!(checks("fn f() {} fn g() { }\nfn main() { }"));
 }
+
+// recheck28 P2-07: a group cut off at end of file checks its inner value
+// against the enclosing operator's operand or the call argument slot, not
+// only the function's return type.
+#[test]
+fn group_completion_checks_the_enclosing_operand_and_slot() {
+    let d = parse_err("fn main() {} fn f() -> Int { 1 + (true");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help
+            .contains("replace the value inside the parentheses with an expression of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() {} fn f() -> Int { 1 + (0) }"));
+    let d = parse_err("fn main() {} fn f() -> Bool { !(1");
+    assert!(
+        d.help.contains("replace the value inside the parentheses with an expression of type `Bool` (such as `true`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() {} fn f() -> Bool { !(true) }"));
+    // A matching operand still closes without rewriting the literal.
+    let d = parse_err("fn main() {} fn f() -> Int { 1 + (2");
+    assert!(
+        !d.help.contains("replace the value inside the parentheses"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() {} fn f() -> Int { 1 + (2) }"));
+
+    // A parameter's declared type is known inside a group.
+    let d = parse_err("fn main() {} fn f(x: Bool) -> Int { (x");
+    assert!(
+        d.help.contains("replace the value inside the parentheses with an expression of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() {} fn f(x: Bool) -> Int { (0) }"));
+
+    // A call argument slot decides the type of the value in a group; the
+    // call's own result is a Bool tail, so the inner value is an Int.
+    let d = parse_err(
+        "fn b(x: Int) -> Bool { true }
+fn f() -> Bool { (b((1",
+    );
+    assert!(
+        !d.help.contains("replace the value inside the parentheses"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn b(x: Int) -> Bool { true }
+fn f() -> Bool { (b((1))) }
+fn main() {}"
+    ));
+    let d = parse_err(
+        "fn b(x: Int) -> Bool { true }
+fn f() -> Bool { b((true",
+    );
+    assert!(
+        d.help.contains(
+            "replace the value inside the parentheses with an expression of type `Int` (such as `0`)"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn b(x: Int) -> Bool { true }
+fn f() -> Bool { b((0)) }
+fn main() {}"
+    ));
+
+    // A nested block's group keeps the operand check and the tail value.
+    let d = parse_err("fn main() {} fn f() -> Int { { 1 + (true");
+    assert!(
+        d.help
+            .contains("replace the value inside the parentheses with an expression of type `Int`")
+            && d.help.contains("tail value of type `Int`"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() {} fn f() -> Int { { 1 + (0) } 0 }"));
+}

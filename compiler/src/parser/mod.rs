@@ -47,7 +47,11 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         function_main_has_return_type: false,
         declared: scan_function_signatures(tokens),
         enclosing_results: Vec::new(),
+        enclosing_operands: Vec::new(),
         call_stack: Vec::new(),
+        locals: Vec::new(),
+        enclosing_slots: Vec::new(),
+        enclosing_call_results: Vec::new(),
     };
     parser.program()
 }
@@ -317,10 +321,28 @@ struct Parser<'a> {
     /// of file knows what the whole expression produces instead of guessing
     /// from the inner literal (recheck27 P2-06).
     enclosing_results: Vec<StaticType>,
+    /// The operand type each enclosing operator requires of the expression
+    /// it wraps, outermost first, so a group cut off at end of file checks
+    /// its inner value against the operand slot instead of only the outer
+    /// result (recheck28 P2-07).
+    enclosing_operands: Vec<StaticType>,
     /// Callees of the argument lists currently being parsed, innermost
     /// last, so an inner `print` argument list can tell it sits inside
     /// another call (recheck27 P2-09).
     call_stack: Vec<String>,
+    /// Visible local bindings in the function body being parsed, innermost
+    /// last, so an unfinished group around a variable knows its type instead
+    /// of reading it as an unknown (recheck28 P2-07).
+    locals: Vec<(String, StaticType)>,
+    /// Parameter types of the enclosing calls at each argument slot taken by
+    /// the expression being parsed, outermost first: `None` for `print` or
+    /// an undeclared callee (recheck28 P2-07).
+    enclosing_slots: Vec<Option<StaticType>>,
+    /// Return types of the enclosing calls whose argument lists are being
+    /// parsed, innermost last: the type the whole call produces, so a group
+    /// inside an argument is not compared with the function's return type
+    /// directly (recheck28 P2-07).
+    enclosing_call_results: Vec<StaticType>,
 }
 
 impl Parser<'_> {
@@ -507,6 +529,36 @@ impl Parser<'_> {
         self.function_block_depth <= 1 && self.open_closers.contains(&Closer::TailExpr)
     }
 
+    /// The type the innermost enclosing construct requires of the
+    /// expression being parsed: a call argument slot first, then an
+    /// operator operand (recheck28 P2-07).
+    fn enclosing_requirement(&self) -> Option<StaticType> {
+        if let Some(slot) = self.enclosing_slots.last() {
+            return *slot;
+        }
+        self.enclosing_operands.last().copied()
+    }
+
+    /// When the expression inside an unfinished group has a type different
+    /// from the slot or operand type around the group, the phrase that
+    /// replaces it with a value of the required type. `None` when the types
+    /// match or the inner type is unknown (recheck28 P2-07).
+    fn group_inner_replacement(&self, inner: &Expr) -> Option<String> {
+        let required = self.enclosing_requirement()?;
+        let inner_type = self.static_type(inner)?;
+        if inner_type == required {
+            return None;
+        }
+        let (name, sample) = match required {
+            StaticType::Int => ("Int", "0"),
+            StaticType::Bool => ("Bool", "true"),
+            StaticType::Unit => return None,
+        };
+        Some(format!(
+            "replace the value inside the parentheses with an expression of type `{name}` (such as `{sample}`), "
+        ))
+    }
+
     /// The index of the `Closer::Block` marker of the condition currently
     /// being parsed, if the parser is inside one (recheck27 P2-08).
     fn condition_base(&self) -> Option<usize> {
@@ -554,9 +606,16 @@ impl Parser<'_> {
             ExprKind::Bool(_) => Some(StaticType::Bool),
             ExprKind::Str(_) => None,
             ExprKind::Var { name, .. } => self
-                .declared
-                .get(name)
-                .map(|sig| StaticType::from_declared(sig.returns)),
+                .locals
+                .iter()
+                .rev()
+                .find(|(local, _)| local == name)
+                .map(|(_, ty)| *ty)
+                .or_else(|| {
+                    self.declared
+                        .get(name)
+                        .map(|sig| StaticType::from_declared(sig.returns))
+                }),
             ExprKind::Call { name, .. } => self
                 .declared
                 .get(name)
@@ -581,7 +640,27 @@ impl Parser<'_> {
 
     /// Help for an unfinished parenthesised expression at end of file when it
     /// is the block's own value (recheck26 P2-05, recheck27 P2-06).
+    ///
+    /// An enclosing operator or call slot decides whether the value inside
+    /// the parentheses fits before the group closes, so the replacement of
+    /// a mismatched literal is named first (recheck28 P2-07).
     fn eof_grouped_value_help(&self, inner: &Expr) -> String {
+        let tail = self.eof_grouped_value_tail(inner);
+        match self.group_inner_replacement(inner) {
+            Some(prefix) => {
+                let mut chars = tail.chars();
+                let first: String = chars
+                    .by_ref()
+                    .take(1)
+                    .flat_map(|c| c.to_lowercase())
+                    .collect();
+                format!("{prefix}{first}{}", chars.as_str())
+            }
+            None => tail,
+        }
+    }
+
+    fn eof_grouped_value_tail(&self, inner: &Expr) -> String {
         let (declared, sample) = self.declared_tail_names();
         let close = self.close_parens_phrase();
         let inner_type = self.static_type(inner);
@@ -594,8 +673,14 @@ impl Parser<'_> {
         }
         // An enclosing operator decides the whole expression's type; closing
         // the group is the right completion there, not rewriting the literal
-        // inside it (recheck27 P2-06).
-        if let Some(overall) = self.enclosing_results.first().copied() {
+        // inside it (recheck27 P2-06). Without one, a group that is a call
+        // argument produces the callee's return type (recheck28 P2-07).
+        let overall_result = self
+            .enclosing_results
+            .first()
+            .copied()
+            .or_else(|| self.enclosing_call_results.last().copied());
+        if let Some(overall) = overall_result {
             if self.function_is_main || !self.function_returns_value {
                 let tail = if self.function_is_main {
                     "`main` has no return type"
@@ -673,8 +758,26 @@ impl Parser<'_> {
     }
 
     /// Help for an unfinished parenthesised expression at end of file inside a
-    /// nested block (recheck26 P2-05, recheck27 P2-06).
+    /// nested block (recheck26 P2-05, recheck27 P2-06); a mismatched inner
+    /// value under an enclosing operator or call slot is replaced first
+    /// (recheck28 P2-07).
     fn eof_grouped_nested_help(&self, inner: &Expr) -> String {
+        let tail = self.eof_grouped_nested_tail(inner);
+        match self.group_inner_replacement(inner) {
+            Some(prefix) => {
+                let mut chars = tail.chars();
+                let first: String = chars
+                    .by_ref()
+                    .take(1)
+                    .flat_map(|c| c.to_lowercase())
+                    .collect();
+                format!("{prefix}{first}{}", chars.as_str())
+            }
+            None => tail,
+        }
+    }
+
+    fn eof_grouped_nested_tail(&self, inner: &Expr) -> String {
         let (declared, sample) = self.declared_tail_names();
         let close = self.close_parens_phrase();
         let inner_blocks = self.function_block_depth.saturating_sub(1) as usize;
@@ -727,12 +830,30 @@ impl Parser<'_> {
             return String::new();
         }
         if self.in_top_level_tail() {
-            self.eof_grouped_value_help(inner)
-        } else if self.function_block_depth > 1 && self.open_closers.contains(&Closer::TailExpr) {
-            self.eof_grouped_nested_help(inner)
-        } else {
-            String::new()
+            return self.eof_grouped_value_help(inner);
         }
+        if self.function_block_depth > 1 && self.open_closers.contains(&Closer::TailExpr) {
+            return self.eof_grouped_nested_help(inner);
+        }
+        // A group inside a call argument or a statement candidate is not a
+        // value tail, but its inner literal may still fail the enclosing
+        // slot or operand, so the replacement is named before closing
+        // (recheck28 P2-07).
+        if let Some(prefix) = self.group_inner_replacement(inner) {
+            let base = self.eof_help(
+                "`)` to close the parenthesised expression",
+                "write `)` to close the parenthesised expression",
+                &[],
+            );
+            let mut chars = base.chars();
+            let first: String = chars
+                .by_ref()
+                .take(1)
+                .flat_map(|c| c.to_lowercase())
+                .collect();
+            return format!("{prefix}{first}{}", chars.as_str());
+        }
+        String::new()
     }
 
     /// The removal edit for an illegal `main` signature at end of file.
@@ -1197,7 +1318,18 @@ impl Parser<'_> {
         self.function_block_depth = 0;
         self.function_main_has_parameters = is_main && has_parameters;
         self.function_main_has_return_type = is_main && return_type.is_some();
+        let saved_locals = std::mem::take(&mut self.locals);
+        for param in &params {
+            self.locals.push((
+                param.name.clone(),
+                match param.ty {
+                    Type::Int => StaticType::Int,
+                    Type::Bool => StaticType::Bool,
+                },
+            ));
+        }
         let body = self.block();
+        self.locals = saved_locals;
         self.function_is_main = previous_main;
         self.function_returns_value = previous_returns;
         self.function_return_type = previous_return_type;
@@ -2032,7 +2164,9 @@ impl Parser<'_> {
             self.depth += 1;
             self.bump();
             self.enclosing_results.push(binary_result_type(op));
+            self.enclosing_operands.push(binary_operand_type(op));
             let rhs = self.binary(precedence + 1);
+            self.enclosing_operands.pop();
             self.enclosing_results.pop();
             self.depth -= 1;
             let (rhs, rhs_height) = rhs?;
@@ -2084,9 +2218,11 @@ impl Parser<'_> {
                 UnOp::Not => StaticType::Bool,
             };
             self.enclosing_results.push(result);
+            self.enclosing_operands.push(result);
         }
         let result = self.primary();
         if !operators.is_empty() {
+            self.enclosing_operands.pop();
             self.enclosing_results.pop();
         }
         self.depth -= count;
@@ -2409,7 +2545,33 @@ impl Parser<'_> {
         }
         let mut tallest = 0u32;
         loop {
-            let (arg, height) = match self.expression_height() {
+            let slot = self.current_call.clone().and_then(|callee| {
+                let index = args.len();
+                self.declared.get(&callee).and_then(|sig| {
+                    sig.params.get(index).map(|ty| match ty {
+                        Type::Int => StaticType::Int,
+                        Type::Bool => StaticType::Bool,
+                    })
+                })
+            });
+            self.enclosing_slots.push(slot);
+            let call_result = self.current_call.clone().and_then(|callee| {
+                if callee == "print" {
+                    return Some(StaticType::Unit);
+                }
+                self.declared
+                    .get(&callee)
+                    .map(|sig| StaticType::from_declared(sig.returns))
+            });
+            if let Some(result) = call_result {
+                self.enclosing_call_results.push(result);
+            }
+            let arg_result = self.expression_height();
+            if call_result.is_some() {
+                self.enclosing_call_results.pop();
+            }
+            self.enclosing_slots.pop();
+            let (arg, height) = match arg_result {
                 Ok(found) => found,
                 Err(diagnostic) => {
                     self.call_stack.pop();
@@ -2617,6 +2779,23 @@ fn starts_expression(kind: &TokenKind) -> bool {
 
 /// The type an operator produces from its operands, where the context is
 /// known without checking them.
+/// The type a binary operator requires of each of its operands, for an
+/// unfinished group cut off at end of file (recheck28 P2-07).
+fn binary_operand_type(op: BinOp) -> StaticType {
+    match op {
+        BinOp::Add
+        | BinOp::Sub
+        | BinOp::Mul
+        | BinOp::Div
+        | BinOp::Rem
+        | BinOp::Lt
+        | BinOp::Le
+        | BinOp::Gt
+        | BinOp::Ge => StaticType::Int,
+        BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne => StaticType::Bool,
+    }
+}
+
 fn binary_result_type(op: BinOp) -> StaticType {
     match op {
         BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => StaticType::Int,
