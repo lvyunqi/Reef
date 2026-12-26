@@ -190,10 +190,11 @@ and that directory as the `reef-aot-build-measurement` artifact with
 `if-no-files-found: ignore`: a run that failed before the first measurement
 produced nothing to upload and must not fail again while reporting that. A last
 step reads the manifest back and fails when the manifest is malformed — not
-JSON, not an object, no `files` list, an entry whose `path` is outside the
-planned set or repeated, a `size` that is not a non-negative integer, a
-`sha256` that is not 64 lowercase hex digits, or an `expected_attempts` that
-is not the integer it was passed — when the measurement step succeeded but
+JSON, a repeated object key, not an object, no `files` list, an entry whose
+`path` is outside the planned set or repeated, a `size` that is not a
+non-negative integer, a `sha256` that is not 64 lowercase hex digits, or an
+`expected_attempts` that is not the integer it was passed — when the
+measurement step succeeded but
 the set is not exactly the expected two non-empty files for every attempt it
 ran, or when records existed but the upload did not report both an artifact
 id and a digest. A missing manifest is accepted only when the measurement did
@@ -237,10 +238,14 @@ stays visible, and `stdout matches` reads `yes` only when every one of that
 workload's runs matched its expected stdout. Before rendering, the step
 requires exactly the attempts it ran, one matching report each, no extra
 matching candidate and no renamed copy, and it binds each record to its own
-attempt. Each `report.json`
-carries the attempt index at the top level, in its environment block, on every
-workload and on every run, plus the expected workload list; every run also
-carries the revision, the compiler digest, the inputs digest and its own input
+attempt. All three embedded scripts decode JSON with a hook that rejects a
+repeated object key (`duplicate object key`), because Python otherwise keeps
+the last duplicate silently; a report or manifest that repeats a field is
+therefore rejected instead of passing checks against one copy. Each
+`report.json` carries the attempt index at the top level, in its environment
+block, on every workload and on every run, plus the expected workload list;
+every run also carries the revision, the compiler digest, the inputs digest
+and its own input
 digest, and the aggregate block repeats the attempt index, the workload list
 and counts derived from those runs. The step also compares `github_run_id`, `github_run_attempt` and `github_sha`
 with the workflow run it is executing in, so a record copied from another run
