@@ -6,6 +6,8 @@
 
 use super::*;
 
+/// Lowercases the first character of `text`, for a sentence embedded after
+/// a prefix such as "remove the parentheses around the call and ".
 pub(super) fn lower_first(text: &str) -> String {
     let mut chars = text.chars();
     match chars.next() {

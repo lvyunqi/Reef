@@ -1564,9 +1564,6 @@ fn too_many_parameters(location: &Location, name: &str, found: usize) -> Diagnos
     )
 }
 
-/// The second half of a help for a name inside an operator operand whose
-/// result cannot satisfy the surrounding position: how to make the position
-/// valid as well as the operand.
 /// Joins a leading clause and a trailing step clause into one sentence: an
 /// empty step adds nothing, and a base ending in `, then` keeps its
 /// connective, so no `, .` is left behind.
@@ -1586,6 +1583,9 @@ fn join_step(base: &str, step: &str) -> String {
     }
 }
 
+/// The second half of a help for a name inside an operator operand whose
+/// result cannot satisfy the surrounding position: how to make the position
+/// valid as well as the operand.
 fn outer_need_step(
     kind: NeedKind,
     needed: HType,
@@ -2868,8 +2868,6 @@ fn wrong_argument_count(
     )
 }
 
-/// Lowercases the first character of `text`, for a sentence embedded after
-/// a prefix such as "remove the parentheses around the call and ".
 /// Whether the block contains a bare `return;` statement.
 fn block_has_bare_return(block: &ast::Block) -> bool {
     fn walk(block: &ast::Block) -> bool {
