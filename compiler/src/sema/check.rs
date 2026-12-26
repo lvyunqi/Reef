@@ -1950,9 +1950,12 @@ fn main_call_shape(
     );
     // A call to `main` in another function is part of the same signature
     // edit: after removing a parameter or a return type, that call must drop
-    // the arguments or replace the consumed result (review29 P2-06).
+    // the arguments or replace the consumed result (review29 P2-06). The
+    // `main` declaration is looked up once, so a program with many functions
+    // does not turn this walk into a quadratic scan (review30 item 8).
+    let main_declaration = main_function_in(program);
     for other in &program.functions {
-        if std::ptr::eq(other, main_function_in(program)) {
+        if std::ptr::eq(other, main_declaration) {
             continue;
         }
         let other_params: Vec<String> = other.params.iter().map(|p| p.name.clone()).collect();
