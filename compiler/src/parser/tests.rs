@@ -2704,6 +2704,10 @@ fn parameter_limit_at_end_of_file_names_the_removal() {
 
     // A started extra parameter is removed together with its comma.
     let d = parse_err(&format!("fn f({}, p", params(limit)));
+    assert_eq!(
+        d.message,
+        "expected `:` after the parameter name, found end of file"
+    );
     assert!(
         d.help
             .contains("remove the `,` and the extra parameter past the limit of 1024"),
@@ -2716,7 +2720,23 @@ fn parameter_limit_at_end_of_file_names_the_removal() {
         params(limit)
     )));
 
+    let d = parse_err(&format!("fn f({}, p:", params(limit)));
+    assert_eq!(
+        d.message,
+        "expected a type, `Int` or `Bool`, found end of file"
+    );
+    assert!(
+        d.help
+            .contains("remove the `,` and the extra parameter past the limit of 1024"),
+        "{}",
+        d.help
+    );
+
     let d = parse_err(&format!("fn f({}, p: Int", params(limit)));
+    assert_eq!(
+        d.message,
+        "expected `)` after the parameter list, found end of file"
+    );
     assert!(
         d.help
             .contains("remove the extra parameters past the limit of 1024"),

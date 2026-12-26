@@ -1589,6 +1589,7 @@ impl Parser<'_> {
                             function_name,
                             params.len(),
                             false,
+                            "a parameter name",
                         ));
                     }
                     let help = if function_name == "print" {
@@ -1621,7 +1622,12 @@ impl Parser<'_> {
                 }
                 if !is_main && self.peek().kind == TokenKind::Eof {
                     if params.len() >= MAX_FUNCTION_PARAMETERS as usize {
-                        return Err(self.parameter_limit_at_eof(function_name, params.len(), true));
+                        return Err(self.parameter_limit_at_eof(
+                            function_name,
+                            params.len(),
+                            true,
+                            "`:` after the parameter name",
+                        ));
                     }
                     return Err(Diagnostic::new(
                         codes::E0201,
@@ -1640,7 +1646,12 @@ impl Parser<'_> {
                     && self.peek().kind == TokenKind::Eof
                     && params.len() >= MAX_FUNCTION_PARAMETERS as usize
                 {
-                    return Err(self.parameter_limit_at_eof(function_name, params.len(), true));
+                    return Err(self.parameter_limit_at_eof(
+                        function_name,
+                        params.len(),
+                        true,
+                        "a type, `Int` or `Bool`",
+                    ));
                 }
                 let ty = self.type_name()?;
                 params.push(Param {
@@ -1655,7 +1666,12 @@ impl Parser<'_> {
                     && self.peek().kind == TokenKind::Eof
                     && params.len() > MAX_FUNCTION_PARAMETERS as usize
                 {
-                    return Err(self.parameter_limit_at_eof(function_name, params.len(), true));
+                    return Err(self.parameter_limit_at_eof(
+                        function_name,
+                        params.len(),
+                        true,
+                        "`)` after the parameter list",
+                    ));
                 }
                 if self.peek().kind == TokenKind::Comma {
                     self.bump();
@@ -1682,6 +1698,7 @@ impl Parser<'_> {
         function_name: &str,
         given: usize,
         extra_started: bool,
+        what: &str,
     ) -> Diagnostic {
         let rename = if function_name == "print" {
             "rename the function away from the reserved builtin `print`, and "
@@ -1700,7 +1717,7 @@ impl Parser<'_> {
         Diagnostic::new(
             codes::E0201,
             self.peek().location,
-            "expected a parameter name, found end of file",
+            format!("expected {what}, found end of file"),
             "the grammar of Reef does not allow this token here.",
             format!(
                 "{rename}{removal}, then write `)` to close the parameter list and `{{ }}` for the body at the end of the file; a function declaration may have at most {MAX_FUNCTION_PARAMETERS} parameters."

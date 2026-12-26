@@ -257,7 +257,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `compiler/tests/diagnostics.rs` gains six review30 rows: the assignment
   value constraint, the `return print` origin, the nested condition and
   nested trailing comma completions, and the two binding-conflict help
-  branches, each with a distinct legal control (review30 task 10).
+  branches, each with a distinct legal control (review30 task 10). The
+  parameter-limit completion keeps the message of the position it stopped
+  at (parameter name, `:`, type or `)`), and a new CLI test pins the exact
+  text and JSON forms for each position with a checked repaired program.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

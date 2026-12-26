@@ -2325,6 +2325,86 @@ fn parameter_limit_reports_its_diagnostic() {
     );
 }
 
+// Review30 P3-01 follow-up: an end-of-file parameter list that reached the
+// limit names the removal and keeps the message of the syntax position it
+// stopped at.
+#[test]
+fn parameter_limit_completions_keep_their_position_messages() {
+    let dir = TempDir::new("diag-parameter-limit-eof");
+    let limit = reef::sema::MAX_FUNCTION_PARAMETERS as usize;
+    let params = |n: usize| -> String {
+        (0..n)
+            .map(|i| format!("p{i}: Int"))
+            .collect::<Vec<String>>()
+            .join(", ")
+    };
+    let tail = "then write `)` to close the parameter list and `{ }` for the body at the end of the file; a function declaration may have at most 1024 parameters.";
+    let cases = [
+        (
+            format!("fn f({},", params(limit)),
+            "expected a parameter name, found end of file",
+            format!("remove the `,` after the last parameter, {tail}"),
+        ),
+        (
+            format!("fn f({}, p", params(limit)),
+            "expected `:` after the parameter name, found end of file",
+            format!("remove the `,` and the extra parameter past the limit of 1024, {tail}"),
+        ),
+        (
+            format!("fn f({}, p:", params(limit)),
+            "expected a type, `Int` or `Bool`, found end of file",
+            format!("remove the `,` and the extra parameter past the limit of 1024, {tail}"),
+        ),
+        (
+            format!("fn f({}, p: Int", params(limit)),
+            "expected `)` after the parameter list, found end of file",
+            format!("remove the extra parameters past the limit of 1024, {tail}"),
+        ),
+    ];
+    let reason = "the grammar of Reef does not allow this token here.";
+    let repaired = format!(
+        "fn f({}) {{ }}
+fn main() {{ }}
+",
+        params(limit)
+    );
+    assert!(
+        library_diagnostic(&repaired).is_none(),
+        "the completed limit-sized declaration checks"
+    );
+    for (source, message, help) in cases {
+        let column = source.chars().count() as u64 + 1;
+        let input = write_source(&dir, "limit.rf", &source);
+        let run = reef(&dir, &["build", &input, "-o", "prog"]);
+        let stderr = run.err();
+        assert_eq!(run.status, 1, "stderr: {stderr:?}");
+        assert_eq!(
+            stderr,
+            format!(
+                "limit.rf:1:{column}: error[E0201]: {message}
+  = reason: {reason}
+  = help: {help}
+"
+            ),
+            "text diagnostic for {message:?}"
+        );
+        let json_run = reef(
+            &dir,
+            &["build", "--error-format=json", &input, "-o", "prog"],
+        );
+        assert_eq!(
+            json_run.err(),
+            format!(
+                "{{\"diagnostics\":[{{\"severity\":\"error\",\"code\":\"E0201\",\"file\":\"limit.rf\",\"line\":1,\"column\":{column},\"message\":{},\"reason\":{},\"help\":{}}}]}}\n",
+                json_string(message),
+                json_string(reason),
+                json_string(&help),
+            ),
+            "JSON diagnostic for {message:?}"
+        );
+    }
+}
+
 // REQ-042: the specification states the parameter limit and registers E0205.
 
 #[test]
