@@ -247,7 +247,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   from `sema`), and an end-of-file parameter list that already reached 1024
   parameters now names removing the trailing comma or the started extra
   parameter instead of completing a 1025th parameter that `E0205` rejects
-  (review30 P3-01).
+  (review30 P3-01). `main_call_shape` looks up the `main` declaration once
+  before walking the other functions, so an illegal `main` signature in a
+  large program no longer scans every function quadratically (review30
+  engineering item 8).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
