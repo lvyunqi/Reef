@@ -6613,7 +6613,7 @@ fn main(n: Int) {}",
         reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
         help: "declare `main` as `fn main() { ... }`.",
         edits: &[("fn main(n: Int) {}", "fn main() {}")],
-        control: "fn helper() { main() }
+        control: "fn other() { main() }
 fn main() {}",
     },
     Repair {
@@ -6630,7 +6630,7 @@ fn main() -> Int { 1 }",
             ("main() == x", "0 == x"),
             ("fn main() -> Int { 1 }", "fn main() { }"),
         ],
-        control: "fn helper(x: Int) -> Bool { 0 == x }
+        control: "fn helper(x: Int) -> Bool { x == 0 }
 fn main() { }",
     },
     Repair {
@@ -6645,7 +6645,7 @@ fn main() { accept(true == (true",
         help: "write `)` to close the parenthesised expression and replace the expression with a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `)`, `;` and `}`.",
         edits: &[("accept(true == (true", "accept(0); }")],
         control: "fn accept(i: Int) {}
-fn main() { accept(0); }",
+fn main() { accept(1); }",
     },
     Repair {
         name: "parser_condition_nested_conflict",
@@ -6673,7 +6673,7 @@ fn main() -> Int { 1 }",
             ("main() == x", "false == x"),
             ("fn main() -> Int { 1 }", "fn main() { }"),
         ],
-        control: "fn helper(x: Bool) -> Bool { false == x }
+        control: "fn helper(x: Bool) -> Bool { x == false }
 fn main() { }",
     },
     Repair {
@@ -6690,7 +6690,7 @@ fn main() -> Bool { true }",
             ("let x = main();", "let x = 0;"),
             ("fn main() -> Bool { true }", "fn main() { }"),
         ],
-        control: "fn helper(x: Bool) -> Bool { let x = 0; print(x + 1); x == x }
+        control: "fn helper(x: Bool) -> Bool { let x = 1; print(x + 0); x == x }
 fn main() { }",
     },
     Repair {
@@ -6707,7 +6707,7 @@ fn main() -> Int { 1 }",
             ("return main();", "return false;"),
             ("fn main() -> Int { 1 }", "fn main() { }"),
         ],
-        control: "fn helper() -> Bool { return false; }
+        control: "fn helper() -> Bool { return true; }
 fn main() { }",
     },
     Repair {
@@ -6724,7 +6724,7 @@ fn main() -> Int { 1 }",
             ("b = main();", "b = false;"),
             ("fn main() -> Int { 1 }", "fn main() { }"),
         ],
-        control: "fn helper() -> Bool { let mut b = true; b = false; b }
+        control: "fn helper() -> Bool { let mut b = false; b = true; b }
 fn main() { }",
     },
     Repair {
@@ -6741,7 +6741,7 @@ fn main() -> Int { 1 }",
             ("let x = main();", "let x = false;"),
             ("fn main() -> Int { 1 }", "fn main() { }"),
         ],
-        control: "fn helper() -> Bool { let mut b = true; let x = false; b = x; b }
+        control: "fn helper() -> Bool { let mut b = false; let x = true; b = x; b == false }
 fn main() { }",
     },
     Repair {
@@ -6758,7 +6758,42 @@ fn main() -> Int { 1 }",
             ("let x = main();", "let x = false;"),
             ("fn main() -> Int { 1 }", "fn main() { }"),
         ],
-        control: "fn helper() -> Bool { let x = false; x == true }
+        control: "fn helper() -> Bool { let x = true; x == true }
+fn main() { }",
+    },
+    Repair {
+        name: "main_mixed_bool_int_samples",
+        source: "fn helper() -> Int { let mut b = true; b = main(); main() }
+fn main() -> Int { 1 }",
+        code: "E1006",
+        line: 2,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and print or remove the returned value in the body because `main` returns no value, and replace every other call to `main` whose result is used with `false` where a `Bool` is required and `0` where an `Int` is required.",
+        edits: &[
+            ("b = main();", "b = false;"),
+            ("b = false; main()", "b = false; 0"),
+            ("fn main() -> Int { 1 }", "fn main() { }"),
+        ],
+        control: "fn helper() -> Int { let mut b = false; b = true; if b { print(1); } 0 }
+fn main() { }",
+    },
+    Repair {
+        name: "main_alias_bool_use",
+        source: "fn helper() -> Bool { let x = main(); let y = x; y == true }
+fn main() -> Int { 1 }",
+        code: "E1006",
+        line: 2,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and print or remove the returned value in the body because `main` returns no value, and replace `main()` in the `let` initializer with a value such as `false`.",
+        edits: &[
+            ("let x = main();", "let x = false;"),
+            ("fn main() -> Int { 1 }", "fn main() { }"),
+        ],
+        control: "fn helper() -> Bool { let x = true; let y = x; y == true }
 fn main() { }",
     },
 ];
@@ -6799,7 +6834,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 26, "the repair table has 26 rows");
+    assert_eq!(REPAIRS.len(), 28, "the repair table has 28 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(
@@ -6874,6 +6909,11 @@ fn repair_rows_recheck_and_text_json_agree() {
         assert!(
             library_diagnostic(&repaired).is_none(),
             "repair `{}` did not pass the checker after its edits: {repaired}",
+            repair.name
+        );
+        assert_ne!(
+            repaired, repair.control,
+            "repair `{}` control should be a nearby legal program, not the repaired program itself",
             repair.name
         );
         assert!(
