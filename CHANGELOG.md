@@ -181,7 +181,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   result cannot satisfy the enclosing call slot, `let` annotation or
   condition names replacing the whole expression (`accept(true == (true`
   or `let x: Int = 1 < (2`), and a `Bool` condition replaces a mismatched
-  operand inside its group instead of rewriting the whole condition. review29 P2-05 removes the parentheses of a
+  operand inside its group instead of rewriting the whole condition; the
+  condition branch also checks a nested operator whose result conflicts
+  with its operand position, such as `if 1 < (2 == (3`. review29 P2-05 removes the parentheses of a
   removed `return` value from the owed closer list. review29 P2-06 walks
   every function for calls to `main`, so the signature help names a
   pass-argument call and a consumed result; after the follow-up fix, a

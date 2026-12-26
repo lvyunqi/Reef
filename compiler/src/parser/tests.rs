@@ -2232,6 +2232,58 @@ fn main() { accept(1 < (2)); }"
         d.help
     );
     assert!(checks("fn main() { if 0 < 1 { } }"));
+
+    // A condition that is already `Bool` can still contain a nested
+    // operator whose result does not fit its operand position: the equality
+    // in `if 1 < (2 == (3` produces `Bool` where `<` needs `Int`, so the
+    // whole comparison is replaced, and the group still owed around it is
+    // counted once.
+    let d = parse_err("fn main() { if 1 < (2 == (3");
+    assert!(
+        d.help
+            .contains("replace the expression with a value of type `Int` (such as `0`)")
+            && d.help.contains("with `)`, then write `{ }`")
+            && !d.help.contains("replace the condition"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { if 1 < (0) { } }"));
+    let d = parse_err("fn main() { if 1 < (2 == (true");
+    assert!(
+        d.help
+            .contains("replace the expression with a value of type `Int` (such as `0`)")
+            && !d.help.contains("replace the value inside the parentheses"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { if 1 < (0) { } }"));
+    let d = parse_err("fn main() { while 1 < (2 == (3");
+    assert!(
+        d.help
+            .contains("replace the expression with a value of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    // A condition whose only mismatch is a literal operand still replaces
+    // that operand inside the group.
+    let d = parse_err("fn main() { if 1 < (true");
+    assert!(
+        d.help
+            .contains("replace the value inside the parentheses with an expression of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { if 1 < (0) { } }"));
+    // A negated arithmetic operand fits its `Bool` position once the inner
+    // operator is replaced as a whole.
+    let d = parse_err("fn main() { if !(1 + (2");
+    assert!(
+        d.help
+            .contains("replace the expression with a value of type `Bool` (such as `true`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { if !(true) { } }"));
 }
 
 // review29 P2-04: a `let` binding shadows an outer name or parameter for
