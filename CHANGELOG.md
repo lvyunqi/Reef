@@ -330,6 +330,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `collect_expr_names`, `block_has_value_return`, `body_calls_own_name`,
   `count_value_returns` and `block_has_bare_return`) moved to
   `sema/check/flow.rs`; behavior is unchanged.
+  Remaining review-round markers were dropped from comments in
+  `.github/workflows/ci.yml`, `scripts/check_repo.py`, `scripts/xid_ranges.txt`,
+  `docs/spec/cli.md` and `docs/development/builds.md`, and the two broken
+  parentheticals left in `check_repo.py` docstrings were reworded; the
+  explanations they annotated stay in place. No behavior change.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

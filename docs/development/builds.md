@@ -412,7 +412,7 @@ by the compiler, but it is an extra entry here and fails the measurement. The
 input digest is taken when the workload is staged and checked again just
 before and just after each build, so a build that left its own input changed
 is rejected and the recorded digest describes the staged bytes rather than
-whatever was on disk after the build (recheck21 P3-07). A build that rewrote
+whatever was on disk after the build. A build that rewrote
 the same bytes, or restored the old bytes before exit, leaves the digest
 unchanged and is not detected.
 2. Every produced program must exit 0, write nothing to stderr, and print
@@ -444,7 +444,7 @@ workload generator version plus the SHA-256 of the generated source, and the
 filesystem and device holding the output directory. The mount is read from
 `/proc/self/mountinfo` with the kernel's octal escapes decoded before matching;
 fields are split on ASCII spaces only, so a non-breaking space in a mount
-path stays part of field five (recheck21 P3-08).
+path stays part of field five.
 The summary also carries the revision, the attempt index and the workflow run
 URL. It does not carry the runner host name, and it does not carry the GitHub
 rerun counter.
