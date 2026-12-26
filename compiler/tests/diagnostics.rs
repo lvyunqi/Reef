@@ -6978,11 +6978,10 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
     reef::sema::check(&program).err()
 }
 
-/// tasks 8/10, strengthened after the second review: each repair
-/// row names the exact diagnostic fields, applies its edits to the failing
-/// source to produce the repaired program, checks that the rendered text and
-/// JSON forms carry the same fields, and re-runs the whole library pipeline
-/// on the repaired source and on a legal nearby control.
+/// Each repair row names the exact diagnostic fields, applies its edits to the
+/// failing source to produce the repaired program, checks that the rendered
+/// text and JSON forms carry the same fields, and re-runs the whole library
+/// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
     assert_eq!(REPAIRS.len(), 34, "the repair table has 34 rows");

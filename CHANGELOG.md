@@ -339,6 +339,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `docs/spec/cli.md` and `docs/development/builds.md`, and the two broken
   parentheticals left in `check_repo.py` docstrings were reworded; the
   explanations they annotated stay in place. No behavior change.
+  The last two marker fragments in compiler comments, in
+  `compiler/src/parser/mod.rs` and `compiler/tests/diagnostics.rs`, were
+  dropped as well. No behavior change.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

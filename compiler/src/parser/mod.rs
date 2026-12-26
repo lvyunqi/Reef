@@ -268,7 +268,7 @@ struct EnclosingResult {
 /// One call whose argument list is being parsed: the callee name, and the
 /// index of the argument being parsed while one is open. The stack of frames
 /// replaces the three parallel stacks (callee, argument index, current call)
-/// that had to be kept in step by hand (engineering 3).
+/// that had to be kept in step by hand.
 struct CallFrame {
     callee: String,
     /// Index of the argument being parsed while one is open, used by the
