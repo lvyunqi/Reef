@@ -4,6 +4,7 @@
 //! type does not fit, and the tail or return type mismatch of an operator
 //! expression at the surrounding position.
 
+use super::flow::count_value_returns;
 use super::*;
 
 /// Lowercases the first character of `text`, for a sentence embedded after
