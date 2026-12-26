@@ -700,12 +700,12 @@ impl Checker<'_> {
                 (true, true) => {
                     if reads_bool && reads_int {
                         return Err(mismatch(
-                            "change the binding and its uses to one type: the binding is used where both `Int` and `Bool` are required, so changing only the annotation or the initializer still leaves a use rejected".to_string(),
+                            "change the binding and its uses to one type: the binding is used where both `Int` and `Bool` are required, so changing only the annotation or the initializer still leaves a use rejected.".to_string(),
                         ));
                     }
                     if !reads_bool && !reads_int {
                         return Err(mismatch(
-                            "change the binding and its assignments to one type: the binding is assigned both `Int` and `Bool` values, so changing only the annotation or the initializer still leaves an assignment rejected".to_string(),
+                            "change the binding and its assignments to one type: the binding is assigned both `Int` and `Bool` values, so changing only the annotation or the initializer still leaves an assignment rejected.".to_string(),
                         ));
                     }
                     let target = if reads_bool { HType::Bool } else { HType::Int };
@@ -713,7 +713,7 @@ impl Checker<'_> {
                     let article = type_article(target);
                     if expected == target {
                         return Err(mismatch(format!(
-                            "change the expression to produce `{}` such as `{}`, and change the assigned value to {} value such as `{}`; {}",
+                            "change the expression to produce `{}` such as `{}`, and change the assigned value to {} value such as `{}`; {}.",
                             target.name(),
                             sample,
                             article,
@@ -722,7 +722,7 @@ impl Checker<'_> {
                         )));
                     }
                     return Err(mismatch(format!(
-                        "change the expected type to `{}` and change the assigned value to {} value such as `{}`; {}",
+                        "change the expected type to `{}` and change the assigned value to {} value such as `{}`; {}.",
                         target.name(),
                         article,
                         sample,

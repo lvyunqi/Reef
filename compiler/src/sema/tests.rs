@@ -4021,16 +4021,45 @@ fn main() { }"
     assert_eq!(d.code, codes::E1101);
     assert!(
         d.help.contains("change the expected type to `Bool`")
-            && d.help.contains("change the assigned value"),
+            && d.help.contains("change the assigned value")
+            && d.help.ends_with('.'),
         "{}",
         d.help
     );
     assert!(checked("fn main() { let mut x: Bool = false; x = false; if x {} }").is_ok());
+    // review30 P3-02: every branch of the binding mismatch help is a
+    // complete sentence ending with a period.
+    for source in [
+        "fn main() { let x: Int = true; print(x + 1); if x {} }",
+        "fn main() { let mut x: Int = true; x = false; x = 1; }",
+        "fn main() { let mut x: Bool = 1; x = 0; if x {} }",
+    ] {
+        let d = err(source);
+        assert_eq!(d.code, codes::E1101);
+        assert!(d.help.ends_with('.'), "{source}: {}", d.help);
+    }
     let d = err("fn main() { let x: Int = true; print(x + 1); if x {} }");
     assert_eq!(d.code, codes::E1101);
     assert!(
         d.help
-            .contains("the binding is used where both `Int` and `Bool` are required"),
+            .contains("the binding is used where both `Int` and `Bool` are required")
+            && d.help.ends_with('.'),
+        "{}",
+        d.help
+    );
+    let d = err("fn main() { let mut x: Int = true; x = false; x = 1; }");
+    assert!(
+        d.help
+            .contains("the binding is assigned both `Int` and `Bool` values")
+            && d.help.ends_with('.'),
+        "{}",
+        d.help
+    );
+    let d = err("fn main() { let mut x: Bool = 1; x = 0; if x {} }");
+    assert!(
+        d.help
+            .contains("change the expression to produce `Bool` such as `false`")
+            && d.help.ends_with('.'),
         "{}",
         d.help
     );
