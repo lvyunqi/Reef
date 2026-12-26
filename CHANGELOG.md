@@ -383,6 +383,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   step, so a syntax error in an embedded measurement script fails the
   repository check instead of waiting for the step to run on a runner.
   `docs/development/navigation.md` notes the new check.
+  The embedded-script pass now runs only when PyYAML loaded and skips a
+  workflow whose YAML does not parse, so a missing PyYAML module or a
+  malformed workflow reports the YAML error instead of raising an
+  uncaught exception in the new loop.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
