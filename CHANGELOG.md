@@ -308,7 +308,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `unary_source`, `binary_source`, `operand_context`,
   `comparison_operand_context` and `required_type`) moved from
   `sema/check.rs` to `sema/check/operand_context.rs`; behavior is
-  unchanged.
+  unchanged. The operator operand diagnostics (`lower_first`,
+  `bad_unary_operand`, `rewrite_statement_alternative`,
+  `statement_operand_type`, `bad_binary_operands`,
+  `mismatch_in_operator_position`, `type_mismatch_in_tail`,
+  `type_mismatch_in_return` and
+  `type_mismatch_in_unit_tail_with_bare_return`) moved to
+  `sema/check/operator_diagnostic.rs`; behavior is unchanged.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
