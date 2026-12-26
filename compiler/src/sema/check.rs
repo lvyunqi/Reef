@@ -126,7 +126,14 @@ enum Context {
         /// help that moves it to a statement also names the unwrapping
         /// (recheck22 P3-01).
         peer_wrapped: bool,
+        /// The type the surrounding operator itself produces, which the
+        /// position rejects (recheck9 item 1).
         result: HType,
+        /// The type the inner expression produces when its own operands are
+        /// valid: the type a repaired operand or unit sibling must be
+        /// replaced with, which is not the surrounding operator's result
+        /// when the inner operator produces another type (recheck28 P2-02).
+        own: HType,
         needed: HType,
         kind: NeedKind,
         /// Noun phrase naming the operation that produced `result`, such as
@@ -1800,6 +1807,7 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                 wanted,
                 peer,
                 result,
+                own,
                 needed,
                 kind,
                 source,
@@ -1830,14 +1838,15 @@ fn undefined_variable(location: &Location, name: &str, context: Context) -> Diag
                     ),
                 };
                 let step = outer_need_step(kind, needed, result, source, produces);
-                // The unit sibling is replaced with the enclosing operator's
-                // result type, not this operator's operand type, and the
-                // `None` declaration above already names the replacement
-                // (recheck27 P2-02, P3-01).
+                // The unit sibling is replaced with the type the repaired
+                // inner expression has, not the enclosing operator's own
+                // result: `g() == (missing + 2)` needs an `Int` sibling while
+                // `g() == (missing < 2)` needs a `Bool` one (recheck28 P2-02).
+                let replacement = if own == HType::Unit { result } else { own };
                 let peer_clause = match (peer, wanted) {
-                    (Some(HType::Unit), Some(_)) if result != HType::Unit => format!(
+                    (Some(HType::Unit), Some(_)) if replacement != HType::Unit => format!(
                         " and replace the `()` operand with {} so both operands of `==` or `!=` have the same type",
-                        operand_article(result)
+                        operand_article(replacement)
                     ),
                     _ => String::new(),
                 };
@@ -2088,12 +2097,14 @@ fn function_used_as_value(
             peer,
             peer_wrapped,
             result,
+            own,
             needed,
             kind,
             source,
             produces,
         } => {
             let step = outer_need_step(kind, needed, result, source, produces);
+            let repaired = if own == HType::Unit { result } else { own };
             match wanted {
                 Some(wanted) if function_type == wanted && peer == Some(HType::Unit) => {
                     let unwrap = if peer_wrapped {
@@ -2140,11 +2151,12 @@ fn function_used_as_value(
                     )
                 }
                 _ if function_type == HType::Unit && peer.is_some() => {
-                    let ty = peer.unwrap();
+                    // The sibling takes the repaired side's own type, not the
+                    // comparison's `Bool` result (recheck28 P2-02).
                     join_step(
                         &format!(
                             "call the function as a statement `{name}(...);`, replace this operand with {} so both operands of `==` or `!=` have the same type",
-                            operand_article(ty)
+                            operand_article(repaired)
                         ),
                         &step,
                     )
@@ -2385,6 +2397,7 @@ fn variable_called_as_function(
             peer,
             peer_wrapped,
             result,
+            own: _,
             needed,
             kind,
             source,
@@ -2793,6 +2806,7 @@ fn wrong_argument_count(
             peer,
             peer_wrapped,
             result,
+            own,
             needed,
             kind,
             source,
@@ -2800,10 +2814,13 @@ fn wrong_argument_count(
         } => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             let step = outer_need_step(kind, needed, result, source, produces);
+            // The comparison's repaired side takes this operator's own result
+            // type, not the enclosing comparison's `Bool` (recheck28 P2-02).
+            let repaired = if own == HType::Unit { result } else { own };
             match wanted {
                 Some(wanted)
                     if callee_return == wanted
-                        && matches!(peer, Some(ty) if ty != HType::Unit && ty != result) =>
+                        && matches!(peer, Some(ty) if ty != HType::Unit && ty != repaired) =>
                 {
                     let ty = peer.unwrap();
                     join_step(
@@ -2811,7 +2828,7 @@ fn wrong_argument_count(
                             "{call} to produce {} value, then change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
                             type_article(wanted),
                             ty.name(),
-                            operand_article(result)
+                            operand_article(repaired)
                         ),
                         &step,
                     )
@@ -2822,14 +2839,15 @@ fn wrong_argument_count(
                     } else {
                         ""
                     };
-                    // The unit sibling must match the operand's own result
-                    // type (the enclosing operator's result), not this
-                    // operator's operand type (recheck26 P2-02).
+                    // The unit sibling matches this operator's own result
+                    // type, which is `Bool` for a comparison and `Int` for
+                    // arithmetic under one (recheck26 P2-02, recheck28
+                    // P2-02).
                     join_step(
                         &format!(
                             "{call} to produce {} value, then {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
                             type_article(wanted),
-                            operand_article(result)
+                            operand_article(repaired)
                         ),
                         &step,
                     )
@@ -3134,11 +3152,16 @@ fn enclosing_operand_step(context: Context, result: HType) -> Option<String> {
             peer,
             peer_wrapped,
             result: outer_result,
+            own,
             needed,
             kind,
             source,
             produces,
         } => {
+            // The comparison's repaired side takes the inner expression's own
+            // type; the enclosing result still decides the position step
+            // (recheck28 P2-02).
+            let own_type = own;
             if let Some(ty) = wanted
                 && result != ty
             {
@@ -3166,7 +3189,9 @@ fn enclosing_operand_step(context: Context, result: HType) -> Option<String> {
             // The sibling must match the type of the expression being
             // repaired when that type is a value type; the comparison's own
             // `Bool` result is only the fallback (recheck26 P2-01).
-            let repaired = if result != HType::Unit {
+            let repaired = if own_type != HType::Unit {
+                own_type
+            } else if result != HType::Unit {
                 result
             } else {
                 outer_result
@@ -3236,6 +3261,7 @@ fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType)
             peer_wrapped,
             wanted: Some(wanted),
             result: outer_result,
+            own: result,
             needed,
             kind,
             source,
@@ -3251,6 +3277,7 @@ fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType)
             peer_wrapped: false,
             wanted: Some(wanted),
             result,
+            own: result,
             needed,
             kind,
             source,
@@ -3276,6 +3303,7 @@ fn unary_operand_context(outer: Context, op: UnOp, wanted: HType, result: HType)
             peer: Some(ty),
             peer_wrapped,
             result,
+            own: result,
             needed,
             kind,
             source,
@@ -3331,6 +3359,7 @@ fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> C
             peer_wrapped,
             wanted: Some(wanted),
             result: outer_result,
+            own: result,
             needed,
             kind,
             source,
@@ -3346,6 +3375,7 @@ fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> C
             peer_wrapped: false,
             wanted: Some(wanted),
             result,
+            own: result,
             needed,
             kind,
             source,
@@ -3370,6 +3400,7 @@ fn operand_context(outer: Context, op: BinOp, wanted: HType, result: HType) -> C
             peer: Some(ty),
             peer_wrapped,
             result,
+            own: result,
             needed,
             kind,
             source,
@@ -3401,6 +3432,7 @@ fn comparison_operand_context(
             peer: other,
             peer_wrapped: other_wrapped,
             result: outer_result,
+            own: HType::Bool,
             needed,
             kind,
             source,
@@ -3416,6 +3448,7 @@ fn comparison_operand_context(
             peer: other,
             peer_wrapped: other_wrapped,
             result,
+            own: HType::Bool,
             needed,
             kind,
             source: "the comparison",
@@ -4630,6 +4663,7 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
             peer,
             peer_wrapped,
             result,
+            own,
             needed,
             kind,
             source,
@@ -4668,6 +4702,15 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
                         operand_article(ty),
                         other.name(),
                         operand_article(ty)
+                    ),
+                    &step,
+                ),
+                (None, Some(other)) if other != HType::Unit && other != own => join_step(
+                    &format!(
+                        "call the function as a separate statement first, then use {} here and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
+                        operand_article(own),
+                        other.name(),
+                        operand_article(own)
                     ),
                     &step,
                 ),
@@ -4888,6 +4931,7 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
             peer,
             peer_wrapped,
             result,
+            own,
             needed,
             kind,
             source,
@@ -4950,13 +4994,18 @@ fn print_where_value_in(location: Location, context: Context, parenthesised: boo
                         &step,
                     )
                 }
-                (None, Some(ty)) => join_step(
-                    &format!(
-                        "{statement}, then use {} as the operand instead",
-                        operand_article(ty)
-                    ),
-                    &step,
-                ),
+                // The repaired side's own type decides the sibling's type,
+                // not the comparison's `Bool` result (recheck28 P2-02).
+                (None, Some(ty)) => {
+                    let replacement = if own == HType::Unit { ty } else { own };
+                    join_step(
+                        &format!(
+                            "{statement}, then use {} as the operand instead",
+                            operand_article(replacement)
+                        ),
+                        &step,
+                    )
+                }
                 (None, None) => join_step(
                     &format!(
                         "{statement}, then use a comparable expression as the operand instead"
@@ -5216,6 +5265,7 @@ fn string_outside_print(location: Location, context: Context) -> Diagnostic {
                 peer,
                 peer_wrapped,
                 result,
+                own: _,
                 needed,
                 kind,
                 source,

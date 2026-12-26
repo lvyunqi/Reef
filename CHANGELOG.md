@@ -141,7 +141,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   chosen when the declared type fits the uses and the annotation change when
   the uses require it. Samples in operator help use `0 < 1` instead of an
   unbound `x`. A new sema test checks each corrected message against checked
-  repairs. recheck28 P2-01 closes the position step for a unit call: when an
+  repairs. recheck28 P2-02 keeps the inner operator's own result type when
+  an operand inside a comparison is repaired, so `g() == (missing + 2)`
+  names an `Int` sibling while `g() == (missing < 2)` keeps the `Bool` one,
+  and the same choice reaches a function name and an argument count.
+  recheck28 P2-01 closes the position step for a unit call: when an
   argument fails, the enclosing initializer, `print` argument, return
   operand, unit return and comparison each name the value or statement the
   edit still owes, and a unit tail or a discarded statement adds nothing.

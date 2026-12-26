@@ -3778,3 +3778,93 @@ fn main() { u(g()) }");
         d.help
     );
 }
+
+// recheck28 P2-02: a repaired operand takes the type the inner operator
+// produces, not the enclosing comparison's `Bool` result.
+#[test]
+fn nested_operand_help_uses_the_inner_result_type() {
+    // Arithmetic inside a comparison: the unit sibling must become `Int`.
+    let d = err("fn g() { }
+fn main() { g() == (missing + 2) }");
+    assert_eq!(d.code, codes::E1001);
+    assert!(
+        d.help
+            .contains("replace the `()` operand with an `Int` expression"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn g() { }
+fn main() { let missing: Int = 0; g(); print(false == (missing + 2 > 0)); }"
+        )
+        .is_ok()
+    );
+    // The same shape with a comparison inside still needs a `Bool` sibling.
+    let d = err("fn g() { }
+fn main() { g() == (missing < 2) }");
+    assert_eq!(d.code, codes::E1001);
+    assert!(
+        d.help
+            .contains("replace the `()` operand with a `Bool` expression"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn g() { }
+fn main() { let missing: Int = 0; g(); print(false == (missing < 2)); }"
+        )
+        .is_ok()
+    );
+
+    // A function name and an argument count inside the same shape.
+    let d = err("fn g() { }
+fn one() -> Int { 1 }
+fn main() { g() == (one < 2) }");
+    assert_eq!(d.code, codes::E1008);
+    assert!(
+        d.help.contains("replace it with an `Int` expression")
+            && !d.help.contains("replace it with a `Bool` expression"),
+        "{}",
+        d.help
+    );
+    let d = err("fn g() { }
+fn n(x: Int) -> Int { x }
+fn main() { g() == (n() + 2) }");
+    assert_eq!(d.code, codes::E1103);
+    assert!(
+        d.help.contains("replace it with an `Int` expression")
+            && !d.help.contains("replace it with a `Bool` expression"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn g() { }
+fn n(x: Int) -> Int { x }
+fn main() { g(); print(false == (n(1) + 2 > 0)); }"
+        )
+        .is_ok()
+    );
+
+    // A repaired call beside a known sibling keeps the comparison's step.
+    let d = err("fn g() { }
+fn n(x: Int) -> Int { x }
+fn main() { g() == n(g()) }");
+    assert_eq!(d.code, codes::E1105);
+    assert!(
+        d.help.contains("replace it with an `Int` expression")
+            && d.help.contains("print the result in a statement"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn g() { }
+fn n(x: Int) -> Int { x }
+fn main() { g(); g(); print(0 == n(0)); }"
+        )
+        .is_ok()
+    );
+}
