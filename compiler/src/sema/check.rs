@@ -636,60 +636,39 @@ impl Checker<'_> {
                 expr,
             ));
         }
-        let uses = name_use_in(self.function_body, name, expr);
+        let uses = name_use_in(
+            self.function_body,
+            name,
+            expr,
+            self.return_type,
+            self.names,
+            self.program,
+        );
         let found_is_value = matches!(found, HType::Int | HType::Bool);
-        // A binding used where the other type is required cannot have its
-        // annotation changed without breaking those uses; when the only
-        // proven uses require the found type, changing the annotation is the
-        // safe edit and supplying a sample of the declared type would fail
-        // at the use instead (recheck26 P2-04, recheck27 P2-05, P3-01).
-        match (uses, expected, found) {
-            (NameUse::BoolOnly, HType::Int, HType::Bool) => {
-                return Err(Diagnostic::new(
-                    codes::E1101,
-                    checked.location,
-                    format!(
-                        "type mismatch: expected `{}`, found `{}`",
-                        expected.name(),
-                        found.name()
-                    ),
-                    format!(
-                        "a value of type `{}` cannot be used where `{}` is required; Reef has no implicit conversions.",
-                        found.name(),
-                        expected.name()
-                    ),
-                    "change the expected type to `Bool`; the binding is used where a `Bool` is required.".to_string(),
-                ));
-            }
-            (NameUse::IntOnly, HType::Bool, HType::Int) => {
-                return Err(Diagnostic::new(
-                    codes::E1101,
-                    checked.location,
-                    format!(
-                        "type mismatch: expected `{}`, found `{}`",
-                        expected.name(),
-                        found.name()
-                    ),
-                    format!(
-                        "a value of type `{}` cannot be used where `{}` is required; Reef has no implicit conversions.",
-                        found.name(),
-                        expected.name()
-                    ),
-                    "change the expected type to `Int`; the binding is used where an `Int` is required.".to_string(),
-                ));
-            }
-            _ => {}
-        }
+        // A read forces the binding's type; an assignment's value can be
+        // changed too, so a conflicting assignment is named beside the
+        // binding edit instead of making the help fail again (recheck28
+        // P2-05).
         if found_is_value {
-            let used_type = match uses {
-                NameUse::BoolOnly => Some(HType::Bool),
-                NameUse::IntOnly => Some(HType::Int),
-                NameUse::Both | NameUse::Unknown => None,
+            let reads_bool = uses.bool_read;
+            let reads_int = uses.int_read;
+            let writes_bool = uses.bool_write;
+            let writes_int = uses.int_write;
+            let needs_bool = reads_bool || writes_bool;
+            let needs_int = reads_int || writes_int;
+            let has_reads = reads_bool || reads_int;
+            let reason = |ty: HType| -> String {
+                if has_reads {
+                    format!("the binding is used where {} is required", type_article(ty))
+                } else {
+                    format!(
+                        "the binding is assigned where {} is required",
+                        type_article(ty)
+                    )
+                }
             };
-            if used_type == Some(expected) {
-                // The use already requires the declared type: only the value
-                // edit is valid (recheck26 P2-04).
-                return Err(Diagnostic::new(
+            let mismatch = |help: String| {
+                Diagnostic::new(
                     codes::E1101,
                     checked.location,
                     format!(
@@ -702,13 +681,60 @@ impl Checker<'_> {
                         found.name(),
                         expected.name()
                     ),
-                    format!(
-                        "change the expression to produce `{}` such as `{}`; the binding is used where {} is required.",
-                        expected.name(),
-                        sample_value(expected),
-                        type_article(expected)
-                    ),
-                ));
+                    help,
+                )
+            };
+            match (needs_bool, needs_int) {
+                (false, false) => {}
+                (true, true) => {
+                    if reads_bool && reads_int {
+                        return Err(mismatch(
+                            "change the binding and its uses to one type: the binding is used where both `Int` and `Bool` are required, so changing only the annotation or the initializer still leaves a use rejected".to_string(),
+                        ));
+                    }
+                    if !reads_bool && !reads_int {
+                        return Err(mismatch(
+                            "change the binding and its assignments to one type: the binding is assigned both `Int` and `Bool` values, so changing only the annotation or the initializer still leaves an assignment rejected".to_string(),
+                        ));
+                    }
+                    let target = if reads_bool { HType::Bool } else { HType::Int };
+                    let sample = sample_value(target);
+                    let article = type_article(target);
+                    if expected == target {
+                        return Err(mismatch(format!(
+                            "change the expression to produce `{}` such as `{}`, and change the assigned value to {} value such as `{}`; {}",
+                            target.name(),
+                            sample,
+                            article,
+                            sample,
+                            reason(target)
+                        )));
+                    }
+                    return Err(mismatch(format!(
+                        "change the expected type to `{}` and change the assigned value to {} value such as `{}`; {}",
+                        target.name(),
+                        article,
+                        sample,
+                        reason(target)
+                    )));
+                }
+                _ => {
+                    let target = if needs_bool { HType::Bool } else { HType::Int };
+                    let sample = sample_value(target);
+                    if expected == target {
+                        return Err(mismatch(format!(
+                            "change the expression to produce `{}` such as `{}`; {}.",
+                            target.name(),
+                            sample,
+                            reason(target)
+                        )));
+                    }
+                    return Err(mismatch(format!(
+                        "change the expected type to `{}`; {}.",
+                        target.name(),
+                        reason(target)
+                    )));
+                }
             }
         }
         Err(type_mismatch(checked.location, expected, found))
@@ -1435,6 +1461,17 @@ fn body_calls_own_name(block: &ast::Block, name: &str) -> bool {
             _ => false,
         }
     }
+    // A discarded statement's own result is not used, but its arguments are
+    // consumed values (recheck28 P2-06).
+    fn visit_discarded(expr: &ast::Expr, name: &str) -> bool {
+        match &expr.kind {
+            ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
+                args.iter().any(|arg| visit(arg, name))
+            }
+            ExprKind::Paren(inner) => visit_discarded(inner, name),
+            _ => false,
+        }
+    }
     // A nested statement block's tail value is discarded, so a call there is
     // not a consumed result; only the function body's own tail is used
     // (recheck28 P3-01).
@@ -1443,6 +1480,7 @@ fn body_calls_own_name(block: &ast::Block, name: &str) -> bool {
             let hit = match statement {
                 Stmt::Let { init, .. } => visit(init, name),
                 Stmt::Assign { value, .. } => visit(value, name),
+                Stmt::Expr { expr } => visit_discarded(expr, name),
                 Stmt::Block(body) => walk_statements(body, name),
                 Stmt::If {
                     branches,
@@ -4413,45 +4451,48 @@ fn type_mismatch_in_unit_tail_with_bare_return(location: Location, found: HType)
     )
 }
 
-/// How the binding named `name` is used where the checker can prove it, from
-/// the positions that force a type: a condition, an operand of `!`/`&&`/`||`,
-/// or an operand of an arithmetic or ordering operator.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum NameUse {
-    /// No use forces a type on the binding (or it is never used).
-    Unknown,
-    /// A use needs a `Bool` and no use needs an `Int`.
-    BoolOnly,
-    /// A use needs an `Int` and no use needs a `Bool`.
-    IntOnly,
-    /// Both kinds of use exist, so neither annotation is safe to promise.
-    Both,
-}
-
-impl NameUse {
-    fn merge(self, other: NameUse) -> NameUse {
-        match (self, other) {
-            (NameUse::Unknown, other) | (other, NameUse::Unknown) => other,
-            (a, b) if a == b => a,
-            _ => NameUse::Both,
-        }
-    }
+/// How the binding named `name` is used where the checker can prove it:
+/// positions that force a type on a read or on an assigned value. A read
+/// fixes the binding's type; an assignment's value can be changed with it
+/// (recheck28 P2-05).
+#[derive(Clone, Copy, Default)]
+struct NameUses {
+    bool_read: bool,
+    int_read: bool,
+    bool_write: bool,
+    int_write: bool,
 }
 
 /// Collects how the binding named `name` introduced by the initializer
-/// `binding_init` is used, following lexical scopes so a later or inner
-/// shadowing `let` of the same name is not counted (recheck27 P3-01).
-fn name_use_in(block: &ast::Block, name: &str, binding_init: &ast::Expr) -> NameUse {
+/// `binding_init` is used, starting at the block that declares it and
+/// following lexical scopes so a later or inner shadowing `let` is not
+/// counted (recheck27 P3-01, recheck28 P2-05).
+fn name_use_in(
+    block: &ast::Block,
+    name: &str,
+    binding_init: &ast::Expr,
+    return_type: HType,
+    functions: &HashMap<String, usize>,
+    program: &ast::Program,
+) -> NameUses {
     struct Walk<'a> {
         name: &'a str,
-        use_: NameUse,
+        uses: NameUses,
+        return_type: HType,
+        tail_position: Position,
+        functions: &'a HashMap<String, usize>,
+        program: &'a ast::Program,
     }
 
     impl Walk<'_> {
-        fn top(&mut self, statements: &[Stmt], tail: Option<&ast::Expr>, binding_init: &ast::Expr) {
+        /// Walks a block that declares the binding. `own_block` is true for
+        /// the declaring block, where the binding's initializer sits; every
+        /// preceding statement there runs before the binding exists, so the
+        /// walk starts at the `let` itself.
+        fn declaring_block(&mut self, block: &ast::Block, binding_init: &ast::Expr) {
             let mut active = false;
             let mut shadowed = false;
-            for statement in statements {
+            for statement in &block.statements {
                 if !active {
                     if let Stmt::Let {
                         name: bound, init, ..
@@ -4467,6 +4508,9 @@ fn name_use_in(block: &ast::Block, name: &str, binding_init: &ast::Expr) -> Name
                     continue;
                 }
                 if matches!(statement, Stmt::Let { name: bound, .. } if bound == self.name) {
+                    // The shadowing initializer is checked in the scope before
+                    // the new binding, so it still reads this one (REQ-023).
+                    self.statement(statement);
                     shadowed = true;
                     continue;
                 }
@@ -4474,9 +4518,11 @@ fn name_use_in(block: &ast::Block, name: &str, binding_init: &ast::Expr) -> Name
             }
             if active
                 && !shadowed
-                && let Some(tail) = tail
+                && let Some(tail) = &block.tail
             {
-                self.expr(tail, Position::Free);
+                // A function body's tail is the returned value; a nested
+                // block's tail is discarded.
+                self.expr(tail, self.tail_position);
             }
         }
 
@@ -4487,6 +4533,7 @@ fn name_use_in(block: &ast::Block, name: &str, binding_init: &ast::Expr) -> Name
                     continue;
                 }
                 if matches!(statement, Stmt::Let { name: bound, .. } if bound == self.name) {
+                    self.statement(statement);
                     shadowed = true;
                     continue;
                 }
@@ -4507,7 +4554,19 @@ fn name_use_in(block: &ast::Block, name: &str, binding_init: &ast::Expr) -> Name
                     };
                     self.expr(init, position);
                 }
-                Stmt::Assign { value, .. } => self.expr(value, Position::Free),
+                Stmt::Assign { name, value, .. } => {
+                    if name == self.name {
+                        // The assigned value must have the binding's type, so
+                        // the value's own required type fixes the binding's
+                        // type when it is known (recheck28 P2-05).
+                        match value_position(value) {
+                            Some(Type::Int) => self.uses.int_write = true,
+                            Some(Type::Bool) => self.uses.bool_write = true,
+                            _ => {}
+                        }
+                    }
+                    self.expr(value, Position::Free);
+                }
                 Stmt::Expr { expr } => self.expr(expr, Position::Free),
                 Stmt::Block(body) => self.block(body),
                 Stmt::If {
@@ -4529,7 +4588,7 @@ fn name_use_in(block: &ast::Block, name: &str, binding_init: &ast::Expr) -> Name
                 Stmt::Loop { body } => self.block(body),
                 Stmt::Return {
                     value: Some(value), ..
-                } => self.expr(value, Position::Free),
+                } => self.expr(value, Position::Return),
                 _ => {}
             }
         }
@@ -4537,10 +4596,13 @@ fn name_use_in(block: &ast::Block, name: &str, binding_init: &ast::Expr) -> Name
         fn expr(&mut self, expr: &ast::Expr, position: Position) {
             match &expr.kind {
                 ExprKind::Var { name, .. } if name == self.name => match position {
-                    Position::Bool | Position::Condition => {
-                        self.use_ = self.use_.merge(NameUse::BoolOnly)
-                    }
-                    Position::Int => self.use_ = self.use_.merge(NameUse::IntOnly),
+                    Position::Bool | Position::Condition => self.uses.bool_read = true,
+                    Position::Int => self.uses.int_read = true,
+                    Position::Return => match self.return_type {
+                        HType::Bool => self.uses.bool_read = true,
+                        HType::Int => self.uses.int_read = true,
+                        HType::Unit => {}
+                    },
                     Position::Free => {}
                 },
                 ExprKind::Paren(inner) => self.expr(inner, position),
@@ -4565,12 +4627,54 @@ fn name_use_in(block: &ast::Block, name: &str, binding_init: &ast::Expr) -> Name
                         | BinOp::Le
                         | BinOp::Gt
                         | BinOp::Ge => Position::Int,
+                        // A comparison's operand takes the sibling's type
+                        // when the sibling's syntax fixes it (recheck28
+                        // P2-05).
                         BinOp::Eq | BinOp::Ne => Position::Free,
                     };
-                    self.expr(lhs, operand);
-                    self.expr(rhs, operand);
+                    if matches!(op, BinOp::Eq | BinOp::Ne) {
+                        let rhs_pos = value_position(rhs).map_or(Position::Free, |ty| match ty {
+                            Type::Int => Position::Int,
+                            Type::Bool => Position::Bool,
+                        });
+                        let lhs_pos = value_position(lhs).map_or(Position::Free, |ty| match ty {
+                            Type::Int => Position::Int,
+                            Type::Bool => Position::Bool,
+                        });
+                        self.expr(lhs, rhs_pos);
+                        self.expr(rhs, lhs_pos);
+                    } else {
+                        self.expr(lhs, operand);
+                        self.expr(rhs, operand);
+                    }
                 }
-                ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
+                ExprKind::Call {
+                    name: callee, args, ..
+                } => {
+                    let params: Option<Vec<HType>> =
+                        self.functions.get(callee.as_str()).map(|&index| {
+                            self.program.functions[index]
+                                .params
+                                .iter()
+                                .map(|p| match p.ty {
+                                    Type::Int => HType::Int,
+                                    Type::Bool => HType::Bool,
+                                })
+                                .collect()
+                        });
+                    for (i, arg) in args.iter().enumerate() {
+                        let pos = params.as_ref().and_then(|v| v.get(i).copied()).map_or(
+                            Position::Free,
+                            |ty| match ty {
+                                HType::Int => Position::Int,
+                                HType::Bool => Position::Bool,
+                                HType::Unit => Position::Free,
+                            },
+                        );
+                        self.expr(arg, pos);
+                    }
+                }
+                ExprKind::Print { args, .. } => {
                     for arg in args {
                         self.expr(arg, Position::Free);
                     }
@@ -4585,15 +4689,97 @@ fn name_use_in(block: &ast::Block, name: &str, binding_init: &ast::Expr) -> Name
         Bool,
         Int,
         Condition,
+        Return,
         Free,
+    }
+
+    /// The type a literal or operator value directly forces, when one is
+    /// obvious from its syntax (used for an assignment's value).
+    fn value_position(value: &ast::Expr) -> Option<Type> {
+        match &value.kind {
+            ExprKind::Int(_) => Some(Type::Int),
+            ExprKind::Bool(_) => Some(Type::Bool),
+            ExprKind::Paren(inner) => value_position(inner),
+            ExprKind::Unary { op, .. } => Some(match op {
+                UnOp::Neg => Type::Int,
+                UnOp::Not => Type::Bool,
+            }),
+            ExprKind::Binary { op, .. } => Some(match op {
+                BinOp::Add
+                | BinOp::Sub
+                | BinOp::Mul
+                | BinOp::Div
+                | BinOp::Rem
+                | BinOp::Lt
+                | BinOp::Le
+                | BinOp::Gt
+                | BinOp::Ge => Type::Int,
+                BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne => Type::Bool,
+            }),
+            ExprKind::Call { .. } => None,
+            _ => None,
+        }
     }
 
     let mut walk = Walk {
         name,
-        use_: NameUse::Unknown,
+        uses: NameUses::default(),
+        return_type,
+        tail_position: Position::Free,
+        functions,
+        program,
     };
-    walk.top(&block.statements, block.tail.as_ref(), binding_init);
-    walk.use_
+    // Find the declaring block: the outermost block that directly contains
+    // the `let` with this initializer (recheck28 P2-05).
+    fn find_declaring<'a>(
+        block: &'a ast::Block,
+        name: &str,
+        binding_init: &ast::Expr,
+    ) -> Option<&'a ast::Block> {
+        for statement in &block.statements {
+            match statement {
+                Stmt::Let {
+                    name: bound, init, ..
+                } if bound == name && std::ptr::eq(init, binding_init) => {
+                    return Some(block);
+                }
+                Stmt::Block(body) => {
+                    if let Some(found) = find_declaring(body, name, binding_init) {
+                        return Some(found);
+                    }
+                }
+                Stmt::If {
+                    branches,
+                    else_block,
+                } => {
+                    for (_, body) in branches {
+                        if let Some(found) = find_declaring(body, name, binding_init) {
+                            return Some(found);
+                        }
+                    }
+                    if let Some(body) = else_block
+                        && let Some(found) = find_declaring(body, name, binding_init)
+                    {
+                        return Some(found);
+                    }
+                }
+                Stmt::While { body, .. } | Stmt::Loop { body } => {
+                    if let Some(found) = find_declaring(body, name, binding_init) {
+                        return Some(found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    if let Some(declaring) = find_declaring(block, name, binding_init) {
+        if std::ptr::eq(declaring, block) {
+            walk.tail_position = Position::Return;
+        }
+        walk.declaring_block(declaring, binding_init);
+    }
+    walk.uses
 }
 
 /// Whether the block contains a bare `return;` statement.
@@ -5503,12 +5689,25 @@ fn bare_return_in_value_function(
     let tail_is_reachable = body.tail.is_some() && block_completes(body);
     let other_value_returns = block_has_value_return(body);
     let recursive = body_calls_own_name(body, name);
+    let completes = block_completes(body);
     let help = if tail_is_reachable || other_value_returns {
-        format!(
-            "return a value of type `{}`, as in `return {};`.",
-            return_type.name(),
-            sample_value(return_type)
-        )
+        if completes && !tail_is_reachable {
+            // Fixing this bare return alone leaves the body able to reach its
+            // closing brace without a value, so the tail step is named too
+            // (recheck28 P2-06).
+            format!(
+                "return a value of type `{}`, as in `return {};`, and add a tail value of type `{}` before the closing brace on the completing path.",
+                return_type.name(),
+                sample_value(return_type),
+                return_type.name()
+            )
+        } else {
+            format!(
+                "return a value of type `{}`, as in `return {};`.",
+                return_type.name(),
+                sample_value(return_type)
+            )
+        }
     } else if recursive && block_completes(body) {
         format!(
             "return a value of type `{}`, as in `return {};`, add a tail value of type `{}` before the closing brace on the completing path, and keep the return type because the recursive call in this function needs it.",

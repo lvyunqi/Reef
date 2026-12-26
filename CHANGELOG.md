@@ -150,7 +150,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   type), keeps an unannotated or unconstrained use on the former return
   type, leaves a discarded statement and a unit tail call without a
   replacement, and makes only a parameter the body assigns to mutable in
-  its replacement local.
+  its replacement local. recheck28 P2-05 and P2-06 start the annotated-`let`
+  mismatch help at the declaring block, follow the shadowing initializer,
+  condition, argument, return, tail, equality peer and assignment uses of
+  the binding, name the additional edits when uses conflict, and keep the
+  recursive guard for a call whose result is discarded but whose arguments
+  are consumed; a bare return with other value returns names the tail the
+  completing path still needs.
   recheck28 P2-01 closes the position step for a unit call: when an
   argument fails, the enclosing initializer, `print` argument, return
   operand, unit return and comparison each name the value or statement the

@@ -76,6 +76,17 @@ expression's own shape:
   asks for a `Bool` one. Other nested forms and a second alternative that
   changes only one operand of a mixed-type operator are not guaranteed to
   name every remaining edit;
+- an annotated `let` initializer's mismatch help starts at the block that
+  declares the binding and follows its real uses: the next initializer that
+  shadows the name still reads the old binding, a condition, function
+  argument, return operand, function tail or equality peer fixes the type,
+  an assignment records the type its value forces, and a binding whose uses
+  conflict names the additional edits (for example changing the assigned
+  value as well) instead of a single annotation change that fails again;
+- a call whose own result is discarded still consumes its arguments, so a
+  recursive call used as a statement argument keeps the return type, and a
+  bare `return;` in a function that also has value returns names the tail
+  value the completing path still needs;
 - the replacement for an operator inside another operator produces the
   immediate enclosing operator's required operand type, not that
   operator's result type (`(true + 1) < 2` names an `Int` expression for the

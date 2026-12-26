@@ -3934,3 +3934,146 @@ fn main_signature_help_uses_each_result_type_and_discarded_tails() {
     );
     assert!(checked("fn main() { let x = 0; let y: Int = 0; print(x); print(y); }").is_ok());
 }
+
+// recheck28 P2-05 and P2-06: annotation help starts at the declaring block
+// and reads the binding's real uses (shadowing initializer, condition,
+// argument, tail, equality peer, assignment), and a discarded statement
+// call's argument or a completing path keeps the recursive and tail steps.
+#[test]
+fn annotation_and_recursion_help_use_the_real_scope_and_paths() {
+    // A binding in a nested block: its own block's use is seen.
+    let d = err("fn main() { { let x: Int = true; print(x + 1); } }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help
+            .contains("change the expression to produce `Int` such as `0`")
+            && d.help.contains("used where an `Int` is required"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { { let x: Int = 0; print(x + 1); } }").is_ok());
+
+    // The shadowing initializer reads the old binding (REQ-023).
+    let d = err("fn main() { let x: Int = true; let x = x + 1; print(x); }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help
+            .contains("change the expression to produce `Int` such as `0`"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { let x: Int = 0; let x = x + 1; print(x); }").is_ok());
+
+    // A function argument, a return operand and a function tail force the type.
+    let d = err("fn main() { let x: Int = true; u(x); } fn u(i: Int) {}");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help
+            .contains("change the expression to produce `Int` such as `0`"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { let x: Int = 0; u(x); } fn u(i: Int) {}").is_ok());
+    let d = err("fn f() -> Int { let x: Int = true; return x; }
+fn main() { }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help
+            .contains("change the expression to produce `Int` such as `0`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn f() -> Int { let x: Int = 0; return x; }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err("fn f() -> Bool { let x: Int = true; x }
+fn main() { }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help.contains("change the expected type to `Bool`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn f() -> Bool { let x: Bool = false; x }
+fn main() { }"
+        )
+        .is_ok()
+    );
+
+    // An equality operand takes the sibling's type.
+    let d = err("fn main() { let x: Bool = 1; print(x == 1); }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help.contains("change the expected type to `Int`"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { let x: Int = 0; print(x == 1); }").is_ok());
+
+    // A mutable binding with a conflicting use: both edits are named.
+    let d = err("fn main() { let mut x: Int = true; x = 1; if x {} }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help.contains("change the expected type to `Bool`")
+            && d.help.contains("change the assigned value"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { let mut x: Bool = false; x = false; if x {} }").is_ok());
+    let d = err("fn main() { let x: Int = true; print(x + 1); if x {} }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help
+            .contains("the binding is used where both `Int` and `Bool` are required"),
+        "{}",
+        d.help
+    );
+
+    // P2-06: a discarded statement call's argument is still consumed, so the
+    // return type cannot simply change to Bool.
+    let d = err("fn f() -> Int { u(f()); return true; } fn u(x: Int) {} fn main() {}");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help
+            .contains("changing the return type would invalidate the recursive call"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn f() -> Int { u(f()); return 0; } fn u(x: Int) {} fn main() {}").is_ok());
+    let d = err("fn f() -> Int { print(f()); return; } fn main() {}");
+    assert_eq!(d.code, codes::E1107);
+    assert!(
+        d.help
+            .contains("recursive call in this function needs that result type"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn f() -> Int { print(f()); return 0; } fn main() {}").is_ok());
+
+    // A bare return in a function that also has value returns still names the
+    // completing path when the body can fall off its end.
+    let d = err(
+        "fn f(c: Bool) -> Int { if c { return 1; } if c { return; } }
+fn main() { }",
+    );
+    assert_eq!(d.code, codes::E1107);
+    assert!(
+        d.help
+            .contains("add a tail value of type `Int` before the closing brace"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn f(c: Bool) -> Int { if c { return 1; } if c { return 0; } 0 }
+fn main() { }"
+        )
+        .is_ok()
+    );
+}
