@@ -142,10 +142,26 @@ revision.
   #275 (`816a5b2`), #276 (`274b094`), #277 (`4578b0e`), #278 (`d1641fc`) and
   #279 (`d5dd1b4`); the `main` branch at `d5dd1b4` passes `repo-checks` and
   `compiler` (lib 134, cli 43, diagnostics 50, e2e 87 tests, all passing) in
-  the CI run for that revision. The checker-side constraint stack and the
-  parser's syntactic type view remain separate implementations of the
-  equality rule; a shared rule table and structured repair actions are
-  still open (the review's tasks 8-10) and are not claimed here.
+  the CI run for that revision. At that revision the checker-side constraint
+  stack and the parser's syntactic type view were still separate
+  implementations of the equality rule; a shared rule table and structured
+  repair actions were still open (the review's tasks 8-10).
+- The follow-up pass after `4958e90` (#281 to #291) made the shared operator
+  rule table real: `HType` now owns `from_declared`, `binary_result`,
+  `binary_operand` (with `Unit` marking `==`/`!=`) and `unary_result`, and
+  both the parser's syntactic view and the checker call them. The repair
+  table in `compiler/tests/diagnostics.rs` applies explicit source edits,
+  asserts every diagnostic field against both renderings and re-checks the
+  edited program and a control; 21 rows, including the reopened cases.
+  Reopened findings were fixed: an equality sibling whose type is unknown,
+  any bool-returning sibling (literal, parameter, local binding or call),
+  a unit tail `main()` in another function, a comparison whose result
+  conflicts with the enclosing call slot or annotation, and a nested
+  operator conflict inside a `Bool` condition. The last CI run cited above
+  shows the test baseline as it was at `d5dd1b4`; test counts for later
+  revisions are read from the run of each revision. Structured repair
+  actions and the diagnostic-context merge remain open and are not claimed
+  here.
 
 ## What this review does not claim
 
