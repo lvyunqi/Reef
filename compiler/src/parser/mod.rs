@@ -807,15 +807,6 @@ impl Parser<'_> {
         }
     }
 
-    /// Parses the argument list of a call after its opening `(` and consumes
-    /// the closing `)`.
-    ///
-    /// Returns the arguments and the number of levels the call adds below the
-    /// level it is parsed at: a call with no arguments adds none, and a call
-    /// with arguments adds one above its tallest argument.
-    /// The name of the call whose argument list is being parsed.
-    /// The parameter-type sample for the next argument of a declared
-    /// callee, or `0` when the callee or its next parameter is unknown.
     /// A function name for a completion sample that no declaration already
     /// uses, so the suggested prefix is not a duplicate definition
     /// (recheck28 P2-11).
