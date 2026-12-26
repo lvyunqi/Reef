@@ -278,7 +278,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   parent module; behavior is unchanged. The 21 diagnostic constructors at
   the end of `sema/check.rs` moved to `sema/check/diagnostic.rs`, with
   the builders the checker calls exported to the parent module; the
-  wording of every message, reason and help is unchanged.
+  wording of every message, reason and help is unchanged. The statement
+  parsing methods (blocks, `let`, assignment, `if`/`while`/`loop`,
+  `return`/`break`/`continue`) moved from `parser/mod.rs` to
+  `parser/statements.rs`, leaving `parser/mod.rs` with expression and
+  call parsing; behavior is unchanged.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
