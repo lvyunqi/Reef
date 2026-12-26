@@ -178,7 +178,10 @@ expression's own shape:
   operator's operand applies before the call slot around it, and an `==` or
   `!=` operand takes its sibling's syntactic type when that is clear, so
   `1 == (2` and `accept(1 < (2` close unchanged while `true == (1` needs a
-  `Bool` replacement. Early end-of-file completions
+  `Bool` replacement. The parser tracks each `let` binding's type in its
+  block scope, so a shadowing `let` (whose initializer still reads the old
+  binding) decides the completion, and an inner block restores the outer
+  names. Early end-of-file completions
   open the constructs they name: `fn main` asks for `() { }`, `fn` asks for
   a name plus `() { }`, `fn print` also names the rename, `fn f(x` for
   `: Int) { }`, `fn f(x: Int,` for the whole next parameter `y: Int` plus
