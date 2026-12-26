@@ -399,6 +399,20 @@ impl Parser<'_> {
         ordinary_suffix: &str,
         extra_owed: &[Closer],
     ) -> String {
+        self.eof_help_for_accounted(open, what, ordinary_suffix, extra_owed, 0)
+    }
+
+    /// `eof_help_for` with `accounted_parens` argument-list closers already
+    /// named by the suffix text: each such `)` is dropped from the owed list
+    /// so a nested completion never counts it twice (review29 P2-01).
+    fn eof_help_for_accounted(
+        &self,
+        open: &[Closer],
+        what: &str,
+        ordinary_suffix: &str,
+        extra_owed: &[Closer],
+        accounted_parens: usize,
+    ) -> String {
         // A message that names a closer itself (`what` contains it, such as
         // "`}` to close the block") accounts for exactly the innermost open
         // closer of that kind; every other open closer is still owed. A
@@ -425,11 +439,22 @@ impl Parser<'_> {
         let top_level = self.function_block_depth <= 1;
         let has_tail_expr = top_level && open.contains(&Closer::TailExpr);
         let has_return = has_return && top_level;
+        let mut accounted: Vec<usize> = Vec::new();
+        let mut remaining = accounted_parens;
+        for (index, closer) in open.iter().enumerate().rev() {
+            if remaining == 0 {
+                break;
+            }
+            if *closer == Closer::Paren && Some(index) != named {
+                accounted.push(index);
+                remaining -= 1;
+            }
+        }
         let mut owed: Vec<Closer> = extra_owed.to_vec();
         owed.extend(
             open.iter()
                 .enumerate()
-                .filter(|(index, _)| Some(*index) != named)
+                .filter(|(index, _)| Some(*index) != named && !accounted.contains(index))
                 .map(|(_, closer)| *closer)
                 .rev(),
         );
@@ -2585,13 +2610,15 @@ impl Parser<'_> {
 
     /// Describes what the calls enclosing the innermost argument list still
     /// need once that list closes: the remaining parameters of each enclosing
-    /// call and its closing `)`, innermost first (recheck28 P2-10).
-    fn enclosing_argument_tail(&self) -> String {
+    /// call and its closing `)`, innermost first (recheck28 P2-10). Returns
+    /// the text and how many `)` closers it already names (review29 P2-01).
+    fn enclosing_argument_tail(&self) -> (String, usize) {
         let frames = self.call_stack.len();
         if frames < 2 {
-            return String::new();
+            return (String::new(), 0);
         }
         let mut out = String::new();
+        let mut named_parens = 0usize;
         for k in (0..frames - 1).rev() {
             let Some(name) = self.call_stack.get(k) else {
                 break;
@@ -2618,8 +2645,9 @@ impl Parser<'_> {
             } else {
                 out.push_str(", add `)` to close the argument list");
             }
+            named_parens += 1;
         }
-        out
+        (out, named_parens)
     }
 
     /// The sample value for a required slot type, or `0` when unknown.
@@ -2764,13 +2792,21 @@ impl Parser<'_> {
     }
 
     /// `eof_help` plus the parameters the enclosing calls still owe once the
-    /// innermost argument list closes (recheck28 P2-10).
+    /// innermost argument list closes (recheck28 P2-10). The `)` each named
+    /// enclosing call will close is dropped from the owed list (review29
+    /// P2-01).
     fn eof_help_with_outer(&self, what: &str, suffix: &str) -> String {
-        let tail = self.enclosing_argument_tail();
+        let (tail, named_parens) = self.enclosing_argument_tail();
         if tail.is_empty() {
             self.eof_help(what, suffix, &[])
         } else {
-            self.eof_help(what, &format!("{suffix}{tail}"), &[])
+            self.eof_help_for_accounted(
+                &self.open_closers,
+                what,
+                &format!("{suffix}{tail}"),
+                &[],
+                named_parens,
+            )
         }
     }
 
@@ -2880,8 +2916,20 @@ impl Parser<'_> {
                                 (false, None) => {}
                             }
                         }
-                        let suffix = format!("{}{}", suffix, self.enclosing_argument_tail());
-                        let base = self.eof_help("an expression", &suffix, &[]);
+                        let (tail, outer_named) = self.enclosing_argument_tail();
+                        let plural_named = if is_print && self.call_stack.len() >= 2 {
+                            1
+                        } else {
+                            0
+                        };
+                        let suffix = format!("{suffix}{tail}");
+                        let base = self.eof_help_for_accounted(
+                            &self.open_closers,
+                            "an expression",
+                            &suffix,
+                            &[],
+                            outer_named + plural_named,
+                        );
                         self.call_stack.pop();
                         self.open_closers.pop();
                         return Err(Diagnostic::new(

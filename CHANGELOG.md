@@ -167,7 +167,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   the condition step. recheck28 P2-10 keeps the enclosing call frame while
   a nested argument list is cut off, naming the enclosing parameter type
   for a moved `print`, the remaining parameters and each closing `)`, and
-  an `Int` or unit result as a condition.
+  an `Int` or unit result as a condition. review29 P2-01 drops every `)` a
+  nested completion already names from the owed closer list, so a two-level
+  call is not closed twice.
   recheck28 P2-01 closes the position step for a unit call: when an
   argument fails, the enclosing initializer, `print` argument, return
   operand, unit return and comparison each name the value or statement the

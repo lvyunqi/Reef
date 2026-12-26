@@ -2057,3 +2057,40 @@ fn main() { if n(1",
 fn main() { if n(1) == 0 { } }"
     ));
 }
+
+// review29 P2-01: a nested argument completion names each closing `)` once,
+// and applying the whole edit parses and checks.
+#[test]
+fn nested_argument_completion_names_each_closer_once() {
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Int) {}
+fn main() { pair(n(1",
+    );
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help
+            .contains("add `)` to close the argument list, add `, 0` for the remaining parameter and `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."),
+        "{}",
+        d.help
+    );
+    assert!(!d.help.contains("`)`, `;` and `}`"), "{}", d.help);
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Int) {}
+fn main() { pair(n(1), 0); }"
+    ));
+
+    // A two-level call counts both closers and still closes the body once.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Int) {}
+fn main() { pair(1, n(",
+    );
+    assert!(d.help.contains("with `)`, `)`, `;` and `}`"), "{}", d.help);
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Int) {}
+fn main() { pair(1, n(0)); }"
+    ));
+}

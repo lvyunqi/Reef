@@ -148,8 +148,9 @@ expression's own shape:
   and the `Bool` comparison, and a `let` initializer that is a group or
   `print` names the binding value it still owes; a nested argument list cut
   off at end of file names the enclosing call's parameter type for a moved
-  `print`, the enclosing remaining parameters, each closing `)`, and a
-  condition's comparison or unit-call move; a value
+  `print`, the enclosing remaining parameters, each closing `)` once (a
+  closer the completion already names is not repeated in the owed list),
+  and a condition's comparison or unit-call move; a value
   tail in a unit function or `main` (`fn main() { 1`) is told
   to print it or remove the value rather than close the block with a
   value; a `return` value at end of file names the unit `return;` or the
