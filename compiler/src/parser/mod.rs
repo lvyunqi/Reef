@@ -249,6 +249,18 @@ fn close_braces(count: usize) -> String {
     }
 }
 
+/// One enclosing operator expression while its right operand is parsed: what
+/// the operator produces, what the position around it requires, where the
+/// open construct started and how many calls enclosed it when it started
+/// (review29 P2-02, review30 P2-01).
+#[derive(Clone, Copy)]
+struct EnclosingResult {
+    result: HType,
+    outer: Option<HType>,
+    open_len: usize,
+    call_depth: usize,
+}
+
 /// One entry in the parser's ordered constraint stack: the type a construct
 /// requires of the expression being parsed, and which construct placed it so
 /// end-of-file help can name the right repair (review30 P2-05).
@@ -323,13 +335,15 @@ struct Parser<'a> {
     /// can name the declared arity and parameter types even when the callee
     /// is declared later (recheck27 P2-09).
     declared: std::collections::HashMap<String, FunctionSig>,
-    /// Result type, outer requirement and the length of `open_closers` when
-    /// each enclosing operator started its right operand, outermost first,
-    /// so a group cut off at end of file knows what the whole expression
-    /// produces instead of guessing from the inner literal (recheck27
-    /// P2-06) and can tell whether that result fits the position around
-    /// the operator (review29 P2-02, reopened).
-    enclosing_results: Vec<(HType, Option<HType>, usize)>,
+    /// Result type, outer requirement, the length of `open_closers` and the
+    /// call depth when each enclosing operator started its right operand,
+    /// outermost first, so a group cut off at end of file knows what the
+    /// whole expression produces instead of guessing from the inner literal
+    /// (recheck27 P2-06) and can tell whether that result fits the position
+    /// around the operator (review29 P2-02, reopened). The call depth lets a
+    /// condition tell an operator that produces its own value from one inside
+    /// a call argument (review30 P2-01).
+    enclosing_results: Vec<EnclosingResult>,
     /// Callees of the argument lists currently being parsed, innermost
     /// last, so an inner `print` argument list can tell it sits inside
     /// another call (recheck27 P2-09).
@@ -606,9 +620,11 @@ impl Parser<'_> {
     /// every operator result fits its outer position (review29 P2-02,
     /// reopened).
     fn enclosing_result_replacement(&self) -> Option<(String, usize)> {
-        for &(result, outer, open_len) in &self.enclosing_results {
-            let Some(required) = outer else { continue };
-            if result == required {
+        for enclosing in &self.enclosing_results {
+            let Some(required) = enclosing.outer else {
+                continue;
+            };
+            if enclosing.result == required {
                 continue;
             }
             let (name, sample) = match required {
@@ -619,7 +635,7 @@ impl Parser<'_> {
             let parens = self
                 .open_closers
                 .iter()
-                .skip(open_len)
+                .skip(enclosing.open_len)
                 .filter(|closer| **closer == Closer::Paren)
                 .count();
             return Some((
@@ -782,7 +798,7 @@ impl Parser<'_> {
         let overall_result = self
             .enclosing_results
             .first()
-            .map(|(result, _, _)| *result)
+            .map(|enclosing| enclosing.result)
             .or_else(|| self.enclosing_call_results.last().copied());
         if let Some(overall) = overall_result {
             if self.function_is_main || !self.function_returns_value {
@@ -934,7 +950,7 @@ impl Parser<'_> {
             let condition_type = self
                 .enclosing_results
                 .first()
-                .map(|(result, _, _)| *result)
+                .map(|enclosing| enclosing.result)
                 .or_else(|| self.static_type(inner));
             if !matches!(condition_type, Some(HType::Bool)) {
                 return self.eof_condition_in_group_help(block);
@@ -2441,8 +2457,12 @@ impl Parser<'_> {
             self.bump();
             let outer = self.enclosing_requirement();
             let open_len = self.open_closers.len();
-            self.enclosing_results
-                .push((HType::binary_result(op), outer, open_len));
+            self.enclosing_results.push(EnclosingResult {
+                result: HType::binary_result(op),
+                outer,
+                open_len,
+                call_depth: self.call_stack.len(),
+            });
             let rhs_constraint = self.binary_rhs_constraint(op, &lhs);
             self.constraints.push(Constraint {
                 required: rhs_constraint,
@@ -2502,7 +2522,12 @@ impl Parser<'_> {
             };
             let outer = self.enclosing_requirement();
             let open_len = self.open_closers.len();
-            self.enclosing_results.push((result, outer, open_len));
+            self.enclosing_results.push(EnclosingResult {
+                result,
+                outer,
+                open_len,
+                call_depth: self.call_stack.len(),
+            });
             self.constraints.push(Constraint {
                 required: Some(result),
                 origin: ConstraintOrigin::Operand,
@@ -2846,7 +2871,7 @@ impl Parser<'_> {
     fn eof_argument_list_help(&self, given: usize) -> String {
         let callee = self.current_call.clone();
         if let Some(block) = self.condition_base() {
-            if callee.as_deref() == Some("print") {
+            if callee.as_deref() == Some("print") && self.call_stack.len() == 1 {
                 return self.eof_help_for(
                     &self.open_closers[..block],
                     "`{` to start a block",
@@ -2863,8 +2888,13 @@ impl Parser<'_> {
                 // the enclosing slot takes a value of its parameter type
                 // (recheck28 P2-10).
                 if self.call_stack.len() >= 2 {
+                    let destination = if self.condition_base().is_some() {
+                        "condition"
+                    } else {
+                        "enclosing call"
+                    };
                     let suffix = format!(
-                        "add `)` to close the `print` call, move the `print(...)` statement before the enclosing call, and {}",
+                        "add `)` to close the `print` call, move the `print(...)` statement before the {destination}, and {}",
                         self.enclosing_slot_value()
                     );
                     return self.eof_help_with_outer("`)`", &suffix);
@@ -2923,41 +2953,104 @@ impl Parser<'_> {
                         missing.join(", "),
                         if missing.len() > 1 { "s" } else { "" }
                     );
-                    let base = self.with_condition_result(base, Some(name));
                     self.eof_help_with_outer("`)`", &base)
                 }
-                _ => {
-                    let base = self.with_condition_result(
-                        "add `)` to close the argument list".to_string(),
-                        Some(name),
-                    );
-                    self.eof_help_with_outer("`)`", &base)
-                }
+                _ => self.eof_help_with_outer("`)`", "add `)` to close the argument list"),
             },
-            None => {
-                let base = self
-                    .with_condition_result("add `)` to close the argument list".to_string(), None);
-                self.eof_help_with_outer("`)`", &base)
-            }
+            None => self.eof_help_with_outer("`)`", "add `)` to close the argument list"),
         }
     }
 
-    /// When the enclosing call sits in a condition, the completion also has
-    /// to make the condition a `Bool`: a unit call moves to a statement and
-    /// an `Int` result is compared (recheck28 P2-10).
-    fn with_condition_result(&self, base: String, name: Option<&str>) -> String {
-        if self.condition_base().is_none() {
-            return base;
+    /// The completion steps a call whose argument list is cut off at end of
+    /// file still needs inside a condition (recheck28 P2-10). Returns the
+    /// step for the call's own position first, which must precede the
+    /// enclosing calls' remaining parameters, and the step for the whole
+    /// condition second, after every enclosing call closes (review30 P2-01).
+    ///
+    /// The call's own position is its innermost constraint. A call whose
+    /// `Int` result fills a `Bool` operand or parameter is compared with an
+    /// `Int` value (in parentheses for an operand so `!` and `==` keep the
+    /// call as their operand), and a unit call moves to a statement; a call
+    /// that already fits its position is left alone. The condition's own
+    /// type decides the second step: a top-level operator inside the
+    /// condition, or the outermost call when no operator sits there, is
+    /// compared when it produces an `Int` and moved when it produces unit.
+    /// An inner call feeding an outer `Bool` parameter slot therefore never
+    /// compares its own result, and an operator that already produces the
+    /// condition's `Bool` adds nothing (review30 P2-01).
+    fn condition_steps(&self) -> (Option<&'static str>, Option<&'static str>) {
+        const COMPARE_CALL: &str =
+            "then compare the call's result with an `Int` value (such as `== 0`)";
+        // A comparison in an operand position needs its own parentheses so
+        // `!` and `==` keep the call as their operand: `!(n(...) == 0)`.
+        const COMPARE_OPERAND: &str = "then compare the call's result with an `Int` value and put the comparison in parentheses (such as `(n(...) == 0)`)";
+        const COMPARE_CONDITION: &str =
+            "then compare the condition with an `Int` value (such as `== 0`)";
+        const MOVE_CALL: &str = "write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`";
+        const MOVE_PRINT: &str = "write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`";
+
+        let Some(block) = self.condition_base() else {
+            return (None, None);
+        };
+        // A `print` gets its own move instruction from its caller.
+        if self.current_call.as_deref() == Some("print") {
+            return (None, None);
         }
-        match name.and_then(|name| self.call_result_type(name)) {
-            Some(HType::Unit) => format!(
-                "{base}, write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`"
-            ),
-            Some(HType::Int) => format!(
-                "{base}, then compare the call's result with an `Int` value (such as `== 0`)"
-            ),
-            _ => base,
+        let call_result = self
+            .current_call
+            .as_deref()
+            .and_then(|name| self.call_result_type(name));
+        let mut local = None;
+        if let Some(required) = self.enclosing_requirement() {
+            match (required, call_result) {
+                (HType::Bool, Some(HType::Int)) => {
+                    let operand = self
+                        .enclosing_constraint()
+                        .is_some_and(|constraint| constraint.origin != ConstraintOrigin::Argument);
+                    local = Some(if operand {
+                        COMPARE_OPERAND
+                    } else {
+                        COMPARE_CALL
+                    });
+                }
+                // Once the call moves to a statement the condition itself is
+                // replaced, so no further comparison applies.
+                (_, Some(HType::Unit)) => return (Some(MOVE_CALL), None),
+                _ => {
+                    if call_result != Some(required) {
+                        return (None, None);
+                    }
+                }
+            }
         }
+        let top_operator = self
+            .enclosing_results
+            .iter()
+            .find(|enclosing| enclosing.call_depth == 0 && enclosing.open_len > block)
+            .map(|enclosing| enclosing.result);
+        let nested = self.call_stack.len() > 1;
+        let (condition_result, compare) = match top_operator {
+            Some(result) => (Some(result), COMPARE_CONDITION),
+            None => (
+                self.call_stack
+                    .first()
+                    .and_then(|name| self.call_result_type(name)),
+                if nested {
+                    COMPARE_CONDITION
+                } else {
+                    COMPARE_CALL
+                },
+            ),
+        };
+        let condition = match condition_result {
+            Some(HType::Int) => Some(compare),
+            Some(HType::Unit) if self.call_stack.first().is_some_and(|name| name == "print") => {
+                Some(MOVE_PRINT)
+            }
+            Some(HType::Unit) => Some(MOVE_CALL),
+            _ => None,
+        };
+        (local, condition)
     }
 
     /// The value the enclosing call's parameter slot needs when the inner
@@ -2987,18 +3080,25 @@ impl Parser<'_> {
     }
 
     /// `eof_help` plus the parameters the enclosing calls still owe once the
-    /// innermost argument list closes (recheck28 P2-10). The `)` each named
-    /// enclosing call will close is dropped from the owed list (review29
-    /// P2-01).
+    /// innermost argument list closes (recheck28 P2-10), and any condition
+    /// result step after them (review30 P2-01). The `)` each named enclosing
+    /// call will close is dropped from the owed list (review29 P2-01).
     fn eof_help_with_outer(&self, what: &str, suffix: &str) -> String {
         let (tail, named_parens) = self.enclosing_argument_tail();
+        let (local_step, condition_step) = self.condition_steps();
+        let local = local_step
+            .map(|step| format!(", {step}"))
+            .unwrap_or_default();
+        let condition = condition_step
+            .map(|step| format!(", {step}"))
+            .unwrap_or_default();
         if tail.is_empty() {
-            self.eof_help(what, suffix, &[])
+            self.eof_help(what, &format!("{suffix}{local}{condition}"), &[])
         } else {
             self.eof_help_for_accounted(
                 &self.open_closers,
                 what,
-                &format!("{suffix}{tail}"),
+                &format!("{suffix}{local}{tail}{condition}"),
                 &[],
                 named_parens,
             )
@@ -3080,11 +3180,6 @@ impl Parser<'_> {
                             .and_then(|name| self.declared.get(name).cloned());
                         let owes_argument =
                             is_print || sig.as_ref().map_or(true, |s| args.len() < s.params.len());
-                        let result = if is_print {
-                            Some(HType::Unit)
-                        } else {
-                            sig.as_ref().map(|s| HType::from_declared(s.returns))
-                        };
                         let remaining = self.remaining_argument_samples(args.len());
                         let mut suffix = if owes_argument {
                             format!("write an argument after `,` (such as `{remaining}`)")
@@ -3095,38 +3190,67 @@ impl Parser<'_> {
                         // stay a nested value: closing it needs the move to a
                         // statement and a value of the enclosing parameter
                         // type (recheck28 P2-10).
-                        if is_print && self.call_stack.len() >= 2 {
-                            suffix.push_str(", add `)` to close the `print` call, move the `print(...)` statement before the enclosing call, and ");
+                        let nested_print = is_print && self.call_stack.len() >= 2;
+                        if nested_print {
+                            let destination = if self.condition_base().is_some() {
+                                "condition"
+                            } else {
+                                "enclosing call"
+                            };
+                            suffix.push_str(&format!(
+                                ", add `)` to close the `print` call, move the `print(...)` statement before the {destination}, and "
+                            ));
                             suffix.push_str(&self.enclosing_slot_value());
                         }
-                        if self.condition_base().is_some() {
-                            match (is_print, result) {
-                                (true, _) => suffix.push_str(
-                                    ", write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
-                                ),
-                                (false, Some(HType::Unit)) => suffix.push_str(
-                                    ", write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
-                                ),
-                                (false, Some(HType::Int)) => suffix.push_str(
-                                    ", then compare the call's result with an `Int` value (such as `== 0`)",
-                                ),
-                                (false, Some(HType::Bool)) => {}
-                                (false, None) => {}
-                            }
+                        // Only a `print` that is itself the condition
+                        // expression requires replacing the condition; an
+                        // inner `print` feeding an outer `Bool` call does
+                        // not (review30 P2-01).
+                        let condition_is_print = is_print
+                            && self.condition_base().is_some()
+                            && self.call_stack.first().map(String::as_str) == Some("print");
+                        if condition_is_print {
+                            suffix.push_str(
+                                ", write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
+                            );
                         }
+                        let (local_step, condition_step) = if condition_is_print {
+                            (None, None)
+                        } else {
+                            self.condition_steps()
+                        };
+                        let local = local_step
+                            .map(|step| format!(", {step}"))
+                            .unwrap_or_default();
+                        let condition = condition_step
+                            .map(|step| format!(", {step}"))
+                            .unwrap_or_default();
+                        // A trailing comma closes the current call before
+                        // naming the enclosing calls' remaining parameters
+                        // and the condition steps, so the completion stays in
+                        // the order the source must be written (review30
+                        // P2-02).
                         let (tail, outer_named) = self.enclosing_argument_tail();
-                        let plural_named = if is_print && self.call_stack.len() >= 2 {
+                        let current_named = if nested_print {
+                            // The move sentence above already names the
+                            // `print` call's `)`.
+                            1
+                        } else if !tail.is_empty()
+                            || local_step.is_some()
+                            || condition_step.is_some()
+                        {
+                            suffix.push_str(", add `)` to close the argument list");
                             1
                         } else {
                             0
                         };
-                        let suffix = format!("{suffix}{tail}");
+                        let suffix = format!("{suffix}{local}{tail}{condition}");
                         let base = self.eof_help_for_accounted(
                             &self.open_closers,
                             "an expression",
                             &suffix,
                             &[],
-                            outer_named + plural_named,
+                            outer_named + current_named,
                         );
                         self.call_stack.pop();
                         self.open_closers.pop();

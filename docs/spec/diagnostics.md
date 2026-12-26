@@ -180,7 +180,15 @@ expression's own shape:
   off at end of file names the enclosing call's parameter type for a moved
   `print`, the enclosing remaining parameters, each closing `)` once (a
   closer the completion already names is not repeated in the owed list),
-  and a condition's comparison or unit-call move; a value
+  and a condition's comparison or unit-call move; a nested call closes
+  before the enclosing remaining parameters are named, and inside a condition
+  the comparison follows the position the call fills: an `Int` result in a
+  `Bool` operand or parameter slot is compared at that position (in
+  parentheses for an operand so `!` and `==` keep the call as its operand), a
+  top-level operator inside the condition or the outermost call decides
+  whether the condition itself is compared (an `Int` result) or moved (a unit
+  call or `print`), and an operator that already produces the condition's
+  `Bool` adds no step; a value
   tail in a unit function or `main` (`fn main() { 1`) is told
   to print it or remove the value rather than close the block with a
   value; a `return` value at end of file names the unit `return;` or the
