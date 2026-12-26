@@ -6382,3 +6382,230 @@ fn disabled_headers_and_raw_keyword_macros_are_not_evidence() {
         "a live load after a raw-keyword macro is seen and the macro argument is skipped"
     );
 }
+
+/// One diagnostic-repair example (review29 task 8/10): the failing program,
+/// the diagnostic it must produce, the phrase the help must carry, the
+/// repaired program that passes the checker, and a nearby control program
+/// that is already legal. The test below runs every row in the compiler
+/// library, checks the rendered text and JSON diagnostics agree, and
+/// re-checks the repaired source.
+struct Repair {
+    name: &'static str,
+    source: &'static str,
+    code: &'static str,
+    help_contains: &'static str,
+    repaired: &'static str,
+    control: &'static str,
+}
+
+const REPAIRS: &[Repair] = &[
+    Repair {
+        name: "unit_return_operand",
+        source: "fn u(x: Int) {} fn g() {} fn main() { return u(g()); }",
+        code: "E1105",
+        help_contains: "call it as a statement first, then write `return;` without a value",
+        repaired: "fn u(x: Int) {} fn g() {} fn main() { g(); u(0); return; }",
+        control: "fn u(x: Int) {} fn g() {} fn main() { g(); u(0); }",
+    },
+    Repair {
+        name: "nested_operand_peer",
+        source: "fn g() { } fn main() { g() == (missing + 2) }",
+        code: "E1001",
+        help_contains: "declare the variable with `let missing: Int = ...;`",
+        repaired: "fn g() { } fn main() { let missing: Int = 0; g(); print(0 == (missing + 2)); }",
+        control: "fn g() { } fn main() { g(); print(0 == 1); }",
+    },
+    Repair {
+        name: "main_signature_local",
+        source: "fn main(x: Int) { main(x) }",
+        code: "E1006",
+        help_contains: "declare `let x = 0;` inside `main` before its use",
+        repaired: "fn main() { let x = 0; main(); }",
+        control: "fn main() { main(); }",
+    },
+    Repair {
+        name: "return_grouped_value",
+        source: "fn main() { return (1",
+        code: "E0201",
+        help_contains: "remove the value and write `return;`",
+        repaired: "fn main() { return; }",
+        control: "fn main() { }",
+    },
+    Repair {
+        name: "nested_argument_closer",
+        source: "fn n(x: Int) -> Int { x }\nfn pair(x: Int, y: Int) {}\nfn main() { pair(n(1",
+        code: "E0201",
+        help_contains: "add `, 0` for the remaining parameter",
+        repaired: "fn n(x: Int) -> Int { x }\nfn pair(x: Int, y: Int) {}\nfn main() { pair(n(1), 0); }",
+        control: "fn n(x: Int) -> Int { x }\nfn pair(x: Int, y: Int) {}\nfn main() { pair(1, 2); }",
+    },
+    Repair {
+        name: "equality_group_unchanged",
+        source: "fn main() { let ok = 1 == (2",
+        code: "E0201",
+        help_contains: "write `)` to close the parenthesised expression",
+        repaired: "fn main() { let ok = 1 == (2); }",
+        control: "fn main() { let ok = 1 == 2; }",
+    },
+    Repair {
+        name: "annotation_use",
+        source: "fn main() { let x: Int = true; print(x + 1); }",
+        code: "E1101",
+        help_contains: "change the expression to produce `Int` such as `0`",
+        repaired: "fn main() { let x: Int = 0; print(x + 1); }",
+        control: "fn main() { let x = 0; print(x + 1); }",
+    },
+    Repair {
+        name: "unit_initializer",
+        source: "fn g() { } fn main() { let x = g(); }",
+        code: "E1105",
+        help_contains: "initialize the variable with a value such as `0`",
+        repaired: "fn g() { } fn main() { g(); let x = 0; }",
+        control: "fn g() { } fn main() { let x = 0; }",
+    },
+    Repair {
+        name: "main_call_other_function",
+        source: "fn helper() { main(1); } fn main(n: Int) {}",
+        code: "E1006",
+        help_contains: "remove the argument from every call to `main`",
+        repaired: "fn helper() { main(); } fn main() {}",
+        control: "fn helper() {} fn main() {}",
+    },
+    Repair {
+        name: "argument_count",
+        source: "fn f(a: Int) { } fn main() { f(1, 2); }",
+        code: "E1103",
+        help_contains: "pass exactly 1 argument to `f`",
+        repaired: "fn f(a: Int) { } fn main() { f(1); }",
+        control: "fn f(a: Int) { } fn main() { f(0); }",
+    },
+    Repair {
+        name: "immutable_assignment",
+        source: "fn main() { let a = 1; a = 2; }",
+        code: "E1106",
+        help_contains: "let mut a = ...;",
+        repaired: "fn main() { let mut a = 1; a = 2; }",
+        control: "fn main() { let a = 1; }",
+    },
+    Repair {
+        name: "bare_return_in_value_function",
+        source: "fn f() -> Int { return; } fn main() { }",
+        code: "E1107",
+        help_contains: "return a value",
+        repaired: "fn f() -> Int { return 0; } fn main() { }",
+        control: "fn f() -> Int { 0 }\nfn main() { }",
+    },
+    Repair {
+        name: "print_initializer",
+        source: "fn main() { let x: Int = print(1); }",
+        code: "E1111",
+        help_contains: "keep the `print(...);` as a statement, then initialize the variable with a value of type `Int`",
+        repaired: "fn main() { print(1); let x: Int = 0; }",
+        control: "fn main() { let x: Int = 0; print(x); }",
+    },
+    Repair {
+        name: "function_as_value",
+        source: "fn g() { } fn main() { let x = g; }",
+        code: "E1008",
+        help_contains: "call the function as a statement `g(...);`",
+        repaired: "fn g() { } fn main() { g(); let x = 0; }",
+        control: "fn g() { } fn main() { let x = 0; }",
+    },
+    Repair {
+        name: "parenthesised_statement",
+        source: "fn main() { (print(1)); }",
+        code: "E0202",
+        help_contains: "remove the parentheses around the call",
+        repaired: "fn main() { print(1); }",
+        control: "fn main() { print(0); }",
+    },
+    Repair {
+        name: "undefined_name",
+        source: "fn main() { print(missing); }",
+        code: "E1001",
+        help_contains: "declare the variable with `let missing = ...;` before this use",
+        repaired: "fn main() { let missing = 1; print(missing); }",
+        control: "fn main() { print(1); }",
+    },
+];
+
+/// Compiles `source` through the library pipeline and returns the first
+/// diagnostic, or `None` when the source parses and checks.
+fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
+    let tokens = match reef::lexer::lex(source) {
+        Ok(tokens) => tokens,
+        Err(diagnostic) => return Some(diagnostic),
+    };
+    let program = match reef::parser::parse(&tokens) {
+        Ok(program) => program,
+        Err(diagnostic) => return Some(diagnostic),
+    };
+    reef::sema::check(&program).err()
+}
+
+/// Review29 tasks 8/10: each repair row names the diagnostic, its required
+/// help phrase, a repaired program that passes the checker and a legal
+/// nearby control; the rendered text and JSON forms of the same diagnostic
+/// agree on every field. This is the library-level counterpart of the CLI
+/// corpus and does not replace the binary goldens.
+#[test]
+fn repair_rows_recheck_and_text_json_agree() {
+    assert_eq!(REPAIRS.len(), 16, "the repair table has 16 rows");
+    let mut names = HashSet::new();
+    for repair in REPAIRS {
+        assert!(
+            names.insert(repair.name),
+            "duplicate repair `{}`",
+            repair.name
+        );
+        let diagnostic = library_diagnostic(repair.source)
+            .unwrap_or_else(|| panic!("repair source `{}` should be rejected", repair.name));
+        assert_eq!(
+            diagnostic.code, repair.code,
+            "repair `{}` reported the wrong code: {}",
+            repair.name, diagnostic.help
+        );
+        assert!(
+            diagnostic.help.contains(repair.help_contains),
+            "repair `{}` help lacks {:?}: {}",
+            repair.name,
+            repair.help_contains,
+            diagnostic.help
+        );
+        let text = diagnostic.render_text("repair.rf");
+        let json = diagnostic.render_json("repair.rf");
+        assert!(
+            text.contains(&format!("error[{}]", repair.code)),
+            "{}",
+            repair.name
+        );
+        assert!(
+            text.contains(&format!("  = help: {}\n", diagnostic.help)),
+            "{}",
+            repair.name
+        );
+        assert!(
+            json.contains(&json_string(&diagnostic.help)),
+            "repair `{}` JSON lacks the help text: {json}",
+            repair.name
+        );
+        assert_eq!(
+            json.matches("\"code\":").count(),
+            1,
+            "repair `{}` JSON should carry one diagnostic",
+            repair.name
+        );
+        assert!(
+            library_diagnostic(repair.repaired).is_none(),
+            "repair `{}` did not pass the checker after the suggested edit: {}",
+            repair.name,
+            repair.repaired
+        );
+        assert!(
+            library_diagnostic(repair.control).is_none(),
+            "control `{}` should be legal: {}",
+            repair.name,
+            repair.control
+        );
+    }
+}

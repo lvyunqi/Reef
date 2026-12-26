@@ -61,6 +61,11 @@ expression's own shape:
   statement step its position needs; when the sibling's type is clear from
   its syntax the help names that type alone, as for `true == missing` or
   `missing == 1`;
+- a repair that the checker reports is verified by a library-level table in
+  `compiler/tests/diagnostics.rs`: each row pairs a rejected program, its
+  code and required help phrase, the repaired program and a legal nearby
+  control, and the test checks the text and JSON renderings agree before
+  re-checking the repaired source and the control;
 - the edits of an enclosing position are carried into a nested error for
   the tested positions: an argument, unary operand or binary child inside
   a call or operator that is itself an operand of `==` or `!=` names the
