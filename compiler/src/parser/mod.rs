@@ -914,6 +914,12 @@ impl Parser<'_> {
             if !matches!(condition_type, Some(HType::Bool)) {
                 return self.eof_condition_in_group_help(block);
             }
+            // A condition that is already `Bool` can still hold a nested
+            // operator whose result does not fit its operand position, such
+            // as the equality in `if 1 < (2 == (3` (review29 reopened).
+            if let Some((replacement, parens)) = self.enclosing_result_replacement() {
+                return self.eof_replace_expression_help(&replacement, parens);
+            }
             if let Some(prefix) = self.group_inner_replacement(inner) {
                 let base = self.eof_help(
                     "`)` to close the parenthesised expression",

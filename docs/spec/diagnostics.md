@@ -202,7 +202,9 @@ expression's own shape:
   fit the position around it (a `Bool` comparison in an `Int` slot or
   under an `Int` `let` annotation, or an `Int` condition), the completion
   names replacing the whole expression, and a condition whose result is
-  already `Bool` replaces a mismatched operand inside the group instead. The parser tracks each `let` binding's type in its
+  already `Bool` replaces a mismatched operand inside the group instead —
+  including a nested operator whose own result conflicts with its operand
+  position, such as the equality in `if 1 < (2 == (3`. The parser tracks each `let` binding's type in its
   block scope, so a shadowing `let` (whose initializer still reads the old
   binding) decides the completion, and an inner block restores the outer
   names. Early end-of-file completions
