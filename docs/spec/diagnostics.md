@@ -143,7 +143,9 @@ expression's own shape:
   them, including a `main` with parameters that ends after `->`; the named
   completion is checked as an edit to the prefix in the parser tests only
   where the test applies it, and a path outside the listed prefixes is not
-  covered; an unfinished `return` names the declared type or the removal, a
+  covered; an unfinished `return` names the declared type or the removal (removing
+  a value that opened a group drops its parentheses from the owed closers),
+  a
   condition that is a unit call or `print` names moving it to a statement
   and the `Bool` comparison, and a `let` initializer that is a group or
   `print` names the binding value it still owes; a nested argument list cut

@@ -2197,3 +2197,28 @@ fn f(x: Int) -> Int { return (x); }"
         "fn main() { let x = 1; let x = x + 1; let y: Bool = (true); }"
     ));
 }
+
+// review29 P2-05: removing a `return` value at end of file also drops the
+// parentheses the value opened, so no `)` is still asked for.
+#[test]
+fn removed_return_value_drops_its_parenthesis_closers() {
+    let d = parse_err("fn main() { return (1");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains("remove the value and write `return;`")
+            && !d.help.contains("parenthesised expression"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { return; }"));
+    let d = parse_err("fn f() { return ((1");
+    assert!(!d.help.contains("parenthesised expression"), "{}", d.help);
+    assert!(checks(
+        "fn f() { return; }
+fn main() { }"
+    ));
+    // The block closers outside the removed value are still named.
+    let d = parse_err("fn main() { if true { return (1");
+    assert!(d.help.contains("with `}` and `}`"), "{}", d.help);
+    assert!(checks("fn main() { if true { return; } }"));
+}

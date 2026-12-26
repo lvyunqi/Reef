@@ -883,13 +883,17 @@ impl Parser<'_> {
         // A group that is the value of `return` names what the declared
         // return type still needs; a unit or `main` return cannot carry a
         // value at all, so only removing it is offered (recheck28 P2-08).
-        if self.open_closers.contains(&Closer::ReturnValue) {
+        if let Some(return_index) = self
+            .open_closers
+            .iter()
+            .rposition(|closer| *closer == Closer::ReturnValue)
+        {
             if !self.function_returns_value || self.function_is_main {
-                return self.eof_help(
-                    "`)` to close the parenthesised expression",
-                    "remove the value and write `return;` and close the parenthesised expression with `)`",
-                    &[],
-                );
+                // Removing the whole value also drops the parentheses it
+                // opened: the completion only adds `return;` and the block
+                // closers outside the value (review29 P2-05).
+                let outside = &self.open_closers[..return_index];
+                return self.eof_help_for(outside, "", "remove the value and write `return;`", &[]);
             }
             if let Some(prefix) = self.group_inner_replacement(inner) {
                 let base = self.eof_help(
