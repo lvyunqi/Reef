@@ -355,6 +355,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   The `m1-review.md` maintenance note no longer lists
   `enclosing_call_results` as a separate stack; it was folded into the
   call frame in #315. No behavior change.
+  Four no-op `let _ = ...` statements in `sema` were removed (the
+  bindings they silenced were either genuinely used later or an unused
+  element of `cut_step` that is now dropped from the tuple). No
+  behavior change.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

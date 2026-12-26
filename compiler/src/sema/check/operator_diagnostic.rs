@@ -52,7 +52,6 @@ pub(super) fn bad_unary_operand(
             let step = outer_need_step(kind, needed, outer_result, source, produces);
             Some((
                 step.strip_prefix("and ").unwrap_or(&step).to_string(),
-                outer_result,
                 enclosing_wanted,
             ))
         }
@@ -66,8 +65,7 @@ pub(super) fn bad_unary_operand(
     // position (`if -true {}`, `fn main() { !1 }`), fixing the operand would
     // still fail there, so the help names the type the position needs or
     // the print step.
-    let help = if let Some((step, outer_result, enclosing_wanted)) = cut_step {
-        let _ = outer_result;
+    let help = if let Some((step, enclosing_wanted)) = cut_step {
         if let Some(ty) = enclosing_wanted
             && ty != result
         {
@@ -301,7 +299,6 @@ pub(super) fn bad_binary_operands(
     required: Option<HType>,
     context: Context,
 ) -> Diagnostic {
-    let _ = (lhs_wrapped, rhs_wrapped);
     let symbol = op.symbol();
     let unit_operand = lhs == HType::Unit || rhs == HType::Unit;
     let both_unit = lhs == HType::Unit && rhs == HType::Unit;
