@@ -297,11 +297,13 @@ struct Parser<'a> {
     /// can name the declared arity and parameter types even when the callee
     /// is declared later (recheck27 P2-09).
     declared: std::collections::HashMap<String, FunctionSig>,
-    /// Result types of the enclosing operators whose right operand or
-    /// operand is being parsed, outermost first, so a group cut off at end
-    /// of file knows what the whole expression produces instead of guessing
-    /// from the inner literal (recheck27 P2-06).
-    enclosing_results: Vec<HType>,
+    /// Result type, outer requirement and the length of `open_closers` when
+    /// each enclosing operator started its right operand, outermost first,
+    /// so a group cut off at end of file knows what the whole expression
+    /// produces instead of guessing from the inner literal (recheck27
+    /// P2-06) and can tell whether that result fits the position around
+    /// the operator (review29 P2-02, reopened).
+    enclosing_results: Vec<(HType, Option<HType>, usize)>,
     /// Callees of the argument lists currently being parsed, innermost
     /// last, so an inner `print` argument list can tell it sits inside
     /// another call (recheck27 P2-09).
@@ -572,6 +574,53 @@ impl Parser<'_> {
         self.enclosing_requirement()
     }
 
+    /// The phrase that replaces the outermost enclosing operator expression
+    /// whose result type cannot satisfy the position around it, such as a
+    /// comparison in an `Int` call slot (`accept(true == (true`), together
+    /// with the number of open `(` that expression contains. `None` when
+    /// every operator result fits its outer position (review29 P2-02,
+    /// reopened).
+    fn enclosing_result_replacement(&self) -> Option<(String, usize)> {
+        for &(result, outer, open_len) in &self.enclosing_results {
+            let Some(required) = outer else { continue };
+            if result == required {
+                continue;
+            }
+            let (name, sample) = match required {
+                HType::Int => ("Int", "0"),
+                HType::Bool => ("Bool", "true"),
+                HType::Unit => continue,
+            };
+            let parens = self
+                .open_closers
+                .iter()
+                .skip(open_len)
+                .filter(|closer| **closer == Closer::Paren)
+                .count();
+            return Some((
+                format!(
+                    "replace the expression with a value of type `{name}` (such as `{sample}`)"
+                ),
+                parens,
+            ));
+        }
+        None
+    }
+
+    /// Help for replacing the enclosing operator expression with a value of
+    /// the required type: the replacement removes the open `(` inside that
+    /// expression, so they are dropped from the owed closer list and only
+    /// the closers around the expression remain (review29 P2-02, reopened).
+    fn eof_replace_expression_help(&self, replacement: &str, parens: usize) -> String {
+        self.eof_help_for_accounted(
+            &self.open_closers,
+            "",
+            &format!("write `)` to close the parenthesised expression and {replacement}"),
+            &[],
+            parens.max(1),
+        )
+    }
+
     /// When the expression inside an unfinished group has a type different
     /// from the slot or operand type around the group, the phrase that
     /// replaces it with a value of the required type. `None` when the types
@@ -708,7 +757,7 @@ impl Parser<'_> {
         let overall_result = self
             .enclosing_results
             .first()
-            .copied()
+            .map(|(result, _, _)| *result)
             .or_else(|| self.enclosing_call_results.last().copied());
         if let Some(overall) = overall_result {
             if self.function_is_main || !self.function_returns_value {
@@ -853,8 +902,31 @@ impl Parser<'_> {
     /// it sits in (recheck27 P2-06, P2-08).
     fn eof_group_end_help(&self, inner: &Expr) -> String {
         if let Some(block) = self.condition_base() {
-            if matches!(self.static_type(inner), Some(HType::Int)) {
+            // The condition's own result type decides whether the condition
+            // must be replaced; when that result is already `Bool`, a
+            // mismatched literal inside the group is replaced instead of
+            // rewriting the whole condition (review29 P2-02, reopened).
+            let condition_type = self
+                .enclosing_results
+                .first()
+                .map(|(result, _, _)| *result)
+                .or_else(|| self.static_type(inner));
+            if !matches!(condition_type, Some(HType::Bool)) {
                 return self.eof_condition_in_group_help(block);
+            }
+            if let Some(prefix) = self.group_inner_replacement(inner) {
+                let base = self.eof_help(
+                    "`)` to close the parenthesised expression",
+                    "write `)` to close the parenthesised expression",
+                    &[],
+                );
+                let mut chars = base.chars();
+                let first: String = chars
+                    .by_ref()
+                    .take(1)
+                    .flat_map(|c| c.to_lowercase())
+                    .collect();
+                return format!("{prefix}{first}{}", chars.as_str());
             }
             return String::new();
         }
@@ -872,6 +944,9 @@ impl Parser<'_> {
                 // closers outside the value (review29 P2-05).
                 let outside = &self.open_closers[..return_index];
                 return self.eof_help_for(outside, "", "remove the value and write `return;`", &[]);
+            }
+            if let Some((replacement, parens)) = self.enclosing_result_replacement() {
+                return self.eof_replace_expression_help(&replacement, parens);
             }
             if let Some(prefix) = self.group_inner_replacement(inner) {
                 let base = self.eof_help(
@@ -898,7 +973,12 @@ impl Parser<'_> {
         // A group inside a call argument or a statement candidate is not a
         // value tail, but its inner literal may still fail the enclosing
         // slot or operand, so the replacement is named before closing
-        // (recheck28 P2-07).
+        // (recheck28 P2-07). When an enclosing operator's result itself
+        // conflicts with the position around it, the whole expression is
+        // replaced instead (review29 P2-02, reopened).
+        if let Some((replacement, parens)) = self.enclosing_result_replacement() {
+            return self.eof_replace_expression_help(&replacement, parens);
+        }
         if let Some(prefix) = self.group_inner_replacement(inner) {
             let base = self.eof_help(
                 "`)` to close the parenthesised expression",
@@ -2303,7 +2383,10 @@ impl Parser<'_> {
             }
             self.depth += 1;
             self.bump();
-            self.enclosing_results.push(HType::binary_result(op));
+            let outer = self.enclosing_requirement();
+            let open_len = self.open_closers.len();
+            self.enclosing_results
+                .push((HType::binary_result(op), outer, open_len));
             let rhs_constraint = self.binary_rhs_constraint(op, &lhs);
             self.constraints.push(rhs_constraint);
             let rhs = self.binary(precedence + 1);
@@ -2358,7 +2441,9 @@ impl Parser<'_> {
                 UnOp::Neg => HType::Int,
                 UnOp::Not => HType::Bool,
             };
-            self.enclosing_results.push(result);
+            let outer = self.enclosing_requirement();
+            let open_len = self.open_closers.len();
+            self.enclosing_results.push((result, outer, open_len));
             self.constraints.push(Some(result));
         }
         let result = self.primary();

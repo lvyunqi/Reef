@@ -176,7 +176,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   names an `Int` sample when the comparison sibling is an `Int` literal.
   review29 P2-04 records each `let` binding's type in its block scope, so a
   shadowing `let` decides a completion inside that block and an inner block
-  restores the outer names. review29 P2-05 removes the parentheses of a
+  restores the outer names. The follow-up fix records each enclosing
+  operator's outer requirement alongside its result, so a comparison whose
+  result cannot satisfy the enclosing call slot, `let` annotation or
+  condition names replacing the whole expression (`accept(true == (true`
+  or `let x: Int = 1 < (2`), and a `Bool` condition replaces a mismatched
+  operand inside its group instead of rewriting the whole condition. review29 P2-05 removes the parentheses of a
   removed `return` value from the owed closer list. review29 P2-06 walks
   every function for calls to `main`, so the signature help names a
   pass-argument call and a consumed result; after the follow-up fix, a

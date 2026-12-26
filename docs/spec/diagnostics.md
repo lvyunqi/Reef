@@ -195,8 +195,12 @@ expression's own shape:
   The type requirement comes from the innermost enclosing construct: an
   operator's operand applies before the call slot around it, and an `==` or
   `!=` operand takes its sibling's syntactic type when that is clear, so
-  `1 == (2` and `accept(1 < (2` close unchanged while `true == (1` needs a
-  `Bool` replacement. The parser tracks each `let` binding's type in its
+  `1 == (2` closes unchanged and `true == (1` needs a `Bool` replacement.
+  When the inner operand fits but the enclosing operator's result does not
+  fit the position around it (a `Bool` comparison in an `Int` slot or
+  under an `Int` `let` annotation, or an `Int` condition), the completion
+  names replacing the whole expression, and a condition whose result is
+  already `Bool` replaces a mismatched operand inside the group instead. The parser tracks each `let` binding's type in its
   block scope, so a shadowing `let` (whose initializer still reads the old
   binding) decides the completion, and an inner block restores the outer
   names. Early end-of-file completions
