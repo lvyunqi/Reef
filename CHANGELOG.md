@@ -160,7 +160,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   end of file against the type its enclosing operator operand or call
   argument slot requires (with visible parameter types), naming the
   replacement before the closer while a matching value still closes
-  unchanged.
+  unchanged. recheck28 P2-08 carries the destination through an
+  unfinished `return` (a string, a mismatched parameter or a group), a
+  condition that is a unit call or `print`, and a `let` initializer that
+  is a group or `print`, naming the replacement, the statement move and
+  the condition step.
   recheck28 P2-01 closes the position step for a unit call: when an
   argument fails, the enclosing initializer, `print` argument, return
   operand, unit return and comparison each name the value or statement the
