@@ -216,7 +216,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   binding (`let x = main(); b = x`) also names `b`'s sample. When one
   group of uses needs both `Bool` and `Int`, the clause names `false` for
   the `Bool` uses and `0` for the `Int` uses instead of picking one sample
-  that fails for the other.
+  that fails for the other. A used `main()` call in `main`'s own body or
+  in another function is named by the one shared clause, so the help no
+  longer adds a second "used in another function" clause when no other
+  function uses it.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

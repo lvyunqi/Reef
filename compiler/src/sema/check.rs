@@ -2150,20 +2150,6 @@ fn bad_main_signature(function: &ast::Function, program: &ast::Program) -> Diagn
             former,
         ));
     }
-    // A call to `main` in another function whose result is used also breaks
-    // when the return type is removed: name the extra edit even when
-    // `main`'s own body has no tail or value return (review29 P2-06).
-    if function.return_type.is_some() && (!expr_types.is_empty() || !let_types.is_empty()) && {
-        let has_tail = function.body.tail.is_some() && block_completes(&function.body);
-        !(has_tail || block_has_value_return(&function.body))
-    } {
-        help.push_str(", and ");
-        help.push_str(&main_sample_clause(
-            "replace the result of the call used in another function",
-            &expr_types,
-            former,
-        ));
-    }
     help.push('.');
     Diagnostic::new(
         codes::E1006,

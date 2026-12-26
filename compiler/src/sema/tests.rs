@@ -4654,4 +4654,29 @@ fn main() { }"
         )
         .is_ok()
     );
+
+    // A used call only in `main`'s own body must not also claim there is a
+    // call in another function; a cross-function use is already covered by
+    // the single clause (reopened review29 P2-06).
+    let d = err("fn main() -> Int { let y = main(); }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `0`")
+            && !d.help.contains("another function"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { let y = 0; }").is_ok());
+    let d = err("fn main() -> Int { if main() {} }");
+    assert!(
+        d.help
+            .contains("replace every other call to `main` whose result is used")
+            && !d.help.contains("another function"),
+        "{}",
+        d.help
+    );
+    let d = err("fn helper() -> Int { main() }
+fn main() -> Int { }");
+    assert!(!d.help.contains("another function"), "{}", d.help);
 }
