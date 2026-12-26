@@ -192,9 +192,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
   `compiler/tests/diagnostics.rs`: each row pairs a rejected program with
-  its code and required help phrase, the repaired program and a legal
-  nearby control, and the test checks the text and JSON renderings agree
-  before re-checking both programs through the compiler library.
+  its exact diagnostic fields (code, line, column, message, reason, help),
+  the source edits that produce the repaired program, and a legal nearby
+  control; the test applies the edits, asserts the text and JSON renderings
+  match those fields exactly, and re-checks both programs through the
+  compiler library.
   review29 task 9 moves the operator result and operand rules onto
   `hir::HType` (`binary_result`, `binary_operand`, `unary_result`,
   `from_declared`) and has both the parser's syntactic view and the type
