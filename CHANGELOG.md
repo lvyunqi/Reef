@@ -387,6 +387,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   workflow whose YAML does not parse, so a missing PyYAML module or a
   malformed workflow reports the YAML error instead of raising an
   uncaught exception in the new loop.
+  A nested equality whose two operands already match (`id(1) ==
+  id(missing)`) no longer drops the enclosing position step when the
+  comparison's `Bool` result cannot satisfy an `Int` annotation or tail:
+  the help now names the outer edit as well (review31 P2-01, REQ-072).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
