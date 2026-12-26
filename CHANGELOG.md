@@ -278,7 +278,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   parent module; behavior is unchanged. The 21 diagnostic constructors at
   the end of `sema/check.rs` moved to `sema/check/diagnostic.rs`, with
   the builders the checker calls exported to the parent module; the
-  wording of every message, reason and help is unchanged. The statement
+  wording of every message, reason and help is unchanged. The
+  binding-use walk (`NameUses` and `name_use_in`) moved from
+  `sema/check.rs` to `sema/check/binding_use.rs`, so a binding's type
+  constraints are collected by one module; behavior is unchanged. The statement
   parsing methods (blocks, `let`, assignment, `if`/`while`/`loop`,
   `return`/`break`/`continue`) moved from `parser/mod.rs` to
   `parser/statements.rs`, leaving `parser/mod.rs` with expression and
