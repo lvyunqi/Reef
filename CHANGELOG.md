@@ -180,6 +180,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   removed `return` value from the owed closer list. review29 P2-06 walks
   every function for calls to `main`, so the signature help names a
   pass-argument call, a consumed result and another function's tail call.
+  review29 P3-01 makes the generated function and parameter samples check
+  every candidate, numbering a suffix when the short names are in use.
   recheck28 P2-01 closes the position step for a unit call: when an
   argument fails, the enclosing initializer, `print` argument, return
   operand, unit return and comparison each name the value or statement the

@@ -2576,25 +2576,43 @@ impl Parser<'_> {
     /// uses, so the suggested prefix is not a duplicate definition
     /// (recheck28 P2-11).
     fn fresh_function_name(&self) -> String {
+        // Try the short names first, then a numbered suffix; every
+        // candidate is checked against the declarations, so the sample never
+        // repeats an existing function name or the builtin `print`
+        // (recheck28 P2-11, review29 P3-01).
         for candidate in ["f", "g", "h", "i"] {
             if !self.declared.contains_key(candidate) {
                 return candidate.to_string();
             }
         }
-        "f2".to_string()
+        for number in 2usize.. {
+            let candidate = format!("f{number}");
+            if !self.declared.contains_key(&candidate) {
+                return candidate;
+            }
+        }
+        unreachable!("an unused function name always exists")
     }
 
     /// A parameter name for a completion sample that the function does not
     /// already declare, so the suggested prefix is not a duplicate name
     /// (recheck28 P2-11).
-    fn fresh_parameter_sample(&self, params: &[Param]) -> &'static str {
-        for candidate in ["y: Int", "z: Int", "w: Int"] {
-            let name = candidate.split(':').next().unwrap_or(candidate);
-            if !params.iter().any(|param| param.name == name) {
-                return candidate;
+    fn fresh_parameter_sample(&self, params: &[Param]) -> String {
+        // Try the short names first, then numbered ones, checking every
+        // candidate against the parameters the list already declares
+        // (recheck28 P2-11, review29 P3-01).
+        for candidate in ["y", "z", "w"] {
+            if !params.iter().any(|param| param.name == candidate) {
+                return format!("{candidate}: Int");
             }
         }
-        "y: Int"
+        for number in 2usize.. {
+            let candidate = format!("y{number}");
+            if !params.iter().any(|param| param.name == candidate) {
+                return format!("{candidate}: Int");
+            }
+        }
+        unreachable!("an unused parameter name always exists")
     }
 
     /// The typed samples for every argument still owed by a declared
