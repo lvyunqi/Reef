@@ -1985,6 +1985,39 @@ fn unfinished_return_condition_and_binding_name_their_destination() {
         "{}",
         d.help
     );
+
+    // The constraint remembers which construct placed it: a `print` in a
+    // return value or an assignment names that construct, not a `let`
+    // (review30 P2-05).
+    let d = parse_err("fn main() {} fn f() -> Int { return print(1");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains("move the `print` before the `return`")
+            && d.help
+                .contains("return a value of type `Int` (such as `0`)")
+            && !d.help.contains("before the `let`"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() {} fn f() -> Int { print(1); return 0; }"));
+    let d = parse_err("fn main() { let mut x = 0; x = print(1");
+    assert!(
+        d.help.contains("move the `print` before the assignment")
+            && d.help
+                .contains("assign a value of type `Int` (such as `0`)")
+            && !d.help.contains("before the `let`"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { let mut x = 0; print(1); x = 0; }"));
+    let d = parse_err("fn main() { let x: Int = 1 + print(1");
+    assert!(
+        d.help
+            .contains("write an expression of type `Int` (such as `0`) instead")
+            && !d.help.contains("before the `let`"),
+        "{}",
+        d.help
+    );
 }
 
 // recheck28 P2-10: nested argument completion keeps the enclosing call's

@@ -249,6 +249,32 @@ fn close_braces(count: usize) -> String {
     }
 }
 
+/// One entry in the parser's ordered constraint stack: the type a construct
+/// requires of the expression being parsed, and which construct placed it so
+/// end-of-file help can name the right repair (review30 P2-05).
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Constraint {
+    required: Option<HType>,
+    origin: ConstraintOrigin,
+}
+
+/// The construct that placed a constraint. A `print` inside an `Int` position
+/// must move before that construct, which is not a `let` when the position is
+/// a `return` value or an assignment (review30 P2-05).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConstraintOrigin {
+    /// The initializer of an annotated `let`.
+    LetInit,
+    /// An assignment's value (its visible target type).
+    Assignment,
+    /// The value of a `return`.
+    ReturnValue,
+    /// An operator's operand.
+    Operand,
+    /// A call argument slot.
+    Argument,
+}
+
 struct Parser<'a> {
     tokens: &'a [Token],
     position: usize,
@@ -318,7 +344,7 @@ struct Parser<'a> {
     /// requirement (a `print` argument or an equality operand whose sibling
     /// type is unknown), which hides any outer requirement from a group
     /// inside it (review29 P2-02, P2-03).
-    constraints: Vec<Option<HType>>,
+    constraints: Vec<Constraint>,
     /// Return types of the enclosing calls whose argument lists are being
     /// parsed, innermost last: the type the whole call produces, so a group
     /// inside an argument is not compared with the function's return type
@@ -545,7 +571,14 @@ impl Parser<'_> {
     /// operator's operand requirement is nearer than the outer call slot
     /// that contains it (recheck28 P2-07, review29 P2-03).
     fn enclosing_requirement(&self) -> Option<HType> {
-        self.constraints.last().copied().flatten()
+        self.enclosing_constraint()
+            .and_then(|constraint| constraint.required)
+    }
+
+    /// The innermost constraint entry with its origin, for a completion that
+    /// must name the construct holding the requirement (review30 P2-05).
+    fn enclosing_constraint(&self) -> Option<Constraint> {
+        self.constraints.last().copied()
     }
 
     /// The requirement of the operand to the right of `op` given the parsed
@@ -564,14 +597,6 @@ impl Parser<'_> {
             },
             required => Some(required),
         }
-    }
-
-    /// The type the surrounding position requires of the call whose argument
-    /// list is being cut off: the call's own argument-slot entry is popped
-    /// once its argument is parsed, so the innermost remaining constraint is
-    /// the position the call sits in.
-    fn position_requirement(&self) -> Option<HType> {
-        self.enclosing_requirement()
     }
 
     /// The phrase that replaces the outermost enclosing operator expression
@@ -1928,7 +1953,10 @@ impl Parser<'_> {
             Type::Bool => HType::Bool,
         });
         if let Some(required) = initializer_requirement {
-            self.constraints.push(Some(required));
+            self.constraints.push(Constraint {
+                required: Some(required),
+                origin: ConstraintOrigin::LetInit,
+            });
         }
         let init = self.expression();
         if initializer_requirement.is_some() {
@@ -2108,7 +2136,10 @@ impl Parser<'_> {
             .find(|(local, _)| local == &name)
             .map(|(_, ty)| *ty);
         if let Some(required) = target_type {
-            self.constraints.push(Some(required));
+            self.constraints.push(Constraint {
+                required: Some(required),
+                origin: ConstraintOrigin::Assignment,
+            });
         }
         let value = self.expression();
         if target_type.is_some() {
@@ -2236,7 +2267,10 @@ impl Parser<'_> {
             _ => None,
         };
         if let Some(required) = return_requirement {
-            self.constraints.push(Some(required));
+            self.constraints.push(Constraint {
+                required: Some(required),
+                origin: ConstraintOrigin::ReturnValue,
+            });
         }
         let value = match self.expression() {
             Ok(value) => value,
@@ -2410,7 +2444,10 @@ impl Parser<'_> {
             self.enclosing_results
                 .push((HType::binary_result(op), outer, open_len));
             let rhs_constraint = self.binary_rhs_constraint(op, &lhs);
-            self.constraints.push(rhs_constraint);
+            self.constraints.push(Constraint {
+                required: rhs_constraint,
+                origin: ConstraintOrigin::Operand,
+            });
             let rhs = self.binary(precedence + 1);
             self.constraints.pop();
             self.enclosing_results.pop();
@@ -2466,7 +2503,10 @@ impl Parser<'_> {
             let outer = self.enclosing_requirement();
             let open_len = self.open_closers.len();
             self.enclosing_results.push((result, outer, open_len));
-            self.constraints.push(Some(result));
+            self.constraints.push(Constraint {
+                required: Some(result),
+                origin: ConstraintOrigin::Operand,
+            });
         }
         let result = self.primary();
         if !operators.is_empty() {
@@ -2829,23 +2869,38 @@ impl Parser<'_> {
                     );
                     return self.eof_help_with_outer("`)`", &suffix);
                 }
-                // A `print` inside an annotated initializer cannot be a
-                // value: name the declaration value the binding still needs
-                // after the statement moves (recheck28 P2-08).
-                if let Some(required) = self.position_requirement() {
+                // A `print` in a value position cannot be a value: name the
+                // value the position still needs after the statement moves,
+                // choosing the wording from the constraint's origin so a
+                // `return` value or assignment is not called a `let`
+                // (recheck28 P2-08, review30 P2-05).
+                if let Some(constraint) = self.enclosing_constraint()
+                    && let Some(required) = constraint.required
+                {
                     let (declared, sample) = match required {
                         HType::Int => ("Int", "0"),
                         HType::Bool => ("Bool", "false"),
                         HType::Unit => ("", ""),
                     };
                     if !declared.is_empty() {
-                        return self.eof_help(
-                            "`)`",
-                            &format!(
+                        let suffix = match constraint.origin {
+                            ConstraintOrigin::ReturnValue => format!(
+                                "add `)` to close the `print` call, write `;` after it, move the `print` before the `return`, and return a value of type `{declared}` (such as `{sample}`)"
+                            ),
+                            ConstraintOrigin::Assignment => format!(
+                                "add `)` to close the `print` call, write `;` after it, move the `print` before the assignment, and assign a value of type `{declared}` (such as `{sample}`)"
+                            ),
+                            ConstraintOrigin::LetInit => format!(
                                 "add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
                             ),
-                            &[],
-                        );
+                            ConstraintOrigin::Operand => format!(
+                                "add `)` to close the `print` call, write `;` after it, move the `print` before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
+                            ),
+                            ConstraintOrigin::Argument => format!(
+                                "add `)` to close the `print` call, write `;` after it, move the `print` before the call, and pass a value of type `{declared}` (such as `{sample}`) instead"
+                            ),
+                        };
+                        return self.eof_help("`)`", &suffix, &[]);
                     }
                 }
                 self.eof_help("`)`", "add `)` to close the argument list", &[])
@@ -2972,7 +3027,10 @@ impl Parser<'_> {
                     })
                 })
             });
-            self.constraints.push(slot);
+            self.constraints.push(Constraint {
+                required: slot,
+                origin: ConstraintOrigin::Argument,
+            });
             let call_result = self.current_call.clone().and_then(|callee| {
                 if callee == "print" {
                     return Some(HType::Unit);
