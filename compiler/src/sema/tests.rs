@@ -4297,4 +4297,92 @@ fn main() -> Int { 1 }");
         "{}",
         d.help
     );
+
+    // An unannotated binding initialized by `main()` takes the type its
+    // uses in the block require, so a Bool use names `false` even when
+    // `main` formerly returned `Int` (reopened review29 P2-02/P2-06).
+    let d = err("fn helper() -> Bool { let x = main(); x == true }
+fn main() -> Int { 1 }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool { let x = false; x == true }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err("fn helper() -> Bool { let x = main(); print(x > 0); true }
+fn main() -> Bool { true }");
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `0`"),
+        "{}",
+        d.help
+    );
+    let d = err(
+        "fn helper() -> Bool { let x = main(); let y: Bool = x; print(y); true }
+fn main() -> Int { 1 }",
+    );
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    // Conflicting uses fall back to the former return type, and a
+    // discarded or unconstrained one keeps the fallback too.
+    let d = err("fn helper() -> Bool { let x = main(); print(x); true }
+fn main() -> Int { 1 }");
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `0`"),
+        "{}",
+        d.help
+    );
+
+    // The nested-block case has an outer tail value and a checked repair,
+    // and an inner shadowing binding restores the outer name after the
+    // block ends (reopened review29 P2-04/P2-06).
+    let d = err(
+        "fn helper() -> Bool { let x = true; { let x = 1; main() == x } true }
+fn main() -> Int { 1 }",
+    );
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `0`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool { let x = true; { let x = 1; 0 == x } true }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err(
+        "fn helper() -> Bool { let x = true; { let x = 1; print(x + 1); } main() == x }
+fn main() -> Int { 1 }",
+    );
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `false`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool { let x = true; { let x = 1; print(x + 1); } false == x }
+fn main() { }"
+        )
+        .is_ok()
+    );
 }
