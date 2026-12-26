@@ -27,7 +27,7 @@ index from a task to the files and tests that own it.
 | --- | --- | --- |
 | Add or change a grammar rule | `docs/spec/grammar.md`, `compiler/src/parser/mod.rs` | `cargo test --test diagnostics`, `compiler/src/parser/tests.rs`, `compiler/tests/e2e.rs` |
 | Change a diagnostic code, message or help | `docs/spec/diagnostics.md`, `compiler/src/sema/check.rs` (the builder that fires), `sema/tests.rs` | `compiler/tests/diagnostics.rs` goldens (text and JSON), `every_registered_code_is_exercised` |
-| Change end-of-file completion | `compiler/src/parser/mod.rs` (`eof_*` helpers, `Closer`), `docs/spec/diagnostics.md` | `parser/tests.rs` (`end_of_file_*`), `compiler/tests/diagnostics.rs` EOF cases |
+| Change end-of-file completion | `compiler/src/parser/eof.rs` (`eof_*` helpers), `compiler/src/parser/mod.rs` (`Closer`), `docs/spec/diagnostics.md` | `parser/tests.rs` (`end_of_file_*`), `compiler/tests/diagnostics.rs` EOF cases |
 | Change a type rule or operator | `docs/spec/semantics.md`, `docs/spec/arithmetic.md`, `compiler/src/sema/check.rs` (`binary_operand_context`, `check_binary_operand_types`) | `sema/tests.rs`, `compiler/tests/e2e.rs` (REQ-050…REQ-059), `diagnostics.rs` |
 | Change evaluation order or traps | `docs/spec/semantics.md` REQ-015…016, `docs/spec/arithmetic.md`, `compiler/src/codegen.rs` | `compiler/tests/e2e.rs` (`req_015_*`, `req_016_*`, `req_050_*`…`req_058_*`) |
 | Change output bytes or `print` | `docs/spec/io.md` REQ-060…064, `compiler/src/codegen.rs` | `e2e.rs` (`req_060_*`…`req_064_*`), `cli.rs` |
