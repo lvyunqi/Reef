@@ -540,8 +540,6 @@ fn req_084_build_does_not_execute_program() {
 #[cfg(unix)]
 #[test]
 fn req_084_build_does_not_execute_the_linked_program() {
-    use std::os::unix::fs::PermissionsExt;
-
     require_linux!();
     let dir = TempDir::new("cli-noexec-side-effect");
     let hello = copy_fixture(&dir, "hello.rf");
@@ -1378,8 +1376,6 @@ fn req_077_driver_errors() {
 #[cfg(unix)]
 #[test]
 fn linker_that_writes_and_fails_is_a_clean_link_failure() {
-    use std::os::unix::fs::PermissionsExt;
-
     require_linux!();
     let dir = TempDir::new("cli-linker-partial");
     let hello = copy_fixture(&dir, "hello.rf");
@@ -1683,8 +1679,6 @@ fn failed_object_removal_keeps_the_previous_output() {
 #[cfg(unix)]
 #[test]
 fn linker_success_cleans_scratch_leftovers() {
-    use std::os::unix::fs::PermissionsExt;
-
     require_linux!();
     let dir = TempDir::new("cli-linker-leftovers");
     let hello = copy_fixture(&dir, "hello.rf");
@@ -1973,8 +1967,6 @@ fn linker_output_with_multiple_hard_links_is_refused() {
 #[cfg(unix)]
 #[test]
 fn linker_failure_detail_escapes_paths() {
-    use std::os::unix::fs::PermissionsExt;
-
     require_linux!();
     let dir = TempDir::new("cli-linker-escape");
     let out_dir = dir.join("line\nbreak");
@@ -2100,8 +2092,6 @@ fn linker_failure_detail_escapes_paths() {
 #[cfg(unix)]
 #[test]
 fn linker_failure_detail_escapes_its_output_directory() {
-    use std::os::unix::fs::PermissionsExt;
-
     require_linux!();
     let dir = TempDir::new("cli-linker-escape-parent");
     let odd_dir = "line\ncr\rback\\slash";
@@ -2184,8 +2174,6 @@ fn linker_failure_detail_escapes_its_output_directory() {
 #[cfg(unix)]
 #[test]
 fn linker_failure_restores_scratch_permissions_and_cleans_up() {
-    use std::os::unix::fs::PermissionsExt;
-
     require_linux!();
     let dir = TempDir::new("cli-linker-cleanup-mode");
     let hello = copy_fixture(&dir, "hello.rf");
