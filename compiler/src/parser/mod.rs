@@ -53,7 +53,6 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         calls: Vec::new(),
         locals: Vec::new(),
         constraints: Vec::new(),
-        enclosing_call_results: Vec::new(),
     };
     parser.program()
 }
@@ -268,7 +267,12 @@ struct EnclosingResult {
 /// that had to be kept in step by hand (review30 engineering item 3).
 struct CallFrame {
     callee: String,
+    /// Index of the argument being parsed while one is open, used by the
+    /// nested completion to name each enclosing call's remaining parameters.
     argument_index: Option<usize>,
+    /// The type the call produces, when its callee is declared, so a group
+    /// cut off inside an argument knows the call's result type.
+    result: Option<HType>,
 }
 
 /// One entry in the parser's ordered constraint stack: the type a construct
@@ -366,11 +370,6 @@ struct Parser<'a> {
     /// type is unknown), which hides any outer requirement from a group
     /// inside it (review29 P2-02, P2-03).
     constraints: Vec<Constraint>,
-    /// Return types of the enclosing calls whose argument lists are being
-    /// parsed, innermost last: the type the whole call produces, so a group
-    /// inside an argument is not compared with the function's return type
-    /// directly (recheck28 P2-07).
-    enclosing_call_results: Vec<HType>,
 }
 
 impl Parser<'_> {
@@ -801,7 +800,7 @@ impl Parser<'_> {
             .enclosing_results
             .first()
             .map(|enclosing| enclosing.result)
-            .or_else(|| self.enclosing_call_results.last().copied());
+            .or_else(|| self.calls.iter().rev().find_map(|frame| frame.result));
         if let Some(overall) = overall_result {
             if self.function_is_main || !self.function_returns_value {
                 let tail = if self.function_is_main {
@@ -3187,6 +3186,7 @@ impl Parser<'_> {
         self.calls.push(CallFrame {
             callee: callee.to_string(),
             argument_index: None,
+            result: self.call_result_type(callee),
         });
         if self.peek().kind == TokenKind::RParen {
             self.bump();
@@ -3209,26 +3209,12 @@ impl Parser<'_> {
                 required: slot,
                 origin: ConstraintOrigin::Argument,
             });
-            let call_result = self.current_callee().and_then(|callee| {
-                if callee == "print" {
-                    return Some(HType::Unit);
-                }
-                self.declared
-                    .get(callee)
-                    .map(|sig| HType::from_declared(sig.returns))
-            });
-            if let Some(result) = call_result {
-                self.enclosing_call_results.push(result);
-            }
             if let Some(frame) = self.calls.last_mut() {
                 frame.argument_index = Some(args.len());
             }
             let arg_result = self.expression_height();
             if let Some(frame) = self.calls.last_mut() {
                 frame.argument_index = None;
-            }
-            if call_result.is_some() {
-                self.enclosing_call_results.pop();
             }
             self.constraints.pop();
             let (arg, height) = match arg_result {
