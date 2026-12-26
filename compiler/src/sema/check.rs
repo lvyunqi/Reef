@@ -2035,6 +2035,23 @@ fn main_sample(types: &[Option<HType>], former: Option<HType>) -> &'static str {
     }
 }
 
+/// The replacement clause for a group of `main` calls whose results are used.
+/// When the group contains both a `Bool` use and an `Int` use, one universal
+/// sample cannot satisfy both, so the clause names each type's value
+/// (reopened review29 P2-04); otherwise it keeps the single-sample wording.
+fn main_sample_clause(prefix: &str, types: &[Option<HType>], former: Option<HType>) -> String {
+    let needs_bool = types.iter().any(|ty| *ty == Some(HType::Bool));
+    let needs_int = types.iter().any(|ty| *ty == Some(HType::Int));
+    if needs_bool && needs_int {
+        format!(
+            "{prefix} with `false` where a `Bool` is required and `0` where an `Int` is required"
+        )
+    } else {
+        let sample = main_sample(types, former);
+        format!("{prefix} with a value such as `{sample}`")
+    }
+}
+
 fn bad_main_signature(function: &ast::Function, program: &ast::Program) -> Diagnostic {
     let location = &function.name_loc;
     let param_names: Vec<(String, HType)> = function
@@ -2112,9 +2129,11 @@ fn bad_main_signature(function: &ast::Function, program: &ast::Program) -> Diagn
         .copied()
         .collect();
     if !let_types.is_empty() {
-        let sample = main_sample(&let_types, former);
-        help.push_str(&format!(
-            ", and replace `main()` in the `let` initializer with a value such as `{sample}`"
+        help.push_str(", and ");
+        help.push_str(&main_sample_clause(
+            "replace `main()` in the `let` initializer",
+            &let_types,
+            former,
         ));
     }
     let expr_types: Vec<Option<HType>> = shape
@@ -2124,9 +2143,11 @@ fn bad_main_signature(function: &ast::Function, program: &ast::Program) -> Diagn
         .copied()
         .collect();
     if !expr_types.is_empty() {
-        let sample = main_sample(&expr_types, former);
-        help.push_str(&format!(
-            ", and replace every other call to `main` whose result is used with a value such as `{sample}`"
+        help.push_str(", and ");
+        help.push_str(&main_sample_clause(
+            "replace every other call to `main` whose result is used",
+            &expr_types,
+            former,
         ));
     }
     // A call to `main` in another function whose result is used also breaks
@@ -2136,9 +2157,11 @@ fn bad_main_signature(function: &ast::Function, program: &ast::Program) -> Diagn
         let has_tail = function.body.tail.is_some() && block_completes(&function.body);
         !(has_tail || block_has_value_return(&function.body))
     } {
-        let sample = main_sample(&expr_types, former);
-        help.push_str(&format!(
-            ", and replace the result of the call used in another function with a value such as `{sample}`"
+        help.push_str(", and ");
+        help.push_str(&main_sample_clause(
+            "replace the result of the call used in another function",
+            &expr_types,
+            former,
         ));
     }
     help.push('.');

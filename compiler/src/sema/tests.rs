@@ -4633,4 +4633,25 @@ fn main() -> Int { 1 }",
         "{}",
         d.help
     );
+
+    // One group of uses that needs both `Bool` and `Int` cannot share a
+    // single sample, so the clause names each type's value instead
+    // (reopened review29 P2-04).
+    let d = err("fn helper() -> Int { let mut b = true; b = main(); main() }
+fn main() -> Int { 1 }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with `false` where a `Bool` is required and `0` where an `Int` is required"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Int { let mut b = true; b = false; 0 }
+fn main() { }"
+        )
+        .is_ok()
+    );
 }
