@@ -176,13 +176,41 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
             if let Some(ty) = wanted
                 && result != ty
             {
-                return Some(format!(
-                    "the operator needs an operand of type `{}`, so use {} instead, then {}",
+                // The operator still needs its operand of type `ty`, then
+                // the enclosing position may need its own edit. That edit is
+                // empty when the position already accepts `outer_result`, and
+                // a unit sibling still needs its replacement then (REQ-072).
+                let repaired = if own_type != HType::Unit {
+                    own_type
+                } else if result != HType::Unit {
+                    result
+                } else {
+                    outer_result
+                };
+                let mut clauses: Vec<String> = vec![format!(
+                    "the operator needs an operand of type `{}`, so use {} instead",
                     ty.name(),
-                    operand_article(ty),
-                    outer_need_step(kind, needed, outer_result, source, produces)
-                        .trim_start_matches("and ")
-                ));
+                    operand_article(ty)
+                )];
+                if peer == Some(HType::Unit) && repaired != HType::Unit {
+                    let unwrap = if peer_wrapped {
+                        "remove the parentheses around the `()` operand, "
+                    } else {
+                        ""
+                    };
+                    clauses.push(format!(
+                        "{unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                        operand_article(repaired)
+                    ));
+                }
+                if needed != outer_result {
+                    let step = outer_need_step(kind, needed, outer_result, source, produces);
+                    let step = step.trim_start_matches("and ");
+                    if !step.is_empty() {
+                        clauses.push(step.trim_end_matches('.').to_string());
+                    }
+                }
+                return Some(clauses.join(", then "));
             }
             // The comparison itself has no operand requirement, so a
             // repaired side needs the same sibling and destination steps
