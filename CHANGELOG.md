@@ -164,7 +164,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   unfinished `return` (a string, a mismatched parameter or a group), a
   condition that is a unit call or `print`, and a `let` initializer that
   is a group or `print`, naming the replacement, the statement move and
-  the condition step.
+  the condition step. recheck28 P2-10 keeps the enclosing call frame while
+  a nested argument list is cut off, naming the enclosing parameter type
+  for a moved `print`, the remaining parameters and each closing `)`, and
+  an `Int` or unit result as a condition.
   recheck28 P2-01 closes the position step for a unit call: when an
   argument fails, the enclosing initializer, `print` argument, return
   operand, unit return and comparison each name the value or statement the

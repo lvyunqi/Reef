@@ -146,8 +146,10 @@ expression's own shape:
   covered; an unfinished `return` names the declared type or the removal, a
   condition that is a unit call or `print` names moving it to a statement
   and the `Bool` comparison, and a `let` initializer that is a group or
-  `print` names the binding value it still owes; an argument slot nested
-  inside another call is not guaranteed to name its destination step; a value
+  `print` names the binding value it still owes; a nested argument list cut
+  off at end of file names the enclosing call's parameter type for a moved
+  `print`, the enclosing remaining parameters, each closing `)`, and a
+  condition's comparison or unit-call move; a value
   tail in a unit function or `main` (`fn main() { 1`) is told
   to print it or remove the value rather than close the block with a
   value; a `return` value at end of file names the unit `return;` or the

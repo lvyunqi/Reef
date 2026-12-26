@@ -49,6 +49,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         enclosing_results: Vec::new(),
         enclosing_operands: Vec::new(),
         call_stack: Vec::new(),
+        arg_indices: Vec::new(),
         locals: Vec::new(),
         enclosing_slots: Vec::new(),
         enclosing_call_results: Vec::new(),
@@ -343,6 +344,11 @@ struct Parser<'a> {
     /// inside an argument is not compared with the function's return type
     /// directly (recheck28 P2-07).
     enclosing_call_results: Vec<StaticType>,
+    /// The argument index currently being parsed in each call frame that is
+    /// enclosing the innermost one, outermost first: a nested argument cut
+    /// off at end of file completes the enclosing calls with the remaining
+    /// parameters (recheck28 P2-10).
+    arg_indices: Vec<usize>,
 }
 
 impl Parser<'_> {
@@ -2566,6 +2572,64 @@ impl Parser<'_> {
         }
     }
 
+    /// The result type a call to `name` produces: unit for `print`, the
+    /// declared return type for a declared callee, unknown otherwise.
+    fn call_result_type(&self, name: &str) -> Option<StaticType> {
+        if name == "print" {
+            return Some(StaticType::Unit);
+        }
+        self.declared
+            .get(name)
+            .map(|sig| StaticType::from_declared(sig.returns))
+    }
+
+    /// Describes what the calls enclosing the innermost argument list still
+    /// need once that list closes: the remaining parameters of each enclosing
+    /// call and its closing `)`, innermost first (recheck28 P2-10).
+    fn enclosing_argument_tail(&self) -> String {
+        let frames = self.call_stack.len();
+        if frames < 2 {
+            return String::new();
+        }
+        let mut out = String::new();
+        for k in (0..frames - 1).rev() {
+            let Some(name) = self.call_stack.get(k) else {
+                break;
+            };
+            let Some(&index) = self.arg_indices.get(k) else {
+                break;
+            };
+            let Some(sig) = self.declared.get(name) else {
+                break;
+            };
+            let mut missing = Vec::new();
+            for ty in sig.params.iter().skip(index + 1) {
+                missing.push(match ty {
+                    Type::Int => "0",
+                    Type::Bool => "false",
+                });
+            }
+            if !missing.is_empty() {
+                out.push_str(&format!(
+                    ", add `, {}` for the remaining parameter{} and `)` to close the argument list",
+                    missing.join(", "),
+                    if missing.len() > 1 { "s" } else { "" }
+                ));
+            } else {
+                out.push_str(", add `)` to close the argument list");
+            }
+        }
+        out
+    }
+
+    /// The sample value for a required slot type, or `0` when unknown.
+    fn slot_sample(ty: Option<StaticType>) -> &'static str {
+        match ty {
+            Some(StaticType::Bool) => "false",
+            _ => "0",
+        }
+    }
+
     /// The end-of-file help for an argument list cut off after an argument:
     /// arity-aware for a declared callee, condition-aware for `print` inside
     /// a condition, and a single sentence (recheck27 P2-09).
@@ -2585,13 +2649,15 @@ impl Parser<'_> {
             Some("print") => {
                 // `print` takes a variadic list; a finished list closes with
                 // `)`. When it sits inside another call's argument list, the
-                // `print(...)` itself must move to a statement (E1111).
+                // `print(...)` itself must move to a statement (E1111) and
+                // the enclosing slot takes a value of its parameter type
+                // (recheck28 P2-10).
                 if self.call_stack.len() >= 2 {
-                    return self.eof_help(
-                        "`)`",
-                        "add `)` to close the `print` call, move the `print(...)` statement before the enclosing call, and pass a value such as `0` instead",
-                        &[],
+                    let suffix = format!(
+                        "add `)` to close the `print` call, move the `print(...)` statement before the enclosing call, and {}",
+                        self.enclosing_slot_value()
                     );
+                    return self.eof_help_with_outer("`)`", &suffix);
                 }
                 // A `print` inside an annotated initializer cannot be a
                 // value: name the declaration value the binding still needs
@@ -2615,10 +2681,9 @@ impl Parser<'_> {
                 self.eof_help("`)`", "add `)` to close the argument list", &[])
             }
             Some(name) => match self.declared.get(name).cloned() {
-                Some(sig) if given > sig.params.len() => self.eof_help(
+                Some(sig) if given > sig.params.len() => self.eof_help_with_outer(
                     "`)`",
                     "remove the extra argument and add `)` to close the argument list",
-                    &[],
                 ),
                 Some(sig) if given < sig.params.len() => {
                     let mut missing = Vec::new();
@@ -2628,19 +2693,84 @@ impl Parser<'_> {
                             Type::Bool => "false",
                         });
                     }
-                    self.eof_help(
-                        "`)`",
-                        &format!(
-                            "add `, {}` for the remaining parameter{} and `)` to close the argument list",
-                            missing.join(", "),
-                            if missing.len() > 1 { "s" } else { "" }
-                        ),
-                        &[],
-                    )
+                    let base = format!(
+                        "add `, {}` for the remaining parameter{} and `)` to close the argument list",
+                        missing.join(", "),
+                        if missing.len() > 1 { "s" } else { "" }
+                    );
+                    let base = self.with_condition_result(base, Some(name));
+                    self.eof_help_with_outer("`)`", &base)
                 }
-                _ => self.eof_help("`)`", "add `)` to close the argument list", &[]),
+                _ => {
+                    let base = self.with_condition_result(
+                        "add `)` to close the argument list".to_string(),
+                        Some(name),
+                    );
+                    self.eof_help_with_outer("`)`", &base)
+                }
             },
-            None => self.eof_help("`)`", "add `)` to close the argument list", &[]),
+            None => {
+                let base = self
+                    .with_condition_result("add `)` to close the argument list".to_string(), None);
+                self.eof_help_with_outer("`)`", &base)
+            }
+        }
+    }
+
+    /// When the enclosing call sits in a condition, the completion also has
+    /// to make the condition a `Bool`: a unit call moves to a statement and
+    /// an `Int` result is compared (recheck28 P2-10).
+    fn with_condition_result(&self, base: String, name: Option<&str>) -> String {
+        if self.condition_base().is_none() {
+            return base;
+        }
+        match name.and_then(|name| self.call_result_type(name)) {
+            Some(StaticType::Unit) => format!(
+                "{base}, write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`"
+            ),
+            Some(StaticType::Int) => format!(
+                "{base}, then compare the call's result with an `Int` value (such as `== 0`)"
+            ),
+            _ => base,
+        }
+    }
+
+    /// The value the enclosing call's parameter slot needs when the inner
+    /// `print` moves to a statement, naming the type when it is declared.
+    fn enclosing_slot_value(&self) -> String {
+        let frames = self.call_stack.len();
+        let index = self.arg_indices.get(frames.saturating_sub(2)).copied();
+        let name = self
+            .call_stack
+            .get(frames.saturating_sub(2))
+            .map(String::as_str);
+        let slot = match (name, index) {
+            (Some(name), Some(index)) => self
+                .declared
+                .get(name)
+                .and_then(|sig| sig.params.get(index))
+                .map(|ty| match ty {
+                    Type::Int => StaticType::Int,
+                    Type::Bool => StaticType::Bool,
+                }),
+            _ => None,
+        };
+        match slot {
+            Some(StaticType::Bool) => {
+                "pass a value of type `Bool` such as `false` instead".to_string()
+            }
+            _ => format!("pass a value such as `{}` instead", Self::slot_sample(slot)),
+        }
+    }
+
+    /// `eof_help` plus the parameters the enclosing calls still owe once the
+    /// innermost argument list closes (recheck28 P2-10).
+    fn eof_help_with_outer(&self, what: &str, suffix: &str) -> String {
+        let tail = self.enclosing_argument_tail();
+        if tail.is_empty() {
+            self.eof_help(what, suffix, &[])
+        } else {
+            self.eof_help(what, &format!("{suffix}{tail}"), &[])
         }
     }
 
@@ -2678,7 +2808,9 @@ impl Parser<'_> {
             if let Some(result) = call_result {
                 self.enclosing_call_results.push(result);
             }
+            self.arg_indices.push(args.len());
             let arg_result = self.expression_height();
+            self.arg_indices.pop();
             if call_result.is_some() {
                 self.enclosing_call_results.pop();
             }
@@ -2725,6 +2857,14 @@ impl Parser<'_> {
                         } else {
                             "remove the `,` after the last argument".to_string()
                         };
+                        // A `print` inside another call's argument list cannot
+                        // stay a nested value: closing it needs the move to a
+                        // statement and a value of the enclosing parameter
+                        // type (recheck28 P2-10).
+                        if is_print && self.call_stack.len() >= 2 {
+                            suffix.push_str(", add `)` to close the `print` call, move the `print(...)` statement before the enclosing call, and ");
+                            suffix.push_str(&self.enclosing_slot_value());
+                        }
                         if self.condition_base().is_some() {
                             match (is_print, result) {
                                 (true, _) => suffix.push_str(
@@ -2740,6 +2880,7 @@ impl Parser<'_> {
                                 (false, None) => {}
                             }
                         }
+                        let suffix = format!("{}{}", suffix, self.enclosing_argument_tail());
                         let base = self.eof_help("an expression", &suffix, &[]);
                         self.call_stack.pop();
                         self.open_closers.pop();

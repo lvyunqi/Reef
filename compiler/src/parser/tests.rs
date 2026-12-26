@@ -1965,3 +1965,95 @@ fn unfinished_return_condition_and_binding_name_their_destination() {
         d.help
     );
 }
+
+// recheck28 P2-10: nested argument completion keeps the enclosing call's
+// parameter type, its remaining parameters and its condition step.
+#[test]
+fn nested_argument_completion_keeps_the_enclosing_slot() {
+    let d = parse_err(
+        "fn take(x: Bool) {}
+fn main() { take(print(1",
+    );
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help
+            .contains("pass a value of type `Bool` such as `false` instead")
+            && d.help.contains("add `)` to close the argument list"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn take(x: Bool) {}
+fn main() { print(1); take(false); }"
+    ));
+
+    let d = parse_err(
+        "fn pair(x: Int, y: Int) {}
+fn main() { pair(print(1",
+    );
+    assert!(
+        d.help.contains("add `, 0` for the remaining parameter"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn pair(x: Int, y: Int) {}
+fn main() { print(1); pair(0, 0); }"
+    ));
+
+    // The inner call's result fits the outer slot, and the outer call still
+    // names its remaining parameter.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Int) {}
+fn main() { pair(n(1",
+    );
+    assert!(
+        d.help.contains("add `)` to close the argument list")
+            && d.help.contains("add `, 0` for the remaining parameter"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Int) {}
+fn main() { pair(n(1), 0); }"
+    ));
+
+    // A trailing comma inside a nested print still names the enclosing slot.
+    let d = parse_err(
+        "fn u(x: Bool, y: Int) {}
+fn main() { u(print(1,",
+    );
+    assert!(
+        d.help
+            .contains("move the `print(...)` statement before the enclosing call")
+            && d.help
+                .contains("pass a value of type `Bool` such as `false` instead")
+            && d.help.contains("add `, 0` for the remaining parameter"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn u(x: Bool, y: Int) {}
+fn main() { print(1, 0); u(false, 0); }"
+    ));
+
+    // A nested call used as an `Int` condition compares its result.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn main() { if n(1",
+    );
+    assert!(
+        d.help
+            .contains("compare the call's result with an `Int` value (such as `== 0`)")
+            && d.help
+                .contains("write `{ }` for the block after the condition"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn main() { if n(1) == 0 { } }"
+    ));
+}
