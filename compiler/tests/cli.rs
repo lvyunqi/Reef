@@ -2224,6 +2224,79 @@ fn linker_failure_restores_scratch_permissions_and_cleans_up() {
     );
 }
 
+// recheck28 P2: a failed linker that leaves a nested directory inside the
+// scratch directory at mode 0500 holding a file must still leave nothing
+// behind: the failure cleanup restores the owner access bits of the whole
+// tree before removing it.
+#[cfg(unix)]
+#[test]
+fn linker_failure_removes_a_restricted_nested_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    require_linux!();
+    let dir = TempDir::new("cli-linker-cleanup-nested");
+    let hello = copy_fixture(&dir, "hello.rf");
+    let previous = dir.join("prog");
+    fs::write(&previous, b"old contents").expect("write old output");
+
+    let bin = dir.join("bin");
+    fs::create_dir(&bin).expect("create bin directory");
+    let cc = bin.join("cc");
+    // Leave a nested directory at 0500 inside the scratch directory ($2's
+    // parent) holding a file, then fail.
+    write_executable_script(
+        &cc,
+        "#!/bin/sh\nprintf 'partial' > \"$2\"\nmkdir \"$(dirname \"$2\")/inner\"\nprintf 'y' > \"$(dirname \"$2\")/inner/kept\"\nchmod 0500 \"$(dirname \"$2\")/inner\"\nprintf 'cannot link\\n' >&2\nexit 1\n",
+    );
+    let path = format!("./bin:{}", std::env::var("PATH").unwrap_or_default());
+
+    let run = reef_env(&dir, &["build", &hello, "-o", "prog"], &[("PATH", &path)]);
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert_eq!(run.out(), "");
+    assert!(
+        run.err().starts_with("error: linker failed: cannot link\n"),
+        "unexpected message: {:?}",
+        run.err()
+    );
+    assert_eq!(run.err().lines().count(), 1, "{}", run.err());
+    assert_eq!(
+        fs::read(&previous).expect("read old output"),
+        b"old contents",
+        "a failed link changed the old output"
+    );
+    // Clean the nested directory if this host could not remove it, only so
+    // the assertion below reports the build's leftover rather than failing
+    // the temporary-directory teardown.
+    for entry in fs::read_dir(dir.path()).expect("read temp dir").flatten() {
+        let path = entry.path();
+        if path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(|name| name.starts_with(".reef-"))
+        {
+            let inner = path.join("inner");
+            let _ = fs::set_permissions(&inner, fs::Permissions::from_mode(0o700));
+            let _ = fs::remove_dir_all(&path);
+        }
+    }
+    let mut entries: Vec<String> = fs::read_dir(dir.path())
+        .expect("read temp dir")
+        .map(|entry| {
+            entry
+                .expect("entry")
+                .file_name()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    entries.sort();
+    assert_eq!(
+        entries,
+        vec!["bin", "hello.rf", "prog"],
+        "a nested 0500 directory blocked the failure cleanup"
+    );
+}
+
 // REQ-084, REQ-087: a linker that exits 0 after leaving a symbolic link, a
 // dangling symbolic link, or a directory at the temporary output path is a
 // clean link failure: the old output and the link target keep their bytes

@@ -62,6 +62,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck28 follow-up P2: the failure cleanup after a failed link restores the
+  owner access bits over the whole scratch tree before removing a directory,
+  and `remove_scratch_dir` does the same, so a nested directory a `cc`
+  wrapper left at mode 0500 holding a file no longer blocks cleanup. New
+  `link` unit test and `cli` test cover a failed link with such a nested
+  directory.
+
 - recheck28 P3-02 and P3-03: the measurement listing step enumerates the
   measurement directory and each `attempt-*` directory with `os.scandir`,
   reports a directory it cannot read as a scan error instead of treating it as
