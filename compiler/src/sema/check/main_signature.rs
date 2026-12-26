@@ -5,6 +5,7 @@
 //! rest of the checker because the help walks every other function body
 //! to name the calls that the signature edit also changes.
 
+use super::flow::collect_used_names;
 use super::*;
 
 /// Where the body uses a call to `main`, so a signature change can name the
