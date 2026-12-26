@@ -1561,6 +1561,34 @@ enum MainUse {
     Expr(Option<HType>),
 }
 
+/// The type a literal or a simple operator-typed expression fixes from its
+/// syntax alone, for naming the sibling of a `main` call in an equality
+/// (review29 P2-02).
+fn syntactic_main_type(expr: &ast::Expr) -> Option<HType> {
+    match &expr.kind {
+        ast::ExprKind::Int(_) => Some(HType::Int),
+        ast::ExprKind::Bool(_) => Some(HType::Bool),
+        ast::ExprKind::Paren(inner) => syntactic_main_type(inner),
+        ast::ExprKind::Unary { op, .. } => Some(match op {
+            ast::UnOp::Neg => HType::Int,
+            ast::UnOp::Not => HType::Bool,
+        }),
+        ast::ExprKind::Binary { op, .. } => Some(match op {
+            ast::BinOp::Add
+            | ast::BinOp::Sub
+            | ast::BinOp::Mul
+            | ast::BinOp::Div
+            | ast::BinOp::Rem
+            | ast::BinOp::Lt
+            | ast::BinOp::Le
+            | ast::BinOp::Gt
+            | ast::BinOp::Ge => HType::Int,
+            ast::BinOp::And | ast::BinOp::Or | ast::BinOp::Eq | ast::BinOp::Ne => HType::Bool,
+        }),
+        _ => None,
+    }
+}
+
 fn main_call_shape(
     block: &ast::Block,
     param_names: &[String],
@@ -1624,20 +1652,43 @@ fn main_call_shape(
                 visit(operand, shape, Some(MainUse::Expr(ty)), functions, program);
             }
             ExprKind::Binary { op, lhs, rhs, .. } => {
-                let ty = Some(match op {
-                    BinOp::Add
-                    | BinOp::Sub
-                    | BinOp::Mul
-                    | BinOp::Div
-                    | BinOp::Rem
-                    | BinOp::Lt
-                    | BinOp::Le
-                    | BinOp::Gt
-                    | BinOp::Ge => HType::Int,
-                    BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne => HType::Bool,
-                });
-                visit(lhs, shape, Some(MainUse::Expr(ty)), functions, program);
-                visit(rhs, shape, Some(MainUse::Expr(ty)), functions, program);
+                if matches!(op, BinOp::Eq | BinOp::Ne) {
+                    // An equality operand takes the sibling's type when that
+                    // type is clear from syntax; an unknown sibling leaves
+                    // the choice open (review29 P2-02).
+                    let lhs_type = syntactic_main_type(lhs);
+                    let rhs_type = syntactic_main_type(rhs);
+                    visit(
+                        lhs,
+                        shape,
+                        rhs_type.map(|ty| MainUse::Expr(Some(ty))),
+                        functions,
+                        program,
+                    );
+                    visit(
+                        rhs,
+                        shape,
+                        lhs_type.map(|ty| MainUse::Expr(Some(ty))),
+                        functions,
+                        program,
+                    );
+                } else {
+                    let ty = Some(match op {
+                        BinOp::Add
+                        | BinOp::Sub
+                        | BinOp::Mul
+                        | BinOp::Div
+                        | BinOp::Rem
+                        | BinOp::Lt
+                        | BinOp::Le
+                        | BinOp::Gt
+                        | BinOp::Ge => HType::Int,
+                        BinOp::And | BinOp::Or => HType::Bool,
+                        _ => unreachable!(),
+                    });
+                    visit(lhs, shape, Some(MainUse::Expr(ty)), functions, program);
+                    visit(rhs, shape, Some(MainUse::Expr(ty)), functions, program);
+                }
             }
             _ => {}
         }

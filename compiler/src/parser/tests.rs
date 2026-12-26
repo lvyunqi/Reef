@@ -2094,3 +2094,52 @@ fn pair(x: Int, y: Int) {}
 fn main() { pair(1, n(0)); }"
     ));
 }
+
+// review29 P2-02 and P2-03: an equality operand takes its sibling's
+// syntactic type (leaving an unknown sibling open), and an inner operator's
+// operand requirement is nearer than the outer call's parameter slot.
+#[test]
+fn equality_operand_type_and_inner_operand_constraint_are_used() {
+    let d = parse_err("fn main() { let ok = 1 == (2");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        !d.help.contains("replace the value inside the parentheses"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { let ok = 1 == (2); }"));
+
+    let d = parse_err(
+        "fn accept(b: Bool) {}
+fn main() { accept(1 < (2",
+    );
+    assert!(
+        !d.help.contains("replace the value inside the parentheses"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn accept(b: Bool) {}
+fn main() { accept(1 < (2)); }"
+    ));
+
+    let d = parse_err("fn main() { let a = 1 == (true");
+    assert!(
+        d.help
+            .contains("replace the value inside the parentheses with an expression of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { let a = 1 == (0); }"));
+
+    let d = parse_err(
+        "fn accept(i: Int) {}
+fn main() { accept(true == (true",
+    );
+    assert!(
+        !d.help.contains("replace the value inside the parentheses")
+            && d.help.contains("with `)`, `;` and `}`"),
+        "{}",
+        d.help
+    );
+}

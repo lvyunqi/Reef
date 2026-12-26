@@ -169,7 +169,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   for a moved `print`, the remaining parameters and each closing `)`, and
   an `Int` or unit result as a condition. review29 P2-01 drops every `)` a
   nested completion already names from the owed closer list, so a two-level
-  call is not closed twice.
+  call is not closed twice. review29 P2-02 and P2-03 keep the enclosing
+  parser constraints in one source-order stack, so an inner operator's
+  operand requirement applies before the outer call slot and an `==`/`!=`
+  operand takes its sibling's syntactic type; the `main` signature help
+  names an `Int` sample when the comparison sibling is an `Int` literal.
   recheck28 P2-01 closes the position step for a unit call: when an
   argument fails, the enclosing initializer, `print` argument, return
   operand, unit return and comparison each name the value or statement the
