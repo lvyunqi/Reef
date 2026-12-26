@@ -379,6 +379,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   silently keeping the last value; the aggregation step names the
   unreadable record on failure. `docs/development/builds.md` records the
   check.
+  `repo-checks` now compiles every `PY` heredoc embedded in a workflow
+  step, so a syntax error in an embedded measurement script fails the
+  repository check instead of waiting for the step to run on a runner.
+  `docs/development/navigation.md` notes the new check.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
