@@ -78,6 +78,12 @@ impl ScratchDir {
 /// recursive removal is tried again (recheck8 A2). The returned error is the
 /// one from the final removal attempt.
 fn remove_scratch_dir(path: &Path) -> std::io::Result<()> {
+    // A cc wrapper can leave a nested directory inside the scratch tree at
+    // mode 0500 holding files (recheck12 B1); such a tree cannot be removed
+    // by an unprivileged process even when the scratch root is writable.
+    // Restore the owner access bits over the whole tree first, then remove
+    // it (recheck28 follow-up P2). A missing tree is already gone.
+    restore_owner_access(path);
     match fs::remove_dir_all(path) {
         Ok(()) => return Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -685,6 +691,11 @@ fn cleanup(scratch: &ScratchDir, object_path: &Path, partial_path: &Path) -> Opt
             .map(|metadata| metadata.file_type().is_dir())
             .unwrap_or(false);
         let result = if is_directory {
+            // A failed cc wrapper can leave a nested directory at mode 0500
+            // holding files; restore the owner access bits over the tree
+            // before removing it, as the success path already does
+            // (recheck28 P2).
+            restore_owner_access(path);
             fs::remove_dir_all(path)
         } else {
             fs::remove_file(path)
@@ -2072,9 +2083,9 @@ mod tests {
         assert!(!path.exists(), "the scratch directory must be gone");
         drop(scratch);
 
-        // The directory cannot be removed because a nested directory is
-        // read-only: the error names the file that still exists, or the
-        // directory when no file error was recorded.
+        // A nested directory at mode 0500 is restored before removal, so the
+        // whole tree goes away and a stale file error is dropped (recheck28
+        // P2).
         let scratch = ScratchDir::create(&base, &base.join("prog")).expect("create scratch");
         let path = scratch.path().to_path_buf();
         let inner = path.join("inner");
@@ -2082,17 +2093,29 @@ mod tests {
         let kept = inner.join("kept");
         fs::write(&kept, b"x").expect("write kept");
         fs::set_permissions(&inner, fs::Permissions::from_mode(0o500)).expect("chmod inner");
-        // Probe without changing the tree: a non-root process cannot unlink a
-        // file inside a 0500 directory, while root (CAP_DAC_OVERRIDE) can.
-        let blocked = fs::remove_file(&kept).is_err();
+        let stale = Some((
+            kept.clone(),
+            "cannot remove temporary file: denied".to_string(),
+        ));
+        assert!(
+            finish_cleanup(&scratch, stale).is_none(),
+            "a restored 0500 inner directory is removable and clears the stale error"
+        );
+        assert!(!path.exists(), "the scratch tree must be gone");
+
+        // When the scratch directory itself cannot be removed (its parent is
+        // read-only), the error names the directory that remains.
+        let base = test_base("cleanup-report-ro");
+        let scratch = ScratchDir::create(&base, &base.join("prog")).expect("create scratch");
+        let path = scratch.path().to_path_buf();
+        fs::create_dir(path.join("inner")).expect("create inner");
+        let probe = base.join("probe");
+        fs::write(&probe, b"x").expect("write probe");
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o500)).expect("chmod base");
+        // A non-root process cannot remove an entry from a 0500 directory;
+        // root (CAP_DAC_OVERRIDE) can, so the tree is removable there.
+        let blocked = fs::remove_file(&probe).is_err();
         if blocked {
-            let kept_message = "cannot remove temporary file: denied".to_string();
-            let message = finish_cleanup(&scratch, Some((kept.clone(), kept_message.clone())));
-            assert_eq!(
-                message,
-                Some(kept_message),
-                "an existing file must be named"
-            );
             let message =
                 finish_cleanup(&scratch, None).expect("a remaining directory is reported");
             assert!(
@@ -2100,8 +2123,7 @@ mod tests {
                 "unexpected message: {message}"
             );
         }
-        let _ = fs::set_permissions(&inner, fs::Permissions::from_mode(0o700));
-        let _ = fs::remove_dir_all(&path);
+        let _ = fs::set_permissions(&base, fs::Permissions::from_mode(0o700));
         let _ = fs::remove_dir_all(&base);
     }
 
@@ -2403,6 +2425,36 @@ mod tests {
             !partial.exists(),
             "the committed candidate stayed in the scratch directory"
         );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    // A failed link whose cc wrapper left a nested directory at mode 0500
+    // holding a file must still remove the whole scratch tree: cleanup()
+    // restores owner access before removing a directory (recheck28 P2).
+    #[cfg(unix)]
+    #[test]
+    fn cleanup_removes_a_tree_with_a_restricted_nested_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let base = test_base("cleanup-nested-0500");
+        let scratch = ScratchDir::create(&base, &base.join("prog")).expect("create scratch");
+        let path = scratch.path().to_path_buf();
+        let object = path.join("object.o");
+        let partial = path.join("output");
+        fs::write(&object, b"obj").expect("write object");
+        fs::write(&partial, b"part").expect("write partial");
+        let inner = path.join("inner");
+        fs::create_dir(&inner).expect("create inner");
+        fs::write(inner.join("kept"), b"y").expect("write kept");
+        fs::set_permissions(&inner, fs::Permissions::from_mode(0o500)).expect("chmod inner");
+        // Probe whether this process can remove inside a 0500 directory: root
+        // (CAP_DAC_OVERRIDE) can, so the leftover disappears either way.
+        let blocked = fs::remove_file(inner.join("kept")).is_err();
+        let message = cleanup(&scratch, &object, &partial);
+        assert!(
+            message.is_none(),
+            "a nested 0500 directory must not block cleanup: {message:?} (blocked={blocked})"
+        );
+        assert!(!path.exists(), "the scratch tree must be removed");
         let _ = fs::remove_dir_all(&base);
     }
 
