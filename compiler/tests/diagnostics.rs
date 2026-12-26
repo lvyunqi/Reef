@@ -3038,10 +3038,8 @@ fn the_conformance_table_names_only_existing_tests() {
                 continue;
             }
             checked += 1;
-            let path = root.join("compiler/src").join(format!("{module}.rs"));
-            match fs::read_to_string(&path) {
-                Ok(text) if declares_test(&text, name) => {}
-                _ => missing.push(token.to_string()),
+            if !module_test_source(&root, module, name) {
+                missing.push(token.to_string());
             }
         }
     }
@@ -3183,6 +3181,21 @@ struct TestReference<'a> {
     name: &'a str,
 }
 
+/// Whether the unit tests of `module` (a `::tests::` conformance reference)
+/// declare `name`, checking the single-file module `<module>.rs` and the
+/// directory module `<module>/tests.rs` or `<module>/mod.rs`.
+fn module_test_source(root: &Path, module: &str, name: &str) -> bool {
+    let base = root.join("compiler/src");
+    let candidates = [
+        base.join(format!("{module}.rs")),
+        base.join(module).join("tests.rs"),
+        base.join(module).join("mod.rs"),
+    ];
+    candidates
+        .iter()
+        .any(|path| fs::read_to_string(path).is_ok_and(|text| declares_test(&text, name)))
+}
+
 /// Resolves `tests/<file>.rs::<name>` and `<module>::tests::<name>` against
 /// the repository root. A reference in any other form resolves to this file,
 /// which then has to declare the name; `is_test_reference` rejects the form
@@ -3199,10 +3212,19 @@ fn test_reference<'a>(root: &Path, token: &'a str) -> TestReference<'a> {
         }
     }
     if let Some((module, _)) = token.split_once("::tests::") {
-        return TestReference {
-            file: root.join("compiler/src").join(format!("{module}.rs")),
-            name,
+        let base = root.join("compiler/src");
+        let single = base.join(format!("{module}.rs"));
+        let file = if single.is_file() {
+            single
+        } else {
+            let dir_tests = base.join(module).join("tests.rs");
+            if dir_tests.is_file() {
+                dir_tests
+            } else {
+                base.join(module).join("mod.rs")
+            }
         };
+        return TestReference { file, name };
     }
     TestReference {
         file: root.join("compiler").join("tests").join("diagnostics.rs"),
