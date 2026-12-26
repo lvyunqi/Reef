@@ -1882,3 +1882,86 @@ fn main() {}"
     );
     assert!(checks("fn main() {} fn f() -> Int { { 1 + (0) } 0 }"));
 }
+
+// recheck28 P2-08: an unfinished return, condition or binding group names
+// the destination step it still needs, not only the next delimiter.
+#[test]
+fn unfinished_return_condition_and_binding_name_their_destination() {
+    // A string or mismatched return operand names the declared value.
+    let d = parse_err("fn main() {} fn f() -> Int { return \"s\"");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help
+            .contains("replace the returned value with a value of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    let d = parse_err("fn main() {} fn f(x: Bool) -> Int { return x");
+    assert!(
+        d.help
+            .contains("replace the returned value with a value of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+
+    // A return value inside an unfinished group names the replacement.
+    let d = parse_err("fn main() {} fn f() -> Int { return (true");
+    assert!(
+        d.help.contains(
+            "replace the value inside the parentheses with an expression of type `Int` (such as `0`)"
+        ),
+        "{}",
+        d.help
+    );
+    let d = parse_err("fn main() { return (1");
+    assert!(
+        d.help.contains("remove the value and write `return;`"),
+        "{}",
+        d.help
+    );
+
+    // A unit call or `print` condition names the move and the comparison.
+    let d = parse_err("fn main() { if print(1)");
+    assert!(
+        d.help
+            .contains("move the `print` statement before the condition")
+            && d.help
+                .contains("replace the condition with a `Bool` comparison such as `0 < 1`"),
+        "{}",
+        d.help
+    );
+    let d = parse_err("fn g() {} fn main() { if g()");
+    assert!(
+        d.help
+            .contains("move the call before the condition as a statement")
+            && d.help
+                .contains("replace the condition with a `Bool` comparison such as `0 < 1`"),
+        "{}",
+        d.help
+    );
+
+    // A binding's annotated group or print initializer names the value.
+    let d = parse_err("fn main() { let x: Bool = (1");
+    assert!(
+        d.help.contains(
+            "replace the value inside the parentheses with an expression of type `Bool` (such as `true`)"
+        ),
+        "{}",
+        d.help
+    );
+    let d = parse_err("fn main() { let x = print(1)");
+    assert!(
+        d.help.contains("move the `print` before the `let`")
+            && d.help
+                .contains("initialize the variable with a value of type `Int`"),
+        "{}",
+        d.help
+    );
+    let d = parse_err("fn main() { let x: Bool = print(1");
+    assert!(
+        d.help
+            .contains("initialize the variable with a value of type `Bool` (such as `false`)"),
+        "{}",
+        d.help
+    );
+}

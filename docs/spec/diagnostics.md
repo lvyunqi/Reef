@@ -143,9 +143,11 @@ expression's own shape:
   them, including a `main` with parameters that ends after `->`; the named
   completion is checked as an edit to the prefix in the parser tests only
   where the test applies it, and a path outside the listed prefixes is not
-  covered; an unfinished `return`, condition or binding group and an argument
-  slot nested inside another call are not guaranteed to name their
-  destination step; a value
+  covered; an unfinished `return` names the declared type or the removal, a
+  condition that is a unit call or `print` names moving it to a statement
+  and the `Bool` comparison, and a `let` initializer that is a group or
+  `print` names the binding value it still owes; an argument slot nested
+  inside another call is not guaranteed to name its destination step; a value
   tail in a unit function or `main` (`fn main() { 1`) is told
   to print it or remove the value rather than close the block with a
   value; a `return` value at end of file names the unit `return;` or the

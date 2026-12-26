@@ -829,6 +829,33 @@ impl Parser<'_> {
             }
             return String::new();
         }
+        // A group that is the value of `return` names what the declared
+        // return type still needs; a unit or `main` return cannot carry a
+        // value at all, so only removing it is offered (recheck28 P2-08).
+        if self.open_closers.contains(&Closer::ReturnValue) {
+            if !self.function_returns_value || self.function_is_main {
+                return self.eof_help(
+                    "`)` to close the parenthesised expression",
+                    "remove the value and write `return;` and close the parenthesised expression with `)`",
+                    &[],
+                );
+            }
+            if let Some(prefix) = self.group_inner_replacement(inner) {
+                let base = self.eof_help(
+                    "`)` to close the parenthesised expression",
+                    "write `)` to close the parenthesised expression",
+                    &[],
+                );
+                let mut chars = base.chars();
+                let first: String = chars
+                    .by_ref()
+                    .take(1)
+                    .flat_map(|c| c.to_lowercase())
+                    .collect();
+                return format!("{prefix}{first}{}", chars.as_str());
+            }
+            return String::new();
+        }
         if self.in_top_level_tail() {
             return self.eof_grouped_value_help(inner);
         }
@@ -923,6 +950,10 @@ impl Parser<'_> {
             (Some(StaticType::Int), Some(Type::Int)) => true,
             (Some(StaticType::Bool), Some(Type::Bool)) => true,
             (Some(StaticType::Int) | Some(StaticType::Bool) | Some(StaticType::Unit), _) => false,
+            // A string literal is not a value: the return operand must be a
+            // value of the declared type, so it calls for a replacement
+            // (recheck28 P2-08).
+            (None, _) if matches!(value_kind(value), ExprKind::Str(_)) => false,
             _ => true,
         };
         if !fits {
@@ -972,14 +1003,24 @@ impl Parser<'_> {
     /// `Bool` condition and the owed block, with the tail and illegal `main`
     /// completion the shared helper adds (recheck26 P2-06, recheck27 P2-08).
     fn eof_condition_help(&self, cond: &Expr) -> Option<Diagnostic> {
-        if !matches!(self.static_type(cond), Some(StaticType::Int)) {
-            return None;
-        }
-        let help = self.eof_help(
-            "`{` to start a block",
-            "replace the condition with a `Bool` comparison such as `0 < 1`",
-            &[Closer::Block],
-        );
+        let suffix = match self.static_type(cond) {
+            Some(StaticType::Int) => {
+                "replace the condition with a `Bool` comparison such as `0 < 1`".to_string()
+            }
+            Some(StaticType::Unit) => match inner_kind(cond) {
+                ExprKind::Print { .. } => {
+                    "write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`"
+                        .to_string()
+                }
+                ExprKind::Call { .. } => {
+                    "write `;` and move the call before the condition as a statement, then replace the condition with a `Bool` comparison such as `0 < 1`"
+                        .to_string()
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let help = self.eof_help("`{` to start a block", &suffix, &[Closer::Block]);
         Some(Diagnostic::new(
             codes::E0201,
             self.peek().location,
@@ -1761,7 +1802,17 @@ impl Parser<'_> {
         // end-of-file error inside it lists `;` before the enclosing `}`
         // (recheck12 A6: `fn main() { let n = (1` needs `);}`).
         self.open_closers.push(Closer::Semicolon);
+        let initializer_requirement = ty.map(|annotation| match annotation {
+            Type::Int => StaticType::Int,
+            Type::Bool => StaticType::Bool,
+        });
+        if let Some(required) = initializer_requirement {
+            self.enclosing_operands.push(required);
+        }
         let init = self.expression();
+        if initializer_requirement.is_some() {
+            self.enclosing_operands.pop();
+        }
         self.open_closers.pop();
         let init = init?;
         if self.peek().kind == TokenKind::Eof {
@@ -1793,6 +1844,34 @@ impl Parser<'_> {
                         ),
                     ));
                 }
+            }
+            // A unit initializer (a `print` or a call that returns nothing)
+            // cannot initialize a binding: move it to a statement and give
+            // the binding a value (recheck28 P2-08).
+            if matches!(self.static_type(&init), Some(StaticType::Unit)) {
+                let (declared, sample) = match ty {
+                    Some(Type::Int) => ("Int", "0"),
+                    Some(Type::Bool) => ("Bool", "false"),
+                    _ => ("Int", "0"),
+                };
+                let suffix = match value_kind(&init) {
+                    ExprKind::Print { .. } => format!(
+                        "write `;` after the `print` statement, move the `print` before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
+                    ),
+                    ExprKind::Call { .. } => format!(
+                        "write `;` after the call, move the call before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
+                    ),
+                    _ => format!(
+                        "replace the initializer with a value of type `{declared}` (such as `{sample}`)"
+                    ),
+                };
+                return Err(Diagnostic::new(
+                    codes::E0201,
+                    self.peek().location,
+                    "expected `;` after the `let` initializer, found end of file",
+                    "the grammar of Reef does not allow this token here.",
+                    self.eof_help("", &suffix, &[]),
+                ));
             }
         }
         self.expect(&TokenKind::Semicolon, "`;` after the `let` initializer")?;
@@ -2002,13 +2081,27 @@ impl Parser<'_> {
                 help,
             ));
         }
+        let return_requirement = match self.function_return_type {
+            Some(Type::Int) if self.function_returns_value => Some(StaticType::Int),
+            Some(Type::Bool) if self.function_returns_value => Some(StaticType::Bool),
+            _ => None,
+        };
+        if let Some(required) = return_requirement {
+            self.enclosing_operands.push(required);
+        }
         let value = match self.expression() {
             Ok(value) => value,
             Err(diagnostic) => {
+                if return_requirement.is_some() {
+                    self.enclosing_operands.pop();
+                }
                 self.open_closers.pop();
                 return Err(diagnostic);
             }
         };
+        if return_requirement.is_some() {
+            self.enclosing_operands.pop();
+        }
         if self.peek().kind == TokenKind::Eof {
             let tail = self.after_return_value_eof(&value);
             self.open_closers.pop();
@@ -2500,6 +2593,25 @@ impl Parser<'_> {
                         &[],
                     );
                 }
+                // A `print` inside an annotated initializer cannot be a
+                // value: name the declaration value the binding still needs
+                // after the statement moves (recheck28 P2-08).
+                if let Some(required) = self.enclosing_operands.last().copied() {
+                    let (declared, sample) = match required {
+                        StaticType::Int => ("Int", "0"),
+                        StaticType::Bool => ("Bool", "false"),
+                        StaticType::Unit => ("", ""),
+                    };
+                    if !declared.is_empty() {
+                        return self.eof_help(
+                            "`)`",
+                            &format!(
+                                "add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
+                            ),
+                            &[],
+                        );
+                    }
+                }
                 self.eof_help("`)`", "add `)` to close the argument list", &[])
             }
             Some(name) => match self.declared.get(name).cloned() {
@@ -2671,6 +2783,15 @@ impl Parser<'_> {
         self.open_closers.pop();
         Ok((args, 1 + tallest))
     }
+}
+
+/// The kind of an expression with any enclosing parentheses stripped.
+fn value_kind(expr: &Expr) -> &ExprKind {
+    let mut inner = expr;
+    while let ExprKind::Paren(next) = &inner.kind {
+        inner = next;
+    }
+    &inner.kind
 }
 
 /// E0202 for an expression used as a statement that is not a call.
