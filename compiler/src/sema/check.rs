@@ -29,7 +29,7 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
     };
     let main_function = &program.functions[main_index];
     if !main_function.params.is_empty() || main_function.return_type.is_some() {
-        return Err(bad_main_signature(main_function));
+        return Err(bad_main_signature(main_function, program));
     }
 
     // The parameter-count limit is a declaration check: it runs over every
@@ -1503,110 +1503,248 @@ fn count_value_returns(block: &ast::Block) -> usize {
 #[derive(Default)]
 struct MainCallShape {
     with_arg: bool,
-    used_in_let: bool,
-    used_in_expr: bool,
-    writes_param: bool,
+    /// Required types of `let` initializers that consume a `main` result;
+    /// `None` stands for an unannotated binding (recheck28 P2-04).
+    let_types: Vec<Option<HType>>,
+    /// Required types of other expressions that consume a `main` result.
+    expr_types: Vec<Option<HType>>,
+    /// Names of parameters the body assigns to, so only those replacement
+    /// locals become mutable (recheck28 P2-04).
+    written: Vec<String>,
 }
 
-fn main_call_shape(block: &ast::Block, param_names: &[String]) -> MainCallShape {
+/// What a `main` call result would have to produce at one use.
+#[derive(Clone, Copy)]
+enum MainUse {
+    /// A `let` initializer, with the annotation when the binding has one.
+    Let(Option<HType>),
+    /// Any other expression position, with a required type when the position
+    /// constrains it (condition, operand, function argument).
+    Expr(Option<HType>),
+}
+
+fn main_call_shape(
+    block: &ast::Block,
+    param_names: &[String],
+    functions: &HashMap<String, usize>,
+    program: &ast::Program,
+) -> MainCallShape {
     let mut shape = MainCallShape::default();
-    fn visit(expr: &ast::Expr, shape: &mut MainCallShape, used: bool, in_let: bool) {
+    fn param_type(ty: ast::Type) -> HType {
+        match ty {
+            ast::Type::Int => HType::Int,
+            ast::Type::Bool => HType::Bool,
+        }
+    }
+    fn visit(
+        expr: &ast::Expr,
+        shape: &mut MainCallShape,
+        use_kind: Option<MainUse>,
+        functions: &HashMap<String, usize>,
+        program: &ast::Program,
+    ) {
         match &expr.kind {
             ExprKind::Call { name, args, .. } => {
                 if name == "main" {
                     if !args.is_empty() {
                         shape.with_arg = true;
                     }
-                    if used {
-                        if in_let {
-                            shape.used_in_let = true;
-                        } else {
-                            shape.used_in_expr = true;
-                        }
+                    // A discarded statement or an already compatible unit
+                    // tail needs no replacement for the call's result
+                    // (recheck28 P2-04).
+                    match use_kind {
+                        Some(MainUse::Let(ty)) => shape.let_types.push(ty),
+                        Some(MainUse::Expr(ty)) => shape.expr_types.push(ty),
+                        None => {}
                     }
-                }
-                for arg in args {
-                    visit(arg, shape, true, in_let);
+                } else {
+                    let param_types: Option<Vec<HType>> =
+                        functions.get(name.as_str()).map(|&index| {
+                            program.functions[index]
+                                .params
+                                .iter()
+                                .map(|p| param_type(p.ty))
+                                .collect()
+                        });
+                    for (i, arg) in args.iter().enumerate() {
+                        let ty = param_types.as_ref().and_then(|v| v.get(i).copied());
+                        visit(arg, shape, Some(MainUse::Expr(ty)), functions, program);
+                    }
                 }
             }
             ExprKind::Print { args, .. } => {
                 for arg in args {
-                    visit(arg, shape, true, in_let);
+                    visit(arg, shape, Some(MainUse::Expr(None)), functions, program);
                 }
             }
-            ExprKind::Paren(inner) => visit(inner, shape, used, in_let),
-            ExprKind::Unary { operand, .. } => visit(operand, shape, true, in_let),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                visit(lhs, shape, true, in_let);
-                visit(rhs, shape, true, in_let);
+            ExprKind::Paren(inner) => visit(inner, shape, use_kind, functions, program),
+            ExprKind::Unary { op, operand, .. } => {
+                let ty = Some(match op {
+                    UnOp::Neg => HType::Int,
+                    UnOp::Not => HType::Bool,
+                });
+                visit(operand, shape, Some(MainUse::Expr(ty)), functions, program);
+            }
+            ExprKind::Binary { op, lhs, rhs, .. } => {
+                let ty = Some(match op {
+                    BinOp::Add
+                    | BinOp::Sub
+                    | BinOp::Mul
+                    | BinOp::Div
+                    | BinOp::Rem
+                    | BinOp::Lt
+                    | BinOp::Le
+                    | BinOp::Gt
+                    | BinOp::Ge => HType::Int,
+                    BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne => HType::Bool,
+                });
+                visit(lhs, shape, Some(MainUse::Expr(ty)), functions, program);
+                visit(rhs, shape, Some(MainUse::Expr(ty)), functions, program);
             }
             _ => {}
         }
     }
-    fn walk(block: &ast::Block, shape: &mut MainCallShape, params: &[String]) {
+    /// `tail_consumed` is true for the function body's own tail, whose value
+    /// the declared return type consumes; a nested block's tail is discarded
+    /// and a `main(...)` call there needs no replacement (recheck28 P2-04).
+    fn walk(
+        block: &ast::Block,
+        shape: &mut MainCallShape,
+        params: &[String],
+        functions: &HashMap<String, usize>,
+        program: &ast::Program,
+        tail_consumed: bool,
+    ) {
         for statement in &block.statements {
             match statement {
-                Stmt::Let { init, .. } => visit(init, shape, true, true),
+                Stmt::Let { init, ty, .. } => visit(
+                    init,
+                    shape,
+                    Some(MainUse::Let(ty.map(param_type))),
+                    functions,
+                    program,
+                ),
                 Stmt::Assign { name, value, .. } => {
-                    if params.iter().any(|param| param == name) {
-                        shape.writes_param = true;
+                    if params.iter().any(|param| param == name) && !shape.written.contains(name) {
+                        shape.written.push(name.clone());
                     }
-                    visit(value, shape, true, false);
+                    visit(value, shape, Some(MainUse::Expr(None)), functions, program);
                 }
-                Stmt::Expr { expr: inner } => visit(inner, shape, false, false),
-                Stmt::Block(body) => walk(body, shape, params),
+                Stmt::Expr { expr: inner } => {
+                    // An expression statement discards the call's result.
+                    visit(inner, shape, None, functions, program)
+                }
+                Stmt::Block(body) => walk(body, shape, params, functions, program, false),
                 Stmt::If {
                     branches,
                     else_block,
                 } => {
                     for (cond, body) in branches {
-                        visit(cond, shape, true, false);
-                        walk(body, shape, params);
+                        visit(
+                            cond,
+                            shape,
+                            Some(MainUse::Expr(Some(HType::Bool))),
+                            functions,
+                            program,
+                        );
+                        walk(body, shape, params, functions, program, false);
                     }
                     if let Some(body) = else_block {
-                        walk(body, shape, params);
+                        walk(body, shape, params, functions, program, false);
                     }
                 }
                 Stmt::While { cond, body } => {
-                    visit(cond, shape, true, false);
-                    walk(body, shape, params);
+                    visit(
+                        cond,
+                        shape,
+                        Some(MainUse::Expr(Some(HType::Bool))),
+                        functions,
+                        program,
+                    );
+                    walk(body, shape, params, functions, program, false);
                 }
-                Stmt::Loop { body } => walk(body, shape, params),
+                Stmt::Loop { body } => walk(body, shape, params, functions, program, false),
                 Stmt::Return {
                     value: Some(value), ..
-                } => visit(value, shape, true, false),
+                } => visit(value, shape, Some(MainUse::Expr(None)), functions, program),
                 _ => {}
             }
         }
-        if let Some(tail) = &block.tail {
-            visit(tail, shape, true, false);
+        if let Some(tail) = &block.tail
+            && tail_consumed
+        {
+            // A tail call to `main` becomes a unit call, which already fits
+            // the repaired unit tail; only a call used as a value needs a
+            // replacement (recheck28 P2-04).
+            let tail_use = if is_main_call(tail) {
+                None
+            } else {
+                Some(MainUse::Expr(None))
+            };
+            visit(tail, shape, tail_use, functions, program);
         }
     }
-    walk(block, &mut shape, param_names);
+    walk(block, &mut shape, param_names, functions, program, true);
     shape
 }
 
-fn bad_main_signature(function: &ast::Function) -> Diagnostic {
+/// Whether `expr` is a call to `main`, possibly wrapped in parentheses.
+fn is_main_call(expr: &ast::Expr) -> bool {
+    match &expr.kind {
+        ExprKind::Paren(inner) => is_main_call(inner),
+        ExprKind::Call { name, .. } => name == "main",
+        _ => false,
+    }
+}
+
+/// The value sample to name for a `main` call whose result is consumed: the
+/// type the use requires when it is known, otherwise the function's own
+/// former return type, and `0` when nothing constrains it (recheck28 P2-04).
+fn main_sample(types: &[Option<HType>], former: Option<HType>) -> &'static str {
+    if types.iter().any(|ty| *ty == Some(HType::Bool)) {
+        return "false";
+    }
+    if types.iter().any(|ty| *ty == Some(HType::Int)) {
+        return "0";
+    }
+    match former {
+        Some(HType::Bool) => "false",
+        _ => "0",
+    }
+}
+
+fn bad_main_signature(function: &ast::Function, program: &ast::Program) -> Diagnostic {
     let location = &function.name_loc;
     let param_names: Vec<String> = function
         .params
         .iter()
         .map(|param| param.name.clone())
         .collect();
-    let shape = main_call_shape(&function.body, &param_names);
+    let functions: HashMap<String, usize> = program
+        .functions
+        .iter()
+        .enumerate()
+        .map(|(index, f)| (f.name.clone(), index))
+        .collect();
+    let shape = main_call_shape(&function.body, &param_names, &functions, program);
     let mut used = HashSet::new();
     collect_used_names(&function.body, &mut used);
     let mut help = "declare `main` as `fn main() { ... }`".to_string();
     // A removed parameter that the body still reads must become a local
     // binding; one the body writes must be mutable, or the replacement
-    // local would still be rejected by an immutable assignment (recheck27
-    // P2-04).
+    // local would still be rejected by an immutable assignment. Only the
+    // parameters actually written become mutable (recheck27 P2-04,
+    // recheck28 P2-04).
     let bindings: Vec<String> = function
         .params
         .iter()
         .filter(|param| used.contains(&param.name))
         .map(|param| {
-            let mutability = if shape.writes_param { "mut " } else { "" };
+            let mutability = if shape.written.contains(&param.name) {
+                "mut "
+            } else {
+                ""
+            };
             format!(
                 "declare `let {mutability}{} = {};` inside `main` before its use",
                 param.name,
@@ -1629,14 +1767,25 @@ fn bad_main_signature(function: &ast::Function) -> Diagnostic {
     // Calls to `main` whose result is used must be replaced by a value, and
     // the binding they initialize stays, so a `let` initializer is not simply
     // dropped (recheck27 P2-04).
+    let former = match function.return_type {
+        Some(ast::Type::Int) => Some(HType::Int),
+        Some(ast::Type::Bool) => Some(HType::Bool),
+        None => None,
+    };
     if shape.with_arg {
         help.push_str(", and remove the argument from every call to `main`");
     }
-    if shape.used_in_let {
-        help.push_str(", and replace `main()` in the `let` initializer with a value such as `0`");
+    if !shape.let_types.is_empty() {
+        let sample = main_sample(&shape.let_types, former);
+        help.push_str(&format!(
+            ", and replace `main()` in the `let` initializer with a value such as `{sample}`"
+        ));
     }
-    if shape.used_in_expr {
-        help.push_str(", and replace every other call to `main` whose result is used with a value such as `0`");
+    if !shape.expr_types.is_empty() {
+        let sample = main_sample(&shape.expr_types, former);
+        help.push_str(&format!(
+            ", and replace every other call to `main` whose result is used with a value such as `{sample}`"
+        ));
     }
     help.push('.');
     Diagnostic::new(

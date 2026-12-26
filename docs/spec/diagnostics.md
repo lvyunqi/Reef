@@ -90,8 +90,13 @@ expression's own shape:
   reachable tail, value return or recursive call conflicts, changing a
   tail's expected type names every `return` statement, and declaring
   `main` without parameters names a local `let` binding for each removed
-  parameter the body still reads, or the value to print or remove when the
-  removed return type had one;
+  parameter the body still reads (mutable only when the body assigns to
+  that parameter), or the value to print or remove when the removed return
+  type had one. A used `main()` result names the sample its position
+  requires: a comparison or arithmetic operand, an `if` condition, a `let`
+  annotation or a call argument picks `Int` or `Bool` accordingly, an
+  unconstrained use falls back to the former return type, and a discarded
+  statement or a call as the repaired unit tail adds no replacement;
 - an `E0201` at the end of the file asks for the missing text (there is
   no token to remove) and, when the file still has open blocks, function
   parameter lists, or parentheses, names every closing token still owed —

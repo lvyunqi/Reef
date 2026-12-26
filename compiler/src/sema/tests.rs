@@ -3868,3 +3868,69 @@ fn main() { g(); g(); print(0 == n(0)); }"
         .is_ok()
     );
 }
+
+// recheck28 P2-04: a consumed `main` result names a sample of the type its
+// use requires, discarded calls and unit tails need no replacement, and only
+// a parameter the body writes becomes a mutable local.
+#[test]
+fn main_signature_help_uses_each_result_type_and_discarded_tails() {
+    let d = err("fn main() -> Bool { let x: Bool = main(); print(x); true }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { let x: Bool = false; print(x); }").is_ok());
+    let d = err("fn main() -> Bool { if main() {} true }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `false`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { if false {} }").is_ok());
+
+    // A discarded statement and a unit tail call need no replacement, and a
+    // removed parameter the body does not write stays immutable.
+    let d = err("fn main(x: Int) { main(x) }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains("let x = 0;") && !d.help.contains("let mut x = 0;"),
+        "{}",
+        d.help
+    );
+    assert!(!d.help.contains("replace every other call"), "{}", d.help);
+    assert!(checked("fn main() { let x = 0; print(x); main(); }").is_ok());
+    let d = err("fn main(x: Int) { main(x - 1); }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(!d.help.contains("replace every other call"), "{}", d.help);
+    assert!(checked("fn main() { let x = 0; print(x); main(); }").is_ok());
+
+    // Only the parameter the body assigns to becomes mutable.
+    let d = err("fn main(x: Int, y: Bool) { print(x); print(y); x = 1; }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains("let mut x = 0;") && d.help.contains("let y = false;"),
+        "{}",
+        d.help
+    );
+    assert!(!d.help.contains("let mut y"), "{}", d.help);
+    assert!(
+        checked("fn main() { let mut x = 0; let y = false; print(x); print(y); x = 1; }").is_ok()
+    );
+
+    // An initializer in the body supplies `0` for an `Int` binding.
+    let d = err("fn main(x: Int) { let y: Int = main(x); print(y); }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `0`"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { let x = 0; let y: Int = 0; print(x); print(y); }").is_ok());
+}

@@ -145,6 +145,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   an operand inside a comparison is repaired, so `g() == (missing + 2)`
   names an `Int` sibling while `g() == (missing < 2)` keeps the `Bool` one,
   and the same choice reaches a function name and an argument count.
+  recheck28 P2-04 gives a consumed `main` result the sample its use needs
+  (the `let` annotation, `if` condition, `print` argument or call parameter
+  type), keeps an unannotated or unconstrained use on the former return
+  type, leaves a discarded statement and a unit tail call without a
+  replacement, and makes only a parameter the body assigns to mutable in
+  its replacement local.
   recheck28 P2-01 closes the position step for a unit call: when an
   argument fails, the enclosing initializer, `print` argument, return
   operand, unit return and comparison each name the value or statement the
