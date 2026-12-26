@@ -211,7 +211,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   and an explicit `return main();` in a value function names the
   function's return type. An assignment's `main()` value takes the target
   binding's type, so `b = main()` with `b: Bool` names `false` even under
-  an `Int` former return type.
+  an `Int` former return type; one shared target lookup serves both the
+  signature help and the binding-use walk, so copying an initialized
+  binding (`let x = main(); b = x`) also names `b`'s sample.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
