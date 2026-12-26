@@ -241,6 +241,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   compare its own result (review30 P2-01). A trailing comma in a nested call
   closes the current call before naming the enclosing calls' remaining
   parameters, and the condition step follows those closers (review30 P2-02).
+  The binding mismatch help's conflicting-use and assignment-conflict
+  branches end with a period, so every branch is a complete sentence
+  (review30 P3-02).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
