@@ -231,7 +231,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   (`let` initializer, assignment, `return` value, operator operand or call
   argument), so a `print` cut off in a `return` value or assignment names
   moving it before that construct and returning or assigning the required
-  type instead of calling it a `let` initializer (review30 P2-05).
+  type instead of calling it a `let` initializer (review30 P2-05). A call
+  cut off inside a condition now takes its comparison step from the position
+  it fills: an `Int` result in a `Bool` operand or parameter is compared (in
+  parentheses for an operand), only a top-level operator in the condition or
+  the outermost call with an `Int` result asks to compare the condition
+  itself, and a condition that is already `Bool` adds no comparison, so an
+  inner `Int` call feeding an outer `Bool` call's parameter no longer asks to
+  compare its own result (review30 P2-01). A trailing comma in a nested call
+  closes the current call before naming the enclosing calls' remaining
+  parameters, and the condition step follows those closers (review30 P2-02).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

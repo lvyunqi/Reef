@@ -2491,3 +2491,173 @@ fn f3() { }
 fn main() { }"
     ));
 }
+
+// review30 P2-01: an inner call feeding an outer parameter slot does not
+// compare its `Int` result to make the condition a `Bool`; only a call that
+// carries the condition's own value, or an operator between them, decides.
+#[test]
+fn nested_condition_call_does_not_compare_an_inner_result() {
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn pred(x: Int) -> Bool { true }
+fn main() { if pred(n(1",
+    );
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        !d.help.contains("compare the call's result")
+            && !d.help.contains("compare the condition")
+            && d.help
+                .contains("write `{ }` for the block after the condition"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn pred(x: Int) -> Bool { true }
+fn main() { if pred(n(1)) { } }"
+    ));
+
+    // In an operand position the comparison needs its own parentheses so
+    // the operator keeps the call as its operand (`!(n(1) == 0)`).
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn main() { if true && n(1",
+    );
+    assert!(
+        d.help
+            .contains("put the comparison in parentheses (such as `(n(...) == 0)`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn main() { if true && (n(1) == 0) { } }"
+    ));
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn main() { if !n(1",
+    );
+    assert!(
+        d.help.contains("put the comparison in parentheses"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn main() { if !(n(1) == 0) { } }"
+    ));
+
+    // A comparison operator already produces the condition's `Bool`, so the
+    // inner `Int` call is only closed.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn main() { if 1 < n(1",
+    );
+    assert!(
+        !d.help.contains("compare the call's result") && !d.help.contains("compare the condition"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn main() { if 1 < n(1) { } }"
+    ));
+
+    // An arithmetic operator still yields an `Int` condition, so the condition
+    // itself is compared.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn main() { if 1 + n(1",
+    );
+    assert!(
+        d.help
+            .contains("compare the condition with an `Int` value (such as `== 0`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn main() { if 1 + n(1) == 0 { } }"
+    ));
+
+    // A top-level call whose declared result is `Int` still names comparing
+    // the call's result.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn main() { if n(1",
+    );
+    assert!(
+        d.help
+            .contains("compare the call's result with an `Int` value (such as `== 0`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn main() { if n(1) == 0 { } }"
+    ));
+
+    // An inner `print` inside a condition call is moved and the slot is
+    // filled; the condition itself is already `Bool` from the outer call.
+    let d = parse_err(
+        "fn pred(x: Int) -> Bool { true }
+fn main() { if pred(print(1",
+    );
+    assert!(
+        d.help
+            .contains("move the `print(...)` statement before the condition")
+            && !d
+                .help
+                .contains("replace the condition with a `Bool` comparison"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn pred(x: Int) -> Bool { true }
+fn main() { print(1); if pred(0) { } }"
+    ));
+}
+
+// review30 P2-02: a trailing comma in a nested call closes the current call
+// before naming the enclosing call's remaining parameter.
+#[test]
+fn nested_trailing_comma_closes_inner_call_before_outer_parameter() {
+    let d = parse_err(
+        "fn n(x: Int, y: Int) -> Int { x }
+fn pair(x: Int, y: Bool) {}
+fn main() { pair(n(1,",
+    );
+    assert_eq!(d.code, codes::E0201);
+    let inner_close = d
+        .help
+        .find("add `)` to close the argument list, add `, false` for the remaining parameter")
+        .expect("the inner call closes before the outer parameter is named");
+    let outer_close = d
+        .help
+        .find("and `)` to close the argument list at the end of the file")
+        .expect("the outer call closes last");
+    assert!(inner_close < outer_close, "{}", d.help);
+    assert!(checks(
+        "fn n(x: Int, y: Int) -> Int { x }
+fn pair(x: Int, y: Bool) {}
+fn main() { pair(n(1, 0), false); }"
+    ));
+
+    // A trailing comma inside an outer `Bool` condition does not ask to
+    // compare the inner `Int` result either.
+    let d = parse_err(
+        "fn n(x: Int, y: Int) -> Int { x }
+fn pred(x: Int, y: Int) -> Bool { true }
+fn main() { if pred(n(1,",
+    );
+    assert!(
+        !d.help.contains("compare the call's result") && d.help.contains("add `, 0`"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int, y: Int) -> Int { x }
+fn pred(x: Int, y: Int) -> Bool { true }
+fn main() { if pred(n(1, 0), 0) { } }"
+    ));
+}
