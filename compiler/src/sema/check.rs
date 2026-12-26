@@ -636,11 +636,22 @@ impl Checker<'_> {
                 expr,
             ));
         }
+        let scope: Vec<(String, Option<HType>)> = self
+            .scopes
+            .iter()
+            .flat_map(|scope| {
+                scope
+                    .iter()
+                    .map(|(name, binding)| (name.clone(), Some(binding.ty)))
+            })
+            .collect();
         let uses = name_use_in(
             self.function_body,
             name,
             expr,
             self.return_type,
+            true,
+            &scope,
             self.names,
             self.program,
         );
@@ -1560,12 +1571,14 @@ enum MainUse {
 }
 
 /// The type a literal, a visible binding or a simple operator-typed
-/// expression fixes from its syntax alone, for naming the sibling of a
-/// `main` call in an equality (review29 P2-02, reopened: parameters, local
-/// bindings and called functions count too). `locals` is the visible scope,
-/// innermost last; a shadowing binding with no known type hides the outer
-/// name rather than falling through to it.
-fn syntactic_main_type(
+/// expression fixes from its syntax and visible scope alone. Shared by
+/// `main_call_shape` and the binding-use walk (`name_use_in`), so an
+/// equality sibling or an assigned value resolves variables, parameters,
+/// local bindings and calls the same way (review29 P2-02, reopened: the
+/// sibling's type is read from the same syntactic view everywhere).
+/// `locals` is the visible scope, innermost last; a shadowing binding with
+/// no known type hides the outer name rather than falling through to it.
+fn syntactic_type(
     expr: &ast::Expr,
     locals: &[(String, Option<HType>)],
     functions: &HashMap<String, usize>,
@@ -1574,7 +1587,7 @@ fn syntactic_main_type(
     match &expr.kind {
         ast::ExprKind::Int(_) => Some(HType::Int),
         ast::ExprKind::Bool(_) => Some(HType::Bool),
-        ast::ExprKind::Paren(inner) => syntactic_main_type(inner, locals, functions, program),
+        ast::ExprKind::Paren(inner) => syntactic_type(inner, locals, functions, program),
         ast::ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
         ast::ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
         ast::ExprKind::Var { name, .. } => locals
@@ -1679,8 +1692,8 @@ fn main_call_shape(
                     // type is clear from syntax; an unknown sibling leaves
                     // the choice open but the operand is still consumed
                     // (review29 P2-02, reopened).
-                    let lhs_type = syntactic_main_type(lhs, locals, functions, program);
-                    let rhs_type = syntactic_main_type(rhs, locals, functions, program);
+                    let lhs_type = syntactic_type(lhs, locals, functions, program);
+                    let rhs_type = syntactic_type(rhs, locals, functions, program);
                     visit(
                         lhs,
                         shape,
@@ -1755,6 +1768,8 @@ fn main_call_shape(
                             name,
                             init,
                             function_return.unwrap_or(HType::Unit),
+                            tail_consumed,
+                            &scope,
                             functions,
                             program,
                         );
@@ -1775,7 +1790,7 @@ fn main_call_shape(
                         program,
                     );
                     let binding =
-                        required.or_else(|| syntactic_main_type(init, &scope, functions, program));
+                        required.or_else(|| syntactic_type(init, &scope, functions, program));
                     scope.push((name.clone(), binding));
                 }
                 Stmt::Assign { name, value, .. } => {
@@ -4734,6 +4749,8 @@ fn name_use_in(
     name: &str,
     binding_init: &ast::Expr,
     return_type: HType,
+    tail_is_return: bool,
+    scope: &[(String, Option<HType>)],
     functions: &HashMap<String, usize>,
     program: &ast::Program,
 ) -> NameUses {
@@ -4742,6 +4759,7 @@ fn name_use_in(
         uses: NameUses,
         return_type: HType,
         tail_position: Position,
+        scope: Vec<(String, Option<HType>)>,
         functions: &'a HashMap<String, usize>,
         program: &'a ast::Program,
     }
@@ -4789,6 +4807,7 @@ fn name_use_in(
         }
 
         fn block(&mut self, block: &ast::Block) {
+            let saved = self.scope.len();
             let mut shadowed = false;
             for statement in &block.statements {
                 if shadowed {
@@ -4804,26 +4823,36 @@ fn name_use_in(
             if !shadowed && let Some(tail) = &block.tail {
                 self.expr(tail, Position::Free);
             }
+            self.scope.truncate(saved);
         }
 
         fn statement(&mut self, statement: &Stmt) {
             match statement {
-                Stmt::Let { init, ty, .. } => {
+                Stmt::Let {
+                    name: bound,
+                    init,
+                    ty,
+                    ..
+                } => {
                     let position = match ty {
                         Some(Type::Int) => Position::Int,
                         Some(Type::Bool) => Position::Bool,
                         None => Position::Free,
                     };
                     self.expr(init, position);
+                    let binding = ty.map(ast_type).or_else(|| {
+                        syntactic_type(init, &self.scope, self.functions, self.program)
+                    });
+                    self.scope.push((bound.clone(), binding));
                 }
                 Stmt::Assign { name, value, .. } => {
                     if name == self.name {
                         // The assigned value must have the binding's type, so
-                        // the value's own required type fixes the binding's
-                        // type when it is known (recheck28 P2-05).
-                        match value_position(value) {
-                            Some(Type::Int) => self.uses.int_write = true,
-                            Some(Type::Bool) => self.uses.bool_write = true,
+                        // the value's own type fixes the binding's type when
+                        // it is known (recheck28 P2-05).
+                        match syntactic_type(value, &self.scope, self.functions, self.program) {
+                            Some(HType::Int) => self.uses.int_write = true,
+                            Some(HType::Bool) => self.uses.bool_write = true,
                             _ => {}
                         }
                     }
@@ -4869,43 +4898,24 @@ fn name_use_in(
                 },
                 ExprKind::Paren(inner) => self.expr(inner, position),
                 ExprKind::Unary { op, operand, .. } => {
-                    self.expr(
-                        operand,
-                        match op {
-                            UnOp::Not => Position::Bool,
-                            UnOp::Neg => Position::Int,
-                        },
-                    );
+                    // The operand requirement comes from the shared `HType`
+                    // rule, so the walk carries no private operator table.
+                    self.expr(operand, position_for(Some(HType::unary_result(*op))));
                 }
                 ExprKind::Binary { op, lhs, rhs, .. } => {
-                    let operand = match op {
-                        BinOp::And | BinOp::Or => Position::Bool,
-                        BinOp::Add
-                        | BinOp::Sub
-                        | BinOp::Mul
-                        | BinOp::Div
-                        | BinOp::Rem
-                        | BinOp::Lt
-                        | BinOp::Le
-                        | BinOp::Gt
-                        | BinOp::Ge => Position::Int,
-                        // A comparison's operand takes the sibling's type
-                        // when the sibling's syntax fixes it (recheck28
-                        // P2-05).
-                        BinOp::Eq | BinOp::Ne => Position::Free,
-                    };
                     if matches!(op, BinOp::Eq | BinOp::Ne) {
-                        let rhs_pos = value_position(rhs).map_or(Position::Free, |ty| match ty {
-                            Type::Int => Position::Int,
-                            Type::Bool => Position::Bool,
-                        });
-                        let lhs_pos = value_position(lhs).map_or(Position::Free, |ty| match ty {
-                            Type::Int => Position::Int,
-                            Type::Bool => Position::Bool,
-                        });
-                        self.expr(lhs, rhs_pos);
-                        self.expr(rhs, lhs_pos);
+                        // A comparison operand takes the sibling's type when
+                        // it is known from syntax and the visible scope, so
+                        // `x == b` with a `Bool` parameter reads `x` as Bool
+                        // (recheck28 P2-05, reopened).
+                        let rhs_type =
+                            syntactic_type(rhs, &self.scope, self.functions, self.program);
+                        let lhs_type =
+                            syntactic_type(lhs, &self.scope, self.functions, self.program);
+                        self.expr(lhs, position_for(rhs_type));
+                        self.expr(rhs, position_for(lhs_type));
                     } else {
+                        let operand = position_for(Some(HType::binary_operand(*op)));
                         self.expr(lhs, operand);
                         self.expr(rhs, operand);
                     }
@@ -4955,29 +4965,13 @@ fn name_use_in(
         Free,
     }
 
-    /// The type a literal or operator value directly forces, when one is
-    /// obvious from its syntax (used for an assignment's value). The
-    /// operator results come from the shared `HType` rules, so a comparison
-    /// such as `1 < 2` is `Bool`, not `Int` (reopened review29 task 9).
-    fn value_position(value: &ast::Expr) -> Option<Type> {
-        match &value.kind {
-            ExprKind::Int(_) => Some(Type::Int),
-            ExprKind::Bool(_) => Some(Type::Bool),
-            ExprKind::Paren(inner) => value_position(inner),
-            ExprKind::Unary { op, .. } => declared_type(HType::unary_result(*op)),
-            ExprKind::Binary { op, .. } => declared_type(HType::binary_result(*op)),
-            ExprKind::Call { .. } => None,
-            _ => None,
-        }
-    }
-
-    /// The declared `Type` for a value-typed `HType`, or `None` for `Unit`,
-    /// which no operator here produces.
-    fn declared_type(ty: HType) -> Option<Type> {
+    /// The position a value of `ty` forces on an operand: `Int` or `Bool`
+    /// when known, and no requirement otherwise.
+    fn position_for(ty: Option<HType>) -> Position {
         match ty {
-            HType::Int => Some(Type::Int),
-            HType::Bool => Some(Type::Bool),
-            HType::Unit => None,
+            Some(HType::Int) => Position::Int,
+            Some(HType::Bool) => Position::Bool,
+            _ => Position::Free,
         }
     }
 
@@ -4986,6 +4980,7 @@ fn name_use_in(
         uses: NameUses::default(),
         return_type,
         tail_position: Position::Free,
+        scope: scope.to_vec(),
         functions,
         program,
     };
@@ -5034,7 +5029,7 @@ fn name_use_in(
         None
     }
     if let Some(declaring) = find_declaring(block, name, binding_init) {
-        if std::ptr::eq(declaring, block) {
+        if std::ptr::eq(declaring, block) && tail_is_return {
             walk.tail_position = Position::Return;
         }
         walk.declaring_block(declaring, binding_init);
