@@ -62,6 +62,20 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck28 P3-02 and P3-03: the measurement listing step enumerates the
+  measurement directory and each `attempt-*` directory with `os.scandir`,
+  reports a directory it cannot read as a scan error instead of treating it as
+  empty, and inspects only `report.json` and `summary.md` candidates so an
+  unrelated file is never probed and cannot block listing. Failures to create
+  or remove the temporary rendering directory and a deeply nested report that
+  raises `RecursionError` are reported in the same problem summary, and after
+  a failed staging step removal is attempted even when the existence probe
+  could not inspect the staging tree. `docs/development/builds.md` and
+  `docs/spec/diagnostics.md` qualify the mount fallback and the remaining
+  completion gaps (recheck28 P3-04), and `docs/guide.md` and
+  `docs/development/m1-review.md` describe the shared XID table, raw
+  identifiers and control-statement block tails.
+
 - recheck28 P2-12, P2-13, P2-14, P2-15, P2-16 and P2-17: both evidence
   scanners now treat a loop label and its block (`'x: { ... }`, `'x: loop`),
   an open-ended range (`0..`) and a qualified path (`<Option<bool>>::None`)
