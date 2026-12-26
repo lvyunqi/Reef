@@ -68,10 +68,12 @@ expression's own shape:
   `operand` result of `Unit` marks an equality operator, which accepts two
   operands of either comparison type and leaves the choice to the sibling;
 - a repair that the checker reports is verified by a library-level table in
-  `compiler/tests/diagnostics.rs`: each row pairs a rejected program, its
-  code and required help phrase, the repaired program and a legal nearby
-  control, and the test checks the text and JSON renderings agree before
-  re-checking the repaired source and the control;
+  `compiler/tests/diagnostics.rs`: each row pairs a rejected program with its
+  exact code, line, column, message, reason and help, the edits applied to
+  the rejected source to produce the repaired program, and a legal nearby
+  control; the test applies the edits, checks the rendered text and JSON
+  forms carry exactly those fields, and re-runs the whole library pipeline
+  on the repaired source and the control;
 - the edits of an enclosing position are carried into a nested error for
   the tested positions: an argument, unary operand or binary child inside
   a call or operator that is itself an operand of `==` or `!=` names the

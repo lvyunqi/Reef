@@ -6384,17 +6384,22 @@ fn disabled_headers_and_raw_keyword_macros_are_not_evidence() {
 }
 
 /// One diagnostic-repair example (review29 task 8/10): the failing program,
-/// the diagnostic it must produce, the phrase the help must carry, the
-/// repaired program that passes the checker, and a nearby control program
-/// that is already legal. The test below runs every row in the compiler
-/// library, checks the rendered text and JSON diagnostics agree, and
-/// re-checks the repaired source.
+/// the exact diagnostic fields it must produce, the edits applied to the
+/// failing source that fix it, and a nearby control program that is already
+/// legal. Each edit replaces the single occurrence of its `from` text with
+/// `to`, so the repaired program is never written out by hand: the test
+/// applies the edits, checks the exact fields and both renderings, then
+/// re-runs the whole library pipeline on the resulting source.
 struct Repair {
     name: &'static str,
     source: &'static str,
     code: &'static str,
-    help_contains: &'static str,
-    repaired: &'static str,
+    line: u64,
+    column: u64,
+    message: &'static str,
+    reason: &'static str,
+    help: &'static str,
+    edits: &'static [(&'static str, &'static str)],
     control: &'static str,
 }
 
@@ -6403,131 +6408,216 @@ const REPAIRS: &[Repair] = &[
         name: "unit_return_operand",
         source: "fn u(x: Int) {} fn g() {} fn main() { return u(g()); }",
         code: "E1105",
-        help_contains: "call it as a statement first, then write `return;` without a value",
-        repaired: "fn u(x: Int) {} fn g() {} fn main() { g(); u(0); return; }",
+        line: 1,
+        column: 48,
+        message: "expression produces no value",
+        reason: "the expression has type `()`, so it cannot be used where `Int` is required.",
+        help: "call the function as a statement first, then supply an expression of type `Int` here, and call it as a statement first, then write `return;` without a value, because the call returns no value.",
+        edits: &[("return u(g());", "g(); u(0); return;")],
         control: "fn u(x: Int) {} fn g() {} fn main() { g(); u(0); }",
     },
     Repair {
         name: "nested_operand_peer",
         source: "fn g() { } fn main() { g() == (missing + 2) }",
         code: "E1001",
-        help_contains: "declare the variable with `let missing: Int = ...;`",
-        repaired: "fn g() { } fn main() { let missing: Int = 0; g(); print(0 == (missing + 2)); }",
+        line: 1,
+        column: 32,
+        message: "undefined variable `missing`",
+        reason: "no visible `let` binding or parameter has this name at this point in the program.",
+        help: "declare the variable with `let missing: Int = ...;` before this use, or fix the spelling and replace the `()` operand with an `Int` expression so both operands of `==` or `!=` have the same type, and print the result in a statement, because the block's value must be `()`.",
+        edits: &[(
+            "g() == (missing + 2)",
+            "let missing: Int = 0; g(); print(0 == (missing + 2));",
+        )],
         control: "fn g() { } fn main() { g(); print(0 == 1); }",
     },
     Repair {
         name: "main_signature_local",
         source: "fn main(x: Int) { main(x) }",
         code: "E1006",
-        help_contains: "declare `let x = 0;` inside `main` before its use",
-        repaired: "fn main() { let x = 0; main(); }",
+        line: 1,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and declare `let x = 0;` inside `main` before its use, and remove the argument from every call to `main`.",
+        edits: &[
+            ("fn main(x: Int) {", "fn main() { let x = 0;"),
+            ("main(x) }", "main(); }"),
+        ],
         control: "fn main() { main(); }",
     },
     Repair {
         name: "return_grouped_value",
         source: "fn main() { return (1",
         code: "E0201",
-        help_contains: "remove the value and write `return;`",
-        repaired: "fn main() { return; }",
+        line: 1,
+        column: 22,
+        message: "expected `)` to close the parenthesised expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "remove the value and write `return;` at the end of the file, and close the remaining open blocks or parentheses with `}`.",
+        edits: &[("return (1", "return; }")],
         control: "fn main() { }",
     },
     Repair {
         name: "nested_argument_closer",
         source: "fn n(x: Int) -> Int { x }\nfn pair(x: Int, y: Int) {}\nfn main() { pair(n(1",
         code: "E0201",
-        help_contains: "add `, 0` for the remaining parameter",
-        repaired: "fn n(x: Int) -> Int { x }\nfn pair(x: Int, y: Int) {}\nfn main() { pair(n(1), 0); }",
+        line: 3,
+        column: 21,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, add `, 0` for the remaining parameter and `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("pair(n(1", "pair(n(1), 0); }")],
         control: "fn n(x: Int) -> Int { x }\nfn pair(x: Int, y: Int) {}\nfn main() { pair(1, 2); }",
     },
     Repair {
         name: "equality_group_unchanged",
         source: "fn main() { let ok = 1 == (2",
         code: "E0201",
-        help_contains: "write `)` to close the parenthesised expression",
-        repaired: "fn main() { let ok = 1 == (2); }",
+        line: 1,
+        column: 29,
+        message: "expected `)` to close the parenthesised expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write `)` to close the parenthesised expression at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("1 == (2", "1 == (2); }")],
         control: "fn main() { let ok = 1 == 2; }",
     },
     Repair {
         name: "annotation_use",
         source: "fn main() { let x: Int = true; print(x + 1); }",
         code: "E1101",
-        help_contains: "change the expression to produce `Int` such as `0`",
-        repaired: "fn main() { let x: Int = 0; print(x + 1); }",
+        line: 1,
+        column: 26,
+        message: "type mismatch: expected `Int`, found `Bool`",
+        reason: "a value of type `Bool` cannot be used where `Int` is required; Reef has no implicit conversions.",
+        help: "change the expression to produce `Int` such as `0`; the binding is used where an `Int` is required.",
+        edits: &[("= true", "= 0")],
         control: "fn main() { let x = 0; print(x + 1); }",
     },
     Repair {
         name: "unit_initializer",
         source: "fn g() { } fn main() { let x = g(); }",
         code: "E1105",
-        help_contains: "initialize the variable with a value such as `0`",
-        repaired: "fn g() { } fn main() { g(); let x = 0; }",
+        line: 1,
+        column: 32,
+        message: "expression produces no value",
+        reason: "the expression has type `()`, so it cannot initialize a variable.",
+        help: "call the function as a statement first, then initialize the variable with a value such as `0`.",
+        edits: &[("let x = g(); }", "g(); let x = 0; }")],
         control: "fn g() { } fn main() { let x = 0; }",
     },
     Repair {
         name: "main_call_other_function",
         source: "fn helper() { main(1); } fn main(n: Int) {}",
         code: "E1006",
-        help_contains: "remove the argument from every call to `main`",
-        repaired: "fn helper() { main(); } fn main() {}",
+        line: 1,
+        column: 29,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and remove the argument from every call to `main`.",
+        edits: &[("main(1)", "main()"), ("main(n: Int)", "main()")],
         control: "fn helper() {} fn main() {}",
     },
     Repair {
         name: "argument_count",
         source: "fn f(a: Int) { } fn main() { f(1, 2); }",
         code: "E1103",
-        help_contains: "pass exactly 1 argument to `f`",
-        repaired: "fn f(a: Int) { } fn main() { f(1); }",
+        line: 1,
+        column: 30,
+        message: "function `f` takes 1 argument, found 2",
+        reason: "the number of arguments in a call must equal the number of parameters in the declaration.",
+        help: "pass exactly 1 argument to `f`.",
+        edits: &[("f(1, 2)", "f(1)")],
         control: "fn f(a: Int) { } fn main() { f(0); }",
     },
     Repair {
         name: "immutable_assignment",
         source: "fn main() { let a = 1; a = 2; }",
         code: "E1106",
-        help_contains: "let mut a = ...;",
-        repaired: "fn main() { let mut a = 1; a = 2; }",
+        line: 1,
+        column: 24,
+        message: "cannot assign to immutable variable `a`",
+        reason: "the binding was declared without `mut`, and parameters are always immutable.",
+        help: "declare the binding as `let mut a = ...;` if it must change.",
+        edits: &[("let a = 1", "let mut a = 1")],
         control: "fn main() { let a = 1; }",
     },
     Repair {
         name: "bare_return_in_value_function",
         source: "fn f() -> Int { return; } fn main() { }",
         code: "E1107",
-        help_contains: "return a value",
-        repaired: "fn f() -> Int { return 0; } fn main() { }",
+        line: 1,
+        column: 17,
+        message: "`return` without a value in a function returning `Int`",
+        reason: "a function that declares a return type must return a value of that type.",
+        help: "return a value, as in `return value;`, or remove the return type so the function returns nothing and write `return;` without a value.",
+        edits: &[("return;", "return 0;")],
         control: "fn f() -> Int { 0 }\nfn main() { }",
     },
     Repair {
         name: "print_initializer",
         source: "fn main() { let x: Int = print(1); }",
         code: "E1111",
-        help_contains: "keep the `print(...);` as a statement, then initialize the variable with a value of type `Int`",
-        repaired: "fn main() { print(1); let x: Int = 0; }",
+        line: 1,
+        column: 26,
+        message: "`print` cannot be used where a value is required",
+        reason: "`print` writes a line and produces no value, so it cannot be used where `Int` is required.",
+        help: "keep the `print(...);` as a statement, then initialize the variable with a value of type `Int` such as `0`.",
+        edits: &[("let x: Int = print(1);", "print(1); let x: Int = 0;")],
         control: "fn main() { let x: Int = 0; print(x); }",
     },
     Repair {
         name: "function_as_value",
         source: "fn g() { } fn main() { let x = g; }",
         code: "E1008",
-        help_contains: "call the function as a statement `g(...);`",
-        repaired: "fn g() { } fn main() { g(); let x = 0; }",
+        line: 1,
+        column: 32,
+        message: "function `g` cannot be used as a value",
+        reason: "a function name may appear only as the callee of a call, and Reef has no first-class functions.",
+        help: "call the function as a statement `g(...);`, then initialize the variable with a value such as `0`; it returns no value.",
+        edits: &[("let x = g; }", "g(); let x = 0; }")],
         control: "fn g() { } fn main() { let x = 0; }",
     },
     Repair {
         name: "parenthesised_statement",
         source: "fn main() { (print(1)); }",
         code: "E0202",
-        help_contains: "remove the parentheses around the call",
-        repaired: "fn main() { print(1); }",
+        line: 1,
+        column: 13,
+        message: "only a call may be used as an expression statement",
+        reason: "in Reef an expression statement must be a call to a function or to `print`; other expressions are not statements.",
+        help: "remove the parentheses around the call; a call is a statement on its own.",
+        edits: &[("(print(1));", "print(1);")],
         control: "fn main() { print(0); }",
     },
     Repair {
         name: "undefined_name",
         source: "fn main() { print(missing); }",
         code: "E1001",
-        help_contains: "declare the variable with `let missing = ...;` before this use",
-        repaired: "fn main() { let missing = 1; print(missing); }",
+        line: 1,
+        column: 19,
+        message: "undefined variable `missing`",
+        reason: "no visible `let` binding or parameter has this name at this point in the program.",
+        help: "declare the variable with `let missing = ...;` before this use, or fix the spelling.",
+        edits: &[("print(missing);", "let missing = 1; print(missing);")],
         control: "fn main() { print(1); }",
     },
 ];
+
+/// Applies a row's edits in order. Each `from` must occur exactly once in the
+/// current text, so an edit that silently stops matching cannot pass.
+fn apply_repair_edits(source: &str, edits: &[(&str, &str)]) -> String {
+    let mut text = source.to_string();
+    for (from, to) in edits {
+        assert_eq!(
+            text.matches(from).count(),
+            1,
+            "edit source {from:?} should occur once in {text:?}"
+        );
+        text = text.replacen(from, to, 1);
+    }
+    text
+}
 
 /// Compiles `source` through the library pipeline and returns the first
 /// diagnostic, or `None` when the source parses and checks.
@@ -6543,11 +6633,11 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
     reef::sema::check(&program).err()
 }
 
-/// Review29 tasks 8/10: each repair row names the diagnostic, its required
-/// help phrase, a repaired program that passes the checker and a legal
-/// nearby control; the rendered text and JSON forms of the same diagnostic
-/// agree on every field. This is the library-level counterpart of the CLI
-/// corpus and does not replace the binary goldens.
+/// Review29 tasks 8/10, strengthened after the second review: each repair
+/// row names the exact diagnostic fields, applies its edits to the failing
+/// source to produce the repaired program, checks that the rendered text and
+/// JSON forms carry the same fields, and re-runs the whole library pipeline
+/// on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
     assert_eq!(REPAIRS.len(), 16, "the repair table has 16 rows");
@@ -6565,41 +6655,67 @@ fn repair_rows_recheck_and_text_json_agree() {
             "repair `{}` reported the wrong code: {}",
             repair.name, diagnostic.help
         );
-        assert!(
-            diagnostic.help.contains(repair.help_contains),
-            "repair `{}` help lacks {:?}: {}",
-            repair.name,
-            repair.help_contains,
-            diagnostic.help
-        );
-        let text = diagnostic.render_text("repair.rf");
-        let json = diagnostic.render_json("repair.rf");
-        assert!(
-            text.contains(&format!("error[{}]", repair.code)),
-            "{}",
-            repair.name
-        );
-        assert!(
-            text.contains(&format!("  = help: {}\n", diagnostic.help)),
-            "{}",
-            repair.name
-        );
-        assert!(
-            json.contains(&json_string(&diagnostic.help)),
-            "repair `{}` JSON lacks the help text: {json}",
-            repair.name
+        assert_eq!(
+            diagnostic.location.line, repair.line,
+            "repair `{}` reported the wrong line: {}",
+            repair.name, diagnostic.help
         );
         assert_eq!(
-            json.matches("\"code\":").count(),
-            1,
-            "repair `{}` JSON should carry one diagnostic",
+            diagnostic.location.column, repair.column,
+            "repair `{}` reported the wrong column: {}",
+            repair.name, diagnostic.help
+        );
+        assert_eq!(
+            diagnostic.message, repair.message,
+            "repair `{}` reported the wrong message: {}",
+            repair.name, diagnostic.help
+        );
+        assert_eq!(
+            diagnostic.reason, repair.reason,
+            "repair `{}` reported the wrong reason: {}",
+            repair.name, diagnostic.help
+        );
+        assert_eq!(
+            diagnostic.help, repair.help,
+            "repair `{}` reported the wrong help: {}",
+            repair.name, diagnostic.help
+        );
+        let text = diagnostic.render_text("repair.rf");
+        let expected_text = format!(
+            "repair.rf:{}:{}: error[{}]: {}\n  = reason: {}\n  = help: {}\n",
+            repair.line, repair.column, repair.code, repair.message, repair.reason, repair.help
+        );
+        assert_eq!(
+            text, expected_text,
+            "repair `{}` text rendering does not match its fields",
+            repair.name
+        );
+        let json = diagnostic.render_json("repair.rf");
+        let expected_json = format!(
+            "{{\"diagnostics\":[{{\"severity\":\"error\",\"code\":{},\"file\":{},\"line\":{},\"column\":{},\"message\":{},\"reason\":{},\"help\":{}}}]}}\n",
+            json_string(repair.code),
+            json_string("repair.rf"),
+            repair.line,
+            repair.column,
+            json_string(repair.message),
+            json_string(repair.reason),
+            json_string(repair.help),
+        );
+        assert_eq!(
+            json, expected_json,
+            "repair `{}` JSON rendering does not match its fields",
+            repair.name
+        );
+        let repaired = apply_repair_edits(repair.source, repair.edits);
+        assert_ne!(
+            repaired, repair.source,
+            "repair `{}` edits changed nothing",
             repair.name
         );
         assert!(
-            library_diagnostic(repair.repaired).is_none(),
-            "repair `{}` did not pass the checker after the suggested edit: {}",
-            repair.name,
-            repair.repaired
+            library_diagnostic(&repaired).is_none(),
+            "repair `{}` did not pass the checker after its edits: {repaired}",
+            repair.name
         );
         assert!(
             library_diagnostic(repair.control).is_none(),
