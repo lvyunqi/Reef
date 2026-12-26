@@ -154,7 +154,7 @@ candidate output that a linker left inside the scratch directory (extra
 files, directories, whether or not their owner write bits were removed) are
 removed before the output is committed; if anything still remains, the build
 fails before the rename and the driver error names the remaining entry, so a
-successful build leaves no other files or directories behind (recheck12 B1).
+successful build leaves no other files or directories behind.
 On any earlier failure of
 the link stage, the temporary files and the scratch directory are removed
 explicitly; when a tool changed the scratch directory's own permissions so

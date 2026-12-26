@@ -148,7 +148,7 @@ jobs:
 
           # The generated workload's recorded digest must match the generator
           # source checked out for this commit, so a record cannot substitute
-          # its own digest pair (recheck21 follow-up). A failure to load the
+          # its own digest pair. A failure to load the
           # script is itself an error: skipping the comparison silently would
           # leave the door open.
           workspace = os.environ.get("GITHUB_WORKSPACE", ".")
@@ -171,7 +171,7 @@ jobs:
               ).hexdigest()
               # The producer's own expected facts: stdout table, generated
               # version, input digests computed from the staged fixtures and
-              # the lock/manifest digest (recheck22 P2-09).
+              # the lock/manifest digest.
               producer_stdout = dict(_mb.EXPECTED_FIXTURES)
               producer_stdout[_mb.GENERATED_NAME] = _mb.expected_generated_output()
               producer_generated_version = _mb.GENERATOR_VERSION
@@ -247,7 +247,7 @@ jobs:
 
           # The record must come from this workflow run, not merely from a run of the
           # same inputs: a same-index record copied from another run satisfies every
-          # cross-field comparison otherwise (recheck21 P2-10).
+          # cross-field comparison otherwise.
           current_run_id = os.environ.get("GITHUB_RUN_ID", "")
           current_run_attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "")
           current_sha = os.environ.get("GITHUB_SHA", "")
@@ -257,7 +257,7 @@ jobs:
                   "GITHUB_RUN_ATTEMPT and GITHUB_SHA set"
               )
           # The compiler binary this job installed, so a record cannot name a
-          # different compiler than the one that ran (recheck23 P2-12).
+          # different compiler than the one that ran.
           installed_compiler = root.resolve() / "bin" / "reef"
           try:
               installed_compiler_sha = _hashlib.sha256(
@@ -271,8 +271,7 @@ jobs:
           # The compiler version the producer records comes from the
           # installed binary's `--version` output; recompute it here with the
           # producer's checked invocation so a failing or silent verifier
-          # cannot pass as a verified version (recheck26 P2-13, recheck27
-          # P3-02).
+          # cannot pass as a verified version.
           try:
               expected_compiler_version = _mb.run_checked(
                   [str(installed_compiler), "--version"]
@@ -297,8 +296,7 @@ jobs:
           expected_compiler = str(installed_compiler)
           # The producer records these with an "unknown" default when the
           # runner variable is absent, so an absent variable expects
-          # "unknown" rather than accepting any stored value (recheck25
-          # P2-12).
+          # "unknown" rather than accepting any stored value.
           current_runner_os = os.environ.get("RUNNER_OS", "unknown")
           current_runner_arch = os.environ.get("RUNNER_ARCH", "unknown")
           current_image_os = os.environ.get("ImageOS", "unknown")
@@ -307,7 +305,7 @@ jobs:
           # The record set must be exactly the attempts this step ran, and each record
           # must carry the identity of its own attempt: the measurement index, the
           # expected workload list, the revision, the compiler digest and the inputs
-          # digest, matching the inner run records and the aggregate (recheck17 P3-01).
+          # digest, matching the inner run records and the aggregate.
           reports = sorted(root.glob("attempt-*/report.json"))
           seen = []
           for path in reports:
@@ -374,7 +372,7 @@ jobs:
                       fail("%s environment field %s is not a 64-hex digest" % (path, field))
               # The attempt's own paths and the compiler that ran it: a record
               # copied from attempt 1 and relabeled as attempt 2 still carries
-              # attempt 1's absolute paths (recheck23 P2-12).
+              # attempt 1's absolute paths.
               expected_work = root.resolve() / ("attempt-%d" % attempt)
               for field, expected_path in (
                   ("work_dir", expected_work),
@@ -399,7 +397,7 @@ jobs:
                       % (path, environment.get("workflow_run_url"), expected_run_url),
                   )
               # The stored compiler path, repository, server and workflow SHA
-              # must agree with the runner's own variables (recheck24 P2-12).
+              # must agree with the runner's own variables.
               if environment.get("compiler") != expected_compiler:
                   fail(
                       "%s records compiler %r, expected %s"
@@ -450,7 +448,7 @@ jobs:
               # The output filesystem device and mount describe the attempt's
               # own output directory, which still exists in this job; compare
               # them with the current host instead of checking only their
-              # shape (recheck26 P2-13).
+              # shape.
               attempt_output_root = expected_work / "output"
               try:
                   expected_device = os.stat(attempt_output_root).st_dev
@@ -651,7 +649,7 @@ jobs:
                       fail("input digest for %s changed between attempts" % name)
                   # Values must be finite and non-negative, and the stored derived
                   # numbers must agree with the raw runs: a negative time, an infinite
-                  # float or a stale median is not an observation (recheck21 P2-11).
+                  # float or a stale median is not an observation.
                   for metric in (
                       "wall_time_ms",
                       "time_tool_elapsed_s",
@@ -678,7 +676,7 @@ jobs:
                       )
                   # A linked ELF needs at least the 64-byte header and one 56-byte
                   # program header, and du -sk reports whole KiB blocks
-                  # (recheck23 P2-13).
+                  #.
                   if run["output_size_bytes"] < 120:
                       fail(
                           "%s run for %s records an output_size_bytes below the "
@@ -839,8 +837,7 @@ jobs:
 
           # The producer is loaded only when a successful measurement needs a
           # fresh rendering of a summary; an early failure with no records
-          # must not fail again because the checkout is missing (recheck23
-          # P3-02).
+          # must not fail again because the checkout is missing.
           def load_producer():
               workspace = Path(os.environ.get("GITHUB_WORKSPACE", "."))
               measure_path = workspace / "scripts/measure_reef_build.py"
@@ -861,7 +858,7 @@ jobs:
           attempt_pattern = re.compile(r"^attempt-(0|[1-9][0-9]*)$")
           # Each cleanup operation is attempted independently and every
           # failure keeps its own operation name and path, so one failing
-          # removal cannot hide the other (recheck27 P3-03). `Path.exists()`
+          # removal cannot hide the other. `Path.exists()`
           # reports an unreadable path as absent, so existence is probed with
           # `os.lstat` to tell a removed path from one that cannot be inspected.
           cleanup_failures = []
@@ -921,7 +918,7 @@ jobs:
           remove_staging()
           # A cleanup failure is recorded once, unless an evidence error is
           # found below; the list is never overwritten by a later problem
-          # (recheck27 P3-03).
+          #.
           problems = list(cleanup_failures)
           expected_paths = sorted(
               "attempt-%d/%s" % (n, name)
@@ -931,12 +928,12 @@ jobs:
           # Validate the complete set BEFORE copying anything, and gate the
           # upload step on this step's success, so a staged file left in the
           # upload directory cannot reach the artifact when this step fails
-          # (recheck21 follow-up, recheck24 P3-02). Every failure keeps its
+          #. Every failure keeps its
           # operation and path, and a scan/metadata/read fault is included in
-          # the same list (recheck27 P3-03).
+          # the same list.
           # Enumerate directories with os.scandir so a directory that cannot be
           # read is reported as a scan error instead of looking empty
-          # (recheck28 P3-02). Only an attempt directory whose children are
+          #. Only an attempt directory whose children are
           # report.json or summary.md are candidates: an unrelated file is
           # never probed (no stat), so it cannot block the listing.
           attempt_dir_pattern = re.compile(r"^attempt-\d+$")
@@ -1135,7 +1132,7 @@ jobs:
                   publication_problem = "cannot publish the measurement records: %s" % error
                   # Clean up both paths independently: one failing cleanup
                   # must not skip the other or hide the publication error
-                  # (recheck25 P3-02).
+                  #.
                   cleanup_notes = []
                   try:
                       manifest_path.unlink(missing_ok=True)
@@ -1154,9 +1151,9 @@ jobs:
           if problems or not entries:
               # The failed run must not leave its staging tree behind; a
               # failure to remove it is reported beside the main problem, not
-              # overwritten (recheck27 P3-03). Removal is attempted even when
+              # overwritten. Removal is attempted even when
               # the existence probe could not inspect the path, and the final
-              # state is reported separately from that probe (recheck28 P3-03).
+              # state is reported separately from that probe.
               staging_state, staging_error = path_state(staging)
               if staging_state == "inaccessible":
                   problems.append(
@@ -1261,9 +1258,8 @@ jobs:
           if listing_failed:
               # The upload is gated on the listing step, so an unsuccessful
               # listing is the first thing to report regardless of any
-              # manifest or outputs that happen to be present (recheck23
-              # P3-03). A late listing failure may already have staged files,
-              # so do not claim nothing was staged (recheck24 P3-02).
+              # manifest or outputs that happen to be present. A late listing failure may already have staged files,
+              # so do not claim nothing was staged.
               lines = [
                   "",
                   "#### Measurement record upload",
@@ -1276,7 +1272,7 @@ jobs:
               raise SystemExit(1)
           elif not manifest_path.is_file():
               # A failed measurement that produced nothing leaves no manifest; a
-              # successful one must always have one (recheck21 P2-12).
+              # successful one must always have one.
               if outcome == "success":
                   manifest_problem = "the measurement step succeeded but no manifest exists"
           else:

@@ -1,8 +1,8 @@
 # Unicode XID_Start and XID_Continue ranges, inclusive hex codepoints.
 # Generated from the unicode-ident crate version 1.0.27 (Unicode 18.0.0).
 # Both scripts/check_repo.py and compiler/tests/diagnostics.rs read this
-# table so the two evidence scanners agree on identifier characters
-# (recheck28 P2-16). Regenerate from unicode-ident when bumping Unicode.
+# table so the two evidence scanners agree on identifier characters.
+# Regenerate from unicode-ident when bumping Unicode.
 start 702
 41-5A
 61-7A

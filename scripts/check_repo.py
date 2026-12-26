@@ -1582,8 +1582,7 @@ def pattern_binding_names(tokens: list[tuple[str, str]], start: int) -> list[str
     Only identifiers in binding position count: a path segment before `::`,
     a type/variant name before `(` or `{`, a field label before a single `:`
     and the wildcard `_` are not bindings; `ref` and `mut` are modifiers. A
-    raw identifier `r#name` binds the plain name `name` (
-    P2-15).
+    raw identifier `r#name` binds the plain name `name`.
     """
     names: list[str] = []
     depth = 0
@@ -1706,14 +1705,12 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
     block gets a fresh scope, a `let` binding is installed in the current
     scope only after its initializer has been scanned, and a pattern in an
     `if let`/`while let` header, a `match` arm or a `for` loop shadows the
-    same name inside its body (
-    P2-09 and P2-10). An `assert_ran` or `assert_trapped` on NAME counts
-    only while NAME still holds that loader result. Only a
-    whole string literal in the stdout slot counts. Nested
-    fn items, closures, async bodies and inert macro token trees are skipped
-    A body with an unsupported loader call
-    yields no assertions, matching the Rust traceability check (
-    P2-11).
+    same name inside its body. An `assert_ran` or `assert_trapped` on NAME
+    counts only while NAME still holds that loader result. Only a whole
+    string literal in the stdout slot counts. Nested fn items, closures,
+    async bodies and inert macro token trees are skipped. A body with an
+    unsupported loader call yields no assertions, matching the Rust
+    traceability check.
     """
     tokens = function_body(rust_tokens(path.read_text(encoding="utf-8")), test)
     if tokens is None:
