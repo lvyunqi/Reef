@@ -173,7 +173,9 @@ action from running; every cleanup failure of the previous manifest, upload tree
 staging tree, and a partial staging copy that cannot be removed, is
 collected with its operation and path in the same listing summary, and a
 path that cannot be inspected is reported separately from one confirmed to
-remain instead of escaping as an uncaught error. The
+remain instead of escaping as an uncaught error. A failure to create or
+remove the temporary rendering directory, and a report document too deeply
+nested to decode, are reported in that same summary too. The
 producer script is imported only when a successful measurement needs a fresh
 rendering of a summary, so an early failure with no records never fails again
 because the checkout is missing. The manifest of their paths, sizes
@@ -208,12 +210,15 @@ a complete set. An attempt can therefore contribute a `report.json` without a
 or when the attempt was interrupted between the two publishes; the missing
 companion is not synthesized and does not fail the listing. A temporary file
 next to a record, a file outside the canonical pattern and the step summary
-itself are never part of the artifact. An extra file that does not match the
-candidate pattern (`attempt-1/old-report.json`, `attempt-2/deep/report.json`)
-is ignored on every path, and a stale first summary passes the aggregation
-step and fails the listing; the shell appends the aggregation summary before
-the listing runs, so the aggregate table is printed even when the listing
-later rejects that summary.
+itself are never part of the artifact. The listing enumerates the measurement
+directory and each `attempt-*` directory with `os.scandir`, reports a scan
+error for a directory it cannot read instead of treating it as empty, and
+inspects only `report.json` and `summary.md` entries, so an extra file that
+does not match the candidate pattern (`attempt-1/old-report.json`,
+`attempt-2/deep/report.json`) is never probed and does not block the listing.
+A stale first summary passes the aggregation step and fails the listing; the
+shell appends the aggregation summary before the listing runs, so the
+aggregate table is printed even when the listing later rejects that summary.
 
 That artifact is the citable record for one revision. Link the run and the
 artifact instead of quoting numbers from a step summary, which belongs to its
@@ -272,16 +277,20 @@ compiler or inputs digest differs between attempts or between a run and its
 environment block, whose aggregate counts disagree with its runs, or whose
 run records a failed build, a nonzero program exit or a missing stdout match.
 A copied, substituted, mixed or failed record that disagrees with the run
-or the checkout therefore fails the step instead of producing a table that
-still reads `yes`. What fails is an internal contradiction: a stale attempt
+or the checkout therefore fails the aggregation step instead of producing a
+table that still reads `yes`; a stale `summary.md` is a separate case: the
+aggregation does not render or compare the summary, so the table is printed
+and the listing step later rejects the stale file. What fails is an internal
+contradiction: a stale attempt
 index, a directory that does not match the index, an environment path that
 does not sit under its attempt directory, a revision, compiler or inputs
 digest or compiler version that differs between attempts (the failure names
 the differing fields), a recomputed median, count or byte total that
 disagrees with the raw runs, a runner identity field or host observation
 (`cpu_count`, `output_filesystem_device`, `output_filesystem`) that
-contradicts the job's own values, or a `summary.md` that is not a fresh
-rendering of its own report. Equal timings are not a contradiction, and a
+contradicts the job's own values. The listing adds a further failure for a
+`summary.md` that is not a fresh rendering of its own report. Equal timings
+are not a contradiction, and a
 median that differs from another attempt's is not rejected as such; only a
 stored value that disagrees with the raw runs of its own record is.
 
@@ -305,9 +314,9 @@ not detected either; the host CPU count, output device/mount and installed
 compiler version are compared, so a coherent copy on the same host still
 passes, while a different host's record fails only when one of those compared
 observations differs. Different machines that share every compared field can
-still agree; when no mountinfo is available and every stored mount is
-`unknown`, the device and mount comparison falls back to agreement between the
-stored values. The digest binding shows the records agree with each
+still agree. When no mountinfo is available the mount is recomputed as
+`unknown`, and the device still has to equal the live host's device for the
+attempt's output directory. The digest binding shows the records agree with each
 other and with this run; it is not a signature, so a reader still trusts the
 workflow that produced them.
 

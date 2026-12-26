@@ -1616,12 +1616,11 @@ def pattern_binding_names(tokens: list[tuple[str, str]], start: int) -> list[str
             is_field = nxt == ("punct", ":") and (index + 2 >= len(tokens) or tokens[index + 2] != ("punct", ":"))
             is_ctor = nxt in (("punct", "("), ("punct", "{"))
             is_type_path = nxt == ("punct", ":") and index + 2 < len(tokens) and tokens[index + 2] == ("punct", ":")
-            if not (is_path or is_field or is_ctor or is_type_path):
-                if kind == "rawident":
-                    names.append(value[2:])
-                elif value != "_" or nxt not in (("punct", ":"),):
-                    if value != "_":
-                        names.append(value)
+            if not (is_path or is_field or is_ctor or is_type_path) and value != "_":
+                # The tokenizer already stores a raw identifier by its logical
+                # name without `r#`, so both kinds contribute `value` directly
+                # (recheck28: compound pattern `Some(r#run)`).
+                names.append(value)
         index += 1
     return names
 
@@ -3041,6 +3040,17 @@ def self_test() -> None:
     )
     if assert_ok(control_tail, "owner", "hello.rf") != ["hello\n"]:
         fail("scan self-check: a block tail after a control statement is the literal argument")
+    compound_raw = (
+        '#[test]\nfn owner() {\n'
+        '    let run = build_and_run_fixture("hello.rf");\n'
+        '    if let Some(r#run) = Some(build_and_run_fixture("div_zero.rf")) { assert_trapped(&r#run, "before\n", "err"); }\n'
+        '    assert_ran(&run, 0, "hello\n");\n'
+        '}\n'
+    )
+    if assert_ok(compound_raw, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: a raw identifier in a compound pattern shadows the plain binding")
+    if assert_ok(compound_raw, "owner", "div_zero.rf") != []:
+        fail("scan self-check: a compound-pattern raw identifier binding is not the outer fixture")
 
 
 self_test()

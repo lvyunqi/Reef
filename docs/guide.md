@@ -67,7 +67,11 @@ out of the pattern bindings so it reads the outer scope for names the pattern
 does not bind, ends a binding at an assignment target (a plain or field write,
 an index place, or a grouped or destructuring tuple/array target), walks a
 `let` chain left to right so a binding applies to later conjuncts and the
-body, and credits a loader only when its call is the whole initializer.
+body, and credits a loader only when its call is the whole initializer. A raw
+identifier (`r#name`) binds and compares as the plain name `name`, and both
+scanners read the same versioned Unicode XID table from
+`scripts/xid_ranges.txt` and a block tail after a control statement as the
+literal value.
 Forms outside these handled shapes can still receive credit, so the scan is
 a lexical check rather than a proof. It decodes the
 test's literal with the M1 escapes only and requires the row to match it

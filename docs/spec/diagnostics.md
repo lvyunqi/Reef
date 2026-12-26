@@ -68,8 +68,8 @@ expression's own shape:
   type change) as well, and the case where the failing operand is on the
   left uses the right side's syntax type as its peer; other nested forms,
   a second alternative that changes only one operand of a mixed-type
-  operator, and a `print` nested in a value position are not guaranteed to
-  name every remaining edit;
+  operator, a `print` nested in a value position, and a unit call used as a
+  `return` operand are not guaranteed to name every remaining edit;
 - the replacement for an operator inside another operator produces the
   immediate enclosing operator's required operand type, not that
   operator's result type (`(true + 1) < 2` names an `Int` expression for the
@@ -121,7 +121,9 @@ expression's own shape:
   them, including a `main` with parameters that ends after `->`; the named
   completion is checked as an edit to the prefix in the parser tests only
   where the test applies it, and a path outside the listed prefixes is not
-  covered; a value
+  covered; an unfinished `return`, condition or binding group and an argument
+  slot nested inside another call are not guaranteed to name their
+  destination step; a value
   tail in a unit function or `main` (`fn main() { 1`) is told
   to print it or remove the value rather than close the block with a
   value; a `return` value at end of file names the unit `return;` or the

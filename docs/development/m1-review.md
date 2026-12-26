@@ -109,7 +109,10 @@ revision.
   and the body, and credits a
   loader only when its call is the whole initializer (recheck24 P2-08
   through P2-11, recheck25 P2-08 through P2-11, recheck27 P2-11 through
-  P2-15). The Rust traceability check records only which fixtures a test
+  P2-15, recheck28 P2-12 through P2-17). Both scanners read the versioned XID
+  table `scripts/xid_ranges.txt`, treat a raw identifier by its plain name,
+  parse labeled blocks, ranges and qualified paths inside a condition, and
+  read a block tail after a control statement. The Rust traceability check records only which fixtures a test
   body loads and marks a body unsupported for an unreadable item boundary
   or name slot; it does not track assertion ownership. Forms outside these
   handled shapes can still receive credit, so neither scan proves that a

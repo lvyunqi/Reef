@@ -923,6 +923,12 @@ jobs:
           # (recheck21 follow-up, recheck24 P3-02). Every failure keeps its
           # operation and path, and a scan/metadata/read fault is included in
           # the same list (recheck27 P3-03).
+          # Enumerate directories with os.scandir so a directory that cannot be
+          # read is reported as a scan error instead of looking empty
+          # (recheck28 P3-02). Only an attempt directory whose children are
+          # report.json or summary.md are candidates: an unrelated file is
+          # never probed (no stat), so it cannot block the listing.
+          attempt_dir_pattern = re.compile(r"^attempt-\d+$")
           found = []
           root_state, root_error = path_state(root)
           if root_state == "inaccessible":
@@ -945,37 +951,63 @@ jobs:
                   )
               elif root_metadata is not None:
                   try:
-                      scan_paths = sorted(root.rglob("*"))
+                      root_entries = sorted(
+                          os.scandir(str(root)), key=lambda item: item.name
+                      )
                   except OSError as error:
                       problems.append(
                           "scan the measurement directory at %s: %s" % (root, error)
                       )
-                      scan_paths = []
-                  for path in scan_paths:
+                      root_entries = []
+                  for entry in root_entries:
+                      if not attempt_dir_pattern.fullmatch(entry.name):
+                          continue
                       try:
-                          path_metadata = os.stat(str(path))
+                          if not entry.is_dir():
+                              continue
                       except OSError as error:
                           problems.append(
-                              "inspect the measurement path at %s: %s" % (path, error)
+                              "inspect the measurement path at %s: %s"
+                              % (entry.path, error)
                           )
                           continue
-                      if not stat.S_ISREG(path_metadata.st_mode):
+                      try:
+                          children = sorted(
+                              os.scandir(entry.path), key=lambda item: item.name
+                          )
+                      except OSError as error:
+                          problems.append(
+                              "scan the attempt directory at %s: %s"
+                              % (entry.path, error)
+                          )
                           continue
-                      relative = path.relative_to(root).as_posix()
-                      match = pattern.fullmatch(relative)
-                      if match is None:
-                          continue
-                      attempt_dir = relative.split("/", 1)[0]
-                      attempt_match = attempt_pattern.fullmatch(attempt_dir)
-                      canonical = (
-                          attempt_match is not None
-                          and attempt_dir == "attempt-%d" % int(attempt_match.group(1))
-                          and 1 <= int(attempt_match.group(1)) <= expected_attempts
-                      )
-                      if not canonical:
-                          problems.append("unexpected measurement record: %s" % relative)
-                          continue
-                      found.append((relative, path))
+                      for child in children:
+                          if child.name not in ("report.json", "summary.md"):
+                              continue
+                          relative = entry.name + "/" + child.name
+                          match = pattern.fullmatch(relative)
+                          if match is None:
+                              continue
+                          attempt_match = attempt_pattern.fullmatch(entry.name)
+                          canonical = (
+                              attempt_match is not None
+                              and entry.name == "attempt-%d" % int(attempt_match.group(1))
+                              and 1 <= int(attempt_match.group(1)) <= expected_attempts
+                          )
+                          if not canonical:
+                              problems.append("unexpected measurement record: %s" % relative)
+                              continue
+                          try:
+                              child_metadata = os.stat(child.path)
+                          except OSError as error:
+                              problems.append(
+                                  "inspect the measurement path at %s: %s"
+                                  % (child.path, error)
+                              )
+                              continue
+                          if not stat.S_ISREG(child_metadata.st_mode):
+                              continue
+                          found.append((relative, Path(child.path)))
           if not problems and outcome == "success":
               names_found = sorted(relative for relative, _ in found)
               if names_found != expected_paths:
@@ -1004,7 +1036,7 @@ jobs:
                               payload = json.loads(report_path.read_text(
                                   encoding="utf-8"
                               ))
-                          except (OSError, ValueError) as error:
+                          except (OSError, ValueError, RecursionError) as error:
                               problems.append(
                                   "%s cannot be read as JSON: %s" % (report_path, error)
                               )
@@ -1018,8 +1050,16 @@ jobs:
                                       % (relative, error)
                                   )
                                   break
-                          with tempfile.TemporaryDirectory() as td:
-                              rendered = Path(td) / "summary.md"
+                          try:
+                              tempdir = tempfile.TemporaryDirectory()
+                          except OSError as error:
+                              problems.append(
+                                  "cannot create a temporary directory to render %s: %s"
+                                  % (relative, error)
+                              )
+                              continue
+                          try:
+                              rendered = Path(tempdir.name) / "summary.md"
                               try:
                                   _mb.write_summary(rendered, payload)
                               except Exception as error:  # noqa: BLE001
@@ -1040,6 +1080,14 @@ jobs:
                                   problems.append(
                                       "%s does not match a fresh rendering of "
                                       "its report.json" % relative
+                                  )
+                          finally:
+                              try:
+                                  tempdir.cleanup()
+                              except OSError as error:
+                                  problems.append(
+                                      "cannot remove the temporary directory for %s: %s"
+                                      % (relative, error)
                                   )
           entries = []
           if not problems and found:
@@ -1095,22 +1143,38 @@ jobs:
           if problems or not entries:
               # The failed run must not leave its staging tree behind; a
               # failure to remove it is reported beside the main problem, not
-              # overwritten (recheck27 P3-03).
+              # overwritten (recheck27 P3-03). Removal is attempted even when
+              # the existence probe could not inspect the path, and the final
+              # state is reported separately from that probe (recheck28 P3-03).
               staging_state, staging_error = path_state(staging)
               if staging_state == "inaccessible":
                   problems.append(
                       "cannot inspect the staging directory at %s after the failure: %s"
                       % (staging, staging_error)
                   )
-              elif staging_state == "present":
+              if staging_state != "absent":
                   try:
                       shutil.rmtree(staging)
+                  except FileNotFoundError:
+                      pass
                   except OSError as error:
                       problems.append(
                           "remove the staging tree at %s after the failure: %s"
                           % (staging, error)
                       )
-                  note_remaining(staging, "the staging directory", problems)
+                  if staging_state == "present":
+                      note_remaining(staging, "the staging directory", problems)
+                  else:
+                      after_state, after_error = path_state(staging)
+                      if after_state == "present":
+                          problems.append(
+                              "the staging directory remains at %s" % staging
+                          )
+                      elif after_state == "inaccessible":
+                          problems.append(
+                              "cannot inspect the staging directory at %s after the failure: %s"
+                              % (staging, after_error)
+                          )
           lines_out = ["", "#### Measurement records", ""]
           if problems:
               for item in problems:
