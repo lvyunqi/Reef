@@ -242,7 +242,7 @@ fn req_016_short_circuit_skips_a_trapping_operand() {
 // REQ-016, REQ-057: nested short-circuit operators evaluate their operands
 // left to right, skip the right operand that cannot change the result, and
 // keep earlier results in place across the skipped branch. trace(n) prints
-// then returns n, and mark(n, b) prints then returns b (recheck12 T6).
+// then returns n, and mark(n, b) prints then returns b.
 
 #[test]
 fn req_016_short_circuit_nested_operand_order() {
@@ -729,7 +729,7 @@ fn req_035_break_continue() {
 
 // REQ-035: an inner `continue` targets the inner loop, not the outer one. The
 // outer loop counts 1 and 2; the inner loop counts a local variable, prints
-// and breaks at 2, and prints `end` after each outer iteration (recheck8 C4).
+// and breaks at 2, and prints `end` after each outer iteration.
 
 #[test]
 fn req_035_inner_continue_targets_inner_loop() {
@@ -762,7 +762,7 @@ fn req_035_inner_continue_targets_inner_loop() {
 // REQ-016, REQ-033, REQ-057, REQ-058: when two candidates in one expression
 // would trap, the left one is evaluated first and only its trap is reported;
 // a call evaluates its arguments left to right and enters the callee only
-// after all arguments have been evaluated (recheck8 C3).
+// after all arguments have been evaluated.
 
 #[test]
 fn req_057_trap_competition_and_argument_order() {
@@ -820,7 +820,7 @@ fn req_057_trap_competition_and_argument_order() {
 
 // REQ-027, REQ-028: a block whose value is discarded still evaluates its
 // tail, so a trap in the tail of a bare block fires; and an else-if
-// condition after a taken branch is never evaluated (recheck7 C2). The
+// condition after a taken branch is never evaluated. The
 // two tests use side effects that are observable only if evaluation is
 // wrong.
 
@@ -952,7 +952,7 @@ fn req_036_unreachable_code() {
 
 // REQ-035, REQ-036: a nested loop's break targets the inner loop only, and a
 // `continue` or a dead `break` after it still counts correctly in the flow
-// analysis (recheck8 C4). The programs are accepted statically; adding a
+// analysis. The programs are accepted statically; adding a
 // reachable `break;` to the outer loop makes the non-unit function fall
 // through and report E1107 at the function name.
 
@@ -1101,7 +1101,7 @@ fn req_051_checked_arithmetic() {
 
 // REQ-051, REQ-053: every overflow direction traps at the operator that
 // overflows, with a visible prefix from the preceding print, and the
-// boundary values that do not overflow print normally (recheck8 C2).
+// boundary values that do not overflow print normally.
 
 #[test]
 fn req_051_overflow_directions() {
@@ -1305,7 +1305,7 @@ fn req_054_division_near_the_extremes_succeeds() {
 // REQ-054, REQ-055: Int::MIN is a valid divisor. Only `Int::MIN / -1` and
 // `Int::MIN % -1` trap; every operation whose divisor is Int::MIN succeeds,
 // including `Int::MAX / Int::MIN`, `Int::MAX % Int::MIN`, `Int::MIN /
-// Int::MIN`, `Int::MIN % Int::MIN`, and `-1 % Int::MIN` (recheck12 T6).
+// Int::MIN`, `Int::MIN % Int::MIN`, and `-1 % Int::MIN`.
 
 #[test]
 fn req_054_min_as_divisor_succeeds() {
@@ -2128,7 +2128,7 @@ fn run_with_write_shim(tag: &str, source: &str, shim: &str) -> (Run, String) {
 
 // REQ-064: a short write whose remaining bytes then fail (zero bytes) keeps
 // the three accepted bytes of that line, and the next `print` still writes
-// (recheck8 C5). The shim accepts the first three bytes of the first write,
+// The shim accepts the first three bytes of the first write,
 // then fails twice without progress.
 
 #[cfg(target_os = "linux")]
@@ -2184,7 +2184,7 @@ fn req_064_short_write_then_failure_keeps_its_prefix() {
 
 // REQ-064: a trap whose message write cannot progress after a partial write
 // leaves the accepted prefix on standard error and still exits 70
-// (recheck8 C5). The message is `error: runtime trap: division by zero at
+// The message is `error: runtime trap: division by zero at
 // ...`; the shim accepts its first three bytes and then fails.
 
 #[cfg(target_os = "linux")]
@@ -2224,7 +2224,7 @@ fn req_064_short_write_then_failure_in_a_trap_keeps_the_prefix() {
 
 // REQ-064: a write that returns EAGAIN waits for the descriptor with poll;
 // when poll is interrupted it is retried, and the line is written completely
-// with no repeated prefix (recheck8 C5). The shim logs the order of the
+// with no repeated prefix. The shim logs the order of the
 // events and the poll arguments it observed.
 
 #[cfg(target_os = "linux")]
@@ -2300,7 +2300,7 @@ fn req_064_poll_interrupted_is_retried() {
 
 /// Returns `len` bytes that cycle through the alphabet from `start`, so the
 /// chunks of a long printed line and the bytes kept from a partially written
-/// chunk are distinguishable in the output (recheck12 T2).
+/// chunk are distinguishable in the output.
 #[cfg(target_os = "linux")]
 fn cycling_letters(start: u8, len: usize) -> String {
     // Wrap inside the alphabet of `start`, so the bytes stay letters: a bare
@@ -2319,10 +2319,10 @@ fn cycling_letters(start: u8, len: usize) -> String {
 // REQ-064: a short write in the middle chunk of a long line whose remaining
 // bytes then fail keeps the accepted prefix, drops the rest of that chunk,
 // and still writes later chunks of the same line, the newline, and the next
-// print (recheck11). The shim accepts three bytes of the second 1 KiB chunk
+// print. The shim accepts three bytes of the second 1 KiB chunk
 // and then fails every write until the third chunk begins; the shim log pins
 // the exact requests and verifies that the retry buffer starts at the fourth
-// byte of the middle chunk (recheck12 T2).
+// byte of the middle chunk.
 
 #[cfg(target_os = "linux")]
 #[test]
@@ -2436,8 +2436,8 @@ fn req_064_short_write_then_failure_across_chunks_keeps_prefix() {
     );
 }
 
-// REQ-064: the newline belongs to the chunk that holds it (recheck12 C1,
-// T2). A 1024-byte string fills the 1 KiB print buffer, so the newline is
+// REQ-064: the newline belongs to the chunk that holds it. A 1024-byte string fills the 1 KiB print
+// buffer, so the newline is
 // flushed in a later, separate write: the chunk that fails loses only the
 // bytes of the string, and the newline and the next print are still written.
 // A 1023-byte string plus its newline fits the buffer, so the newline is
@@ -2515,7 +2515,7 @@ fn req_064_newline_belongs_to_its_chunk() {
 
 // REQ-064: a middle chunk whose write returns zero bytes ends that chunk
 // without a diagnostic, and the later chunks of the same line, the newline,
-// and the next print are still written (recheck12 T2). The shim reports
+// and the next print are still written. The shim reports
 // success with zero bytes for the second 1 KiB chunk and passes every other
 // write through.
 
@@ -2580,7 +2580,7 @@ fn req_064_zero_progress_middle_chunk_keeps_later_chunks() {
 
 // REQ-064: when `poll` fails with an errno other than EINTR after a write
 // returned EAGAIN, the attempt for that chunk ends without a diagnostic and
-// the program continues; a later print still writes (recheck11). The shim
+// the program continues; a later print still writes. The shim
 // returns EAGAIN once, then makes poll fail with EINVAL.
 
 #[cfg(target_os = "linux")]
@@ -2637,7 +2637,7 @@ fn req_064_poll_non_eintr_failure_ends_the_chunk() {
 // REQ-061: the decimal digits of an Int cross the print buffer boundary at
 // every offset. 1,003, 1,004 and 1,005 ASCII bytes followed by the smallest
 // Int put the value's 20 digits and the newline at the flush boundaries
-// (recheck8 C5); the bytes must be reassembled exactly.
+// ; the bytes must be reassembled exactly.
 
 #[cfg(target_os = "linux")]
 #[test]
@@ -2829,7 +2829,7 @@ fn req_064_short_write_recovers_across_chunked_print() {
     // cuts the first write inside the second 1 KiB chunk in half. It logs the
     // short write as "short <offset> <requested> <returned>", so the test
     // proves the middle chunk itself was shortened and the complete line was
-    // reassembled byte for byte (review-9a99154 section 4). Without the cut
+    // reassembled byte for byte. Without the cut
     // the test cannot pass.
     let shim = dir.join("shim.c");
     fs::write(
@@ -3275,7 +3275,7 @@ fn req_064_closed_stdout_pipe_does_not_kill_the_program() {
 // REQ-088: the object file is deterministic across compiler processes, not
 // only within one process: two separate `reef build` runs with the same
 // source, input path, and host must hand byte-identical objects to the
-// linker (recheck6 D5). A cc stand-in saves the object it receives and exits
+// linker. A cc stand-in saves the object it receives and exits
 // 1, so the link fails and the scratch directory is cleaned.
 
 #[cfg(target_os = "linux")]

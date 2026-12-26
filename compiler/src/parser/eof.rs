@@ -12,15 +12,15 @@ impl Parser<'_> {
     ///
     /// At the end of the file there is no token to remove, so the help asks
     /// for the missing text and names the open blocks or parentheses that
-    /// still need their closing tokens (recheck9 item 2). The innermost
+    /// still need their closing tokens. The innermost
     /// closer that `what` itself names is not repeated in the owed list, but
     /// every other open closer is listed, including several of the same kind
-    /// (recheck11 A4): `print((1` owes two `)` and a `}`, and only the
+    /// `print((1` owes two `)` and a `}`, and only the
     /// group's `)` is the one `what` asks for.
     ///
     /// The completion is centralized over the outstanding token stack, the
     /// illegal `main` signature flags and the enclosing function's return
-    /// type (recheck25 P2-07): inside a value-returning function a
+    /// type: inside a value-returning function a
     /// completion that ends a statement still writes a tail value before
     /// the function body's own `}`, a pending block after a condition is
     /// written as `{ }`, and a started `main` parameter list or return type
@@ -36,7 +36,7 @@ impl Parser<'_> {
 
     /// `eof_help` over an explicit slice of open closers, so a completion that
     /// replaces a whole construct (a condition, a group chain) can exclude the
-    /// closers that construct itself opened (recheck27 P2-06, P2-08).
+    /// closers that construct itself opened.
     pub(super) fn eof_help_for(
         &self,
         open: &[Closer],
@@ -49,7 +49,7 @@ impl Parser<'_> {
 
     /// `eof_help_for` with `accounted_parens` argument-list closers already
     /// named by the suffix text: each such `)` is dropped from the owed list
-    /// so a nested completion never counts it twice (review29 P2-01).
+    /// so a nested completion never counts it twice.
     pub(super) fn eof_help_for_accounted(
         &self,
         open: &[Closer],
@@ -63,7 +63,7 @@ impl Parser<'_> {
         // closer of that kind; every other open closer is still owed. A
         // message that offers two alternatives ("`;` after the statement or
         // `}` to close the block") does not say which one the reader picks,
-        // so the closer it names stays in the owed list (recheck12 A6).
+        // so the closer it names stays in the owed list.
         let mut named: Option<usize> = None;
         if !what.contains(" or ") {
             for (index, closer) in open.iter().enumerate().rev() {
@@ -80,7 +80,7 @@ impl Parser<'_> {
         // A block-level tail expression at the function body's own level
         // supplies the function's value; one in a nested block is discarded
         // with that block, and a `return` inside a conditional branch does
-        // not end every path (recheck26 P2-05, P2-06).
+        // not end every path.
         let top_level = self.function_block_depth <= 1;
         let has_tail_expr = top_level && open.contains(&Closer::TailExpr);
         let has_return = has_return && top_level;
@@ -108,7 +108,7 @@ impl Parser<'_> {
         // needs a tail value before it, so that brace is supplied by the
         // tail clause instead. A `return` expression and a block-level tail
         // expression already supply the function's value and keep the plain
-        // closer (recheck25 P2-07).
+        // closer.
         let mut tail = false;
         if self.function_returns_value
             && self.function_block_depth >= 1
@@ -183,7 +183,7 @@ impl Parser<'_> {
     }
 
     /// The declared return type's name and a sample value of that type, for
-    /// a completion that has to write a tail value (recheck25 P2-07).
+    /// a completion that has to write a tail value.
     pub(super) fn declared_tail_names(&self) -> (&'static str, &'static str) {
         let declared = self
             .function_return_type
@@ -200,7 +200,7 @@ impl Parser<'_> {
     }
 
     /// Whether a block-level value tail is already the current expression
-    /// (an unfinished group inside a tail expression, recheck26 P2-05).
+    /// (an unfinished group inside a tail expression).
     pub(super) fn in_top_level_tail(&self) -> bool {
         self.function_block_depth <= 1 && self.open_closers.contains(&Closer::TailExpr)
     }
@@ -208,14 +208,14 @@ impl Parser<'_> {
     /// The type the innermost enclosing construct requires of the
     /// expression being parsed, from the ordered constraint stack: an inner
     /// operator's operand requirement is nearer than the outer call slot
-    /// that contains it (recheck28 P2-07, review29 P2-03).
+    /// that contains it.
     pub(super) fn enclosing_requirement(&self) -> Option<HType> {
         self.enclosing_constraint()
             .and_then(|constraint| constraint.required)
     }
 
     /// The innermost constraint entry with its origin, for a completion that
-    /// must name the construct holding the requirement (review30 P2-05).
+    /// must name the construct holding the requirement.
     pub(super) fn enclosing_constraint(&self) -> Option<Constraint> {
         self.constraints.last().copied()
     }
@@ -223,11 +223,11 @@ impl Parser<'_> {
     /// The requirement of the operand to the right of `op` given the parsed
     /// left operand: arithmetic and ordering need `Int`, `&&`/`||` need
     /// `Bool`, and `==`/`!=` take the left operand's own type, leaving the
-    /// choice open when that type is not known from syntax (review29 P2-02).
+    /// choice open when that type is not known from syntax.
     pub(super) fn binary_rhs_constraint(&self, op: BinOp, lhs: &Expr) -> Option<HType> {
         // The operand rule comes from `HType::binary_operand`; `Eq`/`Ne`
         // report `Unit` there because either value type fits, so those two
-        // take the left operand's own syntactic type (review29 P2-02, task 9).
+        // take the left operand's own syntactic type.
         match HType::binary_operand(op) {
             HType::Unit => match self.static_type(lhs) {
                 Some(HType::Int) => Some(HType::Int),
@@ -242,8 +242,7 @@ impl Parser<'_> {
     /// whose result type cannot satisfy the position around it, such as a
     /// comparison in an `Int` call slot (`accept(true == (true`), together
     /// with the number of open `(` that expression contains. `None` when
-    /// every operator result fits its outer position (review29 P2-02,
-    /// reopened).
+    /// every operator result fits its outer position.
     pub(super) fn enclosing_result_replacement(&self) -> Option<(String, usize)> {
         for enclosing in &self.enclosing_results {
             let Some(required) = enclosing.outer else {
@@ -276,7 +275,7 @@ impl Parser<'_> {
     /// Help for replacing the enclosing operator expression with a value of
     /// the required type: the replacement removes the open `(` inside that
     /// expression, so they are dropped from the owed closer list and only
-    /// the closers around the expression remain (review29 P2-02, reopened).
+    /// the closers around the expression remain.
     pub(super) fn eof_replace_expression_help(&self, replacement: &str, parens: usize) -> String {
         self.eof_help_for_accounted(
             &self.open_closers,
@@ -290,7 +289,7 @@ impl Parser<'_> {
     /// When the expression inside an unfinished group has a type different
     /// from the slot or operand type around the group, the phrase that
     /// replaces it with a value of the required type. `None` when the types
-    /// match or the inner type is unknown (recheck28 P2-07).
+    /// match or the inner type is unknown.
     pub(super) fn group_inner_replacement(&self, inner: &Expr) -> Option<String> {
         let required = self.enclosing_requirement()?;
         let inner_type = self.static_type(inner)?;
@@ -308,7 +307,7 @@ impl Parser<'_> {
     }
 
     /// The index of the `Closer::Block` marker of the condition currently
-    /// being parsed, if the parser is inside one (recheck27 P2-08).
+    /// being parsed, if the parser is inside one.
     pub(super) fn condition_base(&self) -> Option<usize> {
         self.open_closers
             .iter()
@@ -384,11 +383,11 @@ impl Parser<'_> {
     }
 
     /// Help for an unfinished parenthesised expression at end of file when it
-    /// is the block's own value (recheck26 P2-05, recheck27 P2-06).
+    /// is the block's own value.
     ///
     /// An enclosing operator or call slot decides whether the value inside
     /// the parentheses fits before the group closes, so the replacement of
-    /// a mismatched literal is named first (recheck28 P2-07).
+    /// a mismatched literal is named first.
     pub(super) fn eof_grouped_value_help(&self, inner: &Expr) -> String {
         let tail = self.eof_grouped_value_tail(inner);
         match self.group_inner_replacement(inner) {
@@ -418,8 +417,8 @@ impl Parser<'_> {
         }
         // An enclosing operator decides the whole expression's type; closing
         // the group is the right completion there, not rewriting the literal
-        // inside it (recheck27 P2-06). Without one, a group that is a call
-        // argument produces the callee's return type (recheck28 P2-07).
+        // inside it. Without one, a group that is a call
+        // argument produces the callee's return type.
         let overall_result = self
             .enclosing_results
             .first()
@@ -502,9 +501,8 @@ impl Parser<'_> {
     }
 
     /// Help for an unfinished parenthesised expression at end of file inside a
-    /// nested block (recheck26 P2-05, recheck27 P2-06); a mismatched inner
-    /// value under an enclosing operator or call slot is replaced first
-    /// (recheck28 P2-07).
+    /// nested block; a mismatched inner
+    /// value under an enclosing operator or call slot is replaced first.
     pub(super) fn eof_grouped_nested_help(&self, inner: &Expr) -> String {
         let tail = self.eof_grouped_nested_tail(inner);
         match self.group_inner_replacement(inner) {
@@ -565,13 +563,13 @@ impl Parser<'_> {
     }
 
     /// Chooses the end-of-file help for an unfinished group by the position
-    /// it sits in (recheck27 P2-06, P2-08).
+    /// it sits in.
     pub(super) fn eof_group_end_help(&self, inner: &Expr) -> String {
         if let Some(block) = self.condition_base() {
             // The condition's own result type decides whether the condition
             // must be replaced; when that result is already `Bool`, a
             // mismatched literal inside the group is replaced instead of
-            // rewriting the whole condition (review29 P2-02, reopened).
+            // rewriting the whole condition.
             let condition_type = self
                 .enclosing_results
                 .first()
@@ -582,7 +580,7 @@ impl Parser<'_> {
             }
             // A condition that is already `Bool` can still hold a nested
             // operator whose result does not fit its operand position, such
-            // as the equality in `if 1 < (2 == (3` (review29 reopened).
+            // as the equality in `if 1 < (2 == (3`.
             if let Some((replacement, parens)) = self.enclosing_result_replacement() {
                 return self.eof_replace_expression_help(&replacement, parens);
             }
@@ -604,7 +602,7 @@ impl Parser<'_> {
         }
         // A group that is the value of `return` names what the declared
         // return type still needs; a unit or `main` return cannot carry a
-        // value at all, so only removing it is offered (recheck28 P2-08).
+        // value at all, so only removing it is offered.
         if let Some(return_index) = self
             .open_closers
             .iter()
@@ -613,7 +611,7 @@ impl Parser<'_> {
             if !self.function_returns_value || self.function_is_main {
                 // Removing the whole value also drops the parentheses it
                 // opened: the completion only adds `return;` and the block
-                // closers outside the value (review29 P2-05).
+                // closers outside the value.
                 let outside = &self.open_closers[..return_index];
                 return self.eof_help_for(outside, "", "remove the value and write `return;`", &[]);
             }
@@ -645,9 +643,9 @@ impl Parser<'_> {
         // A group inside a call argument or a statement candidate is not a
         // value tail, but its inner literal may still fail the enclosing
         // slot or operand, so the replacement is named before closing
-        // (recheck28 P2-07). When an enclosing operator's result itself
+        // When an enclosing operator's result itself
         // conflicts with the position around it, the whole expression is
-        // replaced instead (review29 P2-02, reopened).
+        // replaced instead.
         if let Some((replacement, parens)) = self.enclosing_result_replacement() {
             return self.eof_replace_expression_help(&replacement, parens);
         }
@@ -681,7 +679,7 @@ impl Parser<'_> {
 
     /// Help for `return` with its value followed by end of file: the value's
     /// type must fit the declared return type, and a unit or `main` return
-    /// cannot carry a value at all (recheck26 P2-06, recheck27 P2-07).
+    /// cannot carry a value at all.
     pub(super) fn after_return_value_eof(&self, value: &Expr) -> String {
         let declared = self
             .function_return_type
@@ -725,7 +723,7 @@ impl Parser<'_> {
         if self.function_is_main || !self.function_returns_value {
             // A unit or `main` return cannot carry a value at all: retaining
             // it would fail with E1101 for a literal or E1111 for `print`,
-            // so only the removal is valid (recheck27 P2-07).
+            // so only the removal is valid.
             return format!(
                 "remove the value and write `return;`, and close the remaining open blocks with {closers}.",
                 closers = self.eof_help_closers(),
@@ -736,8 +734,7 @@ impl Parser<'_> {
             (Some(HType::Bool), Some(Type::Bool)) => true,
             (Some(HType::Int) | Some(HType::Bool) | Some(HType::Unit), _) => false,
             // A string literal is not a value: the return operand must be a
-            // value of the declared type, so it calls for a replacement
-            // (recheck28 P2-08).
+            // value of the declared type, so it calls for a replacement.
             (None, _) if matches!(value_kind(value), ExprKind::Str(_)) => false,
             _ => true,
         };
@@ -755,7 +752,7 @@ impl Parser<'_> {
         if nested {
             // A `return` inside a conditional or loop branch does not end
             // every path: the function still owes a tail value before its
-            // own closing brace (recheck26 P2-06, recheck27 P2-07).
+            // own closing brace.
             return format!(
                 "write `;` at the end of the file after `return`, {inner_clause}give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
             );
@@ -786,7 +783,7 @@ impl Parser<'_> {
 
     /// At end of file after a condition whose type is `Int`, name the
     /// `Bool` condition and the owed block, with the tail and illegal `main`
-    /// completion the shared helper adds (recheck26 P2-06, recheck27 P2-08).
+    /// completion the shared helper adds.
     pub(super) fn eof_condition_help(&self, cond: &Expr) -> Option<Diagnostic> {
         let suffix = match self.static_type(cond) {
             Some(HType::Int) => {
@@ -822,12 +819,11 @@ impl Parser<'_> {
     /// expression is inspected through parentheses so a grouped `print` or
     /// call is classified like the ungrouped form, and a grouped expression
     /// that is terminated as a statement says to remove the parentheses
-    /// first (recheck25 P2-06, P2-07).
+    /// first.
     pub(super) fn eof_value_tail_help(&self, expr: &Expr) -> String {
         let (declared, sample) = self.declared_tail_names();
         // A `main` that declared parameters or a return type cannot be
-        // completed into a legal program at all: name the removal
-        // (recheck24 P2-07, recheck25 P2-07).
+        // completed into a legal program at all: name the removal.
         if self.function_main_has_parameters || self.function_main_has_return_type {
             return "remove the illegal parts of the `main` signature at the end of the file and write `fn main() { }`; `main` takes no parameters and declares no return type."
                 .to_string();
@@ -845,7 +841,7 @@ impl Parser<'_> {
         // A block nested inside the function body discards its own tail, so
         // the value here cannot become the function's tail; every inner
         // closer, the tail value and the function body's `}` are named
-        // explicitly (recheck25 P2-07).
+        // explicitly.
         if self.function_block_depth > 1 {
             let inner_blocks = self.function_block_depth as usize - 1;
             if self.function_returns_value {
@@ -882,7 +878,7 @@ impl Parser<'_> {
         if self.function_is_main {
             // A grouped `print` or call is a valid unit tail, but terminating
             // it as a statement means removing the parentheses first: a
-            // parenthesised call is not a statement (recheck25 P2-06).
+            // parenthesised call is not a statement.
             if grouped {
                 if is_print {
                     return "remove the parentheses around the `print(...)`, write `;` after the `print(...)` and close the block with `}`; `main` has no return type."
@@ -910,7 +906,7 @@ impl Parser<'_> {
             // The value is the function's tail when its type matches; a
             // mismatched literal needs a replacement of that type, and a call
             // needs either its value as the tail or a statement plus a tail
-            // value (recheck24 P2-07, recheck25 P2-06).
+            // value.
             if is_call {
                 if grouped {
                     return format!(

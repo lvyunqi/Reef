@@ -74,9 +74,9 @@ pub const MAX_NESTING_DEPTH: u32 = 512;
 /// One still-open delimiter or pending completion recorded while parsing.
 ///
 /// The end-of-file help reads this stack to name every closer that is still
-/// owed (recheck9 item 2, recheck10, recheck11 A4), and the markers record
+/// owed, and the markers record
 /// the enclosing construct so a value-returning function's completion still
-/// writes a tail value before its own closing brace (recheck25 P2-07).
+/// writes a tail value before its own closing brace.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Closer {
     /// A block's closing `}`.
@@ -87,7 +87,7 @@ enum Closer {
     Semicolon,
     /// An expression that started as a call or `print`, so it is a statement
     /// candidate while it stays a bare call; a binary operator turns it into
-    /// a tail value at block level (recheck26 P2-05).
+    /// a tail value at block level.
     Stmt,
     /// A block that still has to be opened and closed (`{ }`), such as the
     /// body after an `if` or `while` condition.
@@ -127,7 +127,7 @@ struct FunctionSig {
 /// Only the shape the grammar accepts at top level is read: `fn NAME (
 /// [param {, param}] ) [-> type] block`. A declaration that does not fit is
 /// skipped rather than trusted, so a malformed prefix can never supply a
-/// wrong arity to a completion (recheck27 P2-09).
+/// wrong arity to a completion.
 fn scan_function_signatures(tokens: &[Token]) -> std::collections::HashMap<String, FunctionSig> {
     let mut map = std::collections::HashMap::new();
     let mut i = 0usize;
@@ -256,8 +256,7 @@ fn close_braces(count: usize) -> String {
 
 /// One enclosing operator expression while its right operand is parsed: what
 /// the operator produces, what the position around it requires, where the
-/// open construct started and how many calls enclosed it when it started
-/// (review29 P2-02, review30 P2-01).
+/// open construct started and how many calls enclosed it when it started.
 #[derive(Clone, Copy)]
 struct EnclosingResult {
     result: HType,
@@ -269,7 +268,7 @@ struct EnclosingResult {
 /// One call whose argument list is being parsed: the callee name, and the
 /// index of the argument being parsed while one is open. The stack of frames
 /// replaces the three parallel stacks (callee, argument index, current call)
-/// that had to be kept in step by hand (review30 engineering item 3).
+/// that had to be kept in step by hand (engineering 3).
 struct CallFrame {
     callee: String,
     /// Index of the argument being parsed while one is open, used by the
@@ -282,7 +281,7 @@ struct CallFrame {
 
 /// One entry in the parser's ordered constraint stack: the type a construct
 /// requires of the expression being parsed, and which construct placed it so
-/// end-of-file help can name the right repair (review30 P2-05).
+/// end-of-file help can name the right repair.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Constraint {
     required: Option<HType>,
@@ -291,7 +290,7 @@ struct Constraint {
 
 /// The construct that placed a constraint. A `print` inside an `Int` position
 /// must move before that construct, which is not a `let` when the position is
-/// a `return` value or an assignment (review30 P2-05).
+/// a `return` value or an assignment.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ConstraintOrigin {
     /// The initializer of an annotated `let`.
@@ -312,68 +311,67 @@ struct Parser<'a> {
     /// The closing tokens still owed at the current point, innermost last,
     /// together with markers for the enclosing constructs. Used to make the
     /// end-of-file help name what still has to be closed and to put a
-    /// required tail value before the function's last brace (recheck25
-    /// P2-07).
+    /// required tail value before the function's last brace.
     open_closers: Vec<Closer>,
     /// Current nesting depth of expressions and blocks.
     depth: u32,
     /// How many of the open levels are blocks. Used to choose the E0204
     /// help when the block depth alone has exhausted the bound and the next
-    /// level is a leaf that cannot be simplified (recheck7 A6).
+    /// level is a leaf that cannot be simplified.
     block_depth: u32,
     /// The signature of the function whose body is being parsed, so an
     /// end-of-file help knows whether a completion it suggests would pass
-    /// the checker (recheck22 P2-04): a `main` that already declared
+    /// the checker: a `main` that already declared
     /// parameters or a return type cannot be fixed by appending a body, and
     /// a bare `return;` in a value-returning function leaves E1107.
     function_is_main: bool,
     function_returns_value: bool,
     /// Whether the enclosing function's declared return type is `Int` or
     /// `Bool`, so a value-tail completion in a value-returning function can
-    /// name that type instead of a generic tail (recheck23 P2-06).
+    /// name that type instead of a generic tail.
     function_return_type: Option<Type>,
     /// How many blocks are open inside the current function body: 1 is the
     /// body itself, 2 or more is a nested block whose tail is discarded by
     /// the enclosing statement, so a value there cannot become the
-    /// function's tail (recheck23 P2-06).
+    /// function's tail.
     function_block_depth: u32,
     /// Whether the current function body belongs to `main` and `main` was
     /// declared with parameters, so an EOF inside its body still has to name
-    /// the removal (recheck23 P2-06).
+    /// the removal.
     function_main_has_parameters: bool,
     /// Whether the current function body belongs to `main` and `main`
     /// declared a return type, so an EOF inside its body names the removal
-    /// too (recheck24 P2-07).
+    /// too.
     function_main_has_return_type: bool,
     /// Every function signature in the file, pre-scanned from the top-level
     /// `fn` declarations before parsing, so an end-of-file call completion
     /// can name the declared arity and parameter types even when the callee
-    /// is declared later (recheck27 P2-09).
+    /// is declared later.
     declared: std::collections::HashMap<String, FunctionSig>,
     /// Result type, outer requirement, the length of `open_closers` and the
     /// call depth when each enclosing operator started its right operand,
     /// outermost first, so a group cut off at end of file knows what the
     /// whole expression produces instead of guessing from the inner literal
-    /// (recheck27 P2-06) and can tell whether that result fits the position
-    /// around the operator (review29 P2-02, reopened). The call depth lets a
+    /// and can tell whether that result fits the position
+    /// around the operator. The call depth lets a
     /// condition tell an operator that produces its own value from one inside
-    /// a call argument (review30 P2-01).
+    /// a call argument.
     enclosing_results: Vec<EnclosingResult>,
     /// Calls whose argument lists are being parsed, innermost last. Each
     /// frame names its callee and, while an argument is being parsed, that
     /// argument's index, so a nested argument cut off at end of file can
-    /// complete the enclosing calls (recheck27 P2-09, recheck28 P2-10).
+    /// complete the enclosing calls.
     calls: Vec<CallFrame>,
     /// Visible local bindings in the function body being parsed, innermost
     /// last, so an unfinished group around a variable knows its type instead
-    /// of reading it as an unknown (recheck28 P2-07).
+    /// of reading it as an unknown.
     locals: Vec<(String, HType)>,
     /// Type requirements of enclosing constructs in source order: operator
     /// operands, call argument slots, `let` annotations and return types,
     /// innermost last. `None` records a position that places no type
     /// requirement (a `print` argument or an equality operand whose sibling
     /// type is unknown), which hides any outer requirement from a group
-    /// inside it (review29 P2-02, P2-03).
+    /// inside it.
     constraints: Vec<Constraint>,
 }
 
@@ -400,8 +398,8 @@ impl Parser<'_> {
     /// help asks for the missing text (and any still-open closers) — except
     /// for a prefix that cannot be completed into a legal program by
     /// appending text, such as a started `main` parameter list, where it
-    /// names the removal instead (recheck21 P3-05). A real token gets the
-    /// ordinary write-or-remove help (review-9a99154 3, recheck9 item 2).
+    /// names the removal instead. A real token gets the
+    /// ordinary write-or-remove help.
     fn unexpected(&self, what: &str) -> Diagnostic {
         self.unexpected_with(what, &[])
     }
@@ -491,7 +489,7 @@ impl Parser<'_> {
         // The parameter list's closing parenthesis is owed from here until
         // the matching `)` is consumed, so an end-of-file error inside the
         // list (for example `fn main(x` missing its `:`) still names the
-        // `)` the fix must add (recheck10).
+        // `)` the fix must add.
         self.open_closers.push(Closer::Body);
         self.open_closers.push(Closer::Paren);
         let parameters = self.parameter_list(&name);
@@ -524,7 +522,7 @@ impl Parser<'_> {
         // At end of file a `main` that already declared parameters or a
         // return type cannot be completed into a legal program by appending
         // a body: the checker would reject it with E1006, so the help names
-        // the removal instead (recheck22 P2-04).
+        // the removal instead.
         if is_main
             && self.peek().kind == TokenKind::Eof
             && (has_parameters || return_type.is_some())
@@ -593,7 +591,7 @@ impl Parser<'_> {
     /// closing `)`.
     ///
     /// Split from `function` so the caller can record the owed `)` in
-    /// `open_closers` across every early return from the list (recheck10).
+    /// `open_closers` across every early return from the list.
     fn parameter_list(&mut self, function_name: &str) -> Result<Vec<Param>, Diagnostic> {
         let is_main = function_name == "main";
         let mut params = Vec::new();
@@ -655,7 +653,7 @@ impl Parser<'_> {
                 // started a parameter cannot be completed into a legal
                 // program: at end of file the help names the removal, which
                 // is valid at the failure point and passes the checker
-                // (REQ-072, recheck18 item 3).
+                // (REQ-072).
                 if is_main && self.peek().kind == TokenKind::Eof {
                     return Err(self.main_parameter_at_eof("`:` after the parameter name"));
                 }
@@ -726,7 +724,7 @@ impl Parser<'_> {
     /// Reports an end-of-file completion inside a non-`main` parameter list
     /// that already reached the limit of REQ-042: adding another parameter
     /// would fail `E0205`, so the help names the removal that leaves a legal
-    /// declaration (review30 P3-01).
+    /// declaration.
     ///
     /// `extra_started` is whether the next parameter has begun (its name or
     /// `: type` is already written); removing only the comma would then leave
@@ -769,7 +767,7 @@ impl Parser<'_> {
     ///
     /// Completing `fn main(x` into `fn main(x: Int) { }` leaves a program
     /// the checker rejects with `E1006`, so the help names the removal
-    /// instead (REQ-072, recheck18 item 3).
+    /// instead (REQ-072).
     fn main_parameter_at_eof(&self, what: &str) -> Diagnostic {
         Diagnostic::new(
             codes::E0201,
@@ -808,13 +806,11 @@ impl Parser<'_> {
     }
 
     /// A function name for a completion sample that no declaration already
-    /// uses, so the suggested prefix is not a duplicate definition
-    /// (recheck28 P2-11).
+    /// uses, so the suggested prefix is not a duplicate definition.
     fn fresh_function_name(&self) -> String {
         // Try the short names first, then a numbered suffix; every
         // candidate is checked against the declarations, so the sample never
-        // repeats an existing function name or the builtin `print`
-        // (recheck28 P2-11, review29 P3-01).
+        // repeats an existing function name or the builtin `print`.
         for candidate in ["f", "g", "h", "i"] {
             if !self.declared.contains_key(candidate) {
                 return candidate.to_string();
@@ -830,12 +826,10 @@ impl Parser<'_> {
     }
 
     /// A parameter name for a completion sample that the function does not
-    /// already declare, so the suggested prefix is not a duplicate name
-    /// (recheck28 P2-11).
+    /// already declare, so the suggested prefix is not a duplicate name.
     fn fresh_parameter_sample(&self, params: &[Param]) -> String {
         // Try the short names first, then numbered ones, checking every
-        // candidate against the parameters the list already declares
-        // (recheck28 P2-11, review29 P3-01).
+        // candidate against the parameters the list already declares.
         for candidate in ["y", "z", "w"] {
             if !params.iter().any(|param| param.name == candidate) {
                 return format!("{candidate}: Int");
@@ -917,9 +911,9 @@ fn too_deep(location: Location) -> Diagnostic {
 /// E0204 for a block that would nest past the bound, or for an expression
 /// whose open blocks alone already use every level. A run of nested blocks
 /// has no expression to split, so its help names fewer nested blocks
-/// (recheck6 A4, recheck7 A6). `open_blocks` is the number of blocks open
+/// `open_blocks` is the number of blocks open
 /// before the refused one, so `open_blocks - MAX + 1` is the least number
-/// of them to remove (recheck11 A6).
+/// of them to remove.
 fn too_deep_block(location: Location, open_blocks: u32) -> Diagnostic {
     let opened = open_blocks.saturating_sub(MAX_NESTING_DEPTH) + 1;
     Diagnostic::new(

@@ -41,8 +41,7 @@ impl HType {
     }
 
     /// The type an operator produces from its operands, shared by the parser's
-    /// syntactic view and the type checker, so the two cannot disagree
-    /// (review29 task 9).
+    /// syntactic view and the type checker, so the two cannot disagree.
     pub fn binary_result(op: BinOp) -> Self {
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => HType::Int,

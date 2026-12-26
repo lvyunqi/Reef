@@ -308,7 +308,7 @@ pub(super) fn operand_article(ty: HType) -> String {
 /// The article depends on the type name, not on the noun after it: every
 /// type name in M1 starts with a vowel or a consonant that fixes the
 /// article, so a template that hard-codes "a `{}`" reads "a `Int`" or
-/// "an `Bool`" (recheck20).
+/// "an `Bool`".
 pub(super) fn type_article(ty: HType) -> String {
     match ty {
         HType::Int => "an `Int`".to_string(),
@@ -323,8 +323,7 @@ pub(super) fn print_where_value_in(
     parenthesised: bool,
 ) -> Diagnostic {
     // Moving `(print(1));` verbatim to statement position would be E0202, so
-    // a parenthesised `print` is told to drop the parentheses first
-    // (recheck12 A4).
+    // a parenthesised `print` is told to drop the parentheses first.
     let statement = if parenthesised {
         "remove the parentheses around the `print` and run it as a statement"
     } else {
@@ -407,8 +406,7 @@ pub(super) fn print_where_value_in(
         // An operand of an operator: the operand type is known for `-`, `!`,
         // arithmetic, ordering and `&&`/`||`, and for the first side of
         // `==`/`!=` when the other side's type is known. Name that type (or
-        // say which comparable type) and the comparison step for `==`/`!=`
-        // (recheck12 A4).
+        // say which comparable type) and the comparison step for `==`/`!=`.
         Context::Operand(wanted) => Diagnostic::new(
             codes::E1111,
             location,
@@ -462,7 +460,7 @@ pub(super) fn print_where_value_in(
         ),
         // The operand of an operator whose own result cannot satisfy the
         // surrounding position: name the operand's type, the statement step,
-        // and how to make the position valid (recheck12 A4).
+        // and how to make the position valid.
         Context::OperandCut {
             wanted,
             peer,
@@ -485,7 +483,7 @@ pub(super) fn print_where_value_in(
             };
             // A comparison with a unit sibling must move both calls to
             // statements and compare two values; with a known value sibling
-            // only this operand is replaced (recheck25 P2-02).
+            // only this operand is replaced.
             let help = match (wanted, peer) {
                 (Some(ty), Some(HType::Unit)) => {
                     let unwrap = if peer_wrapped {
@@ -532,7 +530,7 @@ pub(super) fn print_where_value_in(
                     )
                 }
                 // The repaired side's own type decides the sibling's type,
-                // not the comparison's `Bool` result (recheck28 P2-02).
+                // not the comparison's `Bool` result.
                 (None, Some(ty)) => {
                     let replacement = if own == HType::Unit { ty } else { own };
                     join_step(
@@ -584,13 +582,13 @@ pub(super) fn print_where_value_in(
 
 /// E1105 for a unit-valued unannotated `let` initializer. A parenthesised
 /// expression moved to a statement as `(g());` would be E0202, so the help
-/// says to drop the parentheses first (recheck6 A3). An annotated `let`
+/// says to drop the parentheses first. An annotated `let`
 /// goes through `unit_where_value_parenthesised` with `Expected`, which
-/// keeps the expected type in the help (recheck11 A5).
+/// keeps the expected type in the help.
 pub(super) fn unit_where_value_for_init(location: Location, init: &ast::Expr) -> Diagnostic {
     // Moving the call to a statement drops the initializer, so the help names
     // the value that keeps the binding instead of only saying to use the
-    // expression as a statement (recheck23 P2-05).
+    // expression as a statement.
     if is_parenthesised(init) {
         return Diagnostic::new(
             codes::E1105,
@@ -613,7 +611,7 @@ pub(super) fn unit_where_value_for_init(location: Location, init: &ast::Expr) ->
 /// value is required. Moving `(g());` verbatim to statement position would
 /// be E0202, because an expression statement must be an unwrapped call
 /// (REQ-014); the help says to drop the parentheses first and still supply
-/// the value the position needs (recheck8 A4, review-9a99154 3).
+/// the value the position needs.
 pub(super) fn unit_where_value_parenthesised(
     location: Location,
     context: Context,
@@ -689,8 +687,7 @@ pub(super) fn unit_where_value_parenthesised(
 
 /// E1105 for a unit value in the operand of `return` in a function that
 /// returns a value: the operand will not come back, so the help names the
-/// value to return and, for a parenthesised call, the statement step first
-/// (review-9a99154 3).
+/// value to return and, for a parenthesised call, the statement step first.
 pub(super) fn unit_return_where_value(
     location: Location,
     needed: HType,
@@ -816,8 +813,8 @@ pub(super) fn string_outside_print(location: Location, context: Context) -> Diag
                 // position: the operator produces `result` while the
                 // position needs `needed`, so the help names both edits.
                 // A unit or value peer still needs its own replacement
-                // (recheck22 P2-02), and a grouped peer is unwrapped before
-                // it moves to a statement (recheck23 P3-01).
+                // , and a grouped peer is unwrapped before
+                // it moves to a statement.
                 let step = outer_need_step(kind, needed, result, source, produces);
                 match (wanted, peer) {
                     (Some(ty), Some(peer_ty)) if peer_ty != HType::Unit && peer_ty != ty => join_step(&format!(
@@ -890,8 +887,7 @@ pub(super) fn bare_return_in_value_function(
     body: &ast::Block,
 ) -> Diagnostic {
     // Removing the return type is a local edit only when no reachable tail,
-    // other value return or recursive use would break in a unit function
-    // (recheck25 P2-05, recheck26 P2-04).
+    // other value return or recursive use would break in a unit function.
     let tail_is_reachable = body.tail.is_some() && block_completes(body);
     let other_value_returns = block_has_value_return(body);
     let recursive = body_calls_own_name(body, name);
@@ -899,8 +895,7 @@ pub(super) fn bare_return_in_value_function(
     let help = if tail_is_reachable || other_value_returns {
         if completes && !tail_is_reachable {
             // Fixing this bare return alone leaves the body able to reach its
-            // closing brace without a value, so the tail step is named too
-            // (recheck28 P2-06).
+            // closing brace without a value, so the tail step is named too.
             format!(
                 "return a value of type `{}`, as in `return {};`, and add a tail value of type `{}` before the closing brace on the completing path.",
                 return_type.name(),

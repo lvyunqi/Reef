@@ -27,7 +27,7 @@ GENERATOR_VERSION = 1
 GENERATED_NAME = "generated_workload_v1.rf"
 # The workloads every measurement attempt must contain, in this order. The
 # CI aggregation compares the records against this list so a substituted or
-# missing workload name is rejected (recheck17 P3-01).
+# missing workload name is rejected.
 EXPECTED_WORKLOADS = (
     "hello.rf",
     "fib.rf",
@@ -118,7 +118,7 @@ def write_text_atomic(path: Path, text: str) -> None:
     rename. The temporary file is removed when an ordinary exception occurs
     before the replacement; a hard termination or a failing cleanup can still
     leave a `.tmp` sibling, and no directory sync makes the rename durable
-    across power loss (recheck16 P3-01, recheck17 P3-03).
+    across power loss.
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     handle = tempfile.NamedTemporaryFile(
@@ -171,7 +171,7 @@ def unescape_mountinfo_path(field: str) -> str:
     Field five of `/proc/self/mountinfo` writes a space as `\040`, a tab as
     `\011`, a newline as `\012` and a backslash as `\134`. Comparing the
     escaped field against a resolved path would miss a mount whose path
-    contains one of those characters (recheck17 P3-04).
+    contains one of those characters.
     """
     out: list[str] = []
     index = 0
@@ -196,7 +196,7 @@ def mount_point_for(path: Path) -> str:
     resolved target inside it. They are compared before formatting: comparing
     the formatted "mount (fstype)" text would let a short mount such as
     `/mnt` lose to `/` only because ` (overlay)` is longer than `/mnt`
-    (recheck16 P3-02, recheck17 P3-04).
+
     """
     best_mount = ""
     best_fstype = "unknown"
@@ -204,7 +204,7 @@ def mount_point_for(path: Path) -> str:
     try:
         # Records are separated by LF only: `str.splitlines()` also breaks on
         # U+2028, U+0085 and vertical tab, which are valid bytes inside a
-        # Linux filename (recheck22 P3-04). Read bytes and split on b"\n",
+        # Linux filename. Read bytes and split on b"\n",
         # decoding each field leniently so a non-UTF-8 path byte cannot break
         # the whole lookup.
         raw = Path("/proc/self/mountinfo").read_bytes()
@@ -218,7 +218,7 @@ def mount_point_for(path: Path) -> str:
         # Linux mountinfo separates fields with single ASCII spaces. Using
         # `str.split()` would also split on Unicode whitespace such as a
         # non-breaking space (U+00A0), which is a valid byte in a Linux
-        # filename and belongs to field five (recheck21 P3-08).
+        # filename and belongs to field five.
         fields = left.split(" ")
         if len(fields) < 5 or not sep:
             continue
@@ -353,11 +353,10 @@ def measure_one(
     # REQ-087 also says the compiler leaves no other files in the working
     # directory. The build runs with cwd=input_dir, so its entry list must be
     # unchanged after the build; a leftover there would otherwise go unseen
-    # because output_dir is the only directory the script inventories
-    # (recheck17 P3-05).
+    # because output_dir is the only directory the script inventories.
     # The digest is taken from the staged bytes and checked again before and
     # after the build; hashing the input only after the build would record a
-    # digest of bytes the compiler may have rewritten (recheck21 P3-07).
+    # digest of bytes the compiler may have rewritten.
     input_sha256 = input_digests[workload]
     inputs_before = sorted(entry.name for entry in input_dir.iterdir())
     if sha256_file(input_dir / workload) != input_sha256:

@@ -206,7 +206,7 @@ pub fn build(args: &[String]) -> i32 {
 /// or a descriptor opened read-only) as success. A duplicate of the standard
 /// output descriptor or handle is wrapped in a `File` so the operating
 /// system's real error is reported: a missing or unwritable standard output
-/// is a driver error, never a silent success (recheck5 01).
+/// is a driver error, never a silent success.
 fn write_stdout(text: &str) -> std::io::Result<()> {
     #[cfg(unix)]
     let owned = {

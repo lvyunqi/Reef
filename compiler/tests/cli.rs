@@ -141,7 +141,7 @@ fn assert_driver_error(run: &Run, fragment: &str) {
 /// other host the only acceptable outcome is the unsupported-host driver
 /// error. A negative assertion that only excludes E0204 could also pass on a
 /// crash or a failed backend, so every accepted nesting control goes through
-/// this check (recheck7 C1).
+/// this check.
 fn assert_build_accepted(dir: &TempDir, label: &str, output: &str, run: &Run) {
     if supported() {
         assert_eq!(run.status, 0, "{label}: stderr:\n{}", run.err());
@@ -531,7 +531,7 @@ fn req_084_build_does_not_execute_program() {
 
 // REQ-084: a build never executes the linked product, even when the linker
 // is a wrapper that produces a program with an observable side effect
-// (recheck12 T4). The `cc` stand-in compiles a small C program that writes a
+// The `cc` stand-in compiles a small C program that writes a
 // marker file at an absolute path outside the build directory when it runs,
 // and writes the program to the partial output. A build that ran either the
 // partial or the final output would create the marker; after the build the
@@ -937,8 +937,7 @@ fn compiler_stream_write_failures_keep_their_exit_statuses() {
     // A standard output opened read-only makes every write fail with EBADF.
     // Rust's buffered Stdout treats EBADF as success, so without the owned
     // descriptor path the three information commands would exit 0 with no
-    // output; they must report a one-line driver error and exit 1 instead
-    // (recheck5 01).
+    // output; they must report a one-line driver error and exit 1 instead.
     let readonly = || {
         fs::File::options()
             .read(true)
@@ -1003,7 +1002,7 @@ fn compiler_stream_write_failures_keep_their_exit_statuses() {
 // REQ-080, REQ-086, REQ-087: a write to a regular file past RLIMIT_FSIZE
 // raises SIGXFSZ, whose default action would terminate the compiler before
 // its error handling and cleanup run. The compiler ignores SIGXFSZ at entry
-// (recheck7 A2): help output to a size-limited file is a driver error with
+// help output to a size-limited file is a driver error with
 // status 1, a usage error keeps status 2 when stderr is size-limited, and a
 // failed object write leaves the old output and no scratch directory.
 
@@ -1515,7 +1514,7 @@ fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
     fs::write(bin.join("rel.o"), &relocatable).expect("write ET_REL sample");
 
     // A structurally valid ET_DYN executable with a valid PT_LOAD and a
-    // PT_INTERP path that starts near the end and runs past it (recheck5 06).
+    // PT_INTERP path that starts near the end and runs past it.
     // File length 192: the two-entry program header table ends at 176, and
     // the interpreter segment at offset 180 with 32 bytes ends at 212.
     let mut interp_sample = vec![0u8; 192];
@@ -1546,7 +1545,7 @@ fn linker_that_succeeds_with_an_empty_file_is_a_clean_link_failure() {
         .expect("metadata before")
         .permissions();
     // A structurally valid ET_DYN with a valid PT_LOAD and an empty PT_INTERP
-    // (p_filesz 0): no loader path, refused by its own rule (recheck6 D2).
+    // (p_filesz 0): no loader path, refused by its own rule.
     let mut empty_interp = vec![0u8; 192];
     empty_interp[0..4].copy_from_slice(b"\x7fELF");
     empty_interp[4] = 2;
@@ -1675,7 +1674,7 @@ fn failed_object_removal_keeps_the_previous_output() {
 // REQ-087: a linker that reports success but leaves extra entries in the
 // scratch directory must not leave them behind after a successful build: a
 // plain extra file and a nested directory without owner write permission are
-// removed before the output is committed (recheck12 B1).
+// removed before the output is committed.
 #[cfg(unix)]
 #[test]
 fn linker_success_cleans_scratch_leftovers() {
@@ -1713,8 +1712,8 @@ fn linker_success_cleans_scratch_leftovers() {
 // REQ-081, REQ-087: a linker that reports success after making its scratch
 // directory un-writable must fail before the commit step, because the
 // intermediate object file cannot be removed: the previous output keeps its
-// bytes, and the failed cleanup is undone so nothing remains (recheck21
-// follow-up). On a host that can remove inside a 0500 directory (root keeps
+// bytes, and the failed cleanup is undone so nothing remains. On a host that can remove inside a
+// 0500 directory (root keeps
 // CAP_DAC_OVERRIDE) the probe is skipped.
 #[cfg(unix)]
 #[test]
@@ -1741,7 +1740,7 @@ fn linker_read_only_scratch_keeps_the_previous_output() {
     let hello = copy_fixture(&dir, "hello.rf");
     let previous = dir.join("prog");
     // Distinctive previous contents and mode, so an identical rebuilt program
-    // replacing this file cannot pass as "untouched" (recheck22 P3-06).
+    // replacing this file cannot pass as "untouched".
     fs::write(&previous, b"previous output bytes").expect("write old output");
     fs::set_permissions(&previous, fs::Permissions::from_mode(0o750)).expect("set old mode");
     let previous_identity = {
@@ -1800,7 +1799,7 @@ fn linker_read_only_scratch_keeps_the_previous_output() {
 // REQ-070, REQ-081, REQ-087: a linker that exits 0 after hard-linking the old
 // output to the partial output path must be refused before any permission
 // change, because chmod on the shared inode would alter the old output's
-// mode even though the build fails (recheck6 B2).
+// mode even though the build fails.
 
 #[cfg(unix)]
 #[test]
@@ -1855,7 +1854,7 @@ fn linker_output_hard_link_to_old_output_keeps_old_mode() {
 // REQ-070, REQ-081, REQ-087: a cc wrapper that hard-links the old output to
 // the partial path must be refused before anything adds a permission bit to
 // it, including the owner-read bit check_linked adds to a 0200 file
-// (recheck7 A1). The old output keeps its 0200 mode (asserted from metadata,
+// The old output keeps its 0200 mode (asserted from metadata,
 // before restoring readability to compare bytes).
 
 #[cfg(unix)]
@@ -2049,7 +2048,7 @@ fn linker_failure_detail_escapes_paths() {
 
     // A tool that quotes only the scratch directory (not the full file path)
     // must still have the directory's LF/CR escaped, because the directory is
-    // one of the paths handed to cc (recheck7 A3). Here the directory name
+    // one of the paths handed to cc. Here the directory name
     // also carries a backslash and a carriage return.
     let odd_dir = "line\ncr\rback\\slash";
     fs::create_dir(dir.join(odd_dir)).expect("create odd directory");
@@ -2087,7 +2086,7 @@ fn linker_failure_detail_escapes_paths() {
 
 // REQ-090: a linker failure detail that quotes the output directory (the
 // scratch directory's parent) or a directory whose name is a single backslash
-// escapes each path exactly once (recheck8 A1).
+// escapes each path exactly once.
 
 #[cfg(unix)]
 #[test]
@@ -2169,7 +2168,7 @@ fn linker_failure_detail_escapes_its_output_directory() {
 // REQ-087: a linker that leaves a partial output and takes the write
 // permission away from the scratch directory still exits with a clean link
 // failure: the compiler restores its own directory's owner bits, removes the
-// temporary files, and leaves the old output untouched (recheck8 A2).
+// temporary files, and leaves the old output untouched.
 
 #[cfg(unix)]
 #[test]
@@ -2212,7 +2211,7 @@ fn linker_failure_restores_scratch_permissions_and_cleans_up() {
     );
 }
 
-// recheck28 P2: a failed linker that leaves a nested directory inside the
+// a failed linker that leaves a nested directory inside the
 // scratch directory at mode 0500 holding a file must still leave nothing
 // behind: the failure cleanup restores the owner access bits of the whole
 // tree before removing it.
@@ -2288,7 +2287,7 @@ fn linker_failure_removes_a_restricted_nested_directory() {
 // REQ-084, REQ-087: a linker that exits 0 after leaving a symbolic link, a
 // dangling symbolic link, or a directory at the temporary output path is a
 // clean link failure: the old output and the link target keep their bytes
-// and permissions, and the scratch directory is removed (recheck8 C6).
+// and permissions, and the scratch directory is removed.
 
 #[cfg(unix)]
 #[test]
@@ -2379,7 +2378,7 @@ fn linker_symlink_and_directory_products_are_refused_and_cleaned_up() {
 // REQ-084, REQ-087: ELF products the kernel would reject are refused even
 // when the remaining structure is valid: a PT_INTERP segment whose last byte
 // is not NUL, one longer than 4096 bytes, and a program header table longer
-// than 65536 bytes (review-9a99154 1). The old output keeps its bytes and
+// than 65536 bytes. The old output keeps its bytes and
 // permissions and the scratch directory is removed.
 
 #[cfg(unix)]
@@ -3103,7 +3102,7 @@ fn nesting_bound_prefers_syntax_errors_over_the_depth_limit() {
         "a block nesting error should suggest reducing blocks: {:?}",
         run.err()
     );
-    // recheck7 A6: when the 512 open levels are blocks, a literal after
+    // when the 512 open levels are blocks, a literal after
     // them is the 513th level; the help names the outer blocks because a
     // literal has nothing to simplify or split. Dropping one nested block
     // makes the same statement fit.
@@ -3155,7 +3154,7 @@ fn nesting_bound_prefers_syntax_errors_over_the_depth_limit() {
 
     // An empty body and a bare `return;` inside 512 blocks open no new level
     // and stay inside the bound: on the supported host the build must exit 0
-    // with silent streams and produce the output (recheck7 C1).
+    // with silent streams and produce the output.
     for (name, body) in [("empty", ""), ("return", "return;")] {
         let source = format!("fn main() {}{}{}", "{".repeat(512), body, "}".repeat(512));
         let input = write_source(&dir, &format!("{name}.rf"), &source);
@@ -3174,7 +3173,7 @@ fn nesting_bound_prefers_syntax_errors_over_the_depth_limit() {
 // enclosing fold adds its own level above the taller operand. The 510/511
 // nested-call boundary and both argument orders of `pick` are checked with
 // the exact text and JSON location of the refused token, and each accepted
-// side must really build on a supported host (recheck7 C1).
+// side must really build on a supported host.
 
 #[test]
 fn nesting_limit_counts_call_arguments_by_the_tallest() {
@@ -3254,7 +3253,7 @@ fn nesting_limit_counts_call_arguments_by_the_tallest() {
 
 // REQ-041: a call inside a run of blocks puts its argument at the level past
 // the bound. Reducing one block keeps the call, while splitting the argument
-// into a `let` cannot help, so the help must name the blocks (recheck8 A9).
+// into a `let` cannot help, so the help must name the blocks.
 // 510 blocks build; 511 report E0204 at the argument on line 2, and the
 // control with one fewer block builds too.
 
@@ -3299,7 +3298,7 @@ fn main() {}{}f(1);{}",
         run.err()
     );
 
-    // recheck11 A6: 513 nested blocks starting at the function body need one
+    // 513 nested blocks starting at the function body need one
     // block removed, not two, because the function's own body is one of the
     // 513 open blocks. And 511 parentheses around a value in a let are an
     // expression nesting, so the help suggests simplifying the expression
@@ -3320,7 +3319,7 @@ fn main() {}{}f(1);{}",
         "the help must not overcount: {:?}",
         run.err()
     );
-    // recheck12 C2: the count belongs to the first refusal, not to the whole
+    // the count belongs to the first refusal, not to the whole
     // input. 514 nested blocks are refused at the same 513th `{` as 513 of
     // them, and the help names the same one block: the compiler stops at the
     // first level past the bound instead of counting the rest of the file.
@@ -3364,7 +3363,7 @@ fn main() {}{}f(1);{}",
         run.err()
     );
 
-    // recheck12 A7: 511 blocks with `let x = (1);` refuse the group's `(`,
+    // 511 blocks with `let x = (1);` refuse the group's `(`,
     // an expression construct of its own, so the help names simplifying the
     // expression rather than removing blocks; `let x = 1;` still parses, and
     // the argument leaf `f(1)` still names the blocks.
@@ -3634,7 +3633,7 @@ fn output_path_must_not_be_the_input() {
 // REQ-081: an existing output that is not a regular file is never replaced.
 // A FIFO, a Unix socket, and a directory are each refused; each keeps its
 // type and its device/inode identity, and the build leaves no scratch file
-// behind (recheck7 C4).
+// behind.
 
 #[cfg(unix)]
 #[test]

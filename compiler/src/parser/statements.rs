@@ -18,7 +18,7 @@ impl Parser<'_> {
         } else if self.peek().kind == TokenKind::Eof {
             // A value-returning function needs a tail value in the block;
             // a main that declared parameters or a return type still needs
-            // the removal (recheck25 P2-07).
+            // the removal.
             if self.function_main_has_parameters || self.function_main_has_return_type {
                 return Err(Diagnostic::new(
                     codes::E0201,
@@ -47,7 +47,7 @@ impl Parser<'_> {
                 // A block nested in a value-returning body (the body of an
                 // `if`, `while`, `loop` or `else`) still owes its own
                 // `{ }`, every inner block's closer, the function's tail
-                // value and the function body's `}` (recheck25 P2-07).
+                // value and the function body's `}`.
                 let inner = self.function_block_depth as usize - 1;
                 let inner_text = if inner == 0 {
                     String::new()
@@ -73,7 +73,7 @@ impl Parser<'_> {
         if self.depth >= MAX_NESTING_DEPTH {
             // The blocks already open fill the bound, so the help counts
             // how many of them must be removed: `block_depth` blocks are
-            // open and the refused one would be the next (recheck11 A6).
+            // open and the refused one would be the next.
             return Err(too_deep_block(location, self.block_depth));
         }
         self.enter_nesting_at(location)?;
@@ -104,7 +104,7 @@ impl Parser<'_> {
                     // A `main` that already declared parameters or a return
                     // type cannot be completed into a legal program by
                     // closing its body: the checker reports E1006. Name the
-                    // removal instead (recheck23 P2-06, recheck24 P2-07).
+                    // removal instead.
                     if self.function_main_has_parameters || self.function_main_has_return_type {
                         return Err(Diagnostic::new(
                             codes::E0201,
@@ -120,8 +120,7 @@ impl Parser<'_> {
                     // A value-returning function body with no tail value at
                     // all would force E1107 if closed as is: name the tail
                     // value and the closer. A nested block also needs its
-                    // own closer before the function's tail (recheck24 P2-07,
-                    // recheck25 P2-07).
+                    // own closer before the function's tail.
                     if self.function_returns_value {
                         let (declared, sample) = self.declared_tail_names();
                         let inner = self.function_block_depth.saturating_sub(1) as usize;
@@ -180,7 +179,7 @@ impl Parser<'_> {
                     // other way is the block's tail value. Recording which
                     // one is being parsed lets an end-of-file error inside
                     // it still name the statement's `;` and the function's
-                    // tail value where they are owed (recheck25 P2-07).
+                    // tail value where they are owed.
                     let statement_like = matches!(self.peek().kind, TokenKind::Print)
                         || (matches!(self.peek().kind, TokenKind::Ident(_))
                             && self.peek_at(1).kind == TokenKind::LParen);
@@ -209,9 +208,9 @@ impl Parser<'_> {
                         // tail is legal only in a function that declares a
                         // return type; otherwise appending `}` leaves a
                         // value in a unit function (E1101) and appending `;`
-                        // to a call is only valid for a call (recheck22
-                        // P2-04). The help is a complete edit that passes the
-                        // checker and never repeats a closer (recheck23 P2-06).
+                        // to a call is only valid for a call. The help is a complete edit that
+                        // passes the
+                        // checker and never repeats a closer.
                         let what = "`;` after the statement or `}` to close the block";
                         let help = self.eof_value_tail_help(&expr);
                         return Err(Diagnostic::new(
@@ -283,7 +282,7 @@ impl Parser<'_> {
         self.bump();
         // While the initializer is parsed, its closing `;` is owed, so an
         // end-of-file error inside it lists `;` before the enclosing `}`
-        // (recheck12 A6: `fn main() { let n = (1` needs `);}`).
+        // (`fn main() { let n = (1` needs `);}`).
         self.open_closers.push(Closer::Semicolon);
         let initializer_requirement = ty.map(|annotation| match annotation {
             Type::Int => HType::Int,
@@ -333,7 +332,7 @@ impl Parser<'_> {
             }
             // A unit initializer (a `print` or a call that returns nothing)
             // cannot initialize a binding: move it to a statement and give
-            // the binding a value (recheck28 P2-08).
+            // the binding a value.
             if matches!(self.static_type(&init), Some(HType::Unit)) {
                 let (declared, sample) = match ty {
                     Some(Type::Int) => ("Int", "0"),
@@ -363,7 +362,7 @@ impl Parser<'_> {
         self.expect(&TokenKind::Semicolon, "`;` after the `let` initializer")?;
         // The initializer is parsed before the new name exists (REQ-023), so
         // register the binding now; the enclosing block restores the
-        // previous scope when it ends (review29 P2-04).
+        // previous scope when it ends.
         if let Some(binding_type) = ty
             .map(|annotation| match annotation {
                 Type::Int => HType::Int,
@@ -385,9 +384,9 @@ impl Parser<'_> {
 
     /// E0201 for a `let` whose name (and optional type) is followed by
     /// something other than `=`: M1 requires an initializer, so adding only
-    /// `=` would leave an empty initializer (recheck12 A6). At the end of the
+    /// `=` would leave an empty initializer. At the end of the
     /// file the help also names the `;` and every still-open block closer
-    /// (REQ-072, recheck17 R17-P2-01).
+    /// (REQ-072).
     fn let_equals_expected(&mut self) -> Diagnostic {
         let token = self.peek().clone();
         let help = if token.kind == TokenKind::Eof {
@@ -395,7 +394,7 @@ impl Parser<'_> {
             // reader has to add: the initializer and its `;` are still owed,
             // and every block opened before this `let` still needs its `}`.
             // Leaving those out sends the reader back for another E0201
-            // (REQ-072, recheck17 R17-P2-01).
+            // (REQ-072).
             // The `;` is asked for in the sentence itself, so the owed list
             // carries only the blocks still open around this `let`.
             self.eof_help(
@@ -420,7 +419,7 @@ impl Parser<'_> {
     }
 
     /// Parses the return type after `->`, reporting an invalid type with a
-    /// help that fixes or removes the whole return type (recheck12 A6).
+    /// help that fixes or removes the whole return type.
     pub(super) fn return_type_name(&mut self) -> Result<Type, Diagnostic> {
         match self.peek().kind {
             TokenKind::IntType => {
@@ -460,12 +459,11 @@ impl Parser<'_> {
         self.expect(&TokenKind::Eq, "`=` after the assignment target")?;
         // While the value expression is parsed, its closing `;` is owed, so
         // an end-of-file error inside it lists `;` before the enclosing `}`
-        // (recheck13 R13-01: `x = (1` needs `);}`).
+        // (`x = (1` needs `);}`).
         self.open_closers.push(Closer::Semicolon);
         // The value must fit the visible target binding's type, so an
-        // unfinished group in it checks against that type (`x = (true` with
-        // `x: Int` names the `Int` replacement instead of closing the group
-        // into a type error; review30 P2-04).
+        // unfinished group in it checks against that type (`x = (true` with `x: Int` names the
+        // `Int` replacement instead of closing the group into a type error).
         let target_type = self
             .locals
             .iter()
@@ -494,7 +492,7 @@ impl Parser<'_> {
 
     /// Parses the condition of an `if` or `while`. The block that follows
     /// is still owed while the condition is parsed, so an end-of-file error
-    /// inside the condition names it (recheck25 P2-07).
+    /// inside the condition names it.
     fn condition_expression(&mut self) -> Result<Expr, Diagnostic> {
         self.open_closers.push(Closer::Block);
         let cond = self.expression();
@@ -576,14 +574,14 @@ impl Parser<'_> {
         }
         // The value of a `return` supplies the function's result itself, so
         // an end-of-file completion inside it closes the body without adding
-        // a separate tail value (recheck25 P2-07).
+        // a separate tail value.
         self.open_closers.push(Closer::ReturnValue);
         if self.peek().kind == TokenKind::Eof {
             let location = self.peek().location;
             let ordinary = if self.function_returns_value {
                 // A bare `return;` in a function that declares a return type
                 // leaves E1107; the help must name a value of the declared
-                // type instead (recheck22 P2-04).
+                // type instead.
                 "write a value followed by `;` after `return`, because this function declares a return type"
             } else {
                 "write `;` after `return` for a bare return, or a value followed by `;` only in a function that declares a return type"

@@ -14,21 +14,20 @@ use super::*;
 struct MainCallShape {
     with_arg: bool,
     /// Whether a call to `main` from another function passes arguments, so
-    /// a removed parameter needs each call site's arguments removed too
-    /// (review29 P2-06).
+    /// a removed parameter needs each call site's arguments removed too.
     other_with_arg: bool,
     /// Whether another function consumes a `main` result as a value in a
     /// `let` initializer or expression, so the signature change must name
-    /// that replacement as well (review29 P2-06).
+    /// that replacement as well.
     other_let_types: Vec<Option<HType>>,
     other_expr_types: Vec<Option<HType>>,
     /// Required types of `let` initializers that consume a `main` result;
-    /// `None` stands for an unannotated binding (recheck28 P2-04).
+    /// `None` stands for an unannotated binding.
     let_types: Vec<Option<HType>>,
     /// Required types of other expressions that consume a `main` result.
     expr_types: Vec<Option<HType>>,
     /// Names of parameters the body assigns to, so only those replacement
-    /// locals become mutable (recheck28 P2-04).
+    /// locals become mutable.
     written: Vec<String>,
 }
 
@@ -46,8 +45,8 @@ enum MainUse {
 /// expression fixes from its syntax and visible scope alone. Shared by
 /// `main_call_shape` and the binding-use walk (`name_use_in`), so an
 /// equality sibling or an assigned value resolves variables, parameters,
-/// local bindings and calls the same way (review29 P2-02, reopened: the
-/// sibling's type is read from the same syntactic view everywhere).
+/// local bindings and calls the same way (the sibling's type is read from the same syntactic view
+/// everywhere).
 /// `locals` is the visible scope, innermost last; a shadowing binding with
 /// no known type hides the outer name rather than falling through to it.
 pub(super) fn syntactic_type(
@@ -120,8 +119,7 @@ fn main_call_shape(
                         shape.with_arg = true;
                     }
                     // A discarded statement or an already compatible unit
-                    // tail needs no replacement for the call's result
-                    // (recheck28 P2-04).
+                    // tail needs no replacement for the call's result.
                     match use_kind {
                         Some(MainUse::Let(ty)) => shape.let_types.push(ty),
                         Some(MainUse::Expr(ty)) => shape.expr_types.push(ty),
@@ -177,8 +175,7 @@ fn main_call_shape(
                 if matches!(op, BinOp::Eq | BinOp::Ne) {
                     // An equality operand takes the sibling's type when that
                     // type is clear from syntax; an unknown sibling leaves
-                    // the choice open but the operand is still consumed
-                    // (review29 P2-02, reopened).
+                    // the choice open but the operand is still consumed.
                     let lhs_type = syntactic_type(lhs, locals, functions, program);
                     let rhs_type = syntactic_type(rhs, locals, functions, program);
                     visit(
@@ -222,7 +219,7 @@ fn main_call_shape(
     }
     /// `tail_consumed` is true for the function body's own tail, whose value
     /// the declared return type consumes; a nested block's tail is discarded
-    /// and a `main(...)` call there needs no replacement (recheck28 P2-04).
+    /// and a `main(...)` call there needs no replacement.
     fn walk(
         block: &ast::Block,
         shape: &mut MainCallShape,
@@ -235,8 +232,7 @@ fn main_call_shape(
     ) {
         // Bindings visible in this block: the enclosing scope plus each `let`
         // as it is passed. A `let` initializer is visited before its own
-        // binding is added, so `let x = x;` reads the earlier binding
-        // (review29 P2-04, reopened).
+        // binding is added, so `let x = x;` reads the earlier binding.
         let mut scope: Vec<(String, Option<HType>)> = scope_in.to_vec();
         for statement in &block.statements {
             match statement {
@@ -244,8 +240,7 @@ fn main_call_shape(
                     // An unannotated binding initialized by `main()` takes
                     // the type its uses in this block require, so
                     // `let x = main(); x == true` replaces the call with a
-                    // `Bool` value rather than the former return type
-                    // (reopened review29 P2-02/P2-06).
+                    // `Bool` value rather than the former return type.
                     let required = ty.map(param_type).or_else(|| {
                         if !is_main_call(init) {
                             return None;
@@ -286,8 +281,7 @@ fn main_call_shape(
                     }
                     // The assigned value must fit the binding's type, so a
                     // `main()` assigned to a `Bool` local names `false`
-                    // rather than the former return type (reopened review29
-                    // P2-05).
+                    // rather than the former return type.
                     let target_type = assignment_target_type(&scope, name);
                     visit(
                         value,
@@ -398,11 +392,10 @@ fn main_call_shape(
             // tail, whether that function is `main` itself or another
             // unit function; in a function with a return type the call's
             // result is that function's value and must be replaced
-            // (recheck28 P2-04, review29 P2-06, reopened). A nested
+            // A nested
             // block's tail is discarded, so a `main()` call directly in
             // it needs no replacement, but an operator inside that tail
-            // still consumes the call's result and is visited (reopened
-            // review29 P2-06).
+            // still consumes the call's result and is visited.
             let tail_use = if !tail_consumed {
                 None
             } else if is_main_call(tail) && function_return.is_none() {
@@ -430,9 +423,9 @@ fn main_call_shape(
     );
     // A call to `main` in another function is part of the same signature
     // edit: after removing a parameter or a return type, that call must drop
-    // the arguments or replace the consumed result (review29 P2-06). The
+    // the arguments or replace the consumed result. The
     // `main` declaration is looked up once, so a program with many functions
-    // does not turn this walk into a quadratic scan (review30 item 8).
+    // does not turn this walk into a quadratic scan.
     let main_declaration = main_function_in(program);
     for other in &program.functions {
         if std::ptr::eq(other, main_declaration) {
@@ -499,7 +492,7 @@ fn is_main_call(expr: &ast::Expr) -> bool {
 
 /// The value sample to name for a `main` call whose result is consumed: the
 /// type the use requires when it is known, otherwise the function's own
-/// former return type, and `0` when nothing constrains it (recheck28 P2-04).
+/// former return type, and `0` when nothing constrains it.
 fn main_sample(types: &[Option<HType>], former: Option<HType>) -> &'static str {
     if types.iter().any(|ty| *ty == Some(HType::Bool)) {
         return "false";
@@ -516,7 +509,7 @@ fn main_sample(types: &[Option<HType>], former: Option<HType>) -> &'static str {
 /// The replacement clause for a group of `main` calls whose results are used.
 /// When the group contains both a `Bool` use and an `Int` use, one universal
 /// sample cannot satisfy both, so the clause names each type's value
-/// (reopened review29 P2-04); otherwise it keeps the single-sample wording.
+/// ; otherwise it keeps the single-sample wording.
 fn main_sample_clause(prefix: &str, types: &[Option<HType>], former: Option<HType>) -> String {
     let needs_bool = types.iter().any(|ty| *ty == Some(HType::Bool));
     let needs_int = types.iter().any(|ty| *ty == Some(HType::Int));
@@ -558,8 +551,7 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
     // A removed parameter that the body still reads must become a local
     // binding; one the body writes must be mutable, or the replacement
     // local would still be rejected by an immutable assignment. Only the
-    // parameters actually written become mutable (recheck27 P2-04,
-    // recheck28 P2-04).
+    // parameters actually written become mutable.
     let bindings: Vec<String> = function
         .params
         .iter()
@@ -591,7 +583,7 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
     }
     // Calls to `main` whose result is used must be replaced by a value, and
     // the binding they initialize stays, so a `let` initializer is not simply
-    // dropped (recheck27 P2-04).
+    // dropped.
     let former = match function.return_type {
         Some(ast::Type::Int) => Some(HType::Int),
         Some(ast::Type::Bool) => Some(HType::Bool),
