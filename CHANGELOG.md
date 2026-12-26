@@ -325,6 +325,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `variable_called_as_function_init`, `unknown_callee` and
   `wrong_argument_count`) moved to `sema/check/name_diagnostic.rs`;
   behavior is unchanged.
+  The syntactic flow analysis and tree-scan helpers (`Flow`,
+  `block_completes`, `flow_block`, `flow`, `collect_used_names`,
+  `collect_expr_names`, `block_has_value_return`, `body_calls_own_name`,
+  `count_value_returns` and `block_has_bare_return`) moved to
+  `sema/check/flow.rs`; behavior is unchanged.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
