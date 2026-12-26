@@ -2132,16 +2132,106 @@ fn main() { accept(1 < (2)); }"
     );
     assert!(checks("fn main() { let a = 1 == (0); }"));
 
+    // Reopened review29 P2-02/P2-03: the inner operand fits the equality
+    // (`Int`), but the equality result is `Bool`, which the outer `Int`
+    // argument slot cannot take, so the whole expression is replaced.
     let d = parse_err(
         "fn accept(i: Int) {}
 fn main() { accept(true == (true",
     );
     assert!(
         !d.help.contains("replace the value inside the parentheses")
+            && d.help
+                .contains("replace the expression with a value of type `Int` (such as `0`)")
             && d.help.contains("with `)`, `;` and `}`"),
         "{}",
         d.help
     );
+    assert!(checks(
+        "fn accept(i: Int) {}
+fn main() { accept(0); }"
+    ));
+}
+
+// Reopened review29 P2-02/P2-03: a comparison whose result conflicts with the
+// outer call slot, let annotation or condition names replacing the whole
+// expression, while a matching slot still closes unchanged.
+#[test]
+fn enclosing_result_conflict_names_the_whole_expression_replacement() {
+    let d = parse_err(
+        "fn accept(i: Int) {}
+fn main() { accept(1 < (2",
+    );
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help
+            .contains("replace the expression with a value of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn accept(i: Int) {}
+fn main() { accept(0); }"
+    ));
+
+    // A `Bool` slot accepts the comparison result, so the literal is not
+    // rewritten either way.
+    let d = parse_err(
+        "fn accept(b: Bool) {}
+fn main() { accept(1 < (2",
+    );
+    assert!(
+        !d.help.contains("replace the expression with a value"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn accept(b: Bool) {}
+fn main() { accept(1 < (2)); }"
+    ));
+
+    let d = parse_err("fn main() { let x: Int = 1 < (2");
+    assert!(
+        d.help
+            .contains("replace the expression with a value of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { let x: Int = 0; }"));
+    let d = parse_err("fn main() { let x: Bool = 1 < (2");
+    assert!(
+        !d.help.contains("replace the expression with a value"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { let x: Bool = 1 < 2; }"));
+
+    // In a condition the comparison produces `Bool`, so a mismatched
+    // operand is replaced inside the group instead of rewriting the whole
+    // condition.
+    let d = parse_err("fn main() { if 1 < (true");
+    assert!(
+        d.help
+            .contains("replace the value inside the parentheses with an expression of type `Int` (such as `0`)")
+            && !d.help.contains("replace the condition"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { if 1 < 0 { } }"));
+    let d = parse_err("fn main() { if 1 < (2");
+    assert!(!d.help.contains("replace"), "{}", d.help);
+    assert!(checks("fn main() { if 1 < 2 { } }"));
+
+    // An arithmetic condition still produces `Int`, so the whole condition
+    // is replaced.
+    let d = parse_err("fn main() { if 1 + (2");
+    assert!(
+        d.help
+            .contains("replace the condition with a `Bool` comparison such as `0 < 1`"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { if 0 < 1 { } }"));
 }
 
 // review29 P2-04: a `let` binding shadows an outer name or parameter for
