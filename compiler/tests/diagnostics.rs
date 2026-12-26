@@ -3444,46 +3444,79 @@ fn checked_record(
     }
 }
 
-/// Returns whether `ch` is a Unicode decimal-letter (Nl) character, which
-/// XID_Start includes (`Ⅰ`, U+2160, and the Roman numerals).
-fn is_nl(ch: char) -> bool {
-    matches!(ch, '\u{2160}'..='\u{2188}' | '\u{3007}' | '\u{3021}'..='\u{3029}' | '\u{3038}'..='\u{303A}')
+/// Unicode XID_Start and XID_Continue ranges, inclusive, read from the
+/// shared table `scripts/xid_ranges.txt` (generated from the unicode-ident
+/// crate, Unicode 18.0.0). The Python scanner in `scripts/check_repo.py`
+/// reads the same file, so both scanners agree on identifier characters
+/// regardless of the toolchain's own Unicode version (recheck28 P2-16).
+fn xid_ranges() -> &'static (Vec<(u32, u32)>, Vec<(u32, u32)>) {
+    static RANGES: std::sync::OnceLock<(Vec<(u32, u32)>, Vec<(u32, u32)>)> =
+        std::sync::OnceLock::new();
+    RANGES.get_or_init(|| {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("scripts")
+            .join("xid_ranges.txt");
+        let text = fs::read_to_string(&path).expect("read scripts/xid_ranges.txt");
+        let mut start = Vec::new();
+        let mut cont = Vec::new();
+        let mut section: Option<&mut Vec<(u32, u32)>> = None;
+        let mut declared: Option<usize> = None;
+        for raw in text.lines() {
+            let line = raw.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("start ") {
+                declared = Some(rest.parse().expect("start range count"));
+                section = Some(&mut start);
+                continue;
+            }
+            if let Some(rest) = line.strip_prefix("continue ") {
+                assert_eq!(
+                    declared,
+                    Some(start.len()),
+                    "xid_ranges.txt: start range count mismatch"
+                );
+                declared = Some(rest.parse().expect("continue range count"));
+                section = Some(&mut cont);
+                continue;
+            }
+            let (low, high) = line.split_once('-').expect("range pair");
+            let entry = (
+                u32::from_str_radix(low, 16).expect("range low"),
+                u32::from_str_radix(high, 16).expect("range high"),
+            );
+            section
+                .as_deref_mut()
+                .expect("range before section")
+                .push(entry);
+        }
+        assert_eq!(
+            declared,
+            Some(cont.len()),
+            "xid_ranges.txt: continue range count mismatch"
+        );
+        (start, cont)
+    })
 }
 
-/// Returns whether `ch` starts a Rust identifier: Unicode XID_Start plus
-/// the underscore. The `Other_ID_Start` characters are not alphabetic but
-/// are valid identifier starts.
+fn in_ranges(ranges: &[(u32, u32)], ch: char) -> bool {
+    let code = ch as u32;
+    let index = ranges.partition_point(|&(low, _)| low <= code);
+    index > 0 && code <= ranges[index - 1].1
+}
+
+/// Returns whether `ch` starts a Rust identifier: the shared Unicode
+/// XID_Start table plus the underscore.
 fn is_identifier_start(ch: char) -> bool {
-    ch.is_alphabetic()
-        || ch == '_'
-        || is_nl(ch)
-        || matches!(
-            ch,
-            '\u{1885}' | '\u{1886}' | '\u{2118}' | '\u{212E}' | '\u{309B}' | '\u{309C}'
-        )
+    ch == '_' || in_ranges(&xid_ranges().0, ch)
 }
 
-/// Returns whether `ch` continues a Rust identifier: Unicode XID_Continue
-/// plus the `Other_ID_Continue` characters.
+/// Returns whether `ch` continues a Rust identifier: the shared Unicode
+/// XID_Continue table plus the underscore.
 fn is_identifier_continue(ch: char) -> bool {
-    ch.is_alphanumeric()
-        || ch == '_'
-        || is_nl(ch)
-        || matches!(
-            ch,
-            '\u{00B7}' | '\u{0387}' | '\u{1369}'
-                ..='\u{1371}'
-                    | '\u{1885}'
-                    | '\u{1886}'
-                    | '\u{19DA}'
-                    | '\u{200C}'
-                    | '\u{200D}'
-                    | '\u{2118}'
-                    | '\u{212E}'
-                    | '\u{309B}'
-                    | '\u{309C}'
-                    | '\u{30FB}'
-        )
+    ch == '_' || in_ranges(&xid_ranges().1, ch)
 }
 
 /// One token of a lightly lexed Rust source: an identifier, a string
@@ -3492,6 +3525,11 @@ fn is_identifier_continue(ch: char) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum RustToken {
     Ident(String),
+    /// A raw identifier `r#keyword`: its logical name is the part after
+    /// `r#`, while the token stays distinct from the keyword so `r#if!` is
+    /// a macro name and not the `if` keyword (recheck27 P2-14, recheck28
+    /// P2-15).
+    RawIdent(String),
     Str(String),
     /// A raw string `r"..."` / `r#"..."#`: its contents are literal, with
     /// no escape processing, so a raw and a cooked spelling of the same
@@ -3556,12 +3594,12 @@ fn lex_rust_tokens(text: &str) -> Vec<RustToken> {
                 .get(index + 2)
                 .is_some_and(|c| is_identifier_start(*c))
         {
-            let start = index;
+            let start = index + 2;
             index += 2;
             while index < chars.len() && is_identifier_continue(chars[index]) {
                 index += 1;
             }
-            tokens.push(RustToken::Ident(chars[start..index].iter().collect()));
+            tokens.push(RustToken::RawIdent(chars[start..index].iter().collect()));
             continue;
         }
         // Raw strings: r"...", r#"..."#, br#"..."#, cr#"..."#.
@@ -3816,14 +3854,17 @@ fn declares_test_in(tokens: &[RustToken], start: usize, end: usize, name: &str) 
             let is_declaration = pending_test
                 && !disabled
                 && i + 2 < end
-                && matches!(&tokens[i + 1], RustToken::Ident(found) if found == name)
+                && matches!(&tokens[i + 1], RustToken::Ident(found) | RustToken::RawIdent(found) if found == name)
                 && tokens[i + 2] == RustToken::Punct('(');
             if is_declaration {
                 return true;
             }
             pending_test = false;
             disabled = false;
-            if matches!(tokens.get(i + 1), Some(RustToken::Ident(_))) {
+            if matches!(
+                tokens.get(i + 1),
+                Some(RustToken::Ident(_) | RustToken::RawIdent(_))
+            ) {
                 match item_body_brace(tokens, i + 2) {
                     BodyScan::Brace(open) => {
                         if let Some(after) = group_end(tokens, open) {
@@ -3843,7 +3884,7 @@ fn declares_test_in(tokens: &[RustToken], start: usize, end: usize, name: &str) 
             continue;
         }
         if tokens[i] == RustToken::Ident("mod".to_string()) {
-            if let Some(RustToken::Ident(_)) = tokens.get(i + 1)
+            if let Some(RustToken::Ident(_) | RustToken::RawIdent(_)) = tokens.get(i + 1)
                 && tokens.get(i + 2) == Some(&RustToken::Punct('{'))
                 && let Some(after) = group_end(tokens, i + 2)
             {
@@ -3856,7 +3897,7 @@ fn declares_test_in(tokens: &[RustToken], start: usize, end: usize, name: &str) 
                 continue;
             }
         }
-        if let RustToken::Ident(_) = &tokens[i] {
+        if let RustToken::Ident(_) | RustToken::RawIdent(_) = &tokens[i] {
             if let Some(after) = macro_token_tree_end(tokens, i) {
                 pending_test = false;
                 disabled = false;
@@ -4143,7 +4184,7 @@ fn item_body_brace(tokens: &[RustToken], start: usize) -> BodyScan {
                     return BodyScan::Unsupported;
                 }
             }
-            RustToken::Ident(_) if index > start => {
+            RustToken::Ident(_) | RustToken::RawIdent(_) if index > start => {
                 if tokens.get(index + 1) == Some(&RustToken::Punct('!')) {
                     match macro_token_tree_end(tokens, index) {
                         Some(after) => index = after,
@@ -4206,7 +4247,10 @@ fn macro_token_tree_end(tokens: &[RustToken], ident: usize) -> Option<usize> {
     }
     cursor += 1;
     if matches!(tokens.get(ident), Some(RustToken::Ident(word)) if word == "macro_rules")
-        && matches!(tokens.get(cursor), Some(RustToken::Ident(_)))
+        && matches!(
+            tokens.get(cursor),
+            Some(RustToken::Ident(_) | RustToken::RawIdent(_))
+        )
     {
         cursor += 1;
     }
@@ -4466,7 +4510,8 @@ fn bare_string(argument: &[RustToken]) -> Option<String> {
 
 /// Decodes the simple escapes `\\`, `\"`, `\n`, `\t`, `\r` and `\0` of an
 /// ordinary Rust string literal body, or returns `None` for any other
-/// escape so the caller keeps the raw spelling (recheck26 P2-12).
+/// escape so the caller records the load as unsupported instead of guessing
+/// a spelling (recheck27 P2-15).
 fn decode_rust_string(value: &str) -> Option<String> {
     let mut out = String::with_capacity(value.len());
     let mut chars = value.chars();
@@ -4515,7 +4560,10 @@ fn block_tail(body: &[RustToken]) -> Option<&[RustToken]> {
                 continue;
             }
             RustToken::Ident(word) if word == "fn" => {
-                if matches!(body.get(index + 1), Some(RustToken::Ident(_))) {
+                if matches!(
+                    body.get(index + 1),
+                    Some(RustToken::Ident(_) | RustToken::RawIdent(_))
+                ) {
                     match item_body_brace(body, index + 2) {
                         BodyScan::Brace(open) => {
                             let after = group_end(body, open)?;
@@ -4528,7 +4576,23 @@ fn block_tail(body: &[RustToken]) -> Option<&[RustToken]> {
                     }
                 }
             }
-            RustToken::Ident(_) => {
+            RustToken::Ident(word)
+                if matches!(
+                    word.as_str(),
+                    "if" | "while" | "loop" | "match" | "for" | "unsafe"
+                ) =>
+            {
+                let after = block_statement_end(body, index)?;
+                if index == tail_start {
+                    if after == body.len() {
+                        return Some(&body[index..]);
+                    }
+                    tail_start = after;
+                }
+                index = after;
+                continue;
+            }
+            RustToken::Ident(_) | RustToken::RawIdent(_) => {
                 if let Some(after) = macro_token_tree_end(body, index) {
                     let is_definition =
                         matches!(&body[index], RustToken::Ident(word) if word == "macro_rules");
@@ -4633,7 +4697,7 @@ fn collect_fixture_owners(
             }
         }
         if tokens[i] == RustToken::Ident("mod".to_string())
-            && let Some(RustToken::Ident(_)) = tokens.get(i + 1)
+            && let Some(RustToken::Ident(_) | RustToken::RawIdent(_)) = tokens.get(i + 1)
             && tokens.get(i + 2) == Some(&RustToken::Punct('{'))
             && let Some(after) = group_end(tokens, i + 2)
         {
@@ -4645,7 +4709,7 @@ fn collect_fixture_owners(
             continue;
         }
         if tokens[i] == RustToken::Ident("fn".to_string()) {
-            if let Some(RustToken::Ident(name)) = tokens.get(i + 1) {
+            if let Some(RustToken::Ident(name) | RustToken::RawIdent(name)) = tokens.get(i + 1) {
                 let item_disabled = disabled;
                 disabled = false;
                 match item_body_brace(tokens, i + 2) {
@@ -4686,7 +4750,7 @@ fn collect_fixture_owners(
             i += 1;
             continue;
         }
-        if let RustToken::Ident(_) = &tokens[i] {
+        if let RustToken::Ident(_) | RustToken::RawIdent(_) = &tokens[i] {
             if let Some(after) = macro_token_tree_end(tokens, i) {
                 disabled = false;
                 i = after;
@@ -4727,6 +4791,34 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
                 RustToken::Punct('>') => {
                     // `->` inside a generic argument (`None::<fn() -> bool>`)
                     // is an arrow, not the close of the list (recheck27 P2-11).
+                    if depth > 0 && i > 0 && tokens[i - 1] == RustToken::Punct('-') {
+                        i += 1;
+                        continue;
+                    }
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some(i + 1);
+                    }
+                }
+                RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{') => {
+                    i = group_end(tokens, i)?;
+                    continue;
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        None
+    }
+
+    /// Skips an angle-bracketed generic argument list starting at `open`.
+    fn skip_angle(tokens: &[RustToken], open: usize) -> Option<usize> {
+        let mut depth = 0usize;
+        let mut i = open;
+        while i < tokens.len() {
+            match tokens[i] {
+                RustToken::Punct('<') => depth += 1,
+                RustToken::Punct('>') => {
                     if depth > 0 && i > 0 && tokens[i - 1] == RustToken::Punct('-') {
                         i += 1;
                         continue;
@@ -4867,16 +4959,67 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
             | RustToken::Punct('}')
             | RustToken::Punct(';')
             | RustToken::Punct(',') => return None,
+            RustToken::Punct('\'') => {
+                // A loop label or labeled block prefix (`'x: { ... }`,
+                // `'x: loop { ... }`): the label is not a value; the construct
+                // after it supplies the value (recheck28 P2-12).
+                if matches!(
+                    tokens.get(i + 1),
+                    Some(RustToken::Ident(_) | RustToken::RawIdent(_))
+                ) && tokens.get(i + 2) == Some(&RustToken::Punct(':'))
+                {
+                    i += 3;
+                    have_value = false;
+                } else {
+                    i += 1;
+                }
+            }
+            RustToken::Punct('<')
+                if !have_value
+                    && skip_angle(tokens, i).is_some_and(|after| {
+                        tokens.get(after) == Some(&RustToken::Punct(':'))
+                            && tokens.get(after + 1) == Some(&RustToken::Punct(':'))
+                    }) =>
+            {
+                // `<Ty as Trait>::Item` / `<Option<bool>>::None` starts a
+                // qualified path, not a comparison (recheck28 P2-12).
+                let after = skip_angle(tokens, i)?;
+                let mut j = after + 2;
+                if matches!(
+                    tokens.get(j),
+                    Some(RustToken::Ident(_) | RustToken::RawIdent(_))
+                ) {
+                    j += 1;
+                    i = j;
+                    have_value = true;
+                } else {
+                    return None;
+                }
+            }
+            RustToken::Punct('.') if tokens.get(i + 1) == Some(&RustToken::Punct('.')) => {
+                // `..` / `..=` is a complete range value, so `for i in 0.. {}`
+                // has an iterator expression before the body brace (recheck28
+                // P2-12).
+                i += 2;
+                if tokens.get(i) == Some(&RustToken::Punct('=')) {
+                    i += 1;
+                }
+                have_value = true;
+            }
             RustToken::Punct(':') if tokens.get(i + 1) == Some(&RustToken::Punct(':')) => {
                 let mut j = i + 2;
                 if tokens.get(j) == Some(&RustToken::Punct('<')) {
                     i = skip_generic(tokens, j)?;
                     have_value = true;
                 } else {
-                    if matches!(tokens.get(j), Some(RustToken::Ident(_))) {
+                    if matches!(
+                        tokens.get(j),
+                        Some(RustToken::Ident(_) | RustToken::RawIdent(_))
+                    ) {
                         j += 1;
                     }
                     i = j;
+                    have_value = true;
                 }
             }
             RustToken::Punct('=')
@@ -4900,7 +5043,11 @@ fn expression_body_brace(tokens: &[RustToken], start: usize) -> Option<usize> {
                 i += 1;
             }
             RustToken::Ident(word) if word == "else" => return None,
-            RustToken::Ident(_) | RustToken::Str(_) | RustToken::RawStr(_) | RustToken::Other => {
+            RustToken::Ident(_)
+            | RustToken::RawIdent(_)
+            | RustToken::Str(_)
+            | RustToken::RawStr(_)
+            | RustToken::Other => {
                 have_value = true;
                 i += 1;
             }
@@ -5043,7 +5190,10 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Fixt
     let mut k = start;
     while k < end {
         if tokens[k] == RustToken::Ident("fn".to_string())
-            && matches!(tokens.get(k + 1), Some(RustToken::Ident(_)))
+            && matches!(
+                tokens.get(k + 1),
+                Some(RustToken::Ident(_) | RustToken::RawIdent(_))
+            )
         {
             match item_body_brace(tokens, k + 2) {
                 BodyScan::Brace(open) => {
@@ -5068,7 +5218,7 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Fixt
                 continue;
             }
         }
-        if let RustToken::Ident(_) = &tokens[k] {
+        if let RustToken::Ident(_) | RustToken::RawIdent(_) = &tokens[k] {
             // Any macro token tree is text passed to the macro and never
             // evaluated in the test's own scope; an unknown macro may defer
             // its argument, so the whole tree is skipped (recheck21 P2-08).
@@ -5087,7 +5237,7 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Fixt
                 continue;
             }
         }
-        if let RustToken::Ident(callee) = &tokens[k] {
+        if let RustToken::Ident(callee) | RustToken::RawIdent(callee) = &tokens[k] {
             let slot = match callee.as_str() {
                 "build_and_run_fixture" | "check_golden" => Some(0usize),
                 "copy_fixture" => Some(1usize),
@@ -5111,6 +5261,95 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Fixt
         k += 1;
     }
     record
+}
+
+// recheck28 P2-12, P2-13, P2-15, P2-16, P2-17: labeled blocks, open-ended
+// ranges and qualified paths stay inside a header; a reference pattern in a
+// let chain still finds its body; raw identifiers name the same bindings as
+// their plain spellings; a combining mark continues an identifier; a block
+// tail after a control statement is the literal value.
+#[test]
+fn scanner_recheck28_headers_raw_identifiers_and_tails() {
+    let loads = |source: &str, owner: &str, fixture: &str| {
+        let bodies = fixture_mentions(source);
+        let record = bodies.get(owner).expect("the owner is recorded");
+        record.loads(fixture)
+    };
+    let disabled_labeled = "#[test]
+fn owner() { #[cfg(any())] if let Some(_) = 'x: { Some(1) } { build_and_run_fixture(\"hello.rf\"); } }
+";
+    assert!(
+        !loads(disabled_labeled, "owner", "hello.rf"),
+        "a labeled block inside a disabled condition is not the body"
+    );
+    let range_header = "#[test]
+fn owner() { #[cfg(any())] for i in 0.. {} { build_and_run_fixture(\"hello.rf\"); } }
+";
+    assert!(
+        loads(range_header, "owner", "hello.rf"),
+        "an open-ended range is the iterator; the block after the disabled for is live"
+    );
+    let qualified_path = "#[test]
+fn owner() { #[cfg(any())] if let Some(_) = <Option<bool>>::None {} { build_and_run_fixture(\"hello.rf\"); } }
+";
+    assert!(
+        loads(qualified_path, "owner", "hello.rf"),
+        "a qualified path in a disabled condition leaves the following block live"
+    );
+    let reference_chain = "#[test]
+fn owner() { if true && let &&Some(ref run) = &&Some(build_and_run_fixture(\"div_zero.rf\")) { } }
+";
+    assert!(
+        loads(reference_chain, "owner", "div_zero.rf"),
+        "a reference pattern still ends at its equals sign"
+    );
+    let raw_write = "#[test]
+fn owner() { let mut run = build_and_run_fixture(\"hello.rf\"); r#run = build_and_run_fixture(\"div_zero.rf\"); }
+";
+    let bodies = fixture_mentions(raw_write);
+    let record = bodies.get("owner").expect("the owner is recorded");
+    assert!(
+        record.loads("hello.rf") && record.loads("div_zero.rf"),
+        "both loader calls are recorded as loads: {record:?}"
+    );
+    let raw_loader = "#[test]
+fn owner() { r#build_and_run_fixture(\"hello.rf\"); }
+";
+    assert!(
+        loads(raw_loader, "owner", "hello.rf"),
+        "a raw loader name calls the same helper"
+    );
+    let raw_nonliteral = "#[test]
+fn owner() { let name = 1; r#build_and_run_fixture(name); build_and_run_fixture(\"hello.rf\"); }
+";
+    let bodies = fixture_mentions(raw_nonliteral);
+    let record = bodies.get("owner").expect("the owner is recorded");
+    assert!(
+        record.unsupported && !record.loads("hello.rf"),
+        "a raw helper call with a nonliteral slot poisons the body: {record:?}"
+    );
+    let combining_macro = "macro_rules! demo\u{05b0} { ($e:expr) => {} }
+#[test]
+fn owner() { demo\u{05b0}!({ build_and_run_fixture(\"hello.rf\"); }); }
+";
+    assert!(
+        !loads(combining_macro, "owner", "hello.rf"),
+        "a combining mark continues the macro name, so its argument is inert"
+    );
+    let control_tail = "#[test]
+fn owner() { build_and_run_fixture({ if true {} \"hello.rf\" }); }
+";
+    assert!(
+        loads(control_tail, "owner", "hello.rf"),
+        "a block tail after an if statement is the literal argument"
+    );
+    let control_tail_nested = "#[test]
+fn owner() { build_and_run_fixture({ if true {} else {} \"hello.rf\" }); }
+";
+    assert!(
+        loads(control_tail_nested, "owner", "hello.rf"),
+        "an else chain before the tail is consumed whole"
+    );
 }
 
 // recheck8 C7: the fixture ownership check must not accept a mention in a

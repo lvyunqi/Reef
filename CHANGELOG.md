@@ -62,6 +62,26 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- recheck28 P2-12, P2-13, P2-14, P2-15, P2-16 and P2-17: both evidence
+  scanners now treat a loop label and its block (`'x: { ... }`, `'x: loop`),
+  an open-ended range (`0..`) and a qualified path (`<Option<bool>>::None`)
+  as parts of a conditional header, so a disabled header hides its body and
+  a live block after it is counted. A let chain is split at `&&` only after a
+  complete expression, so a reference pattern or borrowed initializer stays
+  with its `let`, and a struct-pattern field label is not a binding. An
+  index place's subexpressions are scanned in order before the written base
+  is invalidated, and repeated field and index suffixes after a grouped place
+  are recognised. Raw identifiers (`r#name`) bind and compare as the plain
+  name while the token stays distinct from a keyword, so `r#if!` is still a
+  macro, a write or shadow to `r#run` ends the `run` binding, and a raw
+  loader or assertion name is recognised. Both scanners read one versioned
+  Unicode XID table from `scripts/xid_ranges.txt` (generated from the
+  unicode-ident crate, Unicode 18.0.0), so a combining mark such as U+05B0
+  continues an identifier in both, and a block tail after a control
+  statement (including an `else` chain) is the literal argument or assertion.
+  Python's self-check and the Rust scanner tests cover each form with a live
+  sentinel.
+
 - recheck27 P2-01 through P2-05 and P3-01 (partial): for the tested
   positions, enclosing steps in the type checker use the call's actual
   result, so a unit callee is called as a statement instead of printed (a

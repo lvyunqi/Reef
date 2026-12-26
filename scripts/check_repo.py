@@ -3,8 +3,7 @@
 
 from __future__ import annotations
 
-import unicodedata
-
+import bisect
 import os
 import re
 import subprocess
@@ -239,30 +238,55 @@ def guide_task_rows(text: str) -> tuple[list[tuple[str, str, str, int]], list[st
     return rows, malformed
 
 
-# Rust identifier start characters beyond Python's `str.isalpha()`: the
-# Unicode Other_ID_Start set, which includes U+2118 (SCRIPT CAPITAL P).
-# The Rust scanner in compiler/tests/diagnostics.rs uses the same set, so
-# both agree on a `#[test] fn ℘owner()` declaration (recheck22 P3-03).
-OTHER_ID_START = frozenset("\u1885\u1886\u2118\u212e\u309b\u309c")
-OTHER_ID_CONTINUE = frozenset("\u00b7\u0387\u1369\u136a\u136b\u136c\u136d\u136e\u136f\u1370\u1371\u1885\u1886\u19da\u200c\u200d\u2118\u212e\u309b\u309c\u30fb")
+# Unicode XID_Start and XID_Continue ranges, read from the shared table
+# scripts/xid_ranges.txt. The Rust scanner in compiler/tests/diagnostics.rs
+# reads the same file, so both scanners agree on identifier characters
+# regardless of the Python or Rust toolchain's own Unicode version
+# (recheck27 P2-14, P2-15, recheck28 P2-16).
+XID_START_RANGES: list[tuple[int, int]] = []
+XID_CONTINUE_RANGES: list[tuple[int, int]] = []
+
+
+def _load_xid_ranges() -> None:
+    path = Path(__file__).resolve().parent / "xid_ranges.txt"
+    section: list[tuple[int, int]] | None = None
+    declared: int | None = None
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        if line.startswith("start "):
+            declared = int(line.split()[1])
+            section = XID_START_RANGES
+            continue
+        if line.startswith("continue "):
+            if declared != len(XID_START_RANGES):
+                raise ValueError("xid_ranges.txt: start range count mismatch")
+            declared = int(line.split()[1])
+            section = XID_CONTINUE_RANGES
+            continue
+        low, high = line.split("-")
+        assert section is not None
+        section.append((int(low, 16), int(high, 16)))
+    if declared != len(XID_CONTINUE_RANGES):
+        raise ValueError("xid_ranges.txt: continue range count mismatch")
+
+
+def _in_ranges(ranges: list[tuple[int, int]], ch: str) -> bool:
+    code = ord(ch)
+    index = bisect.bisect_right(ranges, (code, 0x110000)) - 1
+    return index >= 0 and ranges[index][0] <= code <= ranges[index][1]
 
 
 def is_rust_ident_start(ch: str) -> bool:
-    return (
-        ch.isalpha()
-        or ch == "_"
-        or ch in OTHER_ID_START
-        or unicodedata.category(ch) == "Nl"
-    )
+    return ch == "_" or _in_ranges(XID_START_RANGES, ch)
 
 
 def is_rust_ident_continue(ch: str) -> bool:
-    return (
-        ch.isalnum()
-        or ch == "_"
-        or ch in OTHER_ID_CONTINUE
-        or unicodedata.category(ch) == "Nl"
-    )
+    return ch == "_" or _in_ranges(XID_CONTINUE_RANGES, ch)
+
+
+_load_xid_ranges()
 
 
 def rust_tokens(text: str) -> list[tuple[str, str]]:
@@ -313,11 +337,11 @@ def rust_tokens(text: str) -> list[tuple[str, str]]:
                 and text[i + 2] != "#"
                 and is_rust_ident_start(text[i + 2])
             ):
-                start = i
+                start = i + 2
                 i += 2
                 while i < n and is_rust_ident_continue(text[i]):
                     i += 1
-                tokens.append(("ident", text[start:i]))
+                tokens.append(("rawident", text[start:i]))
                 continue
             raw_prefix = 1
         elif ch in ("b", "c") and i + 1 < n and text[i + 1] == "r":
@@ -412,11 +436,12 @@ def skip_macro_tree(tokens: list[tuple[str, str]], index: int) -> int | None:
     is one token tree passed to the macro; its contents are not code that
     runs, so the scans skip it whole (recheck17 P2-07).
     """
-    if index >= len(tokens) or tokens[index][0] != "ident":
+    if index >= len(tokens) or tokens[index][0] not in ("ident", "rawident"):
         return None
     # A keyword followed by `!` is an operator, not a macro invocation
-    # (`if !build_and_run_fixture(n)...`; recheck26 P2-12).
-    if tokens[index][1] in (
+    # (`if !build_and_run_fixture(n)...`; recheck26 P2-12). A raw identifier
+    # such as `r#if!` is a macro name, not the keyword (recheck27 P2-14).
+    if tokens[index][0] == "ident" and tokens[index][1] in (
         "if", "while", "match", "return", "let", "else", "loop", "for",
         "in", "break", "continue", "move", "unsafe", "as", "mut", "ref",
     ):
@@ -428,7 +453,7 @@ def skip_macro_tree(tokens: list[tuple[str, str]], index: int) -> int | None:
     if (
         tokens[index][1] == "macro_rules"
         and cursor < len(tokens)
-        and tokens[cursor][0] == "ident"
+        and tokens[cursor][0] in ("ident", "rawident")
     ):
         cursor += 1
     if cursor >= len(tokens) or tokens[cursor][0] != "punct":
@@ -540,7 +565,7 @@ def item_body(tokens: list[tuple[str, str]], start: int) -> tuple[str, int | Non
             if angles:
                 return "unsupported", None
             continue
-        if kind == "ident" and index > start and index + 1 < len(tokens) and tokens[index + 1] == ("punct", "!"):
+        if kind in ("ident", "rawident") and index > start and index + 1 < len(tokens) and tokens[index + 1] == ("punct", "!"):
             after = skip_macro_tree(tokens, index)
             if after is None:
                 return "unsupported", None
@@ -742,7 +767,7 @@ def collect_items(
                     i = after
             continue
         if kind == "ident" and value == "fn":
-            named = i + 1 < end and tokens[i + 1][0] == "ident"
+            named = i + 1 < end and tokens[i + 1][0] in ("ident", "rawident")
             name = tokens[i + 1][1] if named else ""
             if (
                 named
@@ -786,7 +811,7 @@ def collect_items(
                     disabled = False
                     i = after
                     continue
-        if kind == "ident":
+        if kind in ("ident", "rawident"):
             after = skip_macro_tree(tokens, i)
             if after is not None:
                 pending_test = False
@@ -1047,6 +1072,16 @@ def block_tail(body: list[tuple[str, str]]) -> list[tuple[str, str]] | None:
                     tail_start = after
                 index = after
                 continue
+        if kind == "ident" and value in ("if", "while", "loop", "match", "for", "unsafe"):
+            after = _block_statement_end(body, index)
+            if after is None:
+                return None
+            if index == tail_start and after == len(body):
+                return body[index:]
+            if index == tail_start:
+                tail_start = after
+            index = after
+            continue
         if kind == "punct" and value == ";":
             tail_start = index + 1
         index += 1
@@ -1122,6 +1157,29 @@ def _expression_body_brace(
             elif kind == "punct" and value == ">":
                 # `->` inside a generic argument (`None::<fn() -> bool>`)
                 # is an arrow, not the close of the list (recheck27 P2-11).
+                if depth > 0 and i > 0 and tokens[i - 1] == ("punct", "-"):
+                    i += 1
+                    continue
+                depth -= 1
+                if depth == 0:
+                    return i + 1
+            elif kind == "punct" and value in "([{":
+                after = group_end(tokens, i)
+                if after is None:
+                    return None
+                i = after
+                continue
+            i += 1
+        return None
+
+    def skip_angle(open_at: int) -> int | None:
+        depth = 0
+        i = open_at
+        while i < end:
+            kind, value = tokens[i]
+            if kind == "punct" and value == "<":
+                depth += 1
+            elif kind == "punct" and value == ">":
                 if depth > 0 and i > 0 and tokens[i - 1] == ("punct", "-"):
                     i += 1
                     continue
@@ -1250,6 +1308,54 @@ def _expression_body_brace(
             continue
         if kind == "punct" and value in ")]};,":
             return None
+        if kind == "punct" and value == "'":
+            # A loop label or labeled block prefix (`'x: { ... }`,
+            # `'x: loop { ... }`): the label is not a value; the construct
+            # after it supplies the value (recheck28 P2-12).
+            if (
+                i + 2 < end
+                and tokens[i + 1][0] in ("ident", "rawident")
+                and tokens[i + 2] == ("punct", ":")
+            ):
+                i += 3
+                have_value = False
+                continue
+            i += 1
+            continue
+        if (
+            kind == "punct"
+            and value == "<"
+            and not have_value
+        ):
+            # `<Ty as Trait>::Item` / `<Option<bool>>::None` starts a
+            # qualified path, not a comparison (recheck28 P2-12).
+            after = skip_angle(i)
+            if (
+                after is not None
+                and after + 1 < end
+                and tokens[after] == ("punct", ":")
+                and tokens[after + 1] == ("punct", ":")
+            ):
+                i = after + 2
+                if i < end and tokens[i][0] in ("ident", "rawident"):
+                    i += 1
+                    have_value = True
+                    continue
+                return None
+        if (
+            kind == "punct"
+            and value == "."
+            and i + 1 < end
+            and tokens[i + 1] == ("punct", ".")
+        ):
+            # `..` / `..=` is a complete range value, so `for i in 0.. {}`
+            # has an iterator expression before the body brace (recheck28
+            # P2-12).
+            i += 2
+            if i < end and tokens[i] == ("punct", "="):
+                i += 1
+            have_value = True
+            continue
         if kind == "punct" and value == ":" and i + 1 < end and tokens[i + 1] == ("punct", ":"):
             j = i + 2
             if j < end and tokens[j] == ("punct", "<"):
@@ -1259,8 +1365,9 @@ def _expression_body_brace(
                 i = after
                 have_value = True
                 continue
-            if j < end and tokens[j][0] == "ident":
+            if j < end and tokens[j][0] in ("ident", "rawident"):
                 i = j + 1
+                have_value = True
             else:
                 i += 1
             continue
@@ -1274,7 +1381,7 @@ def _expression_body_brace(
             continue
         if kind == "ident" and value == "else":
             return None
-        if kind in ("ident", "str", "rawstr", "other"):
+        if kind in ("ident", "rawident", "str", "rawstr", "other"):
             have_value = True
             i += 1
             continue
@@ -1473,23 +1580,48 @@ def assert_call_arguments(
 
 
 def pattern_binding_names(tokens: list[tuple[str, str]], start: int) -> list[str]:
-    """Names a `let` pattern introduces before its `=` (recheck22 P2-06)."""
+    """Names a `let` pattern introduces before its `=` (recheck22 P2-06).
+
+    Only identifiers in binding position count: a path segment before `::`,
+    a type/variant name before `(` or `{`, a field label before a single `:`
+    and the wildcard `_` are not bindings; `ref` and `mut` are modifiers. A
+    raw identifier `r#name` binds the plain name `name` (recheck28 P2-13,
+    P2-15).
+    """
     names: list[str] = []
     depth = 0
     index = start
-    keywords = {"mut", "ref", "Some", "None", "Ok", "Err"}
+    keywords = {
+        "mut", "ref", "Some", "None", "Ok", "Err", "true", "false",
+        "self", "Self", "super", "crate",
+    }
     while index < len(tokens):
         kind, value = tokens[index]
         if kind == "punct" and value in "([{":
             depth += 1
-        elif kind == "punct" and value in ")]}":
+            index += 1
+            continue
+        if kind == "punct" and value in ")]}":
             if depth == 0:
                 break
             depth -= 1
-        elif kind == "punct" and value == "=" and depth == 0:
+            index += 1
+            continue
+        if kind == "punct" and value == "=" and depth == 0:
             break
-        elif kind == "ident" and value not in keywords:
-            names.append(value)
+        if kind in ("ident", "rawident") and value not in keywords:
+            prev = tokens[index - 1] if index > start else None
+            nxt = tokens[index + 1] if index + 1 < len(tokens) else None
+            is_path = prev == ("punct", ":") and index - 2 >= start and tokens[index - 2] == ("punct", ":")
+            is_field = nxt == ("punct", ":") and (index + 2 >= len(tokens) or tokens[index + 2] != ("punct", ":"))
+            is_ctor = nxt in (("punct", "("), ("punct", "{"))
+            is_type_path = nxt == ("punct", ":") and index + 2 < len(tokens) and tokens[index + 2] == ("punct", ":")
+            if not (is_path or is_field or is_ctor or is_type_path):
+                if kind == "rawident":
+                    names.append(value[2:])
+                elif value != "_" or nxt not in (("punct", ":"),):
+                    if value != "_":
+                        names.append(value)
         index += 1
     return names
 
@@ -1546,7 +1678,7 @@ def loader_status(tokens: list[tuple[str, str]]) -> tuple[set[str], bool]:
         if kind == "ident" and deferred_block_end(tokens, index) is not None:
             index = deferred_block_end(tokens, index)
             continue
-        if kind == "ident":
+        if kind in ("ident", "rawident"):
             after = skip_macro_tree(tokens, index)
             if after is not None:
                 index = after
@@ -1556,7 +1688,7 @@ def loader_status(tokens: list[tuple[str, str]]) -> tuple[set[str], bool]:
             if after is not None:
                 index = after
                 continue
-        if kind == "ident" and value in ("build_and_run_fixture", "copy_fixture", "check_golden"):
+        if kind in ("ident", "rawident") and value in ("build_and_run_fixture", "copy_fixture", "check_golden"):
             if index + 1 < len(tokens) and tokens[index + 1] == ("punct", "("):
                 args = call_string_arguments(tokens, index)
                 slot = 0 if value in ("build_and_run_fixture", "check_golden") else 1
@@ -1646,41 +1778,52 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
         "const", "static", "box",
     }
 
-    def _place_at(i: int, stop: int) -> tuple[int, list[str]] | None:
-        """(index past a pure lvalue place, base names) at i, or None.
+    def _place_at(
+        i: int, stop: int
+    ) -> tuple[int, list[str], list[tuple[int, int]]] | None:
+        """(index past a pure lvalue place, base names, evaluated components).
 
         Recognises `name`, `name.field`, an index place `name[..]`, and a
         parenthesised or bracketed destructuring whose every element is
-        itself a place (recursively), including a trailing field after a
-        group like `(run).stdout`. A call `name(..)` and any non-place
-        element (literal, comparison, method chain) is rejected (recheck27
-        P2-13).
+        itself a place (recursively), including trailing field and index
+        suffixes after a group like `(run).stdout` or `(run.stdout)[0]`. The
+        index subexpressions are returned so the scan can evaluate them in
+        order before invalidating the written base (recheck27 P2-13,
+        recheck28 P2-14). A call `name(..)` and any non-place element
+        (literal, comparison, method chain) is rejected.
         """
         if i >= stop:
             return None
         kind, value = tokens[i]
-        if kind == "ident" and value not in place_keywords:
+        if kind == "rawident" or (kind == "ident" and value not in place_keywords):
             names = [value]
+            exprs: list[tuple[int, int]] = []
             j = i + 1
-            while (
-                j + 1 < stop
-                and tokens[j] == ("punct", ".")
-                and tokens[j + 1][0] in ("ident", "other")
-            ):
-                j += 2
+            while j < stop:
+                if (
+                    j + 1 < stop
+                    and tokens[j] == ("punct", ".")
+                    and tokens[j + 1][0] in ("ident", "rawident", "other")
+                ):
+                    j += 2
+                    continue
+                if tokens[j] == ("punct", "["):
+                    close = group_end(tokens, j)
+                    if close is None or close > stop:
+                        return None
+                    exprs.append((j + 1, close - 1))
+                    j = close
+                    continue
+                break
             if j < stop and tokens[j] == ("punct", "("):
                 return None
-            if j < stop and tokens[j] == ("punct", "["):
-                close = group_end(tokens, j)
-                if close is None or close > stop:
-                    return None
-                j = close
-            return (j, names)
+            return (j, names, exprs)
         if kind == "punct" and value in "([":
             close = group_end(tokens, i)
             if close is None or close > stop:
                 return None
             names = []
+            exprs = []
             segs: list[tuple[int, int]] = []
             depth = 0
             cur = i + 1
@@ -1709,15 +1852,63 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                 if r is None or r[0] != e:
                     return None
                 names.extend(r[1])
+                exprs.extend(r[2])
             j = close
-            while (
-                j + 1 < stop
-                and tokens[j] == ("punct", ".")
-                and tokens[j + 1][0] in ("ident", "other")
-            ):
-                j += 2
-            return (j, names)
+            while j < stop:
+                if (
+                    j + 1 < stop
+                    and tokens[j] == ("punct", ".")
+                    and tokens[j + 1][0] in ("ident", "rawident", "other")
+                ):
+                    j += 2
+                    continue
+                if tokens[j] == ("punct", "["):
+                    close = group_end(tokens, j)
+                    if close is None or close > stop:
+                        return None
+                    exprs.append((j + 1, close - 1))
+                    j = close
+                    continue
+                break
+            return (j, names, exprs)
         return None
+
+    def _let_conjunct_end(s: int, e: int) -> int | None:
+        """Index of the top-level `=` that ends a `let` pattern, or None."""
+        j = s + 1
+        depth = 0
+        while j < e:
+            tok = tokens[j]
+            if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
+                depth += 1
+            elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
+                depth -= 1
+            elif tok == ("punct", "=") and depth == 0:
+                return j
+            j += 1
+        return None
+
+    def _starts_conjunct(i: int, stop: int) -> bool:
+        """Whether tokens[i:] begins a fresh conjunct rather than being part
+        of the previous one (a reference `&&x` or `&&Some(..)` is not a split)."""
+        kind, value = tokens[i]
+        if kind == "ident":
+            if value == "let":
+                return True
+            if value in ("true", "false"):
+                return True
+            return False
+        if kind == "str" or kind == "rawstr" or kind == "other":
+            return True
+        if kind == "punct" and value in "(!-':":
+            return True
+        if kind == "punct" and value in "([{":
+            return True
+        if kind == "punct" and value == "&":
+            return False
+        if kind == "punct" and value == "<":
+            return True
+        return False
 
     def scan_condition(
         start: int, stop: int, scopes: list[dict[str, str | None]]
@@ -1727,7 +1918,9 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
         Each top-level `&&` conjunction is scanned in order. A `let` conjunct
         scans its initializer with the names bound so far, then installs its
         pattern names for the later conjuncts and the body, which are popped
-        by the caller after the body (recheck27 P2-12).
+        by the caller after the body (recheck27 P2-12). A `&&` prefix on a
+        reference pattern or borrowed initializer is not a conjunction
+        separator (recheck28 P2-13).
         """
         segs: list[tuple[int, int]] = []
         depth = 0
@@ -1746,9 +1939,15 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                 and i + 1 < stop
                 and tokens[i + 1] == ("punct", "&")
             ):
-                segs.append((seg_start, i))
-                i += 2
-                seg_start = i
+                # `&&` splits only when a complete expression precedes it and
+                # the following token can start another operand. Leading or
+                # borrowed `&&` prefixes belong to their expression.
+                if i > seg_start and _starts_conjunct(i + 2, stop):
+                    segs.append((seg_start, i))
+                    i += 2
+                    seg_start = i
+                    continue
+                i += 1
                 continue
             i += 1
         segs.append((seg_start, stop))
@@ -1757,18 +1956,8 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
             if s >= e:
                 continue
             if tokens[s] == ("ident", "let"):
-                j = s + 1
-                depth = 0
-                while j < e:
-                    tok = tokens[j]
-                    if tok in (("punct", "("), ("punct", "["), ("punct", "{")):
-                        depth += 1
-                    elif tok in (("punct", ")"), ("punct", "]"), ("punct", "}")):
-                        depth -= 1
-                    elif tok == ("punct", "=") and depth == 0:
-                        break
-                    j += 1
-                if j < e and tokens[j] == ("punct", "="):
+                j = _let_conjunct_end(s, e)
+                if j is not None:
                     scan(j + 1, e, scopes)
                     if not pushed:
                         scopes.append({})
@@ -1794,7 +1983,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                         continue
                     if body_kind == "unsupported":
                         return
-            if kind == "ident":
+            if kind in ("ident", "rawident"):
                 after = skip_macro_tree(tokens, i)
                 if after is not None:
                     i = after
@@ -1851,7 +2040,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                     cursor += 1
                 simple = (
                     cursor + 1 < end
-                    and tokens[cursor][0] == "ident"
+                    and tokens[cursor][0] in ("ident", "rawident")
                     and tokens[cursor + 1] in (("punct", "="), ("punct", ":"))
                 )
                 if not simple:
@@ -1876,7 +2065,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                             scopes[-1][name] = None
                         i = init_end
                         continue
-                if cursor < end and tokens[cursor][0] == "ident":
+                if cursor < end and tokens[cursor][0] in ("ident", "rawident"):
                     var = tokens[cursor][1]
                     annotated = False
                     probe = cursor + 1
@@ -1902,7 +2091,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                         if (
                             not annotated
                             and rhs < end
-                            and tokens[rhs][0] == "ident"
+                            and tokens[rhs][0] in ("ident", "rawident")
                             and tokens[rhs][1] in ("build_and_run_fixture", "copy_fixture")
                             and rhs + 1 < end
                             and tokens[rhs + 1] == ("punct", "(")
@@ -2037,7 +2226,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                     continue
                 i += 1
                 continue
-            if kind == "ident" and value in ("assert_ran", "assert_trapped"):
+            if kind in ("ident", "rawident") and value in ("assert_ran", "assert_trapped"):
                 parsed = parse_assert(tokens, i, with_status=(value == "assert_ran"))
                 if parsed is not None:
                     var, literal = parsed
@@ -2045,7 +2234,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                         results.append(decode_literal(literal))
                 i += 1
                 continue
-            if (kind == "ident" and value not in place_keywords) or (
+            if kind == "rawident" or (kind == "ident" and value not in place_keywords) or (
                 kind == "punct" and value in "(["
             ):
                 # An assignment whose target is a place: a plain `x = ...`, a
@@ -2058,7 +2247,7 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                 # recheck25 P2-10, recheck26 P2-11, recheck27 P2-13).
                 place = _place_at(i, end)
                 if place is not None:
-                    past, tnames = place
+                    past, tnames, texprs = place
                     if (
                         past < end
                         and tokens[past] == ("punct", "=")
@@ -2067,6 +2256,8 @@ def asserted_outputs(path: Path, test: str, fixture: str) -> list[str]:
                     ):
                         rhs_end = _assignment_rhs_end(past + 1, end)
                         scan(past + 1, rhs_end, scopes)
+                        for (s, e) in texprs:
+                            scan(s, e, scopes)
                         for name in tnames:
                             invalidate(scopes, name)
                         i = rhs_end
@@ -2098,7 +2289,7 @@ def parse_assert(
     cursor = 0
     if cursor < len(var_arg) and var_arg[cursor] == ("punct", "&"):
         cursor += 1
-    if cursor + 1 != len(var_arg) or var_arg[cursor][0] != "ident":
+    if cursor + 1 != len(var_arg) or var_arg[cursor][0] not in ("ident", "rawident"):
         return None
     var = var_arg[cursor][1]
     # assert_ran(&run, status, stdout): the stdout slot is last;
@@ -2746,6 +2937,110 @@ def self_test() -> None:
         fail("scan self-check: a let inside a plain if body does not leak out")
     if assert_ok(scoped, "owner", "div_zero.rf") != ["before\n"]:
         fail("scan self-check: the inner if binding keeps its own assertion and does not take the outer fixture's")
+    # recheck28 P2-12, P2-13, P2-14, P2-15, P2-17: labeled blocks, open-ended
+    # ranges and qualified paths stay inside a header; a reference pattern in
+    # a let chain still finds its body; a field label in a struct pattern
+    # does not shadow the outer name; index expressions run before the write
+    # invalidates the base; a raw identifier names the same binding as its
+    # plain spelling; a block tail after a control statement is the literal.
+    for body, want, why in [
+        (
+            "#[cfg(any())] if let Some(_) = 'x: { Some(1) } { let run = build_and_run_fixture(\"hello.rf\"); assert_ran(&run, 0, \"hello\\n\"); }",
+            [],
+            "a labeled block inside a disabled condition is not the body",
+        ),
+        (
+            '#[cfg(any())] for i in 0.. {} { let run = build_and_run_fixture("hello.rf"); assert_ran(&run, 0, "hello\n"); }',
+            ["hello\n"],
+            "an open-ended range is the iterator; the block after the disabled for is live",
+        ),
+        (
+            '#[cfg(any())] if let Some(_) = <Option<bool>>::None {} { let run = build_and_run_fixture("hello.rf"); assert_ran(&run, 0, "hello\n"); }',
+            ["hello\n"],
+            "a qualified path in a disabled condition leaves the following block live",
+        ),
+    ]:
+        if assert_ok('#[test]\nfn owner() {\n' + body + '\n}\n', "owner", "hello.rf") != want:
+            fail("scan self-check: " + why)
+    reference_chain = (
+        '#[test]\nfn owner() {\n'
+        '    let run = build_and_run_fixture("hello.rf");\n'
+        '    if true && let &&Some(ref run) = &&Some(build_and_run_fixture("div_zero.rf")) { assert_trapped(&run, "before\n", "err"); }\n'
+        '    assert_ran(&run, 0, "hello\n");\n'
+        '}\n'
+    )
+    if assert_ok(reference_chain, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: a reference pattern in a let chain still ends at its equals sign")
+    if assert_ok(reference_chain, "owner", "div_zero.rf") != []:
+        fail("scan self-check: a reference pattern binding is not the outer fixture")
+    field_label = (
+        '#[test]\nfn owner() {\n'
+        '    let stdout = build_and_run_fixture("hello.rf");\n'
+        '    if true && let Some(Run { stdout: _, .. }) = Some(build_and_run_fixture("div_zero.rf")) { assert_ran(&stdout, 0, "hello\n"); }\n'
+        '}\n'
+    )
+    if assert_ok(field_label, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: a struct field label does not shadow the outer binding")
+    index_expression = (
+        '#[test]\nfn owner() {\n'
+        '    let mut run = build_and_run_fixture("hello.rf");\n'
+        '    let mut slots = [0];\n'
+        '    slots[{ run = build_and_run_fixture("div_zero.rf"); 0 }] = 1;\n'
+        '    assert_ran(&run, 0, "before\n");\n'
+        '}\n'
+    )
+    if assert_ok(index_expression, "owner", "hello.rf") != []:
+        fail("scan self-check: an assignment inside an index expression runs before the base is invalidated")
+    for body, why in [
+        (
+            'r#run = build_and_run_fixture("div_zero.rf"); assert_ran(&run, 0, "before\n");',
+            "a raw-identifier write ends the plain binding",
+        ),
+        (
+            'let r#run = build_and_run_fixture("div_zero.rf"); assert_ran(&run, 0, "before\n");',
+            "a raw-identifier let shadows the plain binding",
+        ),
+    ]:
+        source = (
+            '#[test]\nfn owner() {\n'
+            '    let run = build_and_run_fixture("hello.rf");\n'
+            '    ' + body + '\n'
+            '}\n'
+        )
+        if assert_ok(source, "owner", "hello.rf") != []:
+            fail("scan self-check: " + why)
+    raw_loader = (
+        '#[test]\nfn owner() {\n'
+        '    let run = r#build_and_run_fixture("hello.rf");\n'
+        '    r#assert_ran(&run, 0, "hello\n");\n'
+        '}\n'
+    )
+    if assert_ok(raw_loader, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: a raw loader and assertion name the same helper")
+    raw_nonliteral = (
+        '#[test]\nfn owner() {\n'
+        '    let name = 1;\n'
+        '    r#build_and_run_fixture(name);\n'
+        '    let run = build_and_run_fixture("hello.rf");\n'
+        '    assert_ran(&run, 0, "hello\n");\n'
+        '}\n'
+    )
+    if load_ok(raw_nonliteral, "owner", "hello.rf"):
+        fail("scan self-check: a raw helper call with a nonliteral slot poisons the body")
+    combining_macro = (
+        'macro_rules! demo\u05b0 { ($e:expr) => {} }\n'
+        '#[test]\nfn owner() { demo\u05b0!({ let run = build_and_run_fixture("hello.rf"); assert_ran(&run, 0, "hello\n"); }); }\n'
+    )
+    if load_ok(combining_macro, "owner", "hello.rf"):
+        fail("scan self-check: a combining mark continues the macro name, so its argument is inert")
+    control_tail = (
+        '#[test]\nfn owner() {\n'
+        '    let run = build_and_run_fixture({ if true {} "hello.rf" });\n'
+        '    assert_ran(&run, 0, { if true {} else {} "hello\n" });\n'
+        '}\n'
+    )
+    if assert_ok(control_tail, "owner", "hello.rf") != ["hello\n"]:
+        fail("scan self-check: a block tail after a control statement is the literal argument")
 
 
 self_test()
