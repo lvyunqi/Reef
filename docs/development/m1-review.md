@@ -162,6 +162,20 @@ revision.
   revisions are read from the run of each revision. Structured repair
   actions and the diagnostic-context merge remain open and are not claimed
   here.
+- The review30 pass added the parser's assignment target constraint and
+  constraint origin, fixed nested condition results and nested
+  trailing-comma completion order, ended the binding-mismatch help with a
+  period, made the parameter limit constant shared through `ast` and made
+  an end-of-file parameter list at the limit name the removal while
+  keeping each syntax position's message, hid the repeated `main`
+  declaration lookup from the other-function walk, and read the binary
+  operand rule from `HType` in the checker. The repair-verification table
+  now has 34 rows with distinct legal controls; it still carries hand
+  written edits, not compiler-generated structured actions. The parser
+  now stores each open call once in a `CallFrame` stack instead of three
+  parallel stacks, while the remaining diagnostic-context state
+  (`open_closers`, `constraints`, `enclosing_results`,
+  `enclosing_call_results`, `locals`) is still separate.
 
 ## What this review does not claim
 
