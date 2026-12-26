@@ -4181,4 +4181,55 @@ fn main() { }"
         )
         .is_ok()
     );
+
+    // A parameter or a value-returning call on the other side of an
+    // equality fixes the sibling's type too, so a Bool parameter names
+    // `false` rather than falling back to the former return type, and an
+    // Int parameter or an Int-returning call names `0` (review29 reopened).
+    let d = err("fn helper(x: Bool) -> Bool { main() == x }
+fn main() -> Int { 1 }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `false`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper(x: Bool) -> Bool { false == x }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err("fn helper(x: Int) -> Bool { main() == x }
+fn main() -> Bool { true }");
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `0`"
+        ),
+        "{}",
+        d.help
+    );
+    let d = err("fn helper() -> Bool { main() == one() }
+fn one() -> Bool { true }
+fn main() -> Int { 1 }");
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `false`"
+        ),
+        "{}",
+        d.help
+    );
+    let d = err("fn helper() -> Bool { main() == one() }
+fn one() -> Int { 1 }
+fn main() -> Bool { true }");
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `0`"
+        ),
+        "{}",
+        d.help
+    );
 }
