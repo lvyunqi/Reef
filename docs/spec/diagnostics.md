@@ -124,7 +124,9 @@ expression's own shape:
   returning `Bool` names `false`); a `let` initializer is read before its
   own binding is introduced and a shadowing binding hides the outer name,
   and a binding initialized by `main()` takes the type its uses in the
-  block require (`let x = main(); x == true` names `false`); a
+  block require (`let x = main(); x == true` names `false`), with the
+  binding-use walk reading its operator operands and sibling types from
+  the same shared `HType` rules and syntactic view; a
   `main()` tail call is named only when the enclosing function declares a
   return type, because after the repair a unit function's `main()` tail is
   a legal unit call. A used `main()` result names the sample its position

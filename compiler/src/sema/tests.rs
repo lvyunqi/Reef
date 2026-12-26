@@ -4438,4 +4438,58 @@ fn main() { }"
         )
         .is_ok()
     );
+
+    // A nested block's discarded tail is not the function's return value,
+    // so an `Int` use there still selects `0`; and an equality sibling that
+    // is a parameter resolves through the shared syntactic type, so `x == b`
+    // with `b: Bool` selects `false` (reopened review29 P2-05/task 9).
+    let d = err(
+        "fn helper() -> Bool { { let x = main(); print(x + 1); x } true }
+fn main() -> Bool { true }",
+    );
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `0`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool { { let x = 0; print(x + 1); x } true }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err("fn helper(b: Bool) -> Bool { let x = main(); x == b }
+fn main() -> Int { 1 }");
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper(b: Bool) -> Bool { let x = false; x == b }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err("fn helper(b: Bool) -> Bool { let x = main(); b == x }
+fn main() -> Int { 1 }");
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    let d = err("fn helper(b: Int) -> Bool { let x = main(); x == b }
+fn main() -> Bool { true }");
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `0`"),
+        "{}",
+        d.help
+    );
 }

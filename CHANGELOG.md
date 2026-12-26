@@ -201,7 +201,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   return type. The binding-use walk now takes operator result types from
   `HType::binary_result`/`unary_result`, so a comparison sibling is `Bool`
   (`x == (1 < 2)` names `false`), and a nested block keeps the enclosing
-  function's return type for a `return` inside it.
+  function's return type for a `return` inside it and does not treat its
+  discarded tail as returned. Its operand and sibling types come from the
+  same shared `HType` operand rule and one syntactic-type helper that
+  resolves variables, parameters, local bindings and calls, so an equality
+  sibling such as a `Bool` parameter (`let x = main(); x == b`) names
+  `false`.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
