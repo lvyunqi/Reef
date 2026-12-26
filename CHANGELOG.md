@@ -190,8 +190,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `main()` tail call is named only in a function that declares a return
   type (a unit function's tail becomes a legal unit call), an equality
   operand whose sibling has no syntactic type still counts as consumed,
-  and a parameter or value-returning call on the sibling side selects the
-  `Bool` or `Int` sample.
+  and a parameter, a visible local binding or a value-returning call on
+  the sibling side selects the `Bool` or `Int` sample, with each `let`
+  initializer read before its binding and a shadowing binding hiding the
+  outer name. A nested block's discarded tail still visits an operator
+  inside it, so a consumed `main()` result there is named while a bare
+  unit tail call stays unreplaced.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
