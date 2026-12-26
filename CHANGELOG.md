@@ -275,7 +275,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   the new module. The `main` signature diagnostic and its shape walk
   moved from `sema/check.rs` to `sema/check/main_signature.rs`, with the
   three helpers the rest of the checker still calls exported to the
-  parent module; behavior is unchanged.
+  parent module; behavior is unchanged. The 21 diagnostic constructors at
+  the end of `sema/check.rs` moved to `sema/check/diagnostic.rs`, with
+  the builders the checker calls exported to the parent module; the
+  wording of every message, reason and help is unchanged.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
