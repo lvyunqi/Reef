@@ -209,7 +209,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `false`. A binding that shadows an outer parameter masks its outer
   type, so `x == x` names no type while `print(x + 1)` still selects `0`,
   and an explicit `return main();` in a value function names the
-  function's return type.
+  function's return type. An assignment's `main()` value takes the target
+  binding's type, so `b = main()` with `b: Bool` names `false` even under
+  an `Int` former return type.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

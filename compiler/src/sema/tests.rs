@@ -4541,4 +4541,45 @@ fn main() -> Bool { true }");
         "{}",
         d.help
     );
+
+    // An assignment's value must fit the target binding's type, so
+    // `b = main()` with `b: Bool` names `false` even when `main` formerly
+    // returned `Int`; an `Int` target names `0` (reopened review29 P2-05).
+    let d = err("fn helper() -> Bool { let mut b = true; b = main(); b }
+fn main() -> Int { 1 }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `false`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool { let mut b = true; b = false; b }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err(
+        "fn helper() -> Bool { let mut x: Bool = true; x = main(); x }
+fn main() -> Int { 1 }",
+    );
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `false`"
+        ),
+        "{}",
+        d.help
+    );
+    let d = err("fn helper() -> Bool { let mut n = 1; n = main(); n == 1 }
+fn main() -> Bool { true }");
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `0`"
+        ),
+        "{}",
+        d.help
+    );
 }
