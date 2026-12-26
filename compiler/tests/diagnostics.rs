@@ -6659,6 +6659,23 @@ fn main() { accept(0); }",
         edits: &[("if 1 < (2 == (3", "if 1 < (0) { } }")],
         control: "fn main() { if 1 < 0 { } }",
     },
+    Repair {
+        name: "main_equality_bool_param_sibling",
+        source: "fn helper(x: Bool) -> Bool { main() == x }
+fn main() -> Int { 1 }",
+        code: "E1006",
+        line: 2,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and print or remove the returned value in the body because `main` returns no value, and replace every other call to `main` whose result is used with a value such as `false`.",
+        edits: &[
+            ("main() == x", "false == x"),
+            ("fn main() -> Int { 1 }", "fn main() { }"),
+        ],
+        control: "fn helper(x: Bool) -> Bool { false == x }
+fn main() { }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -6697,7 +6714,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 20, "the repair table has 20 rows");
+    assert_eq!(REPAIRS.len(), 21, "the repair table has 21 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(
