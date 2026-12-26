@@ -4904,4 +4904,35 @@ fn main() -> Int { 1 }",
         "{}",
         d.help
     );
+    // A shadowing binding inside a nested block must not drop the outer
+    // alias when the block ends: the outer `y` still holds `x`'s value.
+    let d = err(
+        "fn helper() -> Bool { let x = main(); let y = x; { let y = 1; } y }
+fn main() -> Int { 1 }",
+    );
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool { let x = false; let y = x; { let y = 1; } y }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    // The same holds for a shadowing binding inside an `if` body.
+    let d = err(
+        "fn helper() -> Bool { let x = main(); let y = x; if true { let y = 1; } y }
+fn main() -> Int { 1 }",
+    );
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
 }

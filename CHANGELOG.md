@@ -396,6 +396,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   in `let a: Int = id(missing);` no longer claims the call returns `Bool`
   or asks to compare an already-`Bool` result; a mismatched return type
   still names the needed type.
+  `binding_use` now restores the outer alias list when a nested block
+  ends, so a shadowing `let` inside the block no longer permanently drops
+  an outer alias: `let x = main(); let y = x; { let y = 1; } y` still
+  names `false` as the replacement sample.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
