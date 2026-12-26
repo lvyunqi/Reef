@@ -146,6 +146,22 @@ jobs:
               raise SystemExit(message)
 
 
+          def unique_object(pairs):
+              # A JSON object must not repeat a key: Python keeps the last
+              # duplicate silently, so a record could carry two values for one
+              # field and pass checks against whichever copy the loader keeps.
+              seen = {}
+              for key, value in pairs:
+                  if key in seen:
+                      raise ValueError("duplicate object key %r" % (key,))
+                  seen[key] = value
+              return seen
+
+
+          def loads_strict(text):
+              return json.loads(text, object_pairs_hook=unique_object)
+
+
           # The generated workload's recorded digest must match the generator
           # source checked out for this commit, so a record cannot substitute
           # its own digest pair. A failure to load the
@@ -324,7 +340,10 @@ jobs:
           input_digests = {}
           for path in reports:
               attempt = int(path.parent.name.split("-", 1)[1])
-              data = json.loads(path.read_text(encoding="utf-8"))
+              try:
+                  data = loads_strict(path.read_text(encoding="utf-8"))
+              except (OSError, ValueError, RecursionError) as error:
+                  fail("%s cannot be read as JSON: %s" % (path, error))
               if not exact_int(data.get("measurement_index"), attempt):
                   fail(
                       "%s records measurement_index %r, expected %d"
@@ -854,6 +873,17 @@ jobs:
               spec.loader.exec_module(module)
               return module
 
+          def unique_object(pairs):
+              seen = {}
+              for key, value in pairs:
+                  if key in seen:
+                      raise ValueError("duplicate object key %r" % (key,))
+                  seen[key] = value
+              return seen
+
+          def loads_strict(text):
+              return json.loads(text, object_pairs_hook=unique_object)
+
           pattern = re.compile(r"^attempt-\d+/(report\.json|summary\.md)$")
           attempt_pattern = re.compile(r"^attempt-(0|[1-9][0-9]*)$")
           # Each cleanup operation is attempted independently and every
@@ -1041,7 +1071,7 @@ jobs:
                       if relative.endswith("/summary.md"):
                           report_path = path.parent / "report.json"
                           try:
-                              payload = json.loads(report_path.read_text(
+                              payload = loads_strict(report_path.read_text(
                                   encoding="utf-8"
                               ))
                           except (OSError, ValueError, RecursionError) as error:
@@ -1244,6 +1274,18 @@ jobs:
           path_pattern = re.compile(r"^attempt-(\d+)/(report\.json|summary\.md)$")
 
 
+          def unique_object(pairs):
+              seen = {}
+              for key, value in pairs:
+                  if key in seen:
+                      raise ValueError("duplicate object key %r" % (key,))
+                  seen[key] = value
+              return seen
+
+          def loads_strict(text):
+              return json.loads(text, object_pairs_hook=unique_object)
+
+
           def hex64(value):
               return (
                   isinstance(value, str)
@@ -1277,7 +1319,7 @@ jobs:
                   manifest_problem = "the measurement step succeeded but no manifest exists"
           else:
               try:
-                  manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+                  manifest = loads_strict(manifest_path.read_text(encoding="utf-8"))
               except ValueError as error:
                   manifest = None
                   manifest_problem = "the manifest is not valid JSON: %s" % error
