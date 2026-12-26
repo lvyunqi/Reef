@@ -62,6 +62,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- M1 engineering pass: `docs/development/navigation.md` indexes the
+  compiler modules and maps common changes to the files and tests that
+  own them, and RFC 0005 is opened as a draft describing the M2 memory
+  safety and value-semantics obligations (ownership, borrowing, release,
+  bounds and allocation-failure outcomes) without changing any M1 rule.
+
 - M1 engineering pass: the dependency-cache key now covers the lockfile, both
   manifests and optional Cargo configuration (plus the toolchain pin and
   cache generation) instead of the whole workflow file, so editing unrelated

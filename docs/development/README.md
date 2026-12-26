@@ -7,6 +7,9 @@ and releases. The [delivery plan](roadmap.md) proposes future work. The
 [M1 milestone review](m1-review.md) records the baseline, its
 completion evidence and the open gaps.
 
+The [source navigation index](navigation.md) maps a change to the files
+and tests that own it.
+
 ## Start with a small, observable change
 
 Write down the smallest input that distinguishes the intended behavior

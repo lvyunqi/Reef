@@ -1,0 +1,62 @@
+# Compiler source navigation
+
+Where to look before changing something, and what to run afterwards. The
+[development guide](README.md) explains the stage order; this page is the
+index from a task to the files and tests that own it.
+
+## Module map
+
+| Module | Path | Responsibility | Inputs → output | Key constraints |
+| --- | --- | --- | --- | --- |
+| CLI and driver | [main.rs](../../compiler/src/main.rs), [driver.rs](../../compiler/src/driver.rs) | Argument handling, phase order, file IO | argv + files → process exit and files | Usage errors precede reading; source checking precedes backend selection; failed builds leave the old output untouched |
+| Diagnostics | [diag.rs](../../compiler/src/diag.rs) | The single `Diagnostic` type and its text/JSON renderers | diagnostic → text lines or compact JSON | REQ-073, REQ-074 and REQ-090; both renderings share one value |
+| Lexer | [lexer.rs](../../compiler/src/lexer.rs) | Source text → token list ending in `Eof` | `&str` → `Token` list | REQ-001 to REQ-006: literal limits, line endings, columns, nesting of comments |
+| Parser | [parser/mod.rs](../../compiler/src/parser/mod.rs) | Tokens → `ast::Program` and end-of-file completions | token list → AST or `E0201` | Grammar of `docs/spec/grammar.md`; the parser sees syntax, not types; completion help is syntax-determined |
+| AST | [ast.rs](../../compiler/src/ast.rs) | Syntax tree with locations | — | Locations are preserved for traps and diagnostics |
+| Semantic checker | [sema/mod.rs](../../compiler/src/sema/mod.rs), [sema/check.rs](../../compiler/src/sema/check.rs) | Declarations, scopes, types, control flow, lowering | `ast::Program` → `hir::Program` or a diagnostic | Stops at the first error; phase order in `docs/spec/diagnostics.md`; the only place that knows types |
+| Semantic tests | [sema/tests.rs](../../compiler/src/sema/tests.rs) | Unit tests for the checker and its help text | — | Every repaired message is checked against a program that type-checks |
+| HIR | [hir.rs](../../compiler/src/hir.rs) | Typed intermediate form | — | Slot ids and trap locations the backend needs |
+| Code generation | [codegen.rs](../../compiler/src/codegen.rs) | HIR → Cranelift IR → object file | `hir::Program` → object bytes | Linux x86-64 only; evaluation order, short circuiting, checked arithmetic |
+| Linking | [link.rs](../../compiler/src/link.rs) | Scratch directory, system linker, validation, atomic replace | object + scratch → executable | Never replace on failure; restore owner access before removal; remove temp files |
+| Repository checks | [scripts/check_repo.py](../../scripts/check_repo.py) | Documentation, guide-table and evidence-scanner checks | repository text → exit status | Reads source patterns, not execution; see `docs/guide.md` and `docs/development/m1-review.md` |
+| Measurement | [scripts/measure_reef_build.py](../../scripts/measure_reef_build.py) | AOT build timing and disk measurement | compiler + workloads → JSON/Markdown records | Observational only; see `docs/development/builds.md` |
+
+## Change this → read these
+
+| Task | Read | Tests that must stay green |
+| --- | --- | --- |
+| Add or change a grammar rule | `docs/spec/grammar.md`, `compiler/src/parser/mod.rs` | `cargo test --test diagnostics`, `compiler/src/parser/tests.rs`, `compiler/tests/e2e.rs` |
+| Change a diagnostic code, message or help | `docs/spec/diagnostics.md`, `compiler/src/sema/check.rs` (the builder that fires), `sema/tests.rs` | `compiler/tests/diagnostics.rs` goldens (text and JSON), `every_registered_code_is_exercised` |
+| Change end-of-file completion | `compiler/src/parser/mod.rs` (`eof_*` helpers, `Closer`), `docs/spec/diagnostics.md` | `parser/tests.rs` (`end_of_file_*`), `compiler/tests/diagnostics.rs` EOF cases |
+| Change a type rule or operator | `docs/spec/semantics.md`, `docs/spec/arithmetic.md`, `compiler/src/sema/check.rs` (`binary_operand_context`, `check_binary_operand_types`) | `sema/tests.rs`, `compiler/tests/e2e.rs` (REQ-050…REQ-059), `diagnostics.rs` |
+| Change evaluation order or traps | `docs/spec/semantics.md` REQ-015…016, `docs/spec/arithmetic.md`, `compiler/src/codegen.rs` | `compiler/tests/e2e.rs` (`req_015_*`, `req_016_*`, `req_050_*`…`req_058_*`) |
+| Change output bytes or `print` | `docs/spec/io.md` REQ-060…064, `compiler/src/codegen.rs` | `e2e.rs` (`req_060_*`…`req_064_*`), `cli.rs` |
+| Change the link step or cleanup | `docs/spec/cli.md` REQ-081, REQ-087, `compiler/src/link.rs` | `link.rs` unit tests, `compiler/tests/cli.rs` linker tests |
+| Change the measurement workflow | `docs/development/builds.md`, `.github/workflows/ci.yml`, `scripts/measure_reef_build.py` | `repo-checks`, the CI measurement step and its confirmation |
+| Change the guide task table | `docs/guide.md`, `scripts/check_repo.py` (`asserted_outputs`) | `repo-checks` and `compiler/tests/diagnostics.rs` scanner tests |
+| Change the M1 specification | `docs/spec/README.md` and the affected chapter; an RFC is required for new rules | `the_conformance_table_*`, `repo-checks` |
+
+## Test surfaces
+
+- `compiler/src/<module>/tests.rs` — unit tests that can see module internals.
+  Sema tests live in `sema/tests.rs`; parser tests in `parser/tests.rs`.
+- `compiler/tests/diagnostics.rs` — diagnostic corpus (text and JSON),
+  traceability of `docs/spec/conformance.md` and the two evidence scanners
+  mirrored from `scripts/check_repo.py`.
+- `compiler/tests/cli.rs` — exit status, streams, permission and cleanup cases.
+- `compiler/tests/e2e.rs` — builds and runs fixtures; the single source for
+  trap positions, output bytes and evaluation order.
+- `scripts/check_repo.py` — repository conventions, the guide task table,
+  YAML syntax, workflow pinning and the guide's deterministic evidence scan.
+
+Builds and tests run only in GitHub Actions; the latest PR head's
+`repo-checks` and `compiler` jobs are the authority. See
+[development guide](README.md) and [build guide](builds.md).
+
+## Where the history lives
+
+Review-round notes belong in the changelog and in the review records, not in
+inline comments. Keep comments that explain a non-obvious rule or a boundary
+(why a decision is made, which requirement it satisfies), and drop comments
+that only record which review found the issue when the changelog entry
+already says so.
