@@ -1892,7 +1892,7 @@ fn main_call_shape(
                 } => visit(
                     value,
                     shape,
-                    Some(MainUse::Expr(None)),
+                    Some(MainUse::Expr(function_return)),
                     &scope,
                     functions,
                     program,
@@ -4781,6 +4781,14 @@ fn name_use_in(
                         && std::ptr::eq(init, binding_init)
                     {
                         active = true;
+                        // The new binding hides any outer binding of the
+                        // same name. Its own type is what this walk is
+                        // inferring, so the tracked name is masked until a
+                        // use fixes it; a self-comparison `x == x` then
+                        // imposes no requirement and an outer parameter's
+                        // type does not leak into it (reopened review29
+                        // task 9).
+                        self.scope.push((bound.clone(), None));
                     }
                     continue;
                 }

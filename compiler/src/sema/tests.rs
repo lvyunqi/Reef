@@ -4492,4 +4492,53 @@ fn main() -> Bool { true }");
         "{}",
         d.help
     );
+
+    // A binding that shadows an outer parameter hides its type: an Int
+    // use fixes the sample at `0` even though the self-comparison alone
+    // names no type, and an explicit `return main();` in a value function
+    // names the function return type as the required sample (reopened
+    // review29 P2-05/task 9).
+    let d = err(
+        "fn helper(x: Bool) -> Bool { let x = main(); print(x + 1); x == x }
+fn main() -> Bool { true }",
+    );
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `0`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper(x: Bool) -> Bool { let x = 0; print(x + 1); x == x }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err("fn helper() -> Bool { return main(); }
+fn main() -> Int { 1 }");
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `false`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool { return false; }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err("fn helper() -> Int { return main(); }
+fn main() -> Bool { true }");
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `0`"
+        ),
+        "{}",
+        d.help
+    );
 }
