@@ -2222,3 +2222,76 @@ fn main() { }"
     assert!(d.help.contains("with `}` and `}`"), "{}", d.help);
     assert!(checks("fn main() { if true { return; } }"));
 }
+
+// review29 P3-01: generated function and parameter sample names skip
+// every name the program already uses instead of repeating one.
+#[test]
+fn generated_sample_names_are_unique() {
+    let d = parse_err(
+        "fn main() {}
+fn f(y: Int, z: Int, w: Int,",
+    );
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help
+            .contains("write a parameter name with a type such as `y2: Int`"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn main() {}
+fn f(y: Int, z: Int, w: Int, y2: Int) { }"
+    ));
+    let d = parse_err(
+        "fn main() {}
+fn f(y: Int, z: Int, w: Int, y2: Int,",
+    );
+    assert!(d.help.contains("such as `y3: Int`"), "{}", d.help);
+    assert!(checks(
+        "fn main() {}
+fn f(y: Int, z: Int, w: Int, y2: Int, y3: Int) { }"
+    ));
+
+    let d = parse_err(
+        "fn f() {}
+fn g() {}
+fn h() {}
+fn i() {}
+fn",
+    );
+    assert!(
+        d.help.contains("write a function name such as `f2`"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn f() {}
+fn g() {}
+fn h() {}
+fn i() {}
+fn f2() { }
+fn main() { }"
+    ));
+    let d = parse_err(
+        "fn f() {}
+fn g() {}
+fn h() {}
+fn i() {}
+fn f2() {}
+fn",
+    );
+    assert!(
+        d.help.contains("write a function name such as `f3`"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn f() {}
+fn g() {}
+fn h() {}
+fn i() {}
+fn f2() { }
+fn f3() { }
+fn main() { }"
+    ));
+}
