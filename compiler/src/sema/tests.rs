@@ -3899,6 +3899,55 @@ fn main() { (g()) == (b(missing) + 1) }");
         d.help
     );
 
+    // Matching non-unit equality siblings under an incompatible outer
+    // annotation: the sibling step is empty, but the comparison's Bool
+    // result still needs the outer Int step (REQ-072).
+    let d = err("fn id(x: Int) -> Int { x }
+fn main() { let result: Int = id(1) == id(missing); }");
+    assert_eq!(d.code, codes::E1001);
+    assert!(
+        d.help.contains(
+            "declare the variable with `let missing: Int = ...;` before this use, or fix the spelling, and write an `Int` expression instead of the comparison, because a comparison produces a `Bool`."
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn id(x: Int) -> Int { x }
+fn main() { let missing: Int = 0; let result: Int = 0; }"
+        )
+        .is_ok()
+    );
+    // The right-hand and grouped forms name the same outer step.
+    let d = err("fn id(x: Int) -> Int { x }
+fn main() { let result: Int = 1 == id(missing); }");
+    assert_eq!(d.code, codes::E1001);
+    assert!(
+        d.help
+            .contains("write an `Int` expression instead of the comparison"),
+        "{}",
+        d.help
+    );
+    let d = err("fn id(x: Int) -> Int { x }
+fn main() { let result: Int = (id(missing) == 1); }");
+    assert_eq!(d.code, codes::E1001);
+    assert!(
+        d.help
+            .contains("write an `Int` expression instead of the comparison"),
+        "{}",
+        d.help
+    );
+    // When the outer position already accepts the comparison's Bool, the
+    // simple declaration help stays unchanged.
+    let d = err("fn id(x: Int) -> Int { x }
+fn main() { let result: Bool = id(1) == id(missing); }");
+    assert_eq!(d.code, codes::E1001);
+    assert_eq!(
+        d.help,
+        "declare the variable with `let missing: Int = ...;` before this use, or fix the spelling."
+    );
+
     // A repaired call beside a known sibling keeps the comparison's step.
     let d = err("fn g() { }
 fn n(x: Int) -> Int { x }

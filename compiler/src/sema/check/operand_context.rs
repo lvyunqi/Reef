@@ -216,13 +216,23 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
             // repaired side needs the same sibling and destination steps
             // the comparison's own operand context names.
             if wanted.is_none() {
+                // The sibling may already match the repaired side, in which
+                // case the comparison's own step is `None`; the enclosing
+                // position can still reject the comparison's `Bool` result,
+                // so its step is kept then (REQ-072).
                 let inner =
-                    enclosing_operand_step(Context::OperandSame(peer, peer_wrapped), result)?;
-                let inner = inner.trim_end_matches('.');
+                    enclosing_operand_step(Context::OperandSame(peer, peer_wrapped), result);
                 let step = outer_need_step(kind, needed, outer_result, source, produces);
                 let step = step.trim_start_matches("and ");
-                let joined = join_step(&inner, step);
-                return Some(joined.trim_end_matches('.').to_string());
+                return match inner {
+                    Some(inner) => {
+                        let inner = inner.trim_end_matches('.');
+                        let joined = join_step(&inner, step);
+                        Some(joined.trim_end_matches('.').to_string())
+                    }
+                    None if !step.is_empty() => Some(step.trim_end_matches('.').to_string()),
+                    None => None,
+                };
             }
             // The sibling must match the type of the expression being
             // repaired when that type is a value type; the comparison's own
