@@ -1797,10 +1797,19 @@ fn main_call_shape(
                     if params.iter().any(|param| param == name) && !shape.written.contains(name) {
                         shape.written.push(name.clone());
                     }
+                    // The assigned value must fit the binding's type, so a
+                    // `main()` assigned to a `Bool` local names `false`
+                    // rather than the former return type (reopened review29
+                    // P2-05).
+                    let target_type = scope
+                        .iter()
+                        .rev()
+                        .find(|(local, _)| local == name)
+                        .and_then(|(_, ty)| *ty);
                     visit(
                         value,
                         shape,
-                        Some(MainUse::Expr(None)),
+                        Some(MainUse::Expr(target_type)),
                         &scope,
                         functions,
                         program,
