@@ -6602,6 +6602,63 @@ const REPAIRS: &[Repair] = &[
         edits: &[("print(missing);", "let missing = 1; print(missing);")],
         control: "fn main() { print(1); }",
     },
+    Repair {
+        name: "main_unit_tail_other_function",
+        source: "fn helper() { main() }
+fn main(n: Int) {}",
+        code: "E1006",
+        line: 2,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`.",
+        edits: &[("fn main(n: Int) {}", "fn main() {}")],
+        control: "fn helper() { main() }
+fn main() {}",
+    },
+    Repair {
+        name: "main_equality_param_sibling",
+        source: "fn helper(x: Int) -> Bool { main() == x }
+fn main() -> Int { 1 }",
+        code: "E1006",
+        line: 2,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and print or remove the returned value in the body because `main` returns no value, and replace every other call to `main` whose result is used with a value such as `0`.",
+        edits: &[
+            ("main() == x", "0 == x"),
+            ("fn main() -> Int { 1 }", "fn main() { }"),
+        ],
+        control: "fn helper(x: Int) -> Bool { 0 == x }
+fn main() { }",
+    },
+    Repair {
+        name: "parser_enclosing_result_conflict",
+        source: "fn accept(i: Int) {}
+fn main() { accept(true == (true",
+        code: "E0201",
+        line: 2,
+        column: 33,
+        message: "expected `)` to close the parenthesised expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write `)` to close the parenthesised expression and replace the expression with a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `)`, `;` and `}`.",
+        edits: &[("accept(true == (true", "accept(0); }")],
+        control: "fn accept(i: Int) {}
+fn main() { accept(0); }",
+    },
+    Repair {
+        name: "parser_condition_nested_conflict",
+        source: "fn main() { if 1 < (2 == (3",
+        code: "E0201",
+        line: 1,
+        column: 28,
+        message: "expected `)` to close the parenthesised expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write `)` to close the parenthesised expression and replace the expression with a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `)`, then write `{ }` for the block after the condition, then close the remaining open blocks or parentheses with `}`.",
+        edits: &[("if 1 < (2 == (3", "if 1 < (0) { } }")],
+        control: "fn main() { if 1 < 0 { } }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -6640,7 +6697,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 16, "the repair table has 16 rows");
+    assert_eq!(REPAIRS.len(), 20, "the repair table has 20 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(
