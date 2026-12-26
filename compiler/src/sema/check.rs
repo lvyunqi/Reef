@@ -1731,7 +1731,7 @@ fn main_call_shape(
         functions: &HashMap<String, usize>,
         program: &ast::Program,
         tail_consumed: bool,
-        tail_type: Option<HType>,
+        function_return: Option<HType>,
     ) {
         // Bindings visible in this block: the enclosing scope plus each `let`
         // as it is passed. A `let` initializer is visited before its own
@@ -1754,7 +1754,7 @@ fn main_call_shape(
                             block,
                             name,
                             init,
-                            tail_type.unwrap_or(HType::Unit),
+                            function_return.unwrap_or(HType::Unit),
                             functions,
                             program,
                         );
@@ -1795,9 +1795,16 @@ fn main_call_shape(
                     // An expression statement discards the call's result.
                     visit(inner, shape, None, &scope, functions, program)
                 }
-                Stmt::Block(body) => {
-                    walk(body, shape, params, &scope, functions, program, false, None)
-                }
+                Stmt::Block(body) => walk(
+                    body,
+                    shape,
+                    params,
+                    &scope,
+                    functions,
+                    program,
+                    false,
+                    function_return,
+                ),
                 Stmt::If {
                     branches,
                     else_block,
@@ -1811,10 +1818,28 @@ fn main_call_shape(
                             functions,
                             program,
                         );
-                        walk(body, shape, params, &scope, functions, program, false, None);
+                        walk(
+                            body,
+                            shape,
+                            params,
+                            &scope,
+                            functions,
+                            program,
+                            false,
+                            function_return,
+                        );
                     }
                     if let Some(body) = else_block {
-                        walk(body, shape, params, &scope, functions, program, false, None);
+                        walk(
+                            body,
+                            shape,
+                            params,
+                            &scope,
+                            functions,
+                            program,
+                            false,
+                            function_return,
+                        );
                     }
                 }
                 Stmt::While { cond, body } => {
@@ -1826,11 +1851,27 @@ fn main_call_shape(
                         functions,
                         program,
                     );
-                    walk(body, shape, params, &scope, functions, program, false, None);
+                    walk(
+                        body,
+                        shape,
+                        params,
+                        &scope,
+                        functions,
+                        program,
+                        false,
+                        function_return,
+                    );
                 }
-                Stmt::Loop { body } => {
-                    walk(body, shape, params, &scope, functions, program, false, None)
-                }
+                Stmt::Loop { body } => walk(
+                    body,
+                    shape,
+                    params,
+                    &scope,
+                    functions,
+                    program,
+                    false,
+                    function_return,
+                ),
                 Stmt::Return {
                     value: Some(value), ..
                 } => visit(
@@ -1857,10 +1898,10 @@ fn main_call_shape(
             // review29 P2-06).
             let tail_use = if !tail_consumed {
                 None
-            } else if is_main_call(tail) && tail_type.is_none() {
+            } else if is_main_call(tail) && function_return.is_none() {
                 None
             } else {
-                Some(MainUse::Expr(tail_type))
+                Some(MainUse::Expr(function_return))
             };
             visit(tail, shape, tail_use, &scope, functions, program);
         }
@@ -4915,30 +4956,28 @@ fn name_use_in(
     }
 
     /// The type a literal or operator value directly forces, when one is
-    /// obvious from its syntax (used for an assignment's value).
+    /// obvious from its syntax (used for an assignment's value). The
+    /// operator results come from the shared `HType` rules, so a comparison
+    /// such as `1 < 2` is `Bool`, not `Int` (reopened review29 task 9).
     fn value_position(value: &ast::Expr) -> Option<Type> {
         match &value.kind {
             ExprKind::Int(_) => Some(Type::Int),
             ExprKind::Bool(_) => Some(Type::Bool),
             ExprKind::Paren(inner) => value_position(inner),
-            ExprKind::Unary { op, .. } => Some(match op {
-                UnOp::Neg => Type::Int,
-                UnOp::Not => Type::Bool,
-            }),
-            ExprKind::Binary { op, .. } => Some(match op {
-                BinOp::Add
-                | BinOp::Sub
-                | BinOp::Mul
-                | BinOp::Div
-                | BinOp::Rem
-                | BinOp::Lt
-                | BinOp::Le
-                | BinOp::Gt
-                | BinOp::Ge => Type::Int,
-                BinOp::And | BinOp::Or | BinOp::Eq | BinOp::Ne => Type::Bool,
-            }),
+            ExprKind::Unary { op, .. } => declared_type(HType::unary_result(*op)),
+            ExprKind::Binary { op, .. } => declared_type(HType::binary_result(*op)),
             ExprKind::Call { .. } => None,
             _ => None,
+        }
+    }
+
+    /// The declared `Type` for a value-typed `HType`, or `None` for `Unit`,
+    /// which no operator here produces.
+    fn declared_type(ty: HType) -> Option<Type> {
+        match ty {
+            HType::Int => Some(Type::Int),
+            HType::Bool => Some(Type::Bool),
+            HType::Unit => None,
         }
     }
 
