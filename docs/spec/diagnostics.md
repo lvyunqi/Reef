@@ -122,7 +122,9 @@ expression's own shape:
   parameter, a visible local binding or a value-returning call on the
   sibling side fixes the named sample (`x: Bool` names `false`, a call
   returning `Bool` names `false`); a `let` initializer is read before its
-  own binding is introduced and a shadowing binding hides the outer name; a
+  own binding is introduced and a shadowing binding hides the outer name,
+  and a binding initialized by `main()` takes the type its uses in the
+  block require (`let x = main(); x == true` names `false`); a
   `main()` tail call is named only when the enclosing function declares a
   return type, because after the repair a unit function's `main()` tail is
   a legal unit call. A used `main()` result names the sample its position

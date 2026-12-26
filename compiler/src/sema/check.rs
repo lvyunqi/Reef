@@ -1741,17 +1741,41 @@ fn main_call_shape(
         for statement in &block.statements {
             match statement {
                 Stmt::Let { name, init, ty, .. } => {
+                    // An unannotated binding initialized by `main()` takes
+                    // the type its uses in this block require, so
+                    // `let x = main(); x == true` replaces the call with a
+                    // `Bool` value rather than the former return type
+                    // (reopened review29 P2-02/P2-06).
+                    let required = ty.map(param_type).or_else(|| {
+                        if !is_main_call(init) {
+                            return None;
+                        }
+                        let uses = name_use_in(
+                            block,
+                            name,
+                            init,
+                            tail_type.unwrap_or(HType::Unit),
+                            functions,
+                            program,
+                        );
+                        let needs_bool = uses.bool_read || uses.bool_write;
+                        let needs_int = uses.int_read || uses.int_write;
+                        match (needs_bool, needs_int) {
+                            (true, false) => Some(HType::Bool),
+                            (false, true) => Some(HType::Int),
+                            _ => None,
+                        }
+                    });
                     visit(
                         init,
                         shape,
-                        Some(MainUse::Let(ty.map(param_type))),
+                        Some(MainUse::Let(required)),
                         &scope,
                         functions,
                         program,
                     );
-                    let binding = ty
-                        .map(param_type)
-                        .or_else(|| syntactic_main_type(init, &scope, functions, program));
+                    let binding =
+                        required.or_else(|| syntactic_main_type(init, &scope, functions, program));
                     scope.push((name.clone(), binding));
                 }
                 Stmt::Assign { name, value, .. } => {

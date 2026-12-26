@@ -195,7 +195,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   initializer read before its binding and a shadowing binding hiding the
   outer name. A nested block's discarded tail still visits an operator
   inside it, so a consumed `main()` result there is named while a bare
-  unit tail call stays unreplaced.
+  unit tail call stays unreplaced. An unannotated binding initialized by
+  `main()` takes the type its uses in the block require, so
+  `let x = main(); x == true` names `false` rather than the former
+  return type.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
