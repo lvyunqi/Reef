@@ -40,6 +40,11 @@ use name_diagnostic::{
 mod flow;
 use flow::{block_completes, block_has_bare_return, block_has_value_return, body_calls_own_name};
 
+mod declaration_diagnostic;
+use declaration_diagnostic::{
+    duplicate_function, duplicate_param, missing_main, redeclare_print, too_many_parameters,
+};
+
 pub use crate::ast::MAX_FUNCTION_PARAMETERS;
 
 /// Checks a parsed program and lowers it to the typed intermediate form.
@@ -1267,67 +1272,6 @@ fn outer_binary_operator(expr: &ast::Expr) -> Option<BinOp> {
         ExprKind::Binary { op, .. } => Some(*op),
         _ => None,
     }
-}
-
-// Flow analysis. All of it is purely syntactic: there is no constant folding.
-
-// Diagnostic constructors. Wording rules: `message` has no trailing period;
-// `reason` and `help` are complete sentences ending with a period.
-
-fn duplicate_function(location: &Location, name: &str) -> Diagnostic {
-    Diagnostic::new(
-        codes::E1003,
-        *location,
-        format!("function `{name}` is declared more than once"),
-        "every function name must be unique, because a call names its target by that name alone.",
-        "rename one of the two functions, or remove the duplicate declaration.",
-    )
-}
-
-/// `print` is a builtin name, not a user function; declaring one is E1003
-/// at the name, worded for a single declaration that reuses the builtin.
-fn redeclare_print(location: &Location) -> Diagnostic {
-    Diagnostic::new(
-        codes::E1003,
-        *location,
-        "function `print` cannot be declared: the name is reserved for the builtin",
-        "the builtin `print` is not a user function and its name cannot be declared or shadowed.",
-        "rename the function to another name.",
-    )
-}
-
-fn missing_main() -> Diagnostic {
-    Diagnostic::new(
-        codes::E1005,
-        Location::start(),
-        "the program has no `main` function",
-        "a Reef program starts executing at the function named `main`, and this file does not define one.",
-        "add `fn main() { }` at the top level of the program.",
-    )
-}
-
-fn duplicate_param(location: &Location, name: &str) -> Diagnostic {
-    Diagnostic::new(
-        codes::E1004,
-        *location,
-        format!("parameter `{name}` is declared more than once"),
-        "two parameters of one function cannot share a name, because a use of that name would be ambiguous.",
-        "rename one of the parameters.",
-    )
-}
-
-fn too_many_parameters(location: &Location, name: &str, found: usize) -> Diagnostic {
-    Diagnostic::new(
-        codes::E0205,
-        *location,
-        format!(
-            "function `{name}` declares {found} parameters, more than the limit of {MAX_FUNCTION_PARAMETERS}"
-        ),
-        format!(
-            "a function declaration may have at most {MAX_FUNCTION_PARAMETERS} parameters, the most the compiler can compile."
-        ),
-        "split the function into smaller functions, or pass fewer parameters.",
-    )
 }
 
 /// Joins a leading clause and a trailing step clause into one sentence: an
