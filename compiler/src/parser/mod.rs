@@ -45,14 +45,12 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         function_is_main: false,
         function_returns_value: false,
         function_return_type: None,
-        current_call: None,
         function_block_depth: 0,
         function_main_has_parameters: false,
         function_main_has_return_type: false,
         declared: scan_function_signatures(tokens),
         enclosing_results: Vec::new(),
-        call_stack: Vec::new(),
-        arg_indices: Vec::new(),
+        calls: Vec::new(),
         locals: Vec::new(),
         constraints: Vec::new(),
         enclosing_call_results: Vec::new(),
@@ -264,6 +262,15 @@ struct EnclosingResult {
     call_depth: usize,
 }
 
+/// One call whose argument list is being parsed: the callee name, and the
+/// index of the argument being parsed while one is open. The stack of frames
+/// replaces the three parallel stacks (callee, argument index, current call)
+/// that had to be kept in step by hand (review30 engineering item 3).
+struct CallFrame {
+    callee: String,
+    argument_index: Option<usize>,
+}
+
 /// One entry in the parser's ordered constraint stack: the type a construct
 /// requires of the expression being parsed, and which construct placed it so
 /// end-of-file help can name the right repair (review30 P2-05).
@@ -312,10 +319,6 @@ struct Parser<'a> {
     /// a bare `return;` in a value-returning function leaves E1107.
     function_is_main: bool,
     function_returns_value: bool,
-    /// Name of the call whose argument list is being parsed, for the EOF
-    /// hint that an argument may be removed when the callee takes none
-    /// (recheck26 P2-06).
-    current_call: Option<String>,
     /// Whether the enclosing function's declared return type is `Int` or
     /// `Bool`, so a value-tail completion in a value-returning function can
     /// name that type instead of a generic tail (recheck23 P2-06).
@@ -347,10 +350,11 @@ struct Parser<'a> {
     /// condition tell an operator that produces its own value from one inside
     /// a call argument (review30 P2-01).
     enclosing_results: Vec<EnclosingResult>,
-    /// Callees of the argument lists currently being parsed, innermost
-    /// last, so an inner `print` argument list can tell it sits inside
-    /// another call (recheck27 P2-09).
-    call_stack: Vec<String>,
+    /// Calls whose argument lists are being parsed, innermost last. Each
+    /// frame names its callee and, while an argument is being parsed, that
+    /// argument's index, so a nested argument cut off at end of file can
+    /// complete the enclosing calls (recheck27 P2-09, recheck28 P2-10).
+    calls: Vec<CallFrame>,
     /// Visible local bindings in the function body being parsed, innermost
     /// last, so an unfinished group around a variable knows its type instead
     /// of reading it as an unknown (recheck28 P2-07).
@@ -367,11 +371,6 @@ struct Parser<'a> {
     /// inside an argument is not compared with the function's return type
     /// directly (recheck28 P2-07).
     enclosing_call_results: Vec<HType>,
-    /// The argument index currently being parsed in each call frame that is
-    /// enclosing the innermost one, outermost first: a nested argument cut
-    /// off at end of file completes the enclosing calls with the remaining
-    /// parameters (recheck28 P2-10).
-    arg_indices: Vec<usize>,
 }
 
 impl Parser<'_> {
@@ -2543,7 +2542,7 @@ impl Parser<'_> {
                 result: HType::binary_result(op),
                 outer,
                 open_len,
-                call_depth: self.call_stack.len(),
+                call_depth: self.calls.len(),
             });
             let rhs_constraint = self.binary_rhs_constraint(op, &lhs);
             self.constraints.push(Constraint {
@@ -2608,7 +2607,7 @@ impl Parser<'_> {
                 result,
                 outer,
                 open_len,
-                call_depth: self.call_stack.len(),
+                call_depth: self.calls.len(),
             });
             self.constraints.push(Constraint {
                 required: Some(result),
@@ -2705,10 +2704,7 @@ impl Parser<'_> {
                     ));
                 }
                 self.expect(&TokenKind::LParen, "`(` after `print`")?;
-                let previous_call = self.current_call.replace("print".to_string());
-                let result = self.arguments();
-                self.current_call = previous_call;
-                let (args, height) = result?;
+                let (args, height) = self.arguments("print")?;
                 Ok((
                     Expr {
                         kind: ExprKind::Print {
@@ -2724,10 +2720,7 @@ impl Parser<'_> {
                 self.bump();
                 if self.peek().kind == TokenKind::LParen {
                     self.bump();
-                    let previous_call = self.current_call.replace(name.clone());
-                    let result = self.arguments();
-                    self.current_call = previous_call;
-                    let (args, height) = result?;
+                    let (args, height) = self.arguments(&name)?;
                     Ok((
                         Expr {
                             location,
@@ -2853,7 +2846,7 @@ impl Parser<'_> {
     /// (recheck28 P2-09).
     fn remaining_argument_samples(&self, given: usize) -> String {
         let single = self.next_argument_sample(given);
-        let Some(callee) = self.current_call.as_deref() else {
+        let Some(callee) = self.current_callee() else {
             return single.to_string();
         };
         let Some(sig) = self.declared.get(callee) else {
@@ -2873,7 +2866,7 @@ impl Parser<'_> {
     }
 
     fn next_argument_sample(&self, given: usize) -> &'static str {
-        let Some(callee) = self.current_call.as_deref() else {
+        let Some(callee) = self.current_callee() else {
             return "0";
         };
         match self
@@ -2884,6 +2877,11 @@ impl Parser<'_> {
             Some(Type::Bool) => "false",
             _ => "0",
         }
+    }
+
+    /// Name of the call whose argument list is being parsed, if any.
+    fn current_callee(&self) -> Option<&str> {
+        self.calls.last().map(|frame| frame.callee.as_str())
     }
 
     /// The result type a call to `name` produces: unit for `print`, the
@@ -2902,20 +2900,20 @@ impl Parser<'_> {
     /// call and its closing `)`, innermost first (recheck28 P2-10). Returns
     /// the text and how many `)` closers it already names (review29 P2-01).
     fn enclosing_argument_tail(&self) -> (String, usize) {
-        let frames = self.call_stack.len();
+        let frames = self.calls.len();
         if frames < 2 {
             return (String::new(), 0);
         }
         let mut out = String::new();
         let mut named_parens = 0usize;
         for k in (0..frames - 1).rev() {
-            let Some(name) = self.call_stack.get(k) else {
+            let Some(frame) = self.calls.get(k) else {
                 break;
             };
-            let Some(&index) = self.arg_indices.get(k) else {
+            let Some(index) = frame.argument_index else {
                 break;
             };
-            let Some(sig) = self.declared.get(name) else {
+            let Some(sig) = self.declared.get(&frame.callee) else {
                 break;
             };
             let mut missing = Vec::new();
@@ -2951,9 +2949,9 @@ impl Parser<'_> {
     /// arity-aware for a declared callee, condition-aware for `print` inside
     /// a condition, and a single sentence (recheck27 P2-09).
     fn eof_argument_list_help(&self, given: usize) -> String {
-        let callee = self.current_call.clone();
+        let callee = self.current_callee();
         if let Some(block) = self.condition_base() {
-            if callee.as_deref() == Some("print") && self.call_stack.len() == 1 {
+            if callee == Some("print") && self.calls.len() == 1 {
                 return self.eof_help_for(
                     &self.open_closers[..block],
                     "`{` to start a block",
@@ -2962,14 +2960,14 @@ impl Parser<'_> {
                 );
             }
         }
-        match callee.as_deref() {
+        match callee {
             Some("print") => {
                 // `print` takes a variadic list; a finished list closes with
                 // `)`. When it sits inside another call's argument list, the
                 // `print(...)` itself must move to a statement (E1111) and
                 // the enclosing slot takes a value of its parameter type
                 // (recheck28 P2-10).
-                if self.call_stack.len() >= 2 {
+                if self.calls.len() >= 2 {
                     let destination = if self.condition_base().is_some() {
                         "condition"
                     } else {
@@ -3075,13 +3073,11 @@ impl Parser<'_> {
             return (None, None);
         };
         // A `print` gets its own move instruction from its caller.
-        if self.current_call.as_deref() == Some("print") {
+        let callee = self.current_callee();
+        if callee == Some("print") {
             return (None, None);
         }
-        let call_result = self
-            .current_call
-            .as_deref()
-            .and_then(|name| self.call_result_type(name));
+        let call_result = callee.and_then(|name| self.call_result_type(name));
         let mut local = None;
         if let Some(required) = self.enclosing_requirement() {
             match (required, call_result) {
@@ -3110,13 +3106,13 @@ impl Parser<'_> {
             .iter()
             .find(|enclosing| enclosing.call_depth == 0 && enclosing.open_len > block)
             .map(|enclosing| enclosing.result);
-        let nested = self.call_stack.len() > 1;
+        let nested = self.calls.len() > 1;
         let (condition_result, compare) = match top_operator {
             Some(result) => (Some(result), COMPARE_CONDITION),
             None => (
-                self.call_stack
+                self.calls
                     .first()
-                    .and_then(|name| self.call_result_type(name)),
+                    .and_then(|frame| self.call_result_type(&frame.callee)),
                 if nested {
                     COMPARE_CONDITION
                 } else {
@@ -3126,7 +3122,7 @@ impl Parser<'_> {
         };
         let condition = match condition_result {
             Some(HType::Int) => Some(compare),
-            Some(HType::Unit) if self.call_stack.first().is_some_and(|name| name == "print") => {
+            Some(HType::Unit) if self.calls.first().is_some_and(|f| f.callee == "print") => {
                 Some(MOVE_PRINT)
             }
             Some(HType::Unit) => Some(MOVE_CALL),
@@ -3138,12 +3134,10 @@ impl Parser<'_> {
     /// The value the enclosing call's parameter slot needs when the inner
     /// `print` moves to a statement, naming the type when it is declared.
     fn enclosing_slot_value(&self) -> String {
-        let frames = self.call_stack.len();
-        let index = self.arg_indices.get(frames.saturating_sub(2)).copied();
-        let name = self
-            .call_stack
-            .get(frames.saturating_sub(2))
-            .map(String::as_str);
+        let frames = self.calls.len();
+        let frame = self.calls.get(frames.saturating_sub(2));
+        let index = frame.and_then(|frame| frame.argument_index);
+        let name = frame.map(|frame| frame.callee.as_str());
         let slot = match (name, index) {
             (Some(name), Some(index)) => self
                 .declared
@@ -3187,22 +3181,24 @@ impl Parser<'_> {
         }
     }
 
-    fn arguments(&mut self) -> Result<(Vec<Expr>, u32), Diagnostic> {
+    fn arguments(&mut self, callee: &str) -> Result<(Vec<Expr>, u32), Diagnostic> {
         let mut args = Vec::new();
         self.open_closers.push(Closer::Paren);
-        self.call_stack
-            .push(self.current_call.clone().unwrap_or_default());
+        self.calls.push(CallFrame {
+            callee: callee.to_string(),
+            argument_index: None,
+        });
         if self.peek().kind == TokenKind::RParen {
             self.bump();
-            self.call_stack.pop();
+            self.calls.pop();
             self.open_closers.pop();
             return Ok((args, 0));
         }
         let mut tallest = 0u32;
         loop {
-            let slot = self.current_call.clone().and_then(|callee| {
+            let slot = self.current_callee().and_then(|callee| {
                 let index = args.len();
-                self.declared.get(&callee).and_then(|sig| {
+                self.declared.get(callee).and_then(|sig| {
                     sig.params.get(index).map(|ty| match ty {
                         Type::Int => HType::Int,
                         Type::Bool => HType::Bool,
@@ -3213,20 +3209,24 @@ impl Parser<'_> {
                 required: slot,
                 origin: ConstraintOrigin::Argument,
             });
-            let call_result = self.current_call.clone().and_then(|callee| {
+            let call_result = self.current_callee().and_then(|callee| {
                 if callee == "print" {
                     return Some(HType::Unit);
                 }
                 self.declared
-                    .get(&callee)
+                    .get(callee)
                     .map(|sig| HType::from_declared(sig.returns))
             });
             if let Some(result) = call_result {
                 self.enclosing_call_results.push(result);
             }
-            self.arg_indices.push(args.len());
+            if let Some(frame) = self.calls.last_mut() {
+                frame.argument_index = Some(args.len());
+            }
             let arg_result = self.expression_height();
-            self.arg_indices.pop();
+            if let Some(frame) = self.calls.last_mut() {
+                frame.argument_index = None;
+            }
             if call_result.is_some() {
                 self.enclosing_call_results.pop();
             }
@@ -3234,7 +3234,7 @@ impl Parser<'_> {
             let (arg, height) = match arg_result {
                 Ok(found) => found,
                 Err(diagnostic) => {
-                    self.call_stack.pop();
+                    self.calls.pop();
                     self.open_closers.pop();
                     return Err(diagnostic);
                 }
@@ -3255,11 +3255,9 @@ impl Parser<'_> {
                         // result type decide the rest of the edit, and the
                         // closer list keeps naming every delimiter still
                         // owed (recheck27 P2-09, recheck28 P2-09).
-                        let callee = self.current_call.clone();
-                        let is_print = callee.as_deref() == Some("print");
-                        let sig = callee
-                            .as_deref()
-                            .and_then(|name| self.declared.get(name).cloned());
+                        let callee = self.current_callee();
+                        let is_print = callee == Some("print");
+                        let sig = callee.and_then(|name| self.declared.get(name).cloned());
                         let owes_argument =
                             is_print || sig.as_ref().map_or(true, |s| args.len() < s.params.len());
                         let remaining = self.remaining_argument_samples(args.len());
@@ -3272,7 +3270,7 @@ impl Parser<'_> {
                         // stay a nested value: closing it needs the move to a
                         // statement and a value of the enclosing parameter
                         // type (recheck28 P2-10).
-                        let nested_print = is_print && self.call_stack.len() >= 2;
+                        let nested_print = is_print && self.calls.len() >= 2;
                         if nested_print {
                             let destination = if self.condition_base().is_some() {
                                 "condition"
@@ -3290,7 +3288,7 @@ impl Parser<'_> {
                         // not (review30 P2-01).
                         let condition_is_print = is_print
                             && self.condition_base().is_some()
-                            && self.call_stack.first().map(String::as_str) == Some("print");
+                            && self.calls.first().is_some_and(|f| f.callee == "print");
                         if condition_is_print {
                             suffix.push_str(
                                 ", write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
@@ -3334,7 +3332,7 @@ impl Parser<'_> {
                             &[],
                             outer_named + current_named,
                         );
-                        self.call_stack.pop();
+                        self.calls.pop();
                         self.open_closers.pop();
                         return Err(Diagnostic::new(
                             codes::E0201,
@@ -3357,7 +3355,7 @@ impl Parser<'_> {
                         "add `)` to close the argument list, or add `,` and another argument."
                             .to_string()
                     };
-                    self.call_stack.pop();
+                    self.calls.pop();
                     self.open_closers.pop();
                     return Err(Diagnostic::new(
                         codes::E0201,
@@ -3372,7 +3370,7 @@ impl Parser<'_> {
                 }
             }
         }
-        self.call_stack.pop();
+        self.calls.pop();
         self.open_closers.pop();
         Ok((args, 1 + tallest))
     }

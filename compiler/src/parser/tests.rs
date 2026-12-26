@@ -2771,3 +2771,46 @@ fn parameter_limit_at_end_of_file_names_the_removal() {
         d.help
     );
 }
+
+// review30 engineering item 3: a three-level call keeps each frame's
+// argument index, so the completion names every enclosing call's remaining
+// parameters in source order and closes each `)` once.
+#[test]
+fn three_level_call_completion_uses_each_frame() {
+    let d = parse_err(
+        "fn n(x: Int, y: Int) -> Int { x }
+fn m(x: Int, y: Int) -> Int { x }
+fn main() { m(n(1,",
+    );
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help
+            .contains("write an argument after `,` (such as `0`), add `)` to close the argument list, add `, 0` for the remaining parameter and `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int, y: Int) -> Int { x }
+fn m(x: Int, y: Int) -> Int { x }
+fn main() { m(n(1, 0), 0); }"
+    ));
+
+    // The same three-level shape cut off after the inner argument names both
+    // remaining parameters without a trailing comma.
+    let d = parse_err(
+        "fn n(x: Int, y: Int) -> Int { x }
+fn m(x: Int, y: Int) -> Int { x }
+fn main() { m(n(1",
+    );
+    assert!(
+        d.help
+            .contains("add `, 0` for the remaining parameter and `)` to close the argument list, add `, 0` for the remaining parameter and `)` to close the argument list at the end of the file"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int, y: Int) -> Int { x }
+fn m(x: Int, y: Int) -> Int { x }
+fn main() { m(n(1, 0), 0); }"
+    ));
+}
