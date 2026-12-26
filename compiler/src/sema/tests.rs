@@ -4679,4 +4679,46 @@ fn main() { }"
     let d = err("fn helper() -> Int { main() }
 fn main() -> Int { }");
     assert!(!d.help.contains("another function"), "{}", d.help);
+
+    // Copying a `main()`-initialized binding into another binding keeps the
+    // tracked value, so uses of the alias count for the tracked binding
+    // (reopened review29 P2-05).
+    let d = err(
+        "fn helper() -> Bool { let x = main(); let y = x; y == true }
+fn main() -> Int { 1 }",
+    );
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool { let x = false; let y = x; y == true }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err(
+        "fn helper() -> Bool { let x = main(); let mut y = true; y = x; y == true }
+fn main() -> Int { 1 }",
+    );
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    let d = err(
+        "fn helper() -> Bool { let x = main(); { let y = x; print(y + 1); } true }
+fn main() -> Int { 1 }",
+    );
+    assert!(
+        d.help
+            .contains("replace `main()` in the `let` initializer with a value such as `0`"),
+        "{}",
+        d.help
+    );
 }

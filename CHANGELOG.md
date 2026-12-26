@@ -219,7 +219,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   that fails for the other. A used `main()` call in `main`'s own body or
   in another function is named by the one shared clause, so the help no
   longer adds a second "used in another function" clause when no other
-  function uses it.
+  function uses it. Copying a `main()`-initialized binding into another
+  binding (or assigning it later) makes that binding an alias whose uses
+  count for the tracked binding until a reassignment or shadowing, so
+  `let x = main(); let y = x; y == true` names `false`.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

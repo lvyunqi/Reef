@@ -4786,6 +4786,10 @@ fn name_use_in(
         return_type: HType,
         tail_position: Position,
         scope: Vec<(String, Option<HType>)>,
+        /// Other visible bindings currently holding the tracked binding's
+        /// value (`let y = x` or `y = x`), innermost last so a shadowing
+        /// binding of an alias name stops the transfer.
+        aliases: Vec<(String, Option<HType>)>,
         functions: &'a HashMap<String, usize>,
         program: &'a ast::Program,
     }
@@ -4842,6 +4846,7 @@ fn name_use_in(
 
         fn block(&mut self, block: &ast::Block) {
             let saved = self.scope.len();
+            let saved_aliases = self.aliases.len();
             let mut shadowed = false;
             for statement in &block.statements {
                 if shadowed {
@@ -4858,6 +4863,20 @@ fn name_use_in(
                 self.expr(tail, Position::Free);
             }
             self.scope.truncate(saved);
+            self.aliases.truncate(saved_aliases);
+        }
+
+        /// Whether `expr` reads the tracked binding or one of its current
+        /// aliases, so a binding initialized or assigned from it holds the
+        /// same value.
+        fn reads_tracked(&self, expr: &ast::Expr) -> bool {
+            match &expr.kind {
+                ExprKind::Paren(inner) => self.reads_tracked(inner),
+                ExprKind::Var { name, .. } => {
+                    name == self.name || self.aliases.iter().rev().any(|(alias, _)| alias == name)
+                }
+                _ => false,
+            }
         }
 
         fn statement(&mut self, statement: &Stmt) {
@@ -4878,6 +4897,18 @@ fn name_use_in(
                         syntactic_type(init, &self.scope, self.functions, self.program)
                     });
                     self.scope.push((bound.clone(), binding));
+                    // A binding initialized from the tracked binding (or an
+                    // alias) reads the same value, so uses of the alias
+                    // count for the tracked binding too (`let x = main();
+                    // let y = x; y == true`), until a type fixes the alias
+                    // or a later binding shadows the name (reopened review29
+                    // P2-05).
+                    if self.reads_tracked(init) {
+                        self.aliases.retain(|(alias, _)| alias != bound);
+                        self.aliases.push((bound.clone(), ty.map(ast_type)));
+                    } else {
+                        self.aliases.retain(|(alias, _)| alias != bound);
+                    }
                 }
                 Stmt::Assign { name, value, .. } => {
                     if name == self.name {
@@ -4897,6 +4928,14 @@ fn name_use_in(
                         // (reopened review29 P2-05).
                         let target = assignment_target_type(&self.scope, name);
                         self.expr(value, position_for(target));
+                        // Assigning a tracked value to another binding makes
+                        // that binding an alias; any other assigned value
+                        // stops it being one.
+                        let from_tracked = self.reads_tracked(value);
+                        self.aliases.retain(|(alias, _)| alias != name);
+                        if from_tracked {
+                            self.aliases.push((name.clone(), target));
+                        }
                     }
                 }
                 Stmt::Expr { expr } => self.expr(expr, Position::Free),
@@ -4927,16 +4966,20 @@ fn name_use_in(
 
         fn expr(&mut self, expr: &ast::Expr, position: Position) {
             match &expr.kind {
-                ExprKind::Var { name, .. } if name == self.name => match position {
-                    Position::Bool | Position::Condition => self.uses.bool_read = true,
-                    Position::Int => self.uses.int_read = true,
-                    Position::Return => match self.return_type {
-                        HType::Bool => self.uses.bool_read = true,
-                        HType::Int => self.uses.int_read = true,
-                        HType::Unit => {}
-                    },
-                    Position::Free => {}
-                },
+                ExprKind::Var { name, .. }
+                    if name == self.name || self.aliases.iter().any(|(alias, _)| alias == name) =>
+                {
+                    match position {
+                        Position::Bool | Position::Condition => self.uses.bool_read = true,
+                        Position::Int => self.uses.int_read = true,
+                        Position::Return => match self.return_type {
+                            HType::Bool => self.uses.bool_read = true,
+                            HType::Int => self.uses.int_read = true,
+                            HType::Unit => {}
+                        },
+                        Position::Free => {}
+                    }
+                }
                 ExprKind::Paren(inner) => self.expr(inner, position),
                 ExprKind::Unary { op, operand, .. } => {
                     // The operand requirement comes from the shared `HType`
@@ -5022,6 +5065,7 @@ fn name_use_in(
         return_type,
         tail_position: Position::Free,
         scope: scope.to_vec(),
+        aliases: Vec::new(),
         functions,
         program,
     };
