@@ -237,7 +237,7 @@ const CASES: &[Case] = &[
         column: 11,
         message: "`while` condition must have type `Bool`, found `()`",
         reason: "a condition decides whether a block runs, so it must be a `Bool`.",
-        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+        help: "write a comparison such as `0 < 1`, or use a variable of type `Bool`.",
     },
     Case {
         name: "continue_in_if_outside_loop",
@@ -407,7 +407,7 @@ const CASES: &[Case] = &[
         column: 8,
         message: "`if` condition must have type `Bool`, found `Int`",
         reason: "a condition decides whether a block runs, so it must be a `Bool`.",
-        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+        help: "write a comparison such as `0 < 1`, or use a variable of type `Bool`.",
     },
     Case {
         name: "if_int_condition",
@@ -417,7 +417,7 @@ const CASES: &[Case] = &[
         column: 8,
         message: "`if` condition must have type `Bool`, found `Int`",
         reason: "a condition decides whether a block runs, so it must be a `Bool`.",
-        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+        help: "write a comparison such as `0 < 1`, or use a variable of type `Bool`.",
     },
     Case {
         name: "if_missing_else_value",
@@ -437,7 +437,7 @@ const CASES: &[Case] = &[
         column: 8,
         message: "`if` condition must have type `Bool`, found `()`",
         reason: "a condition decides whether a block runs, so it must be a `Bool`.",
-        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+        help: "write a comparison such as `0 < 1`, or use a variable of type `Bool`.",
     },
     Case {
         name: "integer_much_too_large",
@@ -1399,7 +1399,7 @@ fn main() { }
         column: 11,
         message: "`while` condition must have type `Bool`, found `Int`",
         reason: "a condition decides whether a block runs, so it must be a `Bool`.",
-        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+        help: "write a comparison such as `0 < 1`, or use a variable of type `Bool`.",
     },
     Case {
         name: "while_int_call_condition",
@@ -1409,7 +1409,7 @@ fn main() { }
         column: 11,
         message: "`while` condition must have type `Bool`, found `Int`",
         reason: "a condition decides whether a block runs, so it must be a `Bool`.",
-        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+        help: "write a comparison such as `0 < 1`, or use a variable of type `Bool`.",
     },
     Case {
         name: "while_int_condition",
@@ -1419,7 +1419,7 @@ fn main() { }
         column: 11,
         message: "`while` condition must have type `Bool`, found `Int`",
         reason: "a condition decides whether a block runs, so it must be a `Bool`.",
-        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+        help: "write a comparison such as `0 < 1`, or use a variable of type `Bool`.",
     },
     Case {
         name: "while_unit_condition",
@@ -1429,7 +1429,7 @@ fn main() { }
         column: 11,
         message: "`while` condition must have type `Bool`, found `()`",
         reason: "a condition decides whether a block runs, so it must be a `Bool`.",
-        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+        help: "write a comparison such as `0 < 1`, or use a variable of type `Bool`.",
     },
     // recheck12 T1: a binary result in a parenthesised group inside an
     // annotated let, an assignment, and a call argument is reported at the
@@ -1486,7 +1486,7 @@ fn main() { }
         column: 16,
         message: "`if` condition must have type `Bool`, found `Int`",
         reason: "a condition decides whether a block runs, so it must be a `Bool`.",
-        help: "write a comparison such as `x < 0`, or use a variable of type `Bool`.",
+        help: "write a comparison such as `0 < 1`, or use a variable of type `Bool`.",
     },
 ];
 
@@ -1978,7 +1978,7 @@ fn non_bool_condition_golden() {
         concat!(
             "err_non_bool_condition.rf:3:8: error[E1102]: `if` condition must have type `Bool`, found `Int`\n",
             "  = reason: a condition decides whether a block runs, so it must be a `Bool`.\n",
-            "  = help: write a comparison such as `x < 0`, or use a variable of type `Bool`.\n",
+            "  = help: write a comparison such as `0 < 1`, or use a variable of type `Bool`.\n",
         ),
         false,
     );
@@ -1990,7 +1990,7 @@ fn non_bool_condition_golden() {
 fn non_bool_condition_json_golden() {
     check_golden(
         "err_non_bool_condition.rf",
-        "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1102\",\"file\":\"err_non_bool_condition.rf\",\"line\":3,\"column\":8,\"message\":\"`if` condition must have type `Bool`, found `Int`\",\"reason\":\"a condition decides whether a block runs, so it must be a `Bool`.\",\"help\":\"write a comparison such as `x < 0`, or use a variable of type `Bool`.\"}]}\n",
+        "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1102\",\"file\":\"err_non_bool_condition.rf\",\"line\":3,\"column\":8,\"message\":\"`if` condition must have type `Bool`, found `Int`\",\"reason\":\"a condition decides whether a block runs, so it must be a `Bool`.\",\"help\":\"write a comparison such as `0 < 1`, or use a variable of type `Bool`.\"}]}\n",
         true,
     );
 }

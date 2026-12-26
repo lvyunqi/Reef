@@ -3549,3 +3549,90 @@ fn recheck27_help_uses_callee_result_and_scope() {
         d.help
     );
 }
+
+// recheck28 P3-01 and P2-03: joined steps never leave `, .`, a unary inside a
+// comparison changes the comparison peer instead of contradicting its own
+// operand edit, a nested block tail is not a consumed call, and the moved-call
+// alternative and unit-tail operand advice each name a complete edit.
+#[test]
+fn recheck28_step_join_and_alternatives_are_complete() {
+    let d = err("fn b(x: Int) -> Bool { true }
+fn g() { }
+fn main() { if g() == !b() {} }");
+    assert_eq!(d.code, codes::E1103);
+    assert!(!d.help.ends_with(", ."), "{}", d.help);
+    assert!(
+        d.help.contains(
+            "call the `()` operand as a statement and replace it with a `Bool` expression"
+        ),
+        "{}",
+        d.help
+    );
+    let d = err("fn g() { }
+fn main() { if g() == !missing {} }");
+    assert_eq!(d.code, codes::E1001);
+    assert!(!d.help.ends_with(", ."), "{}", d.help);
+    // A Bool callee in an Int comparison: the comparison peer changes; the
+    // help no longer also asks `!` to produce `Int`.
+    let d = err("fn b(x: Int) -> Bool { true }
+fn main() { if 1 == !b() {} }");
+    assert_eq!(d.code, codes::E1103);
+    assert!(
+        !d.help
+            .contains("write an `Int` expression instead of the `!` expression"),
+        "{}",
+        d.help
+    );
+    // A discarded nested block tail is not a consumed recursion.
+    let d = err("fn f() -> Int { { f() } true }
+fn main() { }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        !d.help.contains("invalidate the recursive call"),
+        "{}",
+        d.help
+    );
+    // Arithmetic operator with one unit operand in a unit tail: the first
+    // alternative also names the print step.
+    let d = err("fn g() { }
+fn main() { g() + 1 }");
+    assert_eq!(d.code, codes::E1104);
+    assert!(
+        d.help.contains(
+            "replace the `()` operand with an `Int` expression and print the result in a statement"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn g() { }
+fn main() { g(); print(0 + 1); }"
+        )
+        .is_ok()
+    );
+    // The moved-call alternative fills both operands of a mixed comparison.
+    let d = err("fn g() { }
+fn main() { print(g() + true); }");
+    assert_eq!(d.code, codes::E1104);
+    assert!(
+        d.help
+            .contains("then use an `Int` expression as the operand and make both operands `Int`"),
+        "{}",
+        d.help
+    );
+    // A string compared with an Int: the print alternative also supplies the
+    // Int operand.
+    let d = err("fn main() { if \"s\" == 1 {} }");
+    assert_eq!(d.code, codes::E1109);
+    assert!(
+        d.help
+            .contains("as a statement first and then use an `Int` operand"),
+        "{}",
+        d.help
+    );
+    // `x < 0` is no longer suggested without a variable in scope.
+    let d = err("fn main() { if 1 {} }");
+    assert!(!d.help.contains("x < 0"), "{}", d.help);
+    assert!(d.help.contains("0 < 1"), "{}", d.help);
+}
