@@ -62,6 +62,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- M2 preparation: RFC 0006 is opened as a draft for the first M2 data types
+  (nominal records, closed variants, explicit option and exhaustive
+  `match`) following roadmap order 1 and design 0002, with no M1 rule
+  changed.
+
 - M1 engineering pass: `docs/development/navigation.md` indexes the
   compiler modules and maps common changes to the files and tests that
   own them, and RFC 0005 is opened as a draft describing the M2 memory
