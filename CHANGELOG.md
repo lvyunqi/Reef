@@ -288,7 +288,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `enclosing_slot_value`, `remaining_argument_samples`,
   `next_argument_sample` and `slot_sample`) moved to
   `parser/arguments.rs`, so `parser/mod.rs` keeps only expression and
-  top-level declaration parsing; behavior is unchanged.
+  top-level declaration parsing; behavior is unchanged. The expression
+  parser (`expression`, `expression_height`, `expression_at`,
+  `enter_nesting_at`, `binary`, `unary` and `primary`) moved to
+  `parser/expressions.rs`, so `parser/mod.rs` now keeps only functions,
+  declarations and shared helpers; behavior is unchanged.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
