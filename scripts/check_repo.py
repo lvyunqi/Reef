@@ -2394,6 +2394,32 @@ if yaml is not None:
         except yaml.YAMLError as exc:
             fail(f"{rel}: invalid YAML: {exc}")
 
+# Embedded Python heredocs in workflow steps must compile. A broken script
+# would only fail when its step runs on a runner, so check the syntax here.
+HEREDOC = re.compile(r"<<'(?P<tag>[A-Za-z_][A-Za-z0-9_]*)'\n(?P<body>.*?)\n(?P=tag)(?:\n|$)", re.S)
+for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
+    rel = path.relative_to(ROOT).as_posix()
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(workflow, dict):
+        continue
+    for job_name, job in (workflow.get("jobs") or {}).items():
+        if not isinstance(job, dict):
+            continue
+        for step in job.get("steps") or []:
+            if not isinstance(step, dict):
+                continue
+            run = step.get("run")
+            if not isinstance(run, str):
+                continue
+            for match in HEREDOC.finditer(run):
+                tag = match.group("tag")
+                body = match.group("body")
+                if tag == "PY":
+                    try:
+                        compile(body, f"{rel}:{job_name}:{step.get('name', 'step')}", "exec")
+                    except SyntaxError as exc:
+                        fail(f"{rel}: embedded Python in {step.get('name', 'step')} does not compile: {exc}")
+
 # Workflow actions are pinned to full commit SHAs.
 USES = re.compile(r"^\s*-?\s*uses:\s*(\S+)")
 for path in sorted((ROOT / ".github" / "workflows").glob("*.y*ml")):
