@@ -3193,9 +3193,9 @@ fn enclosing_operator_and_signature_help_name_remaining_edits() {
     let d = err("fn g() { }\nfn n(x: Int) -> Int { x }\nfn main() { g() == n(g()) }");
     assert_eq!(d.code, codes::E1105);
     assert!(
-        d.help
-            .contains("replace it with an `Int` expression so both operands")
-            && d.help.contains("then print the result in a statement"),
+        d.help.contains(
+            "call the `()` operand as a statement and replace it with an `Int` expression"
+        ) && d.help.contains("print the result in a statement"),
         "{}",
         d.help
     );
@@ -3635,4 +3635,146 @@ fn main() { print(g() + true); }");
     let d = err("fn main() { if 1 {} }");
     assert!(!d.help.contains("x < 0"), "{}", d.help);
     assert!(d.help.contains("0 < 1"), "{}", d.help);
+}
+
+// recheck28 P2-01: after an argument error inside a unit call is fixed, the
+// enclosing position still needs its own edit, and every help below names it.
+#[test]
+fn unit_call_argument_help_names_the_enclosing_position() {
+    // A unit return operand: the call becomes a statement and the `return`
+    // loses its operand.
+    let d = err("fn u(x: Int) { }
+fn g() { }
+fn main() { return u(g()); }");
+    assert_eq!(d.code, codes::E1105);
+    assert!(
+        d.help
+            .contains("call it as a statement first, then write `return;` without a value"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn u(x: Int) { }
+fn g() { }
+fn main() { g(); u(0); return; }"
+        )
+        .is_ok()
+    );
+    let d = err("fn u(x: Int) { }
+fn g() { }
+fn f() -> Int { return u(g()); }
+fn main() { }");
+    assert_eq!(d.code, codes::E1105);
+    assert!(
+        d.help
+            .contains("call it as a statement first, then supply an `Int` expression here"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn u(x: Int) { }
+fn g() { }
+fn f() -> Int { g(); u(0); return 0; }
+fn main() { }"
+        )
+        .is_ok()
+    );
+
+    // An unannotated initializer keeps its binding.
+    let d = err("fn u(x: Int) { }
+fn g() { }
+fn main() { let x = u(g()); }");
+    assert_eq!(d.code, codes::E1105);
+    assert!(
+        d.help
+            .contains("initialize the variable with a value such as `0`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn u(x: Int) { }
+fn g() { }
+fn main() { g(); u(0); let x = 0; }"
+        )
+        .is_ok()
+    );
+
+    // A `print` argument supplies a replacement value.
+    let d = err("fn u(x: Int) { }
+fn g() { }
+fn main() { print(u(g())); }");
+    assert_eq!(d.code, codes::E1105);
+    assert!(
+        d.help
+            .contains("then supply a value here, because the call returns no value"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn u(x: Int) { }
+fn g() { }
+fn main() { g(); u(0); print(0); }"
+        )
+        .is_ok()
+    );
+
+    // A comparison in a unit tail: the unit peer is replaced with a value of
+    // the repaired side's type and the comparison is printed.
+    let d = err("fn u(x: Int) { }
+fn g() { }
+fn main() { true == u(g()) }");
+    assert_eq!(d.code, codes::E1105);
+    assert!(
+        d.help
+            .contains("call the function as a statement and replace it with a `Bool` expression")
+            && d.help.contains("print the result in a statement"),
+        "{}",
+        d.help
+    );
+    assert!(!d.help.contains(".."), "{}", d.help);
+    assert!(
+        checked(
+            "fn u(x: Int) { }
+fn g() { }
+fn main() { g(); u(0); print(true == false); }"
+        )
+        .is_ok()
+    );
+
+    // A repaired operand inside an arithmetic operator keeps the operator's
+    // own step and the unit-tail print step.
+    let d = err("fn u(x: Int) { }
+fn g() { }
+fn main() { 1 + u(g()) }");
+    assert_eq!(d.code, codes::E1105);
+    assert!(
+        d.help.contains(
+            "the operator needs an operand of type `Int`, so use an `Int` expression instead, then"
+        ) && d.help.contains("print the result in a statement"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn u(x: Int) { }
+fn g() { }
+fn main() { g(); u(0); print(1 + 0); }"
+        )
+        .is_ok()
+    );
+
+    // A discarded statement and a unit tail need no position step.
+    let d = err("fn u(x: Int) { }
+fn g() { }
+fn main() { u(g()) }");
+    assert_eq!(d.code, codes::E1105);
+    assert!(
+        !d.help.contains("print the result") && !d.help.contains("initialize"),
+        "{}",
+        d.help
+    );
 }

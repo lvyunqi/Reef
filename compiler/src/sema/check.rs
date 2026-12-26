@@ -3019,15 +3019,24 @@ fn enclosing_position_step(context: Context, result: HType) -> Option<String> {
             Some("compare its result because a condition needs a `Bool`".to_string())
         }
         Context::Expected(needed) | Context::ExpectedInit(needed) => {
-            if result == needed {
-                None
-            } else {
-                Some(call_result_step(context, needed, result))
-            }
+            Some(call_result_step(context, needed, result)).filter(|step| !step.is_empty())
         }
-        Context::Tail(needed) | Context::Return(needed) if result != needed => {
-            Some(call_result_step(context, needed, result))
+        Context::Tail(needed) | Context::Return(needed) => {
+            Some(call_result_step(context, needed, result)).filter(|step| !step.is_empty())
         }
+        // An unannotated `let` initializer keeps its binding, so moving a unit
+        // call to a statement leaves a value to initialize it with
+        // (recheck28 P2-01).
+        Context::Init if result == HType::Unit => Some(
+            "call it as a statement first, then initialize the variable with a value such as `0`, because the call returns no value"
+                .to_string(),
+        ),
+        // A `print` argument cannot be unit, so a moved call leaves a value to
+        // supply in its place (recheck28 P2-01).
+        Context::Value if result == HType::Unit => Some(
+            "call it as a separate statement first, then supply a value here, because the call returns no value"
+                .to_string(),
+        ),
         _ => None,
     }
 }
@@ -3036,6 +3045,17 @@ fn enclosing_position_step(context: Context, result: HType) -> Option<String> {
 /// type `result` is repaired, when the position needs `needed`.
 fn call_result_step(context: Context, needed: HType, result: HType) -> String {
     if needed == HType::Unit {
+        // A unit call already satisfies a unit tail or statement, so only a
+        // return operand still needs an edit: the operand goes and the
+        // statement stays (recheck28 P2-01).
+        if result == HType::Unit {
+            return if matches!(context, Context::Return(_)) {
+                "call it as a statement first, then write `return;` without a value, because the call returns no value"
+                    .to_string()
+            } else {
+                String::new()
+            };
+        }
         if matches!(context, Context::Return(_)) {
             "print the result in a statement and write `return;` without a value".to_string()
         } else {
@@ -3124,12 +3144,24 @@ fn enclosing_operand_step(context: Context, result: HType) -> Option<String> {
             {
                 let _ = peer_wrapped;
                 return Some(format!(
-                    "the operator needs an operand of type `{}`, so use {} instead, {}",
+                    "the operator needs an operand of type `{}`, so use {} instead, then {}",
                     ty.name(),
                     operand_article(ty),
                     outer_need_step(kind, needed, outer_result, source, produces)
                         .trim_start_matches("and ")
                 ));
+            }
+            // The comparison itself has no operand requirement, so a
+            // repaired side needs the same sibling and destination steps
+            // the comparison's own operand context names (recheck28 P2-01).
+            if wanted.is_none() {
+                let inner =
+                    enclosing_operand_step(Context::OperandSame(peer, peer_wrapped), result)?;
+                let inner = inner.trim_end_matches('.');
+                let step = outer_need_step(kind, needed, outer_result, source, produces);
+                let step = step.trim_start_matches("and ");
+                let joined = join_step(&inner, step);
+                return Some(joined.trim_end_matches('.').to_string());
             }
             // The sibling must match the type of the expression being
             // repaired when that type is a value type; the comparison's own

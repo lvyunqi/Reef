@@ -66,10 +66,13 @@ expression's own shape:
   a call or operator that is itself an operand of `==` or `!=` names the
   unit sibling's statement and replacement (or the conflicting sibling's
   type change) as well, and the case where the failing operand is on the
-  left uses the right side's syntax type as its peer; other nested forms,
+  left uses the right side's syntax type as its peer. A unit call whose own
+  argument failed also carries the destination it no longer satisfies: a
+  unit tail or a discarded statement adds nothing, while an initializer,
+  `print` argument, `return` operand and comparison each name their value,
+  and a unit return operand adds the bare `return;`. Other nested forms and
   a second alternative that changes only one operand of a mixed-type
-  operator, a `print` nested in a value position, and a unit call used as a
-  `return` operand are not guaranteed to name every remaining edit;
+  operator are not guaranteed to name every remaining edit;
 - the replacement for an operator inside another operator produces the
   immediate enclosing operator's required operand type, not that
   operator's result type (`(true + 1) < 2` names an `Int` expression for the

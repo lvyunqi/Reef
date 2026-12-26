@@ -141,12 +141,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   chosen when the declared type fits the uses and the annotation change when
   the uses require it. Samples in operator help use `0 < 1` instead of an
   unbound `x`. A new sema test checks each corrected message against checked
-  repairs. Remaining gaps: a second alternative that changes only one
-  operand of a mixed-type operator (for example `print(g() + true)`) can
-  still fail on the other operand, some move-to-statement alternatives
-  omit the destination step, and a `print` nested in a value position can
-  still name only the inner argument. `docs/spec/diagnostics.md` limits
-  the claims to the tested positions.
+  repairs. recheck28 P2-01 closes the position step for a unit call: when an
+  argument fails, the enclosing initializer, `print` argument, return
+  operand, unit return and comparison each name the value or statement the
+  edit still owes, and a unit tail or a discarded statement adds nothing.
+  Remaining gaps: a second alternative that changes only one operand of a
+  mixed-type operator (for example `print(g() + true)`) can still fail on
+  the other operand, and some move-to-statement alternatives omit the
+  destination step. `docs/spec/diagnostics.md` limits the claims to the
+  tested positions.
 - recheck27 P2-06 through P2-09: the parser's end-of-file completion now
   counts every open `(` in a grouped expression, reads the enclosing
   operator's result type instead of the inner literal for `Bool`/`Int`
