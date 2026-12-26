@@ -119,8 +119,10 @@ expression's own shape:
   type had one. Calls to `main` in other functions are part of the same
   edit: a pass-argument call and a consumed result are named too, including
   a `main()` operand of `==`/`!=` whose sibling has no syntactic type; a
-  parameter or a value-returning call on the sibling side fixes the named
-  sample (`x: Bool` names `false`, a call returning `Bool` names `false`); a
+  parameter, a visible local binding or a value-returning call on the
+  sibling side fixes the named sample (`x: Bool` names `false`, a call
+  returning `Bool` names `false`); a `let` initializer is read before its
+  own binding is introduced and a shadowing binding hides the outer name; a
   `main()` tail call is named only when the enclosing function declares a
   return type, because after the repair a unit function's `main()` tail is
   a legal unit call. A used `main()` result names the sample its position

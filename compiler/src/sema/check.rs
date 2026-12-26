@@ -1559,27 +1559,29 @@ enum MainUse {
     Expr(Option<HType>),
 }
 
-/// The type a literal, a parameter or a simple operator-typed expression
-/// fixes from its syntax alone, for naming the sibling of a `main` call in
-/// an equality (review29 P2-02, reopened: parameters and called functions
-/// count too).
+/// The type a literal, a visible binding or a simple operator-typed
+/// expression fixes from its syntax alone, for naming the sibling of a
+/// `main` call in an equality (review29 P2-02, reopened: parameters, local
+/// bindings and called functions count too). `locals` is the visible scope,
+/// innermost last; a shadowing binding with no known type hides the outer
+/// name rather than falling through to it.
 fn syntactic_main_type(
     expr: &ast::Expr,
-    params: &[(String, HType)],
+    locals: &[(String, Option<HType>)],
     functions: &HashMap<String, usize>,
     program: &ast::Program,
 ) -> Option<HType> {
     match &expr.kind {
         ast::ExprKind::Int(_) => Some(HType::Int),
         ast::ExprKind::Bool(_) => Some(HType::Bool),
-        ast::ExprKind::Paren(inner) => syntactic_main_type(inner, params, functions, program),
+        ast::ExprKind::Paren(inner) => syntactic_main_type(inner, locals, functions, program),
         ast::ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
         ast::ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
-        ast::ExprKind::Var { name, .. } => params
+        ast::ExprKind::Var { name, .. } => locals
             .iter()
             .rev()
-            .find(|(param, _)| param == name)
-            .map(|(_, ty)| *ty),
+            .find(|(local, _)| local == name)
+            .and_then(|(_, ty)| *ty),
         ast::ExprKind::Call { name, .. } => functions.get(name.as_str()).and_then(|&index| {
             program.functions[index].return_type.map(|ty| match ty {
                 ast::Type::Int => HType::Int,
@@ -1607,7 +1609,7 @@ fn main_call_shape(
         expr: &ast::Expr,
         shape: &mut MainCallShape,
         use_kind: Option<MainUse>,
-        params: &[(String, HType)],
+        locals: &[(String, Option<HType>)],
         functions: &HashMap<String, usize>,
         program: &ast::Program,
     ) {
@@ -1640,7 +1642,7 @@ fn main_call_shape(
                             arg,
                             shape,
                             Some(MainUse::Expr(ty)),
-                            params,
+                            locals,
                             functions,
                             program,
                         );
@@ -1653,20 +1655,20 @@ fn main_call_shape(
                         arg,
                         shape,
                         Some(MainUse::Expr(None)),
-                        params,
+                        locals,
                         functions,
                         program,
                     );
                 }
             }
-            ExprKind::Paren(inner) => visit(inner, shape, use_kind, params, functions, program),
+            ExprKind::Paren(inner) => visit(inner, shape, use_kind, locals, functions, program),
             ExprKind::Unary { op, operand, .. } => {
                 let ty = Some(HType::unary_result(*op));
                 visit(
                     operand,
                     shape,
                     Some(MainUse::Expr(ty)),
-                    params,
+                    locals,
                     functions,
                     program,
                 );
@@ -1677,13 +1679,13 @@ fn main_call_shape(
                     // type is clear from syntax; an unknown sibling leaves
                     // the choice open but the operand is still consumed
                     // (review29 P2-02, reopened).
-                    let lhs_type = syntactic_main_type(lhs, params, functions, program);
-                    let rhs_type = syntactic_main_type(rhs, params, functions, program);
+                    let lhs_type = syntactic_main_type(lhs, locals, functions, program);
+                    let rhs_type = syntactic_main_type(rhs, locals, functions, program);
                     visit(
                         lhs,
                         shape,
                         Some(MainUse::Expr(rhs_type)),
-                        params,
+                        locals,
                         functions,
                         program,
                     );
@@ -1691,7 +1693,7 @@ fn main_call_shape(
                         rhs,
                         shape,
                         Some(MainUse::Expr(lhs_type)),
-                        params,
+                        locals,
                         functions,
                         program,
                     );
@@ -1701,7 +1703,7 @@ fn main_call_shape(
                         lhs,
                         shape,
                         Some(MainUse::Expr(ty)),
-                        params,
+                        locals,
                         functions,
                         program,
                     );
@@ -1709,7 +1711,7 @@ fn main_call_shape(
                         rhs,
                         shape,
                         Some(MainUse::Expr(ty)),
-                        params,
+                        locals,
                         functions,
                         program,
                     );
@@ -1724,42 +1726,54 @@ fn main_call_shape(
     fn walk(
         block: &ast::Block,
         shape: &mut MainCallShape,
-        params: &[(String, HType)],
+        params: &[String],
+        scope_in: &[(String, Option<HType>)],
         functions: &HashMap<String, usize>,
         program: &ast::Program,
         tail_consumed: bool,
         tail_type: Option<HType>,
     ) {
+        // Bindings visible in this block: the enclosing scope plus each `let`
+        // as it is passed. A `let` initializer is visited before its own
+        // binding is added, so `let x = x;` reads the earlier binding
+        // (review29 P2-04, reopened).
+        let mut scope: Vec<(String, Option<HType>)> = scope_in.to_vec();
         for statement in &block.statements {
             match statement {
-                Stmt::Let { init, ty, .. } => visit(
-                    init,
-                    shape,
-                    Some(MainUse::Let(ty.map(param_type))),
-                    params,
-                    functions,
-                    program,
-                ),
+                Stmt::Let { name, init, ty, .. } => {
+                    visit(
+                        init,
+                        shape,
+                        Some(MainUse::Let(ty.map(param_type))),
+                        &scope,
+                        functions,
+                        program,
+                    );
+                    let binding = ty
+                        .map(param_type)
+                        .or_else(|| syntactic_main_type(init, &scope, functions, program));
+                    scope.push((name.clone(), binding));
+                }
                 Stmt::Assign { name, value, .. } => {
-                    if params.iter().any(|(param, _)| param == name)
-                        && !shape.written.contains(name)
-                    {
+                    if params.iter().any(|param| param == name) && !shape.written.contains(name) {
                         shape.written.push(name.clone());
                     }
                     visit(
                         value,
                         shape,
                         Some(MainUse::Expr(None)),
-                        params,
+                        &scope,
                         functions,
                         program,
                     );
                 }
                 Stmt::Expr { expr: inner } => {
                     // An expression statement discards the call's result.
-                    visit(inner, shape, None, params, functions, program)
+                    visit(inner, shape, None, &scope, functions, program)
                 }
-                Stmt::Block(body) => walk(body, shape, params, functions, program, false, None),
+                Stmt::Block(body) => {
+                    walk(body, shape, params, &scope, functions, program, false, None)
+                }
                 Stmt::If {
                     branches,
                     else_block,
@@ -1769,14 +1783,14 @@ fn main_call_shape(
                             cond,
                             shape,
                             Some(MainUse::Expr(Some(HType::Bool))),
-                            params,
+                            &scope,
                             functions,
                             program,
                         );
-                        walk(body, shape, params, functions, program, false, None);
+                        walk(body, shape, params, &scope, functions, program, false, None);
                     }
                     if let Some(body) = else_block {
-                        walk(body, shape, params, functions, program, false, None);
+                        walk(body, shape, params, &scope, functions, program, false, None);
                     }
                 }
                 Stmt::While { cond, body } => {
@@ -1784,47 +1798,59 @@ fn main_call_shape(
                         cond,
                         shape,
                         Some(MainUse::Expr(Some(HType::Bool))),
-                        params,
+                        &scope,
                         functions,
                         program,
                     );
-                    walk(body, shape, params, functions, program, false, None);
+                    walk(body, shape, params, &scope, functions, program, false, None);
                 }
-                Stmt::Loop { body } => walk(body, shape, params, functions, program, false, None),
+                Stmt::Loop { body } => {
+                    walk(body, shape, params, &scope, functions, program, false, None)
+                }
                 Stmt::Return {
                     value: Some(value), ..
                 } => visit(
                     value,
                     shape,
                     Some(MainUse::Expr(None)),
-                    params,
+                    &scope,
                     functions,
                     program,
                 ),
                 _ => {}
             }
         }
-        if let Some(tail) = &block.tail
-            && tail_consumed
-        {
+        if let Some(tail) = &block.tail {
             // A tail call to `main` in a function that returns no value
             // becomes a unit call, which already fits the repaired unit
             // tail, whether that function is `main` itself or another
             // unit function; in a function with a return type the call's
             // result is that function's value and must be replaced
-            // (recheck28 P2-04, review29 P2-06, reopened).
-            let tail_use = if is_main_call(tail) && tail_type.is_none() {
+            // (recheck28 P2-04, review29 P2-06, reopened). A nested
+            // block's tail is discarded, so a `main()` call directly in
+            // it needs no replacement, but an operator inside that tail
+            // still consumes the call's result and is visited (reopened
+            // review29 P2-06).
+            let tail_use = if !tail_consumed {
+                None
+            } else if is_main_call(tail) && tail_type.is_none() {
                 None
             } else {
                 Some(MainUse::Expr(tail_type))
             };
-            visit(tail, shape, tail_use, params, functions, program);
+            visit(tail, shape, tail_use, &scope, functions, program);
         }
     }
+    let main_params: Vec<String> = param_names.iter().map(|(name, _)| name.clone()).collect();
+    let main_scope: Vec<(String, Option<HType>)> = param_names
+        .iter()
+        .map(|(name, ty)| (name.clone(), Some(*ty)))
+        .collect();
     walk(
         block,
         &mut shape,
-        param_names,
+        &main_params,
+        &main_scope,
         functions,
         program,
         true,
@@ -1837,16 +1863,17 @@ fn main_call_shape(
         if std::ptr::eq(other, main_function_in(program)) {
             continue;
         }
-        let other_params: Vec<(String, HType)> = other
+        let other_params: Vec<String> = other.params.iter().map(|p| p.name.clone()).collect();
+        let other_scope: Vec<(String, Option<HType>)> = other
             .params
             .iter()
             .map(|p| {
                 (
                     p.name.clone(),
-                    match p.ty {
+                    Some(match p.ty {
                         ast::Type::Int => HType::Int,
                         ast::Type::Bool => HType::Bool,
-                    },
+                    }),
                 )
             })
             .collect();
@@ -1860,6 +1887,7 @@ fn main_call_shape(
                 &other.body,
                 &mut s,
                 &other_params,
+                &other_scope,
                 functions,
                 program,
                 true,

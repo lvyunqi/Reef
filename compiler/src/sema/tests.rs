@@ -4232,4 +4232,69 @@ fn main() -> Bool { true }");
         "{}",
         d.help
     );
+
+    // Local bindings visible at the equality fix the sibling type too,
+    // with the initializer read before the binding is introduced and a
+    // shadowing binding hiding the outer name (reopened review29 P2-02).
+    let d = err("fn helper() -> Bool { let x = true; main() == x }
+fn main() -> Int { 1 }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `false`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool { let x = true; false == x }
+fn main() { }"
+        )
+        .is_ok()
+    );
+    let d = err("fn helper() -> Bool { let x: Int = 1; main() == x }
+fn main() -> Bool { true }");
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `0`"
+        ),
+        "{}",
+        d.help
+    );
+    let d = err("fn helper(x: Bool) -> Bool { let x = 1; main() == x }
+fn main() -> Bool { true }");
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `0`"
+        ),
+        "{}",
+        d.help
+    );
+    // A nested block's tail is discarded, so a bare unit tail call there
+    // needs no replacement, but an operator inside that tail still
+    // consumes the call's result and is named.
+    let d = err(
+        "fn helper() -> Bool { let x = true; { let x = 1; main() == x } }
+fn main() -> Int { 1 }",
+    );
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `0`"
+        ),
+        "{}",
+        d.help
+    );
+    let d = err("fn helper() -> Bool { { main() } true }
+fn main() -> Int { 1 }");
+    assert!(!d.help.contains("replace every other call"), "{}", d.help);
+    let d = err("fn helper() -> Bool { { main() + 1 } true }
+fn main() -> Int { 1 }");
+    assert!(
+        d.help.contains(
+            "replace every other call to `main` whose result is used with a value such as `0`"
+        ),
+        "{}",
+        d.help
+    );
 }
