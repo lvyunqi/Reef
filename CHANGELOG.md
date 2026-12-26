@@ -267,7 +267,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   call test covering each frame's argument index. Each frame also stores
   the call's result type, so the separate enclosing-call-result stack is
   gone and a group inside an argument reads the innermost known result
-  from the frame (review30 engineering item 3).
+  from the frame (review30 engineering item 3). The end-of-file completion
+  methods moved from `parser/mod.rs` to a child module `parser/eof.rs`, so
+  the parser implementation file keeps only parsing and the completion
+  helpers read it through `pub(super)` methods; behavior is unchanged.
+  `docs/development/navigation.md` points end-of-file completion work at
+  the new module.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

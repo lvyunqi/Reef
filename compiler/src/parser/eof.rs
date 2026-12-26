@@ -1,0 +1,979 @@
+//! End-of-file completion help for the parser.
+//!
+//! These methods read the parser's still-open closers, constraint stack,
+//! enclosing operators and call frames to name a completion that leaves a
+//! legal program. They live in a child module so `mod.rs` stays focused on
+//! parsing.
+
+use super::*;
+
+impl Parser<'_> {
+    /// The help for a missing piece of syntax at the end of the file.
+    ///
+    /// At the end of the file there is no token to remove, so the help asks
+    /// for the missing text and names the open blocks or parentheses that
+    /// still need their closing tokens (recheck9 item 2). The innermost
+    /// closer that `what` itself names is not repeated in the owed list, but
+    /// every other open closer is listed, including several of the same kind
+    /// (recheck11 A4): `print((1` owes two `)` and a `}`, and only the
+    /// group's `)` is the one `what` asks for.
+    ///
+    /// The completion is centralized over the outstanding token stack, the
+    /// illegal `main` signature flags and the enclosing function's return
+    /// type (recheck25 P2-07): inside a value-returning function a
+    /// completion that ends a statement still writes a tail value before
+    /// the function body's own `}`, a pending block after a condition is
+    /// written as `{ }`, and a started `main` parameter list or return type
+    /// names the removal.
+    pub(super) fn eof_help(
+        &self,
+        what: &str,
+        ordinary_suffix: &str,
+        extra_owed: &[Closer],
+    ) -> String {
+        self.eof_help_for(&self.open_closers, what, ordinary_suffix, extra_owed)
+    }
+
+    /// `eof_help` over an explicit slice of open closers, so a completion that
+    /// replaces a whole construct (a condition, a group chain) can exclude the
+    /// closers that construct itself opened (recheck27 P2-06, P2-08).
+    pub(super) fn eof_help_for(
+        &self,
+        open: &[Closer],
+        what: &str,
+        ordinary_suffix: &str,
+        extra_owed: &[Closer],
+    ) -> String {
+        self.eof_help_for_accounted(open, what, ordinary_suffix, extra_owed, 0)
+    }
+
+    /// `eof_help_for` with `accounted_parens` argument-list closers already
+    /// named by the suffix text: each such `)` is dropped from the owed list
+    /// so a nested completion never counts it twice (review29 P2-01).
+    pub(super) fn eof_help_for_accounted(
+        &self,
+        open: &[Closer],
+        what: &str,
+        ordinary_suffix: &str,
+        extra_owed: &[Closer],
+        accounted_parens: usize,
+    ) -> String {
+        // A message that names a closer itself (`what` contains it, such as
+        // "`}` to close the block") accounts for exactly the innermost open
+        // closer of that kind; every other open closer is still owed. A
+        // message that offers two alternatives ("`;` after the statement or
+        // `}` to close the block") does not say which one the reader picks,
+        // so the closer it names stays in the owed list (recheck12 A6).
+        let mut named: Option<usize> = None;
+        if !what.contains(" or ") {
+            for (index, closer) in open.iter().enumerate().rev() {
+                if let Some(text) = closer.text() {
+                    if what.contains(text) {
+                        named = Some(index);
+                        break;
+                    }
+                }
+            }
+        }
+        let illegal_main = self.function_main_has_parameters || self.function_main_has_return_type;
+        let has_return = open.contains(&Closer::ReturnValue);
+        // A block-level tail expression at the function body's own level
+        // supplies the function's value; one in a nested block is discarded
+        // with that block, and a `return` inside a conditional branch does
+        // not end every path (recheck26 P2-05, P2-06).
+        let top_level = self.function_block_depth <= 1;
+        let has_tail_expr = top_level && open.contains(&Closer::TailExpr);
+        let has_return = has_return && top_level;
+        let mut accounted: Vec<usize> = Vec::new();
+        let mut remaining = accounted_parens;
+        for (index, closer) in open.iter().enumerate().rev() {
+            if remaining == 0 {
+                break;
+            }
+            if *closer == Closer::Paren && Some(index) != named {
+                accounted.push(index);
+                remaining -= 1;
+            }
+        }
+        let mut owed: Vec<Closer> = extra_owed.to_vec();
+        owed.extend(
+            open.iter()
+                .enumerate()
+                .filter(|(index, _)| Some(*index) != named && !accounted.contains(index))
+                .map(|(_, closer)| *closer)
+                .rev(),
+        );
+        // Inside a value-returning function body the last owed brace is the
+        // function body's own `}`: a completion that ends a statement still
+        // needs a tail value before it, so that brace is supplied by the
+        // tail clause instead. A `return` expression and a block-level tail
+        // expression already supply the function's value and keep the plain
+        // closer (recheck25 P2-07).
+        let mut tail = false;
+        if self.function_returns_value
+            && self.function_block_depth >= 1
+            && !illegal_main
+            && !has_return
+            && !has_tail_expr
+            && owed.last() == Some(&Closer::Brace)
+            && open.first() == Some(&Closer::Brace)
+        {
+            owed.pop();
+            tail = true;
+        }
+        let mut parts: Vec<String> = Vec::new();
+        let mut closers: Vec<&'static str> = Vec::new();
+        for entry in owed {
+            match entry {
+                Closer::Brace => closers.push("`}`"),
+                Closer::Paren => closers.push("`)`"),
+                Closer::Semicolon | Closer::Stmt => closers.push("`;`"),
+                Closer::Block => {
+                    if !closers.is_empty() {
+                        parts.push(format!(
+                            "close the remaining open blocks or parentheses with {}",
+                            join_closers(&closers)
+                        ));
+                        closers.clear();
+                    }
+                    parts.push("write `{ }` for the block after the condition".to_string());
+                }
+                Closer::Body => {
+                    if !closers.is_empty() {
+                        parts.push(format!(
+                            "close the remaining open blocks or parentheses with {}",
+                            join_closers(&closers)
+                        ));
+                        closers.clear();
+                    }
+                    parts.push("write `{ }` for the body".to_string());
+                }
+                Closer::ReturnValue | Closer::TailExpr => {}
+            }
+        }
+        if !closers.is_empty() {
+            parts.push(format!(
+                "close the remaining open blocks or parentheses with {}",
+                join_closers(&closers)
+            ));
+        }
+        if tail {
+            let (declared, sample) = self.declared_tail_names();
+            parts.push(format!(
+                "write a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`"
+            ));
+        }
+        if illegal_main {
+            parts.push(format!(
+                "{} and write `fn main() {{ }}`; `main` takes no parameters and declares no return type",
+                self.main_signature_removal()
+            ));
+        }
+        let mut help = format!("{ordinary_suffix} at the end of the file");
+        for (index, part) in parts.iter().enumerate() {
+            if index == 0 && part.starts_with("close the remaining") {
+                help.push_str(", and ");
+            } else {
+                help.push_str(", then ");
+            }
+            help.push_str(part);
+        }
+        help.push('.');
+        help
+    }
+
+    /// The declared return type's name and a sample value of that type, for
+    /// a completion that has to write a tail value (recheck25 P2-07).
+    pub(super) fn declared_tail_names(&self) -> (&'static str, &'static str) {
+        let declared = self
+            .function_return_type
+            .map(|ty| match ty {
+                Type::Int => "Int",
+                Type::Bool => "Bool",
+            })
+            .unwrap_or("declared");
+        let sample = match self.function_return_type {
+            Some(Type::Bool) => "true",
+            _ => "0",
+        };
+        (declared, sample)
+    }
+
+    /// Whether a block-level value tail is already the current expression
+    /// (an unfinished group inside a tail expression, recheck26 P2-05).
+    pub(super) fn in_top_level_tail(&self) -> bool {
+        self.function_block_depth <= 1 && self.open_closers.contains(&Closer::TailExpr)
+    }
+
+    /// The type the innermost enclosing construct requires of the
+    /// expression being parsed, from the ordered constraint stack: an inner
+    /// operator's operand requirement is nearer than the outer call slot
+    /// that contains it (recheck28 P2-07, review29 P2-03).
+    pub(super) fn enclosing_requirement(&self) -> Option<HType> {
+        self.enclosing_constraint()
+            .and_then(|constraint| constraint.required)
+    }
+
+    /// The innermost constraint entry with its origin, for a completion that
+    /// must name the construct holding the requirement (review30 P2-05).
+    pub(super) fn enclosing_constraint(&self) -> Option<Constraint> {
+        self.constraints.last().copied()
+    }
+
+    /// The requirement of the operand to the right of `op` given the parsed
+    /// left operand: arithmetic and ordering need `Int`, `&&`/`||` need
+    /// `Bool`, and `==`/`!=` take the left operand's own type, leaving the
+    /// choice open when that type is not known from syntax (review29 P2-02).
+    pub(super) fn binary_rhs_constraint(&self, op: BinOp, lhs: &Expr) -> Option<HType> {
+        // The operand rule comes from `HType::binary_operand`; `Eq`/`Ne`
+        // report `Unit` there because either value type fits, so those two
+        // take the left operand's own syntactic type (review29 P2-02, task 9).
+        match HType::binary_operand(op) {
+            HType::Unit => match self.static_type(lhs) {
+                Some(HType::Int) => Some(HType::Int),
+                Some(HType::Bool) => Some(HType::Bool),
+                _ => None,
+            },
+            required => Some(required),
+        }
+    }
+
+    /// The phrase that replaces the outermost enclosing operator expression
+    /// whose result type cannot satisfy the position around it, such as a
+    /// comparison in an `Int` call slot (`accept(true == (true`), together
+    /// with the number of open `(` that expression contains. `None` when
+    /// every operator result fits its outer position (review29 P2-02,
+    /// reopened).
+    pub(super) fn enclosing_result_replacement(&self) -> Option<(String, usize)> {
+        for enclosing in &self.enclosing_results {
+            let Some(required) = enclosing.outer else {
+                continue;
+            };
+            if enclosing.result == required {
+                continue;
+            }
+            let (name, sample) = match required {
+                HType::Int => ("Int", "0"),
+                HType::Bool => ("Bool", "true"),
+                HType::Unit => continue,
+            };
+            let parens = self
+                .open_closers
+                .iter()
+                .skip(enclosing.open_len)
+                .filter(|closer| **closer == Closer::Paren)
+                .count();
+            return Some((
+                format!(
+                    "replace the expression with a value of type `{name}` (such as `{sample}`)"
+                ),
+                parens,
+            ));
+        }
+        None
+    }
+
+    /// Help for replacing the enclosing operator expression with a value of
+    /// the required type: the replacement removes the open `(` inside that
+    /// expression, so they are dropped from the owed closer list and only
+    /// the closers around the expression remain (review29 P2-02, reopened).
+    pub(super) fn eof_replace_expression_help(&self, replacement: &str, parens: usize) -> String {
+        self.eof_help_for_accounted(
+            &self.open_closers,
+            "",
+            &format!("write `)` to close the parenthesised expression and {replacement}"),
+            &[],
+            parens.max(1),
+        )
+    }
+
+    /// When the expression inside an unfinished group has a type different
+    /// from the slot or operand type around the group, the phrase that
+    /// replaces it with a value of the required type. `None` when the types
+    /// match or the inner type is unknown (recheck28 P2-07).
+    pub(super) fn group_inner_replacement(&self, inner: &Expr) -> Option<String> {
+        let required = self.enclosing_requirement()?;
+        let inner_type = self.static_type(inner)?;
+        if inner_type == required {
+            return None;
+        }
+        let (name, sample) = match required {
+            HType::Int => ("Int", "0"),
+            HType::Bool => ("Bool", "true"),
+            HType::Unit => return None,
+        };
+        Some(format!(
+            "replace the value inside the parentheses with an expression of type `{name}` (such as `{sample}`), "
+        ))
+    }
+
+    /// The index of the `Closer::Block` marker of the condition currently
+    /// being parsed, if the parser is inside one (recheck27 P2-08).
+    pub(super) fn condition_base(&self) -> Option<usize> {
+        self.open_closers
+            .iter()
+            .rposition(|closer| *closer == Closer::Block)
+    }
+
+    /// The help for a condition cut off at end of file while a group inside
+    /// it is still open: replace the whole condition with a `Bool` comparison
+    /// and write the block, counting only the closers outside the condition.
+    pub(super) fn eof_condition_in_group_help(&self, block: usize) -> String {
+        self.eof_help_for(
+            &self.open_closers[..block],
+            "`{` to start a block",
+            "replace the condition with a `Bool` comparison such as `0 < 1`",
+            &[Closer::Block],
+        )
+    }
+
+    /// The phrase that closes the parenthesised groups still open at end of
+    /// file, counting every open `(` including the one being reported.
+    pub(super) fn close_parens_phrase(&self) -> String {
+        let parens = self
+            .open_closers
+            .iter()
+            .filter(|closer| **closer == Closer::Paren)
+            .count()
+            .max(1);
+        if parens <= 1 {
+            "write `)` to close the parenthesised expression".to_string()
+        } else {
+            format!(
+                "write `{}` to close the {parens} parenthesised expressions",
+                ")".repeat(parens)
+            )
+        }
+    }
+
+    /// The type a syntactic form will have when it checks, read from the
+    /// syntax and the pre-scanned declarations without reporting anything.
+    pub(super) fn static_type(&self, expr: &Expr) -> Option<HType> {
+        match &expr.kind {
+            ExprKind::Int(_) => Some(HType::Int),
+            ExprKind::Bool(_) => Some(HType::Bool),
+            ExprKind::Str(_) => None,
+            ExprKind::Var { name, .. } => self
+                .locals
+                .iter()
+                .rev()
+                .find(|(local, _)| local == name)
+                .map(|(_, ty)| *ty)
+                .or_else(|| {
+                    self.declared
+                        .get(name)
+                        .map(|sig| HType::from_declared(sig.returns))
+                }),
+            ExprKind::Call { name, .. } => self
+                .declared
+                .get(name)
+                .map(|sig| HType::from_declared(sig.returns)),
+            ExprKind::Print { .. } => Some(HType::Unit),
+            ExprKind::Paren(inner) => self.static_type(inner),
+            ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
+            ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
+        }
+    }
+
+    /// The phrase that names an illegal `main` signature removal.
+    pub(super) fn illegal_main_phrase(&self) -> String {
+        format!(
+            "{} and write `fn main() {{ }}`",
+            self.main_signature_removal()
+        )
+    }
+
+    /// Help for an unfinished parenthesised expression at end of file when it
+    /// is the block's own value (recheck26 P2-05, recheck27 P2-06).
+    ///
+    /// An enclosing operator or call slot decides whether the value inside
+    /// the parentheses fits before the group closes, so the replacement of
+    /// a mismatched literal is named first (recheck28 P2-07).
+    pub(super) fn eof_grouped_value_help(&self, inner: &Expr) -> String {
+        let tail = self.eof_grouped_value_tail(inner);
+        match self.group_inner_replacement(inner) {
+            Some(prefix) => {
+                let mut chars = tail.chars();
+                let first: String = chars
+                    .by_ref()
+                    .take(1)
+                    .flat_map(|c| c.to_lowercase())
+                    .collect();
+                format!("{prefix}{first}{}", chars.as_str())
+            }
+            None => tail,
+        }
+    }
+
+    pub(super) fn eof_grouped_value_tail(&self, inner: &Expr) -> String {
+        let (declared, sample) = self.declared_tail_names();
+        let close = self.close_parens_phrase();
+        let inner_type = self.static_type(inner);
+        let inner_is_str = matches!(inner_kind(inner), ExprKind::Str(_));
+        if self.function_main_has_parameters || self.function_main_has_return_type {
+            return format!(
+                "replace the unfinished parenthesised expression with `print(...);`, {}, and close the block with `}}`; `main` takes no parameters and declares no return type.",
+                self.illegal_main_phrase()
+            );
+        }
+        // An enclosing operator decides the whole expression's type; closing
+        // the group is the right completion there, not rewriting the literal
+        // inside it (recheck27 P2-06). Without one, a group that is a call
+        // argument produces the callee's return type (recheck28 P2-07).
+        let overall_result = self
+            .enclosing_results
+            .first()
+            .map(|enclosing| enclosing.result)
+            .or_else(|| self.calls.iter().rev().find_map(|frame| frame.result));
+        if let Some(overall) = overall_result {
+            if self.function_is_main || !self.function_returns_value {
+                let tail = if self.function_is_main {
+                    "`main` has no return type"
+                } else {
+                    "this function returns no value"
+                };
+                return format!(
+                    "{close}, print the expression with `print(...);` in a statement, and close the block with `}}`; {tail}."
+                );
+            }
+            let matches = match (overall, self.function_return_type) {
+                (HType::Int, Some(Type::Int)) => Some(true),
+                (HType::Bool, Some(Type::Bool)) => Some(true),
+                (HType::Int, Some(Type::Bool)) | (HType::Bool, Some(Type::Int)) => Some(false),
+                _ => None,
+            };
+            return match matches {
+                Some(true) => format!(
+                    "{close} and close the block with `}}` to use the value as the function's tail."
+                ),
+                Some(false) => format!(
+                    "{close} and replace the expression with a value of type `{declared}` (such as `{sample}`), then close the block with `}}`."
+                ),
+                None => format!(
+                    "{close} and close the block with `}}` only if the expression has type `{declared}`, or replace it with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                ),
+            };
+        }
+        if self.function_is_main || !self.function_returns_value {
+            let tail = if self.function_is_main {
+                "`main` has no return type"
+            } else {
+                "this function returns no value"
+            };
+            if matches!(inner_type, Some(HType::Unit)) {
+                return format!("{close} and close the block with `}}`; {tail}.");
+            }
+            if inner_is_str {
+                return format!(
+                    "replace the unfinished parenthesised expression with `print(\"...\");` and close the block with `}}`; {tail}."
+                );
+            }
+            return format!(
+                "replace the unfinished parenthesised expression with `print(...);` and close the block with `}}`; {tail}."
+            );
+        }
+        if inner_is_str {
+            return format!(
+                "replace the unfinished parenthesised expression with `print(\"...\");`, then write a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+            );
+        }
+        if matches!(inner_type, Some(HType::Unit)) {
+            return format!(
+                "replace the unfinished parenthesised expression with `print(...);`, then write a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+            );
+        }
+        let matches = match (inner_type, self.function_return_type) {
+            (Some(HType::Int), Some(Type::Int)) => Some(true),
+            (Some(HType::Bool), Some(Type::Bool)) => Some(true),
+            (Some(HType::Int), Some(Type::Bool)) | (Some(HType::Bool), Some(Type::Int)) => {
+                Some(false)
+            }
+            _ => None,
+        };
+        match matches {
+            Some(true) => format!(
+                "{close} and close the block with `}}` to use the value as the function's tail."
+            ),
+            Some(false) => format!(
+                "replace the value inside the parentheses with an expression of type `{declared}` (such as `{sample}`), {close}, and close the block with `}}`."
+            ),
+            None => format!("{close} and close the block with `}}`."),
+        }
+    }
+
+    /// Help for an unfinished parenthesised expression at end of file inside a
+    /// nested block (recheck26 P2-05, recheck27 P2-06); a mismatched inner
+    /// value under an enclosing operator or call slot is replaced first
+    /// (recheck28 P2-07).
+    pub(super) fn eof_grouped_nested_help(&self, inner: &Expr) -> String {
+        let tail = self.eof_grouped_nested_tail(inner);
+        match self.group_inner_replacement(inner) {
+            Some(prefix) => {
+                let mut chars = tail.chars();
+                let first: String = chars
+                    .by_ref()
+                    .take(1)
+                    .flat_map(|c| c.to_lowercase())
+                    .collect();
+                format!("{prefix}{first}{}", chars.as_str())
+            }
+            None => tail,
+        }
+    }
+
+    pub(super) fn eof_grouped_nested_tail(&self, inner: &Expr) -> String {
+        let (declared, sample) = self.declared_tail_names();
+        let close = self.close_parens_phrase();
+        let inner_blocks = self.function_block_depth.saturating_sub(1) as usize;
+        let inner_text = if inner_blocks <= 1 {
+            "close the inner block with `}`".to_string()
+        } else {
+            format!(
+                "close {inner_blocks} inner blocks with {}",
+                close_braces(inner_blocks)
+            )
+        };
+        let inner_is_str = matches!(inner_kind(inner), ExprKind::Str(_));
+        if self.function_main_has_parameters || self.function_main_has_return_type {
+            return format!(
+                "{close}, {inner_text}, {}, and close the function body with `}}`; `main` takes no parameters and declares no return type.",
+                self.illegal_main_phrase()
+            );
+        }
+        if self.function_returns_value {
+            if inner_is_str {
+                return format!(
+                    "replace the unfinished parenthesised expression with `print(\"...\");`, then {inner_text}, then give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+                );
+            }
+            return format!(
+                "{close}, then {inner_text}, then give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+            );
+        }
+        if inner_is_str {
+            return format!(
+                "replace the unfinished parenthesised expression with `print(\"...\");`, then close the inner block{} and the function body with {}; the nested block discards its value.",
+                if inner_blocks > 1 { "s" } else { "" },
+                close_braces(inner_blocks + 1)
+            );
+        }
+        format!(
+            "{close}, then close the inner block{} and the function body with {}; the nested block discards its value.",
+            if inner_blocks > 1 { "s" } else { "" },
+            close_braces(inner_blocks + 1)
+        )
+    }
+
+    /// Chooses the end-of-file help for an unfinished group by the position
+    /// it sits in (recheck27 P2-06, P2-08).
+    pub(super) fn eof_group_end_help(&self, inner: &Expr) -> String {
+        if let Some(block) = self.condition_base() {
+            // The condition's own result type decides whether the condition
+            // must be replaced; when that result is already `Bool`, a
+            // mismatched literal inside the group is replaced instead of
+            // rewriting the whole condition (review29 P2-02, reopened).
+            let condition_type = self
+                .enclosing_results
+                .first()
+                .map(|enclosing| enclosing.result)
+                .or_else(|| self.static_type(inner));
+            if !matches!(condition_type, Some(HType::Bool)) {
+                return self.eof_condition_in_group_help(block);
+            }
+            // A condition that is already `Bool` can still hold a nested
+            // operator whose result does not fit its operand position, such
+            // as the equality in `if 1 < (2 == (3` (review29 reopened).
+            if let Some((replacement, parens)) = self.enclosing_result_replacement() {
+                return self.eof_replace_expression_help(&replacement, parens);
+            }
+            if let Some(prefix) = self.group_inner_replacement(inner) {
+                let base = self.eof_help(
+                    "`)` to close the parenthesised expression",
+                    "write `)` to close the parenthesised expression",
+                    &[],
+                );
+                let mut chars = base.chars();
+                let first: String = chars
+                    .by_ref()
+                    .take(1)
+                    .flat_map(|c| c.to_lowercase())
+                    .collect();
+                return format!("{prefix}{first}{}", chars.as_str());
+            }
+            return String::new();
+        }
+        // A group that is the value of `return` names what the declared
+        // return type still needs; a unit or `main` return cannot carry a
+        // value at all, so only removing it is offered (recheck28 P2-08).
+        if let Some(return_index) = self
+            .open_closers
+            .iter()
+            .rposition(|closer| *closer == Closer::ReturnValue)
+        {
+            if !self.function_returns_value || self.function_is_main {
+                // Removing the whole value also drops the parentheses it
+                // opened: the completion only adds `return;` and the block
+                // closers outside the value (review29 P2-05).
+                let outside = &self.open_closers[..return_index];
+                return self.eof_help_for(outside, "", "remove the value and write `return;`", &[]);
+            }
+            if let Some((replacement, parens)) = self.enclosing_result_replacement() {
+                return self.eof_replace_expression_help(&replacement, parens);
+            }
+            if let Some(prefix) = self.group_inner_replacement(inner) {
+                let base = self.eof_help(
+                    "`)` to close the parenthesised expression",
+                    "write `)` to close the parenthesised expression",
+                    &[],
+                );
+                let mut chars = base.chars();
+                let first: String = chars
+                    .by_ref()
+                    .take(1)
+                    .flat_map(|c| c.to_lowercase())
+                    .collect();
+                return format!("{prefix}{first}{}", chars.as_str());
+            }
+            return String::new();
+        }
+        if self.in_top_level_tail() {
+            return self.eof_grouped_value_help(inner);
+        }
+        if self.function_block_depth > 1 && self.open_closers.contains(&Closer::TailExpr) {
+            return self.eof_grouped_nested_help(inner);
+        }
+        // A group inside a call argument or a statement candidate is not a
+        // value tail, but its inner literal may still fail the enclosing
+        // slot or operand, so the replacement is named before closing
+        // (recheck28 P2-07). When an enclosing operator's result itself
+        // conflicts with the position around it, the whole expression is
+        // replaced instead (review29 P2-02, reopened).
+        if let Some((replacement, parens)) = self.enclosing_result_replacement() {
+            return self.eof_replace_expression_help(&replacement, parens);
+        }
+        if let Some(prefix) = self.group_inner_replacement(inner) {
+            let base = self.eof_help(
+                "`)` to close the parenthesised expression",
+                "write `)` to close the parenthesised expression",
+                &[],
+            );
+            let mut chars = base.chars();
+            let first: String = chars
+                .by_ref()
+                .take(1)
+                .flat_map(|c| c.to_lowercase())
+                .collect();
+            return format!("{prefix}{first}{}", chars.as_str());
+        }
+        String::new()
+    }
+
+    /// The removal edit for an illegal `main` signature at end of file.
+    pub(super) fn main_signature_removal(&self) -> &'static str {
+        if self.function_main_has_parameters && self.function_main_has_return_type {
+            "remove the parameter list and the `->` return type"
+        } else if self.function_main_has_parameters {
+            "remove the parameter list"
+        } else {
+            "remove the `->` return type"
+        }
+    }
+
+    /// Help for `return` with its value followed by end of file: the value's
+    /// type must fit the declared return type, and a unit or `main` return
+    /// cannot carry a value at all (recheck26 P2-06, recheck27 P2-07).
+    pub(super) fn after_return_value_eof(&self, value: &Expr) -> String {
+        let declared = self
+            .function_return_type
+            .map(|ty| ty.name())
+            .unwrap_or("declared");
+        let sample = match self.function_return_type {
+            Some(Type::Bool) => "true",
+            _ => "0",
+        };
+        // The closers inside the function body, excluding the body's own
+        // `}` (the first brace in the stack) and the ReturnValue marker.
+        let mut inner: Vec<&'static str> = Vec::new();
+        for closer in self.open_closers.iter().skip(1).rev() {
+            match closer {
+                Closer::Brace => inner.push("`}`"),
+                Closer::Paren => inner.push("`)`"),
+                Closer::Semicolon | Closer::Stmt => inner.push("`;`"),
+                Closer::Block | Closer::Body | Closer::ReturnValue | Closer::TailExpr => {}
+            }
+        }
+        let nested = self.function_block_depth > 1;
+        let inner_closers = if inner.is_empty() {
+            "the inner open blocks".to_string()
+        } else {
+            join_closers(&inner)
+        };
+        let inner_noun = if inner.len() <= 1 { "block" } else { "blocks" };
+        let inner_clause = if nested {
+            format!("close the inner open {inner_noun} with {inner_closers}, then ")
+        } else {
+            String::new()
+        };
+        let illegal = self.function_main_has_parameters || self.function_main_has_return_type;
+        if illegal {
+            return format!(
+                "remove the value and write `return;`, {}, and close the remaining open blocks with {}; `main` takes no parameters and declares no return type.",
+                self.illegal_main_phrase(),
+                self.eof_help_closers()
+            );
+        }
+        if self.function_is_main || !self.function_returns_value {
+            // A unit or `main` return cannot carry a value at all: retaining
+            // it would fail with E1101 for a literal or E1111 for `print`,
+            // so only the removal is valid (recheck27 P2-07).
+            return format!(
+                "remove the value and write `return;`, and close the remaining open blocks with {closers}.",
+                closers = self.eof_help_closers(),
+            );
+        }
+        let fits = match (self.static_type(value), self.function_return_type) {
+            (Some(HType::Int), Some(Type::Int)) => true,
+            (Some(HType::Bool), Some(Type::Bool)) => true,
+            (Some(HType::Int) | Some(HType::Bool) | Some(HType::Unit), _) => false,
+            // A string literal is not a value: the return operand must be a
+            // value of the declared type, so it calls for a replacement
+            // (recheck28 P2-08).
+            (None, _) if matches!(value_kind(value), ExprKind::Str(_)) => false,
+            _ => true,
+        };
+        if !fits {
+            if nested {
+                return format!(
+                    "replace the returned value with a value of type `{declared}` (such as `{sample}`), write `;` after `return`, {inner_clause}give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+                );
+            }
+            return format!(
+                "replace the returned value with a value of type `{declared}` (such as `{sample}`), write `;` after `return`, and close the remaining open blocks with {closers}.",
+                closers = self.eof_help_closers()
+            );
+        }
+        if nested {
+            // A `return` inside a conditional or loop branch does not end
+            // every path: the function still owes a tail value before its
+            // own closing brace (recheck26 P2-06, recheck27 P2-07).
+            return format!(
+                "write `;` at the end of the file after `return`, {inner_clause}give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+            );
+        }
+        format!(
+            "write `;` at the end of the file after `return`, and close the remaining open blocks with {closers}.",
+            closers = self.eof_help_closers()
+        )
+    }
+
+    /// The closing tokens still owed in a plain list, for a bespoke help.
+    pub(super) fn eof_help_closers(&self) -> String {
+        let mut closers: Vec<&'static str> = Vec::new();
+        for closer in self.open_closers.iter().rev() {
+            match closer {
+                Closer::Brace => closers.push("`}`"),
+                Closer::Paren => closers.push("`)`"),
+                Closer::Semicolon | Closer::Stmt => closers.push("`;`"),
+                Closer::Block | Closer::Body | Closer::ReturnValue | Closer::TailExpr => {}
+            }
+        }
+        if closers.is_empty() {
+            "the remaining open blocks".to_string()
+        } else {
+            join_closers(&closers)
+        }
+    }
+
+    /// At end of file after a condition whose type is `Int`, name the
+    /// `Bool` condition and the owed block, with the tail and illegal `main`
+    /// completion the shared helper adds (recheck26 P2-06, recheck27 P2-08).
+    pub(super) fn eof_condition_help(&self, cond: &Expr) -> Option<Diagnostic> {
+        let suffix = match self.static_type(cond) {
+            Some(HType::Int) => {
+                "replace the condition with a `Bool` comparison such as `0 < 1`".to_string()
+            }
+            Some(HType::Unit) => match inner_kind(cond) {
+                ExprKind::Print { .. } => {
+                    "write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`"
+                        .to_string()
+                }
+                ExprKind::Call { .. } => {
+                    "write `;` and move the call before the condition as a statement, then replace the condition with a `Bool` comparison such as `0 < 1`"
+                        .to_string()
+                }
+                _ => return None,
+            },
+            _ => return None,
+        };
+        let help = self.eof_help("`{` to start a block", &suffix, &[Closer::Block]);
+        Some(Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected `{` to start a block, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            help,
+        ))
+    }
+
+    /// The help for a value tail at end of file in a function body.
+    ///
+    /// The edit is complete: the required value goes before the function's
+    /// last closing brace, and every closer is counted per alternative. The
+    /// expression is inspected through parentheses so a grouped `print` or
+    /// call is classified like the ungrouped form, and a grouped expression
+    /// that is terminated as a statement says to remove the parentheses
+    /// first (recheck25 P2-06, P2-07).
+    pub(super) fn eof_value_tail_help(&self, expr: &Expr) -> String {
+        let (declared, sample) = self.declared_tail_names();
+        // A `main` that declared parameters or a return type cannot be
+        // completed into a legal program at all: name the removal
+        // (recheck24 P2-07, recheck25 P2-07).
+        if self.function_main_has_parameters || self.function_main_has_return_type {
+            return "remove the illegal parts of the `main` signature at the end of the file and write `fn main() { }`; `main` takes no parameters and declares no return type."
+                .to_string();
+        }
+        // Strip any parentheses to classify the expression itself, and
+        // remember whether a group stands between it and the block tail.
+        let mut inner = expr;
+        let mut grouped = false;
+        while let ExprKind::Paren(next) = &inner.kind {
+            grouped = true;
+            inner = next;
+        }
+        let is_print = matches!(inner.kind, ExprKind::Print { .. });
+        let is_call = matches!(inner.kind, ExprKind::Call { .. });
+        // A block nested inside the function body discards its own tail, so
+        // the value here cannot become the function's tail; every inner
+        // closer, the tail value and the function body's `}` are named
+        // explicitly (recheck25 P2-07).
+        if self.function_block_depth > 1 {
+            let inner_blocks = self.function_block_depth as usize - 1;
+            if self.function_returns_value {
+                let inner_text = if inner_blocks == 1 {
+                    "close the inner block with `}`, then ".to_string()
+                } else {
+                    format!(
+                        "close {inner_blocks} inner blocks with {}, then ",
+                        close_braces(inner_blocks)
+                    )
+                };
+                if matches!(inner.kind, ExprKind::Str(_)) {
+                    return format!(
+                        "print the text with `print(\"...\");` inside the nested block, then {inner_text}give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+                    );
+                }
+                return format!(
+                    "{inner_text}give the function a tail value of type `{declared}` (such as `{sample}`), then close the function body with `}}`."
+                );
+            }
+            if matches!(inner.kind, ExprKind::Str(_)) {
+                return format!(
+                    "print the text with `print(\"...\");` inside the nested block, then close the inner block{} and the function body with {}.",
+                    if inner_blocks > 1 { "s" } else { "" },
+                    close_braces(inner_blocks + 1)
+                );
+            }
+            return format!(
+                "close the inner block{} and the function body with {}; the nested block discards its value.",
+                if inner_blocks > 1 { "s" } else { "" },
+                close_braces(inner_blocks + 1)
+            );
+        }
+        if self.function_is_main {
+            // A grouped `print` or call is a valid unit tail, but terminating
+            // it as a statement means removing the parentheses first: a
+            // parenthesised call is not a statement (recheck25 P2-06).
+            if grouped {
+                if is_print {
+                    return "remove the parentheses around the `print(...)`, write `;` after the `print(...)` and close the block with `}`; `main` has no return type."
+                        .to_string();
+                }
+                if is_call {
+                    return "remove the parentheses around the call, write `;` after the call and close the block with `}`; `main` has no return type."
+                        .to_string();
+                }
+                return "remove the parentheses, write `print(...);` for the value and close the block with `}`; `main` has no return type."
+                    .to_string();
+            }
+            if is_print {
+                return "write `;` after the `print(...)` and close the block with `}`; `main` has no return type."
+                    .to_string();
+            }
+            if is_call {
+                return "write `;` after the call and close the block with `}`; `main` has no return type."
+                    .to_string();
+            }
+            return "write `print(...);` for the value and close the block with `}`; `main` has no return type."
+                .to_string();
+        }
+        if self.function_returns_value {
+            // The value is the function's tail when its type matches; a
+            // mismatched literal needs a replacement of that type, and a call
+            // needs either its value as the tail or a statement plus a tail
+            // value (recheck24 P2-07, recheck25 P2-06).
+            if is_call {
+                if grouped {
+                    return format!(
+                        "write `}}` to use the call's value as the function's tail only if it has type `{declared}`, or remove the parentheses around the call, write `;` after the call and add a tail value of type `{declared}` (such as `{sample}`) before the closing `}}`."
+                    );
+                }
+                return format!(
+                    "write `}}` to use the call's value as the function's tail only if it has type `{declared}`, or write `;` after the call and add a tail value of type `{declared}` (such as `{sample}`) before the closing `}}`."
+                );
+            }
+            if is_print {
+                if grouped {
+                    return format!(
+                        "remove the parentheses around the `print(...)`, write `;` after the `print(...)`, then add a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                    );
+                }
+                return format!(
+                    "write `;` after the `print(...)`, then add a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                );
+            }
+            let literal_matches = match (&inner.kind, self.function_return_type) {
+                (ExprKind::Int(_), Some(Type::Int)) => Some(true),
+                (ExprKind::Bool(_), Some(Type::Bool)) => Some(true),
+                (ExprKind::Int(_), Some(Type::Bool)) | (ExprKind::Bool(_), Some(Type::Int)) => {
+                    Some(false)
+                }
+                _ => None,
+            };
+            if literal_matches == Some(true) {
+                return "write `}` to use the value as the function's tail.".to_string();
+            }
+            if literal_matches == Some(false) {
+                return format!(
+                    "replace the value with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                );
+            }
+            return format!(
+                "use the value as the function's tail only if it has type `{declared}`, or replace it with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+            );
+        }
+        // A unit function tail with a value: discard the value and close the
+        // block, or write `;` after a call.
+        if grouped {
+            if is_call {
+                return "remove the parentheses around the call, write `;` after the call and close the block with `}`; this function returns no value."
+                    .to_string();
+            }
+            if is_print {
+                return "remove the parentheses around the `print(...)`, write `;` after the `print(...)` and close the block with `}`; this function returns no value."
+                    .to_string();
+            }
+            return "remove the parentheses, replace the value with `print(...);`, and close the block with `}`; this function returns no value."
+                .to_string();
+        }
+        if is_call {
+            "write `;` after the call and close the block with `}`; this function returns no value."
+                .to_string()
+        } else if is_print {
+            "write `;` after the `print(...)` and close the block with `}`; this function returns no value."
+                .to_string()
+        } else {
+            "replace the value with `print(...);` and close the block with `}`; this function returns no value."
+                .to_string()
+        }
+    }
+}
