@@ -205,7 +205,9 @@ expression's own shape:
   `Bool`, a `Bool` parameter compared with `Int` and a call argument as its
   declared parameter type), and a matching value still closes unchanged.
   The type requirement comes from the innermost enclosing construct: an
-  operator's operand applies before the call slot around it, and an `==` or
+  assignment's value takes the visible target binding's type (`x = (true`
+  with `x: Int` names the `Int` replacement), an operator's operand applies
+  before the call slot around it, and an `==` or
   `!=` operand takes its sibling's syntactic type when that is clear, so
   `1 == (2` closes unchanged and `true == (1` needs a `Bool` replacement.
   When the inner operand fits but the enclosing operator's result does not

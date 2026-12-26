@@ -2097,7 +2097,23 @@ impl Parser<'_> {
         // an end-of-file error inside it lists `;` before the enclosing `}`
         // (recheck13 R13-01: `x = (1` needs `);}`).
         self.open_closers.push(Closer::Semicolon);
+        // The value must fit the visible target binding's type, so an
+        // unfinished group in it checks against that type (`x = (true` with
+        // `x: Int` names the `Int` replacement instead of closing the group
+        // into a type error; review30 P2-04).
+        let target_type = self
+            .locals
+            .iter()
+            .rev()
+            .find(|(local, _)| local == &name)
+            .map(|(_, ty)| *ty);
+        if let Some(required) = target_type {
+            self.constraints.push(Some(required));
+        }
         let value = self.expression();
+        if target_type.is_some() {
+            self.constraints.pop();
+        }
         self.open_closers.pop();
         let value = value?;
         self.expect(&TokenKind::Semicolon, "`;` after the assignment")?;

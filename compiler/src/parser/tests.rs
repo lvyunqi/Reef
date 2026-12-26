@@ -681,6 +681,27 @@ print(1);
         d.help
     );
     assert!(parse(&lex("fn main() { let mut x = 0; x = ((1)); }").unwrap()).is_ok());
+    // review30 P2-04: the assignment's value takes the visible target's
+    // type, so a mismatched group names that replacement instead of closing
+    // into a type error.
+    let d = parse_err("fn main() { let mut x = 0; x = (true");
+    assert!(
+        d.help.contains(
+            "replace the value inside the parentheses with an expression of type `Int` (such as `0`)"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { let mut x = 0; x = (0); }"));
+    let d = parse_err("fn main() { let mut b = false; b = (1");
+    assert!(
+        d.help.contains(
+            "replace the value inside the parentheses with an expression of type `Bool` (such as `true`)"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { let mut b = false; b = (true); }"));
     // A complete value reaches the explicit semicolon check: the `;` is
     // named once, not repeated as still owed.
     let d = parse_err("fn main() { let mut x = 0; x = 1");
