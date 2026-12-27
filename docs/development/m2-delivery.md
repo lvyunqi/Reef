@@ -1,0 +1,152 @@
+# M2 implementation and evidence plan
+
+**Draft for review.** Start with [design 0004](../design/0004-m2-library-and-client.md)
+and [RFC 0008](../rfcs/0008-m2-library-and-client.md). The identifiers
+below belong to that draft. They do not extend the M1 conformance table.
+Use [the contribution rules](../../CONTRIBUTING.md) and record the owner
+decision for each language or public tool change before implementing it.
+
+## First working increment
+
+The [quantity test](../../compiler/tests/quantity/mod.rs) adds one native
+end-to-end test to the existing compiler job. Its
+[27 rows](../../compiler/tests/quantity/cases.tsv) are fixed independently
+of the compiler. A decimal-string reference checks the row answers.
+A compiled [M1 program](../../compiler/tests/quantity/scalar.rf) computes
+the output from byte inputs. The first passing [CI run](https://github.com/lvyunqi/Reef/actions/runs/52144930236)
+used `b3791e0` on the proposal branch. Check the newest head separately.
+
+This evidence establishes the comparison workload. Every M2 step below
+remains open. The illustrative [library](../design/m2/quantity.rf.txt)
+and [client](../design/m2/main.rf.txt) still require an M2 compiler.
+
+## Implementation order
+
+Each row gives a review boundary. Split a row further whenever a change
+can be demonstrated independently. Do not stack unreviewed public changes.
+The dependency column identifies the technical predecessor. The first two
+steps can proceed with internal scope and normal review. New language and
+tool behavior also needs the decisions listed below.
+
+| Step | Depends on | Change and evidence to submit |
+| --- | --- | --- |
+| 01. Source identity | M1 | Add byte spans and line mapping beside current locations. Golden M1 diagnostics and trap columns survive tabs, CRLF, UTF-8 and EOF. |
+| 02. Binding and repair facts | 01 | Resolve per-use binding IDs. Convert one EOF repair and one nested operand repair to [structured actions](../design/0003-structured-repair-actions.md). Apply emitted actions and recheck. Count resolution visits on repeated names. |
+| 03. Edition and grammar | 01 | Add explicit profile selection and retain trivia. Pair every changed rule with an M1 control. Fix canonical formatting examples before bulk syntax changes. |
+| 04. Scalar branches | 02, 03 | Type and lower value blocks and `if`. Reject implicit loss and chained comparison. Check single evaluation in both taken and skipped paths. |
+| 05. Records | 04 | Resolve nominal types and field order, compute layout, pass and return a two-field record through AOT. Reject a same-shaped impostor and a cycle. |
+| 06. Closed sums | 05 | Add tags, payloads, `Option`, exhaustive matching and typed joins. Add a case and detect the exact stale match. |
+| 07. Resource analysis | 04, 05 | Introduce places, loans, control-flow edges and a cleanup verifier. Use a test-only owner with observable releases before exposing heap APIs. |
+| 08. Typed failure | 06, 07 | Check `Result` consumption, `?` success and error edges, explicit error translation and cleanup of earlier arguments. |
+| 09. Text and collections | 07, 08 | Implement checked allocation, UTF-8 views, decoding, arrays, slices and vectors. Run a single-file version of the quantity workload. |
+| 10. Bounded functions | 05, 08 | Compare two concrete `choose` functions against two Copy instances. Test denied operations and specialization limits. |
+| 11. Local modules | 06, 09 | Load an acyclic graph, validate exports and hidden fields, and build the two-file client without caching. Check every input against output aliasing. |
+| 12. Source tools | 02, 03, 11 | Share check-only and inspection facts. Exercise partial and stale queries, formatter stability, discovery and exact reruns. |
+| 13. Separate compilation | 10, 11 | Split objects, fingerprint public semantics and private layouts. Verify clean behavior before retaining any artifact. |
+| 14. Bounded reuse | 12, 13 | Compare cold and warm builds, damaged entries and eviction. Record stage counts, disk and time. Preserve the clean path. |
+| 15. Exit review | 01 through 14 | Replay v1, the private edit, the new error, the repair and the revert. Publish the exact revision, unresolved gaps and measurements. |
+
+The first language PR after edition selection can be as small as
+
+```text
+fn fee(vip: Bool) -> Int {
+    if vip { 0 } else { 10 }
+}
+
+fn main() {
+    print(fee(true));
+    print(fee(false));
+}
+```
+
+Expect `0` and `10` on separate lines with status 0. Remove `else { 10 }`
+and require a missing-value path diagnostic. Change `10` to `false`
+and require a branch type error at that literal. Give one branch a
+`return` to verify that it creates no join value. Run the existing M1
+fixtures with no edition flag in the same job.
+
+## Decisions before public changes
+
+| Owner review | Required record | Blocks |
+| --- | --- | --- |
+| Workload and compatibility | RFC 0008, default edition and transition policy | 03 and milestone acceptance |
+| Source syntax | Per-item decisions on [0007](../rfcs/0007-language-consistency-pass.md), grammar delta and migration examples | 03, 04 and formatter |
+| Values and failure | Reconcile [0006](../rfcs/0006-m2-records-variants-matching.md) with nominal construction, closed patterns, result consumption, propagation and bounds | 05, 06, 08 and 10 |
+| Ownership and runtime | Reconcile [0005](../rfcs/0005-m2-memory-and-values.md) with explicit transfer, loans, cleanup, UTF-8 and traps | Public parts of 07 through 09 |
+| Module and tooling contracts | Module resolution, edition option, diagnostics, query schema, formatter, tests and persistent cache | Public parts of 03 and 11 through 14 |
+
+Resolve conflicts in the decision records before changing the applicable
+specification. Record the per-item grammar and diagnostic count changes,
+fixture migration report and examples from the
+[compatibility ledger](../design/m2/language.md#compatibility-ledger).
+Keep the M1 guide usable. Add the M2 specification, guide, conformance
+entries and changelog with the accepted behavior.
+
+## Proposed acceptance matrix
+
+Test labels in this table describe future evidence. The only existing
+workload named here is the scalar baseline above. Each compile-fail
+fixture pairs with a control differing only at the relevant boundary.
+
+| RFC 0008 | Positive observation | Distinguishing failure or mutation | Evidence |
+| --- | --- | --- | --- |
+| REQ-200 | Original M1 fixture outputs and diagnostic fields unchanged | Same text in both editions, new keyword collision, mixed flags | CLI, grammar and migration table |
+| REQ-201 | All 27 rows, including padded maximum | Empty, full-width digits, bad byte after long overflow | Quantity suite, byte trace |
+| REQ-202 | At most input length byte reads, zero allocations in the parser | Long zeros, long nines, last-byte failure and embedded NUL | Runtime counters around the call only |
+| REQ-203 | Construct in library, read through accessor, match `Option` | Private construction, same-shaped record, two optional fields returned where a result is required | Type checking and native round trip |
+| REQ-204 | Subject increments a counter once, one arm prints | Add `Empty`, repeat a pattern, try an ignored result | Coverage bits, diagnostics and execution |
+| REQ-205 | Two reads in a call, exclusive access in the next | Reverse argument order, use after conditional move, return a view | Binding IDs, flow edges and exact primary token |
+| REQ-206 | Reverse release trace on return, propagation, loop exit and replacement | Fail growth and decoding separately, negative index and split scalar | Allocation ledger, output before trap, cause, location and status |
+| REQ-207 | Direct imports and qualified public types | Cycle, missing direct import, private field and hidden public payload | Graph, export summary and diagnostics |
+| REQ-208 | Two concrete and two generic calls agree | Mixed types, owner substitution, repeated and excess instances | Type tests, emitted instances and object sizes |
+| REQ-209 | No-link check works without `cc`, complete revisioned query | Truncated body, stale dependent file and stale UTF-8 range | Tool subprocess, path snapshots and schema fixtures |
+| REQ-210 | Exact emitted terminator edit rechecks | Two same-word edits at different spans, side-effectful range rewrite | Text/JSON parity, edit application and refusal tests |
+| REQ-211 | Second formatting pass identical, test list stable | Interleaved comments, malformed source, one failing filtered test | Byte comparisons, parsed shape and captured streams |
+| REQ-212 | Same output, traps and per-module objects on cold and warm builds | Private body, layout, added error, repaired caller and rollback | Paired graph builds and sentinel executable |
+| REQ-213 | Reuse within budget, no extra files in clean mode | Interrupted writer, incompatible entry, concurrent readers, full directory | Stage events and retained versus peak bytes |
+| REQ-214 | Both clients print exactly one expected line per ID | v2 changes only the empty-input line, v1 restored after revert | Native graph suite and external expected data |
+
+### Three failure tests worth writing first
+
+**Cleanup across a partly evaluated call.** Acquire owners A then B.
+Evaluate a call whose first argument moves B, whose second argument
+propagates failure, and whose last argument prints. The callee and last
+argument never run. The temporary B releases once, then A. With success,
+ownership reaches the callee. Add a conditional move and a reinitialization
+to check the live flag. Pair each release with a unique allocation ID.
+
+**A public change behind an unchanged name.** Prime the cache with the
+v1 graph. Persist the executable bytes and permissions. Introduce `Empty`
+without changing the exported function spelling. Both clean and cached
+checks identify the same inner match. No object from a failed graph is
+linked. The old executable remains unchanged. Restore coverage and
+compare the v2 output, then revert and replay v1.
+
+**Incomplete input at a multibyte boundary.** Put a multibyte identifier
+before a missing terminator in a CRLF file. Check one-based scalar location
+and the raw byte insertion separately. Reapply on the original revision
+and recheck. Change only the imported signature, then reject the same
+edit as stale. A recovered declaration never becomes an executable.
+
+## Evidence and completion
+
+- Run builds, checks, measurements and executable tests only in GitHub
+  Actions. Inspect `repo-checks` and `compiler` on the precise PR head.
+  Record the job and test name for every filled row. An earlier run,
+  skipped target, planned test or placeholder cannot close a row.
+- Require lexical and parse success explicitly in checker tests. Check the
+  phase, code and position before counting a case. For every new failure
+  path, pair an earlier and later error to establish precedence.
+- Preserve separate clean and incremental results. Follow the
+  [measurement method](../design/m2/tools-and-builds.md#measurement-decisions).
+  Report a missing sample or inconclusive comparison. Keep performance
+  claims conditional on semantic agreement.
+- Repeat the add-case task with human and agent edits on the same revision.
+  Record first-pass success, unrelated edits, repair rounds, context used,
+  elapsed time and timeouts. Keep hidden controls, instructions and tool
+  budgets fixed. A passing compiler suite alone measures no agent outcome.
+- At exit publish one record per requirement with the decision link,
+  exact specification section, fixture, expected result, observed result,
+  commit, CI URL and unresolved limits. Confirm on the merged revision.
+  Keep M2 open if an owner decision, graph execution, cleanup trace,
+  cache comparison or required evidence remains missing.

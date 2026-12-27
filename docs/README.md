@@ -11,6 +11,7 @@
 | How do I change Reef? | [Development workflow](development/README.md) | [Contribution rules](../CONTRIBUTING.md) and [CI](../.github/workflows/ci.yml) |
 | Where do build resources go? | [Build guide](development/builds.md) | The compiler job summary for the exact revision |
 | What is being considered? | [Design index](design/README.md) and [delivery plan](development/roadmap.md) | [Open questions and experiments](design/0002-language-and-tooling.md) |
+| How would M2 work? | [Library and client design](design/0004-m2-library-and-client.md) | [Draft acceptance contract](rfcs/0008-m2-library-and-client.md) and [delivery steps](development/m2-delivery.md) |
 | How is a release made? | [Governance](../GOVERNANCE.md) | [Changelog](../CHANGELOG.md) and [standards](STANDARDS.md) |
 
 ## Read claims in context
