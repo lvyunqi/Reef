@@ -282,6 +282,9 @@ revision.
 - `compiler/tests/help_invariants.rs` gains a fixed-seed random program
   generator (half the programs truncated) that checks the diagnostic field
   rules on every rejected program.
+- `compiler/tests/help_invariants.rs` gains a declaration-prefix matrix over
+  function, parameter, return-type, body and statement prefixes cut off at
+  end of file.
 
 ## What this review does not claim
 
