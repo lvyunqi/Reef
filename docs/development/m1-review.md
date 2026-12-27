@@ -170,7 +170,7 @@ revision.
   keeping each syntax position's message, hid the repeated `main`
   declaration lookup from the other-function walk, and read the binary
   operand rule from `HType` in the checker. The repair-verification table
-  now has 34 rows with distinct legal controls; it still carries hand
+  had grown to 34 rows with distinct legal controls; it still carries hand
   written edits, not compiler-generated structured actions. The parser
   now stores each open call once in a `CallFrame` stack instead of three
   parallel stacks, while the remaining diagnostic-context state
@@ -187,8 +187,14 @@ revision.
   unannotated `let` keeps its non-unit value requirement. The review's
   performance finding was taken as well: the `main` signature diagnostic
   filters its binding-use rescans with one mention scan per block. The
-  repair-verification table keeps its 34 rows; adding this round's
-  counterexamples to it is tracked as an open follow-up.
+  repair-verification table gained nine review31 rows (43 rows in total:
+  the unannotated-`let` and trailing-comma `return` `print` completions,
+  the alias that survives a shadowing inner block, the group-in-call
+  closer order, the nested condition chain compare, the already-matching
+  call result, the nested-operator operand step, the terminal condition
+  move, and the matching-equality outer step), and the `REQ-072`
+  conformance row now names that table's test and the new parser
+  completion tests.
 
 ## What this review does not claim
 
