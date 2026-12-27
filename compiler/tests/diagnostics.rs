@@ -6928,7 +6928,7 @@ fn main() { }",
         help: "change the expected type to `Bool` and change the assigned value to a `Bool` value such as `false`; the binding is used where a `Bool` is required.",
         edits: &[(
             "let mut x: Int = true; x = 1;",
-            "let mut x: Bool = false; x = false;",
+            "let mut x: Bool = true; x = false;",
         )],
         control: "fn main() { let mut y: Bool = true; y = false; if y {} }",
     },
@@ -7383,6 +7383,42 @@ fn main() { let z: Bool = false; }",
         edits: &[("let z: Bool = 1 + n(1,", "let z: Bool = true; }")],
         control: "fn n(x: Int) -> Int { x } fn main() { let z: Bool = false; }",
     },
+    Repair {
+        name: "review33_trailing_comma_value_step",
+        source: "fn n(x: Int) -> Int { x } fn main() { let b: Bool = n(1,",
+        code: "E0201",
+        line: 1,
+        column: 57,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "remove the `,` after the last argument, add `)` to close the argument list, then compare the call's result with an `Int` value (such as `== 0`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let b: Bool = n(1,", "let b: Bool = n(1) == 0; }")],
+        control: "fn n(x: Int) -> Int { x } fn main() { let b: Bool = false; }",
+    },
+    Repair {
+        name: "review33_zero_parameter_call_open",
+        source: "fn zero() {} fn main() { zero(",
+        code: "E0201",
+        line: 1,
+        column: 31,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, because the call takes no arguments at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("main() { zero(", "main() { zero(); }")],
+        control: "fn zero() {} fn other() { zero(); } fn main() { }",
+    },
+    Repair {
+        name: "review33_parameter_call_open",
+        source: "fn pair(x: Int, y: Bool) {} fn main() { pair(",
+        code: "E0201",
+        line: 1,
+        column: 46,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `0, false` for the parameters and `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("main() { pair(", "main() { pair(0, false); }")],
+        control: "fn pair(x: Int, y: Bool) {} fn main() { pair(1, true); }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7420,7 +7456,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 67, "the repair table has 67 rows");
+    assert_eq!(REPAIRS.len(), 70, "the repair table has 70 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

@@ -519,6 +519,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   binding; operand-mismatch recording inside operators runs only while a
   call argument is open, so the normal parse path no longer builds it
   (review33 P2-01).
+  A trailing comma in a value position now names the position step too
+  (`let b: Bool = n(1,` compares the call's result with an `Int` value,
+  `let a: Int = b(1,` replaces it), and a call cut off right after its
+  opening `(` names the callee's remaining parameters or that it takes no
+  arguments (`zero(` closes the list, `pair(` names `0, false`). Three
+  repair rows joined the table (70 rows in total) with a parser test
+  (review33 P2-02 and P2-03). The conflicting-assignment repair row no longer
+  changes the initializer value, and the CHANGELOG line #356 broke is
+  restored (review33 P3-01 and P3-03).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
@@ -1666,7 +1675,7 @@ states the new limits and the cleanup rule.
   is now a valid tail expression where `print(1)` is, instead of `E1111`
   (REQ-014, REQ-060).
 - A source path that contains a line feed, carriage return, or backslash is
-  escaped as ``, `\n`, `\r` in text diagnostics, trap messages, and
+  escaped as `\`, `\n`, `\r` in text diagnostics, trap messages, and
   driver errors, so their line formats hold for any path (REQ-090); JSON
   output keeps the raw path.
 - A function declaration may have at most 1024 parameters: a longer parameter
