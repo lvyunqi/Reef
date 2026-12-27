@@ -3471,5 +3471,5 @@ fn repaired_parameter_shadow_terminates() {
     build_ok(&dir, &input, "prog");
     let run = run_program_with_timeout(&dir.join("prog"), std::time::Duration::from_secs(10))
         .expect("the repaired program should finish");
-    assert_ran(&run, 0, "0\\n");
+    assert_ran(&run, 0, "0\n");
 }
