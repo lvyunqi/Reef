@@ -311,6 +311,10 @@ revision.
   names its move and the slot value; both came from an expanded 200,000
   random-program scan. Three repair rows joined the table (93 rows in
   total) with one parser test.
+- An assignment to a parameter names a mutable local that shadows it
+  (`let mut a = a;`) rather than `let mut a = ...;`; the binding carries a
+  parameter flag so the `let` and parameter edits stay distinct. One repair
+  row joined the table (94 rows in total).
 
 ## What this review does not claim
 

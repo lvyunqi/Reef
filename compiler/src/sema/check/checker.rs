@@ -70,6 +70,7 @@ impl Checker<'_> {
                         ty: binding_type,
                         slot,
                         mutable: *mutable,
+                        parameter: false,
                     },
                 );
                 Ok(hir::Stmt::Let { slot, init })
@@ -87,7 +88,7 @@ impl Checker<'_> {
                     });
                 };
                 if !binding.mutable {
-                    return Err(assign_to_immutable(name_loc, name));
+                    return Err(assign_to_immutable(name_loc, name, binding.parameter));
                 }
                 let value = self.expected(value, binding.ty)?;
                 Ok(hir::Stmt::Assign {
