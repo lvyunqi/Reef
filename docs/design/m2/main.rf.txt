@@ -1,0 +1,25 @@
+import quantity;
+
+fn report(text: Str) {
+    match quantity::parse_quantity(text) {
+        Result::Ok(q) => {
+            print("Ok(", quantity::value(q), ")");
+        },
+        Result::Err(error) => {
+            match error {
+                quantity::ParseError::InvalidDigit => {
+                    print("Err(InvalidDigit)");
+                },
+                quantity::ParseError::OutOfRange => {
+                    print("Err(OutOfRange)");
+                },
+            }
+        },
+    }
+}
+
+fn main() {
+    report("0009");
+    report("10000");
+    report("10000x");
+}

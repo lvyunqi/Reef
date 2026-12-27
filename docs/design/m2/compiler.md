@@ -1,0 +1,196 @@
+# M2 compiler design
+
+[Design 0004](../0004-m2-library-and-client.md) · Draft for review.
+Keep the Rust workspace and Cranelift AOT backend. Share source handling,
+name resolution, typed facts and rendering across entry points. Add data
+at the earliest stage that can establish it. Preserve M1 behavior with
+paired fixtures as the representation changes.
+
+## Ownership of facts
+
+| Stage today | Proposed output | Consumer and invariant |
+| --- | --- | --- |
+| [Driver](../../../compiler/src/driver.rs) | Edition, command, root, immutable file snapshots and ordered graph | All phases see the same bytes in one invocation |
+| [Lexer](../../../compiler/src/lexer.rs) | Tokens with UTF-8 byte spans, line index, retained trivia for formatting | Recover scalar columns independently of byte length |
+| [Parser](../../../compiler/src/parser/mod.rs) and [AST](../../../compiler/src/ast.rs) | Node IDs, type syntax, expression blocks, patterns, delimited lists | Grouping and punctuation remain available to diagnostics. Parsing never grants visibility. |
+| [Declarations](../../../compiler/src/sema/check.rs) | Module table, declaration IDs, type constructors, signature modes and visibility | Identity before checking bodies, including mutual function recursion |
+| [Checker](../../../compiler/src/sema/check/checker.rs) | Binding IDs, typed expressions, source origins, uses and match coverage | One resolution per reference, one declared type per live binding |
+| [Flow](../../../compiler/src/sema/check/flow.rs) | Per-function control-flow graph and owner state on edges | Exactly one destination for each transfer, a cleanup plan per exit |
+| [HIR](../../../compiler/src/hir.rs) | Resolved types, places, layout references, explicit evaluation and exit order | No unresolved path, pattern or implicit ownership operation reaches code generation |
+| [Code generation](../../../compiler/src/codegen.rs) | Per-module objects and a single shared runtime object | Stable symbols, deterministic ordering, checked offsets, ordered calls |
+| [Linker](../../../compiler/src/link.rs) | Ordered object list and temporary executable | Validate and atomically replace only after all inputs and cleanup succeed |
+| [Diagnostics](../../../compiler/src/diag.rs) | Typed cause, source spans, optional repair plan, rendered message | The same fact feeds text, JSON, inspection and repair validation |
+
+### From source to a checked body
+
+1. Use a `FileId` into one source snapshot and half-open byte spans
+   `[start,end)` on token boundaries. A zero-width span at EOF is legal.
+   Track opening and closing tokens separately. Derive one-based lines and
+   Unicode scalar columns through a line-start table. Retain the original
+   path for traps. A syntax tree with recovery holes can serve inspection
+   only.
+2. Parse common M1 syntax once with an edition argument. Isolate list
+   parsing from completion. Represent an unfinished list by delimiters,
+   element index, separators and typed context if known. Fix the specific
+   operand using operator rules, or the entire argument using the formal
+   type. Never infer the latter from an inner operand.
+3. Resolve the graph as in [the module rules](tools-and-builds.md#module-identity).
+   Intern signatures before bodies. A `DefId` identifies one declaration in
+   this snapshot. A durable symbol key is the logical module, declaration
+   kind and name. Key locals by `BindingId`, independent of allocated slots.
+   Resolve a `let` initializer before introducing its binding. Record reads,
+   writes, moves and declaration spans in an indexed use list. Recovered
+   unknowns stay unknown.
+4. Use syntax types until resolution. Intern semantic types by identity and
+   arguments in a type table. Keep scalar operator rules in one place.
+   Replace the current use of `Unit` as an equality sentinel with an
+   operand rule such as `Exact(Int)` or `SameComparable`. Represent
+   divergence as a control-flow property. Neither unknown nor divergent
+   is a storable type.
+5. Check calls in order of callee, arity, formal modes and expressions
+   left to right. Validate the subject, patterns, coverage and arm types.
+   Preserve every operator's own span. Record whether the parent consumes
+   the result separately from child uses. Even a discarded call consumes
+   its arguments.
+6. Construct a graph with explicit branch, loop, early return, propagation
+   and trap edges. Analyze moves and loans on this graph using the
+   [resource state table](ownership.md#transfers-and-control-flow).
+   Publish diagnostics only after a fixed point. Reuse facts for diagnostics
+   and lowering, including incomplete paths where facts are known.
+
+A name-use query reads the use list of the resolved binding. A same-spelled
+binding in another scope has a different entry. Keep spelling only for
+display. In an invalid declaration, build a best-effort local scope for
+help without emitting later errors. Track visits in a test for 50, 100,
+200 and 400 used bindings. Review growth of visits independently of timing.
+
+### Lowering a fallible call
+
+For `let q = parse_quantity(text)?;` with a live local `buf` and a
+following `return Result::Ok(value(q));` the essential edges are
+
+```text
+entry   r = call parse_quantity(text)
+        switch tag(r) -> success, failure
+success q = take_ok(r)
+        t = call value(q)
+        write_ok(return_slot, t)
+        jump cleanup
+failure e = take_err(r)
+        write_err(return_slot, e)
+        jump cleanup
+cleanup release(buf)
+        return
+```
+
+A moved buffer inside the returned success value would instead be absent
+from that edge's release list. Shared cleanup blocks require identical
+live obligations or explicit live flags. An arithmetic trap has no ordinary
+cleanup successor. Calls to view producers extend the originating loan to
+the consuming call. Preserve short-circuit edges when lowering `?` inside
+an operand. Run a verifier over typed blocks in tests before generating IR.
+Check that every reachable block terminates, every placed value has its
+type's layout, each access is live and cleanup cannot consume a transferred
+owner.
+
+## Private layout and calling convention
+
+This candidate layout is internal to a Linux x86-64 compiler build. It has
+no C or persisted data compatibility guarantee. Reuse the existing i64
+scalar convention initially.
+
+| Kind | Representation | Example |
+| --- | --- | --- |
+| `Int`, `Bool` | One 8-byte word. Bool holds only 0 or 1. | `Quantity` also occupies 8 bytes. |
+| Unit | No slot | Effect-only function has no return word |
+| Record, Array | Declared field order with natural padding, or constant element stride | Two Int fields occupy 16 bytes |
+| Variant, Option, Result | 8-byte zero-based declaration-order tag followed by space for the largest payload, rounded to alignment | `ParseError` is 8 bytes. `Result<Quantity, ParseError>` is 16 bytes. |
+| `Str`, `Bytes`, `Slice<T>` | Address and length in bytes for text and bytes, in elements for a slice | Empty view has zero length. No dereference. |
+| `String`, `ByteBuffer`, `Vec<T>` | Address, initialized length and capacity in matching units | 24 bytes. Only initialized storage is readable. |
+
+Use checked arithmetic for sizes, offsets and stride. Reject a recursive
+layout at the edge that closes the cycle and an unrepresentable layout at
+its type. Cap alignment at 8 for these types. Tag order for built-ins is
+`None, Some` and `Ok, Err`. Initialize padding and inactive payload bytes
+to zero before copying aggregate storage. Never inspect or destroy an
+inactive payload. Avoid machine-word assumptions in semantic checking.
+
+Pass scalars directly. Pass a copied aggregate via caller-owned temporary
+storage and an owning argument by transferring its storage obligation.
+Shared and exclusive parameters carry a pointer to the original place.
+Views pass address and length. Return aggregates via a hidden destination
+owned by the caller. Keep runtime helpers and symbol names versioned with
+the target layout. No pointers or compiler IDs appear in public source.
+Choose a deterministic module order, sort emitted instances by their stable
+keys and keep error locations in their originating module.
+
+### Generic functions
+
+Start with one type parameter bounded by `Copy` on a function. No implicit
+numeric operations, interface lookup, user bounds or generic type definitions.
+Infer by structural agreement of all argument types, with no inference from
+the return position. A call without a unique substitution fails. Example
+
+```text
+fn choose<T: Copy>(left: T, right: T, first: Bool) -> T {
+    if first { left } else { right }
+}
+```
+
+`choose(1, 2, true)` and `choose(false, true, false)` give two instances.
+Repeated calls with the same type in the same graph reuse the same instance.
+Reject mixed types, a `String` substitution and type-changing recursion.
+Require an acyclic generic call graph for this slice. Check the generic
+body under its bound once. Each reachable substitution gets one emitted
+instance in a separate object keyed by definition, body and concrete layouts.
+The defining module supplies private helper dependencies. Compare with two
+hand-written scalar functions on the same calls, including one unused
+candidate. Record generated bytes and distinct instance counts.
+
+### Resource limits to validate before adoption
+
+Retain the M1 512-level syntax budget and 1024 formal parameters. Charge
+each new expression, pattern or type wrapper once along its path. Test
+the last accepted and first rejected level. Proposed additional limits are
+1024 modules, 1024 fields or cases per type, 65535 array elements, 64 KiB
+per inline value and 1024 distinct generic instances per graph. Reject the
+first item beyond a limit before allocating its expanded representation.
+Walk import and layout graphs iteratively. Budget the total function frame
+separately, including temporaries and outgoing arguments. Measure backend
+frame size and stack behavior before fixing a frame cap. A per-value
+limit alone cannot bound recursion or a whole frame.
+
+## Diagnostic policy
+
+Symbolic names below are test labels. Reserve numeric codes only in an
+accepted registry change. Existing M1 codes keep their meanings. Use
+a stable primary token, optional related locations and a structured cause.
+
+| Label | Primary token | Distinguishing fact or repair |
+| --- | --- | --- |
+| `ImportCycle` / `PrivateItem` | Closing import / inaccessible segment | Ordered path back to origin / defining module |
+| `RecursiveLayout` / `LimitExceeded` | Cycle-closing type / first excess item | Full type path / actual limit |
+| `DuplicateBinding` | New name | Prior binding and different-name suggestion |
+| `MissingField` / `FieldOrder` | Constructor close / first displaced name | List missing names / preserve expression effects |
+| `MissingArms` / `RedundantArm` | `match` / later pattern | Declared-order omissions / covering arm |
+| `BranchType` / `MissingElse` | Conflicting tail / `if` | Expected type and first determining branch |
+| `UnusedResult` / `ErrorDomain` | Producer / `?` | Match or propagate / name both error domains |
+| `MovedValue` / `ConflictingLoan` | Later use / second access | Move site or predecessor / live loan origin |
+| `EscapingView` / `WrongMode` | Escaping expression / argument start | Shorter scope or explicit copy / declared mode |
+| `BoundFailed` / `CannotInfer` | Type-determining argument / constructor | Actual type and required bound / missing expected type |
+
+Select the first error deterministically within each invocation. Resolve
+usage, input and syntax during graph discovery, then declarations and
+layout, then body typing, then ownership. Check modules in dependency order
+and declarations in source order within each pass. Order flow errors by
+source start and then registry code. Render through the existing first-error
+path for a build. A clean build and a cache hit use identical ordering.
+
+Adopt the [structured repair proposal](../0003-structured-repair-actions.md)
+incrementally. An internal plan identifies the node, span, action, expected
+type and applicability. Deduplicate by target and action. Render English
+after the plan is complete. Recheck the emitted edits on the same source
+snapshot, including Unicode and CRLF. A missing terminator before a known
+brace can be mechanical. Choosing a handler, moving a declaration across a
+loop or duplicating a call needs intent and stays advisory. An action-free
+explanation is preferable to an edit that changes execution silently.
