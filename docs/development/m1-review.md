@@ -225,6 +225,27 @@ revision.
   remain open because a shared walk cannot keep each binding's inferred
   scope and alias state, and the measured cost on the diagnostic path is
   recorded there.
+- The review33 pass (#364 to #368) fixed nine completion and binding
+  defects and two engineering items a follow-up review reported for
+  `c2af9c8`: the parser's local-binding types moved to a hash index so a
+  variable's type is one lookup instead of a backward scan, and
+  operand-mismatch recording runs only while a call argument is open
+  (review33 P2-01). The end-of-file completions were extended again: a
+  trailing comma in a value position names the position step, a call cut
+  off right after its opening `(` names the callee's remaining parameters
+  or that it takes no arguments, an operand mismatch in an earlier
+  argument survives a later argument, a chained unary operand checks each
+  layer from the outermost in, a replaced operator expression inside a
+  call argument still names the enclosing parameter, a unit call in a
+  value position names the move and value when its argument is another
+  call, and a `print` or unit call in a unit or `main` return names the
+  move and `return;`; an alias keeps the tracked type through a later
+  assignment. The conflicting-assignment repair row no longer changes the
+  initializer value, and the CHANGELOG line #356 broke is restored. Eleven
+  more repair rows joined the table (78 rows in total), each with a checked
+  repair and a distinct legal control. The structured-repair proposal stays
+  a draft (design 0003), and the quadratic binding-use rescans for used
+  bindings remain open with the measurement recorded there.
 
 ## What this review does not claim
 
