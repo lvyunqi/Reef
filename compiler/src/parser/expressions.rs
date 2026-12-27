@@ -10,6 +10,14 @@ impl Parser<'_> {
     /// Records the first operator-operand mismatch seen while the innermost
     /// call argument is parsed, so a completion at end of file can name the
     /// replacement inside the argument.
+    /// Whether a call argument is being parsed, the only place an operand
+    /// mismatch is recorded for a completion.
+    fn in_call_argument(&self) -> bool {
+        self.calls
+            .last()
+            .is_some_and(|frame| frame.argument_index.is_some())
+    }
+
     fn note_operand_mismatch(&mut self, actual: HType, required: HType) {
         if let Some(frame) = self.calls.last_mut()
             && frame.argument_index.is_some()
@@ -139,8 +147,12 @@ impl Parser<'_> {
             let rhs_constraint = self.binary_rhs_constraint(op, &lhs);
             // A left operand whose literal type already differs from the
             // operator's operand type is recorded too, so a completion at end
-            // of file names the replacement on either side.
-            if let Some(actual) = self.static_type(&lhs) {
+            // of file names the replacement on either side. The query runs
+            // only while a call argument is open: outside one nothing records
+            // it, so the normal parse path does not build it.
+            if self.in_call_argument()
+                && let Some(actual) = self.static_type(&lhs)
+            {
                 match HType::binary_operand(op) {
                     HType::Unit => {
                         if let Some(required) = rhs_constraint
@@ -161,7 +173,8 @@ impl Parser<'_> {
             });
             let rhs = self.binary(precedence + 1);
             self.constraints.pop();
-            if let (Some(required), Ok((rhs_expr, _))) = (rhs_constraint, &rhs)
+            if self.in_call_argument()
+                && let (Some(required), Ok((rhs_expr, _))) = (rhs_constraint, &rhs)
                 && let Some(actual) = self.static_type(rhs_expr)
                 && actual != required
             {
@@ -235,11 +248,12 @@ impl Parser<'_> {
             self.constraints.pop();
             self.enclosing_results.pop();
         }
-        if let (Some((op, _)), Ok((operand_expr, _))) = (operators.first(), &result) {
-            let required = match op {
-                UnOp::Neg => HType::Int,
-                UnOp::Not => HType::Bool,
-            };
+        if self.in_call_argument()
+            && let (Some((op, _)), Ok((operand_expr, _))) = (operators.first(), &result)
+        {
+            // The operand requirement comes from the shared `HType` rule, so
+            // the walk carries no private operator table.
+            let required = HType::unary_result(*op);
             if let Some(actual) = self.static_type(operand_expr)
                 && actual != required
             {

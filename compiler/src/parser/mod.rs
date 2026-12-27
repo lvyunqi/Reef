@@ -56,7 +56,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         declared: scan_function_signatures(tokens),
         enclosing_results: Vec::new(),
         calls: Vec::new(),
-        locals: Vec::new(),
+        locals: Locals::default(),
         constraints: Vec::new(),
     };
     parser.program()
@@ -383,10 +383,10 @@ struct Parser<'a> {
     /// argument's index, so a nested argument cut off at end of file can
     /// complete the enclosing calls.
     calls: Vec<CallFrame>,
-    /// Visible local bindings in the function body being parsed, innermost
-    /// last, so an unfinished group around a variable knows its type instead
-    /// of reading it as an unknown.
-    locals: Vec<(String, HType)>,
+    /// Visible local bindings in the function body being parsed, with a
+    /// hash index by name so a variable's type is one lookup instead of a
+    /// backward scan, and a block exit restores the outer binding.
+    locals: Locals,
     /// Type requirements of enclosing constructs in source order: operator
     /// operands, call argument slots, `let` annotations and return types,
     /// innermost last. `None` records a position that places no type
@@ -394,6 +394,48 @@ struct Parser<'a> {
     /// type is unknown), which hides any outer requirement from a group
     /// inside it.
     constraints: Vec<Constraint>,
+}
+
+/// Visible local bindings while a function body is parsed. A binding name
+/// can be shadowed by a later `let` in the same or an inner block, so the
+/// stack keeps every binding in order while a hash index by name gives the
+/// innermost type in one lookup instead of a backward scan; truncating to
+/// an earlier length restores the outer binding exactly.
+#[derive(Default)]
+struct Locals {
+    names: Vec<String>,
+    types: std::collections::HashMap<String, Vec<HType>>,
+}
+
+impl Locals {
+    fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    fn push(&mut self, name: String, ty: HType) {
+        self.types.entry(name.clone()).or_default().push(ty);
+        self.names.push(name);
+    }
+
+    /// The innermost visible type of `name`.
+    fn get(&self, name: &str) -> Option<HType> {
+        self.types.get(name).and_then(|types| types.last().copied())
+    }
+
+    /// Drops every binding pushed after `len`, restoring the outer binding
+    /// of each shadowed name.
+    fn truncate(&mut self, len: usize) {
+        while self.names.len() > len {
+            if let Some(name) = self.names.pop()
+                && let Some(types) = self.types.get_mut(&name)
+            {
+                types.pop();
+                if types.is_empty() {
+                    self.types.remove(&name);
+                }
+            }
+        }
+    }
 }
 
 impl Parser<'_> {
@@ -582,13 +624,13 @@ impl Parser<'_> {
         self.function_main_has_return_type = is_main && return_type.is_some();
         let saved_locals = std::mem::take(&mut self.locals);
         for param in &params {
-            self.locals.push((
+            self.locals.push(
                 param.name.clone(),
                 match param.ty {
                     Type::Int => HType::Int,
                     Type::Bool => HType::Bool,
                 },
-            ));
+            );
         }
         let body = self.block();
         self.locals = saved_locals;
