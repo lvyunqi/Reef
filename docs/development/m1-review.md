@@ -213,11 +213,12 @@ revision.
   slot, replace a `Bool` in an `Int` slot, move a unit call), an enclosing
   operator whose result conflicts with the position names its replacement,
   an argument whose literal type differs from its parameter or carries a
-  mismatched operator operand names that replacement, and an over-full
-  trailing comma names the extra argument to remove. Seventeen more repair
-  rows joined the table (65 rows in total), each with a checked repair and
-  a distinct legal control. The review's structured-repair proposal is
-  recorded as
+  mismatched operator operand names that replacement, an over-full
+  trailing comma names the extra argument to remove, and a replaced
+  parenthesised group's closing `)` leaves the owed closer list. Eighteen
+  more repair rows joined the table (66 rows in total), each with a checked
+  repair and a distinct legal control. The review's structured-repair
+  proposal is recorded as
   [design 0003](../design/0003-structured-repair-actions.md), a draft that
   changes no M1 rule; the quadratic binding-use rescans for used bindings
   remain open because a shared walk cannot keep each binding's inferred
