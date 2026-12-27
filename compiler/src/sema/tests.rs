@@ -5071,3 +5071,51 @@ fn nested_operator_names_the_wrong_sibling() {
         d.help
     );
 }
+
+// A comparison whose unit operand's inner operator failed rewrites the
+// statement alternative with both edits: the moved call supplies a value of
+// the inner operand type and the unit sibling is called and replaced too.
+#[test]
+fn comparison_unit_sibling_names_both_edits() {
+    let d = err("fn g() { }\nfn main() { print(g() == g() + 1); }");
+    assert_eq!(d.code, codes::E1104);
+    assert!(
+        d.help.contains(
+            "then supply a value of type `Int` here, and call the `()` operand as a statement and replace it with an `Int` expression so both operands of `==` or `!=` have the same type."
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn g() { }\nfn main() { g(); print(0 == 0 + 1); }").is_ok());
+
+    let d = err("fn g() { }\nfn main() { print(g() + 1 == g()); }");
+    assert!(
+        d.help.contains(
+            "call the `()` operand as a statement and replace it with an `Int` expression"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn g() { }\nfn main() { g(); print(0 + 1 == 0); }").is_ok());
+
+    let d = err("fn g() { }\nfn main() { let x: Bool = g() == 1 + g(); }");
+    assert!(
+        d.help.contains(
+            "then supply a value of type `Int` here, and call the `()` operand as a statement and replace it with an `Int` expression"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn g() { }\nfn main() { g(); let x: Bool = 0 == 1 + 0; }").is_ok());
+
+    // A parenthesised unit sibling is unwrapped first.
+    let d = err("fn g() { }\nfn main() { print((g()) == g() + 1); }");
+    assert!(
+        d.help.contains(
+            "remove the parentheses around the `()` operand, call the `()` operand as a statement and replace it with an `Int` expression"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn g() { }\nfn main() { g(); print(0 == 0 + 1); }").is_ok());
+}
