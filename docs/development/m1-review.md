@@ -325,6 +325,12 @@ revision.
 - A recursive call whose result feeds an operator inside a discarded
   nested-block tail keeps the return type, while a bare call in a
   discarded tail still names removing it; one sema test covers the shapes.
+- A `print` cut off before its `(` (`let x: Bool = print`) names the move
+  to a statement and the value its position needs instead of writing `()`
+  alone, which would still fail `E1111`; a standalone `print` keeps the
+  empty-argument completion and `print(` in a value position shares the
+  same context analysis through one `print_move_step` helper. One repair
+  row joined the table (96 rows in total) with one parser test.
 
 ## What this review does not claim
 

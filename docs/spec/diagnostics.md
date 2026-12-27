@@ -267,7 +267,13 @@ expression's own shape:
   rather than an operator operand type (`pair(true != 1,` names `Int`); an enclosing call frame past its declared arity names removing the
   extra argument (`let z = n2(1, 2, n(1`), and an enclosing unit call that
   feeds another call's argument list names its move to a statement and the
-  value the slot needs (`take(u(n(1`, `let z: Bool = u(u(u(1`);
+  value the slot needs (`take(u(n(1`, `let z: Bool = u(u(u(1`); a `print`
+  cut off before its `(` uses the same context: a standalone statement asks
+  for `()`, while a value position or a nested call names the move to a
+  statement and the value the position needs (`let x: Bool = print` names
+  the `let` move and a `Bool` initializer, and `take(print` names the
+  enclosing-call move and slot value) instead of writing `()` that would
+  still fail the check.
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a

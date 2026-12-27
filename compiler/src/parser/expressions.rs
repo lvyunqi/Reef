@@ -334,20 +334,7 @@ impl Parser<'_> {
             TokenKind::Print => {
                 self.bump();
                 if self.peek().kind == TokenKind::Eof {
-                    let help = if let Some(block) = self.condition_base() {
-                        self.eof_help_for(
-                            &self.open_closers[..block],
-                            "`{` to start a block",
-                            "write `()` after `print`, write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
-                            &[Closer::Block],
-                        )
-                    } else {
-                        self.eof_help(
-                            "(` after `print`",
-                            "write `()` after `print` to give an empty argument list",
-                            &[],
-                        )
-                    };
+                    let help = self.eof_print_keyword_help();
                     return Err(Diagnostic::new(
                         codes::E0201,
                         self.peek().location,
