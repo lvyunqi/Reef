@@ -3554,3 +3554,33 @@ fn argument_operand_mismatch_at_eof_names_the_replacement() {
         "fn n(x: Int) -> Int { x } fn main() { let z = n(1 + 0); }"
     ));
 }
+
+// an enclosing operator whose result conflicts with the value position
+// around it drops the parenthesised groups it replaces from the owed
+// closer list: the replaced expression's `)` is no longer owed.
+#[test]
+fn grouped_operator_conflict_drops_the_replaced_parenthesis() {
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z: Bool = 1 + (n(1");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "then replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+        ) && !d.help.contains("with `)`, `;` and `}`"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z: Bool = true; }"
+    ));
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z: Int = 1 < (n(1");
+    assert!(
+        d.help.contains(
+            "then replace the expression with a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z: Int = 0; }"
+    ));
+}
