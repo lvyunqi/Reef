@@ -212,6 +212,64 @@ fn assignment_rules() {
     assert_eq!(d.code, codes::E1106);
 }
 
+// An assignment to a parameter names a mutable local that shadows it at the
+// start of the function body. The shadow must not sit immediately before the
+// assignment: inside a loop that would reset the value on every pass and the
+// loop would never finish. Applying the named edit in a branch, a loop or a
+// nested block leaves the program accepted.
+#[test]
+fn parameter_assignment_shadow() {
+    let cases = [
+        (
+            "fn f(a: Int) { a = 2; } fn main() { }",
+            "fn f(a: Int) { let mut a = a; a = 2; } fn main() { }",
+        ),
+        (
+            "fn f(a: Int) { if a == 0 { a = 2; } } fn main() { }",
+            "fn f(a: Int) { let mut a = a; if a == 0 { a = 2; } } fn main() { }",
+        ),
+        (
+            "fn f(a: Int) { while a > 0 { a = a - 1; } } fn main() { }",
+            "fn f(a: Int) { let mut a = a; while a > 0 { a = a - 1; } } fn main() { }",
+        ),
+        (
+            "fn f(a: Int) { loop { a = 1; break; } } fn main() { }",
+            "fn f(a: Int) { let mut a = a; loop { a = 1; break; } } fn main() { }",
+        ),
+        (
+            "fn f(a: Int) { if true { { a = 2; } } } fn main() { }",
+            "fn f(a: Int) { let mut a = a; if true { { a = 2; } } } fn main() { }",
+        ),
+    ];
+    for (source, repaired) in cases {
+        let d = err(source);
+        assert_eq!(d.code, codes::E1106, "{source}");
+        assert!(
+            d.help
+                .contains("`let mut a = a;` at the start of the function body"),
+            "{source}: {}",
+            d.help
+        );
+        assert!(!d.help.contains("before the assignment"), "{}", d.help);
+        assert!(
+            checked(repaired).is_ok(),
+            "the repaired program should check: {repaired}"
+        );
+    }
+    // A `let` that shadows the parameter is a plain binding, so the edit is
+    // the `let mut` form on that binding rather than a parameter shadow.
+    let d = err("fn f(a: Int) { let a = 1; a = 2; } fn main() { }");
+    assert_eq!(d.code, codes::E1106);
+    assert!(
+        d.help.contains("`let mut a = ...;`") && !d.help.contains("shadows the parameter"),
+        "{}",
+        d.help
+    );
+    let d = err("fn f(a: Int) { if true { let a = 1; a = 2; } } fn main() { }");
+    assert_eq!(d.code, codes::E1106);
+    assert!(!d.help.contains("shadows the parameter"), "{}", d.help);
+}
+
 #[test]
 fn block_values_and_scopes() {
     assert!(checked("fn f() -> Int { 1 }\nfn main() { }").is_ok());

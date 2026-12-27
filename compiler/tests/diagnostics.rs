@@ -127,7 +127,7 @@ const CASES: &[Case] = &[
         column: 5,
         message: "cannot assign to immutable variable `a`",
         reason: "the binding was declared without `mut`, and parameters are always immutable.",
-        help: "declare a mutable local that shadows the parameter with `let mut a = a;` before the assignment if it must change.",
+        help: "declare a mutable local that shadows the parameter with `let mut a = a;` at the start of the function body if it must change.",
     },
     Case {
         name: "assign_wrong_type",
@@ -6623,8 +6623,8 @@ const REPAIRS: &[Repair] = &[
         column: 16,
         message: "cannot assign to immutable variable `a`",
         reason: "the binding was declared without `mut`, and parameters are always immutable.",
-        help: "declare a mutable local that shadows the parameter with `let mut a = a;` before the assignment if it must change.",
-        edits: &[("a = 2", "let mut a = a; a = 2")],
+        help: "declare a mutable local that shadows the parameter with `let mut a = a;` at the start of the function body if it must change.",
+        edits: &[("fn f(a: Int) { ", "fn f(a: Int) { let mut a = a; ")],
         control: "fn f(a: Int) { let mut b = a; b = 2; } fn main() { }",
     },
     Repair {

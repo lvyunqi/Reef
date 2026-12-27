@@ -10,6 +10,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
 static COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -216,6 +217,65 @@ pub fn run_program(path: &Path) -> Run {
         }
     };
     Run::from_output(output)
+}
+
+/// Runs a compiled program and waits at most `timeout` for it to finish.
+///
+/// Returns `None` when the program is still running at the deadline; the
+/// child is then killed and reaped. A repaired loop whose counter would be
+/// reset on every pass fails this wait instead of hanging the test job.
+pub fn run_program_with_timeout(path: &Path, timeout: Duration) -> Option<Run> {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::time::Instant;
+
+    let mut attempts = 0;
+    let mut child = loop {
+        match Command::new(path)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => break child,
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                attempts += 1;
+                if attempts > 100 {
+                    panic!("run {}: {error}", path.display());
+                }
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("run {}: {error}", path.display()),
+        }
+    };
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                if let Some(mut out) = child.stdout.take() {
+                    let _ = out.read_to_end(&mut stdout);
+                }
+                if let Some(mut err) = child.stderr.take() {
+                    let _ = err.read_to_end(&mut stderr);
+                }
+                return Some(Run {
+                    stdout,
+                    stderr,
+                    status: status.code().unwrap_or(-1),
+                });
+            }
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            Err(error) => panic!("wait {}: {error}", path.display()),
+        }
+    }
 }
 
 /// Runs a compiled program with an empty environment.
