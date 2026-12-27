@@ -102,6 +102,25 @@ fn problems(help: &str) -> Vec<&'static str> {
     if help.matches('`').count() % 2 != 0 {
         out.push("unbalanced code spans");
     }
+    if help.contains(", ,")
+        || help.contains("and ,")
+        || help.contains(", and ,")
+        || help.contains(", and .")
+    {
+        out.push("misplaced conjunction");
+    }
+    if help.contains("then then") || help.contains(", then ,") {
+        out.push("repeated then");
+    }
+    if help.matches("replace the other operand").count() > 1 {
+        out.push("other operand named twice");
+    }
+    if help.matches("declare `main` as").count() > 1 {
+        out.push("main declaration named twice");
+    }
+    if help.contains("the the ") || help.contains("a a ") || help.contains("an an ") {
+        out.push("repeated article");
+    }
     out
 }
 
@@ -448,6 +467,59 @@ fn checker_help_has_no_contradictions_across_operator_positions() {
     }
     let seen = check_all(&prefixes);
     assert!(seen > 1_000, "expected many rejected prefixes, saw {seen}");
+}
+
+// A `main` that declares parameters or a return type combines several
+// edits in one help (declaring the body, local bindings for each parameter,
+// printing or removing a returned value, fixing calls). The matrix checks
+// that every combination stays well formed and names each edit once.
+#[test]
+fn main_signature_help_has_no_contradictions() {
+    let mains = [
+        "fn main(x: Int) { }",
+        "fn main(x: Int, y: Bool) { }",
+        "fn main(x: Int) { x }",
+        "fn main(x: Int) { main(x) }",
+        "fn main(x: Int) { x; print(x); }",
+        "fn main(x: Int) -> Int { x }",
+        "fn main() -> Int { 1 }",
+        "fn main() -> Bool { true }",
+        "fn main(x: Int, y: Int) -> Int { x + y }",
+        "fn main(x: Bool) { let y = x; y; }",
+        "fn main(x: Int) { let x = 1; print(x); }",
+        "fn main(x: Int) { let y = x + 1; print(y); }",
+        "fn main(x: Bool) { if x { print(1); } }",
+        "fn main(x: Int, y: Bool) { if y { print(x); } }",
+        "fn main(x: Int, y: Bool) { print(x); print(y); }",
+        "fn main(x: Int) { while x > 0 { x = 1; } }",
+        "fn main(x: Int) { main(x); main(x); }",
+        "fn helper() { main(1); }",
+        "fn main(x: Int) { helper(x); } fn helper(a: Int) { }",
+        "fn main(x: Int) { let y = main(x); }",
+        "fn main(x: Int) -> Int { main(x) }",
+        "fn main() -> Int { main() }",
+        "fn f() -> Int { main() } fn main() -> Int { 1 }",
+        "fn f() -> Int { main() } fn main() { }",
+        "fn f() { main() } fn main() -> Int { 1 }",
+        "fn f() { main() } fn main(x: Int) { }",
+        "fn main(x: Int) { if x == 0 { print(x); } }",
+        "fn main(x: Bool) { let mut y = 0; if x { y = 1; } x && true; }",
+        "fn main(x: Int, y: Bool, z: Int) { }",
+        "fn main(x: Int, y: Int, z: Int, w: Int) { print(x); }",
+        "fn main(x: Int) -> Int { let x = true; return x; }",
+        "fn main() -> Int { let x = true; return x; }",
+        "fn main() -> Int { return 1; 2 }",
+        "fn main() -> Int { x }",
+        "fn main() -> Int { print(1); 2 }",
+        "fn main() -> Int { print(1); }",
+        "fn main() -> Bool { if true { return 1; } 2 }",
+        "fn main(x: Bool, y: Int) -> Bool { y == 1 }",
+        "fn main(x: Int) { loop { break; } }",
+        "fn main(x: Int) { let mut y = 0; y = x; print(y); }",
+    ];
+    let prefixes: Vec<String> = mains.iter().map(|m| m.to_string()).collect();
+    let seen = check_all(&prefixes);
+    assert!(seen > 20, "expected many rejected mains, saw {seen}");
 }
 
 // A fixed-seed generator of small programs, half of them truncated, checks
