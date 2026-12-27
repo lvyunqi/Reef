@@ -799,15 +799,21 @@ impl Parser<'_> {
         // an arithmetic expression in a `Bool` slot. Inside a condition the
         // condition step already names that edit, so it is added only
         // outside one.
-        let operator_step = if self.condition_base().is_none() {
+        let operator_replacement = if self.condition_base().is_none() {
             self.enclosing_result_replacement()
-                .map(|(replacement, _)| replacement)
         } else {
             None
         };
-        let operator = operator_step
-            .map(|step| format!(", then {step}"))
+        let operator = operator_replacement
+            .as_ref()
+            .map(|(replacement, _)| format!(", then {replacement}"))
             .unwrap_or_default();
+        // Replacing the whole enclosing expression drops the parenthesised
+        // groups it opened, so those closers leave the owed list.
+        let operator_parens = operator_replacement
+            .as_ref()
+            .map(|(_, parens)| *parens)
+            .unwrap_or(0);
         let local_moves = local_step == Some(MOVE_CALL_STEP);
         let (tail, named_parens, tail_terminal) = self.enclosing_argument_tail();
         let tail = if local_moves { String::new() } else { tail };
@@ -835,14 +841,20 @@ impl Parser<'_> {
                 .unwrap_or_default()
         };
         if tail.is_empty() {
-            self.eof_help(what, &format!("{suffix}{local}{operator}{condition}"), &[])
+            self.eof_help_for_accounted(
+                &self.open_closers,
+                what,
+                &format!("{suffix}{local}{operator}{condition}"),
+                &[],
+                operator_parens,
+            )
         } else {
             self.eof_help_for_accounted(
                 &self.open_closers,
                 what,
                 &format!("{suffix}{local}{tail}{operator}{condition}"),
                 &[],
-                named_parens,
+                named_parens + operator_parens,
             )
         }
     }
