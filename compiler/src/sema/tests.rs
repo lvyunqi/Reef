@@ -4982,3 +4982,39 @@ fn main() -> Int {
 }");
     assert!(d.help.contains("with a value such as `0`"), "{}", d.help);
 }
+
+// an alias initialized from the tracked binding keeps the tracked type
+// through a later assignment to the alias, so the assigned value fixes the
+// binding's type instead of dropping the alias.
+#[test]
+fn alias_assignment_keeps_the_tracked_type() {
+    let d = err("fn helper() -> Bool {
+    let x = main();
+    let mut y = x;
+    let x = 1;
+    y = true;
+    y
+}
+fn main() -> Int {
+    1
+}");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains("with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool {
+    let x = false;
+    let mut y = x;
+    let x = 1;
+    y = true;
+    y
+}
+fn main() { }"
+        )
+        .is_ok()
+    );
+}

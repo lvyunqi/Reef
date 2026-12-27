@@ -541,6 +541,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   the move and `return;` (`return print(1`, `return u(1`), with the
   returned value in a value function. Four repair rows joined the table
   (77 rows in total) with a parser test (review33 P2-07 and P2-08).
+  An alias initialized from the tracked binding keeps the tracked type
+  through a later assignment to the alias, so the assigned value fixes the
+  binding's type (`let x = main(); let mut y = x; let x = 1; y = true; y`
+  names `false`). One repair row joined the table (78 rows in total) with
+  a sema test (review33 P2-09).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
