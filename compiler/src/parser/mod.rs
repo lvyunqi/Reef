@@ -12,6 +12,7 @@ use crate::diag::{Diagnostic, Location, codes};
 use crate::hir::HType;
 use crate::lexer::{Token, TokenKind, describe};
 
+mod argument_help;
 mod arguments;
 mod eof;
 mod expressions;

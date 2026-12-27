@@ -546,6 +546,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   binding's type (`let x = main(); let mut y = x; let x = 1; y = true; y`
   names `false`). One repair row joined the table (78 rows in total) with
   a sema test (review33 P2-09).
+  The argument completion helpers moved from `parser/arguments.rs` to a
+  child module `parser/argument_help.rs` (`CallStep`, the step constants,
+  `enclosing_argument_tail`, `enclosing_group_tail`, `condition_steps`,
+  `eof_argument_list_help`, `eof_help_with_outer`, the argument/operand
+  mismatch helpers and the unit-call value steps), so `arguments.rs` keeps
+  only argument parsing and `argument_help.rs` keeps only completion text;
+  behavior is unchanged and `docs/development/navigation.md` names the new
+  module (review33 P3-02).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
