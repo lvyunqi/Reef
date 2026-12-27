@@ -365,7 +365,7 @@ Codes in use in M1:
 | `E1103` | Call passes a different number of arguments than the declaration has parameters | The callee name |
 | `E1104` | Operator is applied to operands of the wrong type | The operator token |
 | `E1105` | An expression that produces no value (unit) is used where a value is required | The expression |
-| `E1106` | Assignment to an immutable binding or to a parameter | The assignment target name. An assignment to a plain `let` binding names `let mut`; an assignment to a parameter names a mutable local that shadows it (`let mut a = a;`), because a parameter list cannot declare `mut`. |
+| `E1106` | Assignment to an immutable binding or to a parameter | The assignment target name. An assignment to a plain `let` binding names `let mut`; an assignment to a parameter names a mutable local that shadows it at the start of the function body (`let mut a = a;`), because a parameter list cannot declare `mut` and a per-iteration shadow inside a loop would reset each pass. |
 | `E1107` | A value is missing: bare `return;` in a non-unit function, or a non-unit body with no tail that can complete normally | The `return` keyword, or the function name |
 | `E1108` | An argument of `print` is neither a string literal, an `Int`, nor a `Bool` | The argument expression |
 | `E1109` | A string literal appears anywhere other than directly as a `print` argument | The string literal |
