@@ -3584,3 +3584,33 @@ fn grouped_operator_conflict_drops_the_replaced_parenthesis() {
         "fn n(x: Int) -> Int { x } fn main() { let z: Int = 0; }"
     ));
 }
+
+// an enclosing operator whose result conflicts with the value position
+// still names the replacement when the call is cut off after a trailing
+// comma, with and without a parenthesised group around the call.
+#[test]
+fn trailing_comma_operator_conflict_names_the_replacement() {
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z: Bool = 1 + n(1,");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "remove the `,` after the last argument, add `)` to close the argument list, then replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z: Bool = true; }"
+    ));
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z: Bool = 1 + (n(1,");
+    assert!(
+        d.help.contains(
+            "remove the `,` after the last argument, add `)` to close the argument list, then replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+        ) && !d.help.contains("with `)`, `;` and `}`"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z: Bool = true; }"
+    ));
+}
