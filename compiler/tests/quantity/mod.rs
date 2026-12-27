@@ -27,7 +27,11 @@ fn emit_case(source: &mut String, input: &str) {
     for run in input.as_bytes().chunk_by(|a, b| a == b) {
         let byte = run[0];
         let count = run.len();
-        writeln!(source, "        state = repeat_byte(state, {byte}, {count});").unwrap();
+        writeln!(
+            source,
+            "        state = repeat_byte(state, {byte}, {count});"
+        )
+        .unwrap();
     }
     source.push_str("        report(state);\n    }\n");
 }
