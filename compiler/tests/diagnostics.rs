@@ -7603,6 +7603,81 @@ fn main() { }",
         edits: &[("let z: Bool = n(b(b(1", "let z: Bool = n(0) == 0; }")],
         control: "fn n(x: Int) -> Int { x }\nfn b(x: Int) -> Bool { true }\nfn main() { let z: Bool = n(0) == 0; }",
     },
+    Repair {
+        name: "review36_trailing_condition_move",
+        source: "fn u(x: Int) {} fn main() { if 1 + u(1,",
+        code: "E0201",
+        line: 1,
+        column: 40,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "remove the `,` after the last argument, add `)` to close the argument list, write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1` at the end of the file, then write `{ }` for the block after the condition, then close the remaining open blocks or parentheses with `}`.",
+        edits: &[("if 1 + u(1,", "u(1); if 0 < 1 { } }")],
+        control: "fn u(x: Int) {} fn main() { u(2); if 0 < 1 { } }",
+    },
+    Repair {
+        name: "review36_trailing_condition_nested_print",
+        source: "fn u(x: Int) {} fn main() { if 1 + u(print(1,",
+        code: "E0201",
+        line: 1,
+        column: 46,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write an argument after `,` (such as `0`), add `)` to close the `print` call, move the `print(...)` statement before the condition, and pass a value such as `0` instead, add `)` to close the argument list, write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1` at the end of the file, then write `{ }` for the block after the condition, then close the remaining open blocks or parentheses with `}`.",
+        edits: &[("if 1 + u(print(1,", "print(1, 0); u(0); if 0 < 1 { } }")],
+        control: "fn u(x: Int) {} fn main() { print(2, 0); u(0); if 0 < 1 { } }",
+    },
+    Repair {
+        name: "review36_trailing_nested_unit_call",
+        source: "fn u(x: Int) {} fn main() { let z: Bool = u(u(1,",
+        code: "E0201",
+        line: 1,
+        column: 49,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "remove the `,` after the last argument, then add `)` to close the call, write `;` after it, move the call before the enclosing call, and pass a value such as `0` instead, add `)` to close the argument list, write `;` after it, move the call before the `let`, and initialize the variable with a value of type `Bool` (such as `false`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let z: Bool = u(u(1,", "u(1); u(0); let z: Bool = false; }")],
+        control: "fn u(x: Int) {} fn main() { u(3); u(0); let z: Bool = false; }",
+    },
+    Repair {
+        name: "review36_extra_argument_unit_call",
+        source: "fn u(x: Int) {} fn main() { let z: Bool = u(1, true",
+        code: "E0201",
+        line: 1,
+        column: 52,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "remove the extra argument and add `)` to close the argument list, write `;` after it, move the call before the `let`, and initialize the variable with a value of type `Bool` (such as `false`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let z: Bool = u(1, true", "u(1); let z: Bool = false; }")],
+        control: "fn u(x: Int) {} fn main() { u(4); let z: Bool = false; }",
+    },
+    Repair {
+        name: "review36_operand_print_conflict",
+        source: "fn u(x: Int) {} fn main() { let z: Bool = 1 + print(1",
+        code: "E0201",
+        line: 1,
+        column: 54,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the `print` call, write `;` after it, move the `print` before the statement, and replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[(
+            "let z: Bool = 1 + print(1",
+            "print(1); let z: Bool = true; }",
+        )],
+        control: "fn u(x: Int) {} fn main() { print(5); let z: Bool = true; }",
+    },
+    Repair {
+        name: "review36_trailing_nested_argument",
+        source: "fn u(x: Int) {} fn main() { print(u(true,",
+        code: "E0201",
+        line: 1,
+        column: 42,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "remove the `,` after the last argument, then replace argument 1 with a value of type `Int` (such as `0`), then add `)` to close the call, write `;` after it, move the call before the enclosing call, and pass a value such as `0` instead at the end of the file, and close the remaining open blocks or parentheses with `)`, `;` and `}`.",
+        edits: &[("print(u(true,", "u(0); print(0); }")],
+        control: "fn u(x: Int) {} fn main() { u(6); print(0); }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7640,7 +7715,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 83, "the repair table has 83 rows");
+    assert_eq!(REPAIRS.len(), 89, "the repair table has 89 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(
