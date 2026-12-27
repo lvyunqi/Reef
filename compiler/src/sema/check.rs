@@ -95,6 +95,10 @@ struct Binding {
     ty: HType,
     slot: u32,
     mutable: bool,
+    /// Whether the binding is a function parameter, so an assignment help
+    /// names shadowing it with a mutable local instead of adding `mut` to
+    /// a parameter list that cannot carry it.
+    parameter: bool,
 }
 
 /// Which surrounding position requires a value type, for the help of an
@@ -246,6 +250,7 @@ fn check_function<'a>(
                 ty: ast_type(param.ty),
                 slot: slot as u32,
                 mutable: false,
+                parameter: true,
             },
         );
     }

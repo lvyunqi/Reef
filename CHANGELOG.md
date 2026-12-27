@@ -62,6 +62,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- An assignment to a parameter now names a mutable local that shadows it
+  (`let mut a = a;`) instead of asking to declare the binding as
+  `let mut a = ...;`, which a parameter list cannot carry. One repair row
+  joined the table (94 rows in total).
+
 - An enclosing call frame past its declared arity now names removing the
   extra argument (`let z = n2(1, 2, n(1` with two parameters), and an
   enclosing unit call that feeds another call's argument list names its

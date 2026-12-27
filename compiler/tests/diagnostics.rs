@@ -127,7 +127,7 @@ const CASES: &[Case] = &[
         column: 5,
         message: "cannot assign to immutable variable `a`",
         reason: "the binding was declared without `mut`, and parameters are always immutable.",
-        help: "declare the binding as `let mut a = ...;` if it must change.",
+        help: "declare a mutable local that shadows the parameter with `let mut a = a;` before the assignment if it must change.",
     },
     Case {
         name: "assign_wrong_type",
@@ -6616,6 +6616,18 @@ const REPAIRS: &[Repair] = &[
         control: "fn main() { let a = 1; }",
     },
     Repair {
+        name: "immutable_parameter_assignment",
+        source: "fn f(a: Int) { a = 2; } fn main() { }",
+        code: "E1106",
+        line: 1,
+        column: 16,
+        message: "cannot assign to immutable variable `a`",
+        reason: "the binding was declared without `mut`, and parameters are always immutable.",
+        help: "declare a mutable local that shadows the parameter with `let mut a = a;` before the assignment if it must change.",
+        edits: &[("a = 2", "let mut a = a; a = 2")],
+        control: "fn f(a: Int) { let mut b = a; b = 2; } fn main() { }",
+    },
+    Repair {
         name: "bare_return_in_value_function",
         source: "fn f() -> Int { return; } fn main() { }",
         code: "E1107",
@@ -7766,7 +7778,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 93, "the repair table has 93 rows");
+    assert_eq!(REPAIRS.len(), 94, "the repair table has 94 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(
