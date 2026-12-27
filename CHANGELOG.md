@@ -444,10 +444,8 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   closing `)`: the value-position move step already names that `)`, so the
   owed closer list now accounts for it and names only the remaining
   closers (`return print(1,` names `}`, not `)` and `}`). The repair row
-  and parser tests apply an edit that follows the help exactly
-  (`print(1, 0); return 0; }`) and the terminal-move rows now keep the
-  original call (`u(1); if 0 < 1 { } }`) instead of substituting `print(1)`
-  (review32 P2-01 and P2-02).
+  and new parser test apply an edit that follows the help exactly
+  (`print(1, 0); return 0; }`) (review32 P2-01).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
