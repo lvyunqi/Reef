@@ -258,6 +258,10 @@ revision.
   operator names the outer position's type, and a value tail is checked
   against the declared return type. Three repair rows joined the table
   (81 rows in total) with three parser tests.
+- A follow-up to that pass: a grouped value tail already names its inner
+  replacement, so the prefix is no longer repeated (`fn f() -> Bool { (1`
+  and `(print(1)` name the replacement once). One parser test covers the
+  shapes.
 
 ## What this review does not claim
 

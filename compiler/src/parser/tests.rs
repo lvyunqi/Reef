@@ -3999,3 +3999,49 @@ fn value_tail_operator_conflict_names_the_declared_type() {
         "fn n(x: Int) -> Int { x } fn f() -> Bool { true }\nfn main() { }"
     ));
 }
+
+// a grouped value tail names the inner replacement once: the tail text
+// already names it, so the prefix is not repeated, and a unit call in the
+// group still names the `print(...);` replacement.
+#[test]
+fn grouped_tail_replacement_is_named_once() {
+    let d = parse_err("fn f() -> Bool { (1");
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(
+        d.help,
+        "replace the value inside the parentheses with an expression of type `Bool` (such as `true`), write `)` to close the parenthesised expression, and close the block with `}`."
+    );
+    assert!(checks("fn f() -> Bool { (true) }\nfn main() { }"));
+
+    let d = parse_err("fn f() -> Int { (true");
+    assert_eq!(
+        d.help,
+        "replace the value inside the parentheses with an expression of type `Int` (such as `0`), write `)` to close the parenthesised expression, and close the block with `}`."
+    );
+    assert!(checks("fn f() -> Int { (0) }\nfn main() { }"));
+
+    let d = parse_err("fn n(x: Int) -> Int { x } fn f() -> Bool { (n(1)");
+    assert_eq!(
+        d.help,
+        "replace the value inside the parentheses with an expression of type `Bool` (such as `true`), write `)` to close the parenthesised expression, and close the block with `}`."
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn f() -> Bool { (true) }\nfn main() { }"
+    ));
+
+    let d = parse_err("fn f() -> Bool { (print(1)");
+    assert_eq!(
+        d.help,
+        "replace the unfinished parenthesised expression with `print(...);`, then write a tail value of type `Bool` (such as `true`) and close the block with `}`."
+    );
+    assert!(checks("fn f() -> Bool { print(1); true }\nfn main() { }"));
+
+    let d = parse_err("fn u(x: Int) {} fn f() -> Bool { (u(1)");
+    assert_eq!(
+        d.help,
+        "replace the unfinished parenthesised expression with `print(...);`, then write a tail value of type `Bool` (such as `true`) and close the block with `}`."
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn f() -> Bool { u(1); true }\nfn main() { }"
+    ));
+}

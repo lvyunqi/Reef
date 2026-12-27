@@ -62,6 +62,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- A grouped value tail names its inner replacement once: the tail text already
+  names replacing the value inside the parentheses (or the unfinished
+  parenthesised expression) when the inner value does not fit the declared
+  return type, so the prefix is not repeated (`fn f() -> Bool { (1` and
+  `(n(1)` name the replacement once, `(print(1)` and `(u(1)` name the
+  `print(...);` replacement once). One parser test covers the shapes.
+
 - A completion inside an enclosing operator whose result conflicts with the
   value position now names only the whole-expression replacement: the inner
   call replacement, comparison or argument replacement repairs an expression
