@@ -491,6 +491,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   1 + n(1` names a `Bool` value, `let z: Int = 1 < n(1` an `Int` one),
   while a condition keeps its single condition step. Two repair rows joined
   the table (55 rows in total) with a parser test.
+  An argument whose literal type differs from its declared parameter type
+  names the replacement when the argument list is cut off at end of file:
+  `n(true` names argument 1 as an `Int`, `n(1, 2` argument 2 as a `Bool`,
+  a unit callee and a trailing comma name it too. Five repair rows joined
+  the table (60 rows in total) with a parser test.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
@@ -1638,7 +1643,7 @@ states the new limits and the cleanup rule.
   is now a valid tail expression where `print(1)` is, instead of `E1111`
   (REQ-014, REQ-060).
 - A source path that contains a line feed, carriage return, or backslash is
-  escaped as `\`, `\n`, `\r` in text diagnostics, trap messages, and
+  escaped as ``, `\n`, `\r` in text diagnostics, trap messages, and
   driver errors, so their line formats hold for any path (REQ-090); JSON
   output keeps the raw path.
 - A function declaration may have at most 1024 parameters: a longer parameter

@@ -411,6 +411,27 @@ impl Parser<'_> {
         }
     }
 
+    /// The first argument already given whose literal type differs from the
+    /// declared parameter type, with the declared type: a completion that
+    /// closes the list would otherwise leave E1101.
+    fn mismatched_argument(&self, given: usize) -> Option<(usize, HType)> {
+        let frame = self.calls.last()?;
+        let sig = self.declared.get(&frame.callee)?;
+        for (index, ty) in sig.params.iter().take(given).enumerate() {
+            let Some(Some(actual)) = frame.arg_types.get(index) else {
+                continue;
+            };
+            let expected = match ty {
+                Type::Int => HType::Int,
+                Type::Bool => HType::Bool,
+            };
+            if *actual != expected {
+                return Some((index, expected));
+            }
+        }
+        None
+    }
+
     /// The end-of-file help for an argument list cut off after an argument:
     /// arity-aware for a declared callee, condition-aware for `print` inside
     /// a condition, and a single sentence.
@@ -488,6 +509,17 @@ impl Parser<'_> {
                         && self.condition_base().is_none()
                         && given <= sig.params.len() =>
                 {
+                    let mut parts = Vec::new();
+                    if let Some((index, expected)) = self.mismatched_argument(given) {
+                        let (name, sample) = match expected {
+                            HType::Bool => ("Bool", "false"),
+                            _ => ("Int", "0"),
+                        };
+                        parts.push(format!(
+                            "replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                            index + 1
+                        ));
+                    }
                     let mut missing = Vec::new();
                     for ty in &sig.params[given..] {
                         missing.push(match ty {
@@ -504,9 +536,14 @@ impl Parser<'_> {
                             if missing.len() > 1 { "s" } else { "" }
                         )
                     };
+                    let mismatch = if parts.is_empty() {
+                        String::new()
+                    } else {
+                        format!("{} then ", parts.join(", then "))
+                    };
                     match self.unit_call_value_step(false) {
                         Some(step) => {
-                            let suffix = format!("{args}{step}");
+                            let suffix = format!("{mismatch}{args}{step}");
                             let suffix = if args.is_empty() {
                                 suffix
                             } else {
@@ -520,7 +557,7 @@ impl Parser<'_> {
                         }
                         None => self.eof_help(
                             "`)`",
-                            &format!("{args}add `)` to close the argument list"),
+                            &format!("{mismatch}{args}add `)` to close the argument list"),
                             &[],
                         ),
                     }
@@ -560,22 +597,38 @@ impl Parser<'_> {
                     "`)`",
                     "remove the extra argument and add `)` to close the argument list",
                 ),
-                Some(sig) if given < sig.params.len() => {
-                    let mut missing = Vec::new();
-                    for ty in &sig.params[given..] {
-                        missing.push(match ty {
-                            Type::Int => "0",
-                            Type::Bool => "false",
-                        });
+                Some(sig) => {
+                    let mut parts = Vec::new();
+                    if let Some((index, expected)) = self.mismatched_argument(given) {
+                        let (name, sample) = match expected {
+                            HType::Bool => ("Bool", "false"),
+                            _ => ("Int", "0"),
+                        };
+                        parts.push(format!(
+                            "replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                            index + 1
+                        ));
                     }
-                    let base = format!(
-                        "add `, {}` for the remaining parameter{} and `)` to close the argument list",
-                        missing.join(", "),
-                        if missing.len() > 1 { "s" } else { "" }
-                    );
+                    if given < sig.params.len() {
+                        let mut missing = Vec::new();
+                        for ty in &sig.params[given..] {
+                            missing.push(match ty {
+                                Type::Int => "0",
+                                Type::Bool => "false",
+                            });
+                        }
+                        parts.push(format!(
+                            "add `, {}` for the remaining parameter{} and `)` to close the argument list",
+                            missing.join(", "),
+                            if missing.len() > 1 { "s" } else { "" }
+                        ));
+                    } else {
+                        parts.push("add `)` to close the argument list".to_string());
+                    }
+                    let base = parts.join(", then ");
                     self.eof_help_with_outer("`)`", &base)
                 }
-                _ => self.eof_help_with_outer("`)`", "add `)` to close the argument list"),
+                None => self.eof_help_with_outer("`)`", "add `)` to close the argument list"),
             },
             None => self.eof_help_with_outer("`)`", "add `)` to close the argument list"),
         }
@@ -790,6 +843,7 @@ impl Parser<'_> {
             outer,
             outer_is_operand,
             paren_index,
+            arg_types: Vec::new(),
         });
         if self.peek().kind == TokenKind::RParen {
             self.bump();
@@ -829,6 +883,10 @@ impl Parser<'_> {
                 }
             };
             tallest = tallest.max(height);
+            let arg_type = self.static_type(&arg);
+            if let Some(frame) = self.calls.last_mut() {
+                frame.arg_types.push(arg_type);
+            }
             args.push(arg);
             match self.peek().kind {
                 TokenKind::Comma => {
@@ -855,6 +913,18 @@ impl Parser<'_> {
                         } else {
                             "remove the `,` after the last argument".to_string()
                         };
+                        if !is_print
+                            && let Some((index, expected)) = self.mismatched_argument(args.len())
+                        {
+                            let (name, sample) = match expected {
+                                HType::Bool => ("Bool", "false"),
+                                _ => ("Int", "0"),
+                            };
+                            suffix.push_str(&format!(
+                                ", then replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                                index + 1
+                            ));
+                        }
                         // A `print` inside another call's argument list cannot
                         // stay a nested value: closing it needs the move to a
                         // statement and a value of the enclosing parameter

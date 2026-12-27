@@ -290,6 +290,10 @@ struct CallFrame {
     /// Index of this call's `)` in `open_closers`, so a completion inside its
     /// argument can count the parenthesised groups wrapping it.
     paren_index: usize,
+    /// The syntactic type of each argument already parsed, so a completion
+    /// at end of file can name an argument whose literal type differs from
+    /// its declared parameter type.
+    arg_types: Vec<Option<HType>>,
 }
 
 /// One entry in the parser's ordered constraint stack: the type a construct

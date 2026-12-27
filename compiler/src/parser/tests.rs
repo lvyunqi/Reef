@@ -3405,3 +3405,62 @@ fn value_position_operator_conflict_names_the_replacement() {
         "fn n(x: Int) -> Int { x } fn main() { if 1 + n(1) == 0 { } }"
     ));
 }
+
+// an argument whose literal type differs from its declared parameter type
+// names the replacement when the argument list is cut off at end of file:
+// for a returning callee, a unit callee, a trailing comma and a second
+// parameter.
+#[test]
+fn argument_type_mismatch_at_eof_names_the_replacement() {
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z = n(true");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "replace argument 1 with a value of type `Int` (such as `0`), then add `)` to close the argument list at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z = n(0); }"
+    ));
+    let d = parse_err("fn take(x: Int) {} fn main() { take(true");
+    assert!(
+        d.help.contains(
+            "replace argument 1 with a value of type `Int` (such as `0`) then add `)` to close the argument list at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn take(x: Int) {} fn main() { take(0); }"));
+    let d = parse_err("fn take(x: Int) {} fn main() { take(true,");
+    assert!(
+        d.help.contains(
+            "remove the `,` after the last argument, then replace argument 1 with a value of type `Int` (such as `0`) at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn take(x: Int) {} fn main() { take(0); }"));
+    let d = parse_err("fn n(x: Int, y: Bool) -> Int { x } fn main() { let z = n(1, 2");
+    assert!(
+        d.help.contains(
+            "replace argument 2 with a value of type `Bool` (such as `false`), then add `)` to close the argument list at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int, y: Bool) -> Int { x } fn main() { let z = n(1, false); }"
+    ));
+    let d = parse_err("fn n(x: Bool) -> Bool { x } fn main() { let z = n(1");
+    assert!(
+        d.help
+            .contains("replace argument 1 with a value of type `Bool` (such as `false`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Bool) -> Bool { x } fn main() { let z = n(false); }"
+    ));
+}
