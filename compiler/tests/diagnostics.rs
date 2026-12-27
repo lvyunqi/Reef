@@ -7049,7 +7049,7 @@ fn main() { }",
         message: "expected `,` or `)` after an argument, found end of file",
         reason: "the grammar of Reef does not allow this token here.",
         help: "add `)` to close the argument list, write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1` at the end of the file, then write `{ }` for the block after the condition, then close the remaining open blocks or parentheses with `}`.",
-        edits: &[("if !n(u(1", "print(1); if 0 < 1 { } }")],
+        edits: &[("if !n(u(1", "u(1); if 0 < 1 { } }")],
         control: "fn n(x: Int) -> Int { x }\nfn u(x: Int) {}\nfn main() { u(0); if n(1) == 0 { } }",
     },
     Repair {
