@@ -279,6 +279,9 @@ revision.
   operator and comparison positions and nested shapes, checked against the
   same invariants as the end-of-file matrices. The `REQ-072` conformance row
   names the parser, sema and invariant tests added for these shapes.
+- `compiler/tests/help_invariants.rs` gains a fixed-seed random program
+  generator (half the programs truncated) that checks the diagnostic field
+  rules on every rejected program.
 
 ## What this review does not claim
 
