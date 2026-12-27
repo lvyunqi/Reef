@@ -200,7 +200,70 @@ impl Parser<'_> {
                 }
             }
         }
+        // A unit call enclosing the chain sits in a value position, so after
+        // its own `)` the value position still needs the move and a value
+        // (review33 P2-07).
+        if !terminal && let Some(step) = self.outer_unit_call_step() {
+            out.push_str(&format!(", {step}"));
+        }
         (out, named_parens, terminal)
+    }
+
+    /// The move-to-statement step for the outermost enclosing call when that
+    /// call produces no value and sits in a `let`, assignment, `return` or
+    /// operand position (not a condition and not another call's argument).
+    fn outer_unit_call_step(&self) -> Option<String> {
+        let frame = self.calls.first()?;
+        let sig = self.declared.get(&frame.callee)?;
+        if sig.returns.is_some() || self.condition_base().is_some() {
+            return None;
+        }
+        // The innermost call's argument constraint has already been popped
+        // when the completion runs, so each enclosing call leaves one
+        // `Argument` entry on the stack and the position constraint is just
+        // below them.
+        let outer_index = self.constraints.len().checked_sub(self.calls.len())?;
+        let constraint = self.constraints.get(outer_index)?;
+        let (declared, sample) = match constraint.required {
+            Some(HType::Int) => ("Int", "0"),
+            Some(HType::Bool) => ("Bool", "false"),
+            _ => ("", ""),
+        };
+        match constraint.origin {
+            ConstraintOrigin::LetInit => Some(if declared.is_empty() {
+                "write `;` after it, move the call before the `let`, and initialize the variable with a value such as `0`".to_string()
+            } else {
+                format!(
+                    "write `;` after it, move the call before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
+                )
+            }),
+            ConstraintOrigin::ReturnValue if !declared.is_empty() => Some(format!(
+                "write `;` after it, move the call before the `return`, and return a value of type `{declared}` (such as `{sample}`)"
+            )),
+            ConstraintOrigin::Assignment if !declared.is_empty() => Some(format!(
+                "write `;` after it, move the call before the assignment, and assign a value of type `{declared}` (such as `{sample}`)"
+            )),
+            ConstraintOrigin::Operand if !declared.is_empty() => Some(format!(
+                "write `;` after it, move the call before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
+            )),
+            _ => None,
+        }
+    }
+
+    /// Whether the innermost open construct is a `return` value.
+    fn in_return_value(&self) -> bool {
+        let return_index = self
+            .open_closers
+            .iter()
+            .rposition(|closer| *closer == Closer::ReturnValue);
+        let brace_index = self
+            .open_closers
+            .iter()
+            .rposition(|closer| *closer == Closer::Brace);
+        match return_index {
+            Some(index) => brace_index.is_none_or(|brace| index > brace),
+            None => false,
+        }
     }
 
     /// Describes what the calls enclosing the group being closed still
@@ -548,6 +611,14 @@ impl Parser<'_> {
                         return self.eof_help("`)`", &suffix, &[]);
                     }
                 }
+                if self.in_return_value() && (!self.function_returns_value || self.function_is_main)
+                {
+                    return self.eof_help(
+                        "`)`",
+                        "add `)` to close the `print` call, write `;` after it, move the `print` before the `return`, and write `return;` without a value",
+                        &[],
+                    );
+                }
                 self.eof_help("`)`", "add `)` to close the argument list", &[])
             }
             Some(name) => match self.declared.get(name).cloned() {
@@ -598,7 +669,16 @@ impl Parser<'_> {
                     } else {
                         format!("{} then ", parts.join(", then "))
                     };
-                    match self.unit_call_value_step(false) {
+                    let unit_step = self.unit_call_value_step(false).or_else(|| {
+                        if self.in_return_value()
+                            && (!self.function_returns_value || self.function_is_main)
+                        {
+                            Some("add `)` to close the call, write `;` after it, move the call before the `return`, and write `return;` without a value".to_string())
+                        } else {
+                            None
+                        }
+                    });
+                    match unit_step {
                         Some(step) => {
                             let suffix = format!("{mismatch}{args}{step}");
                             let suffix = if args.is_empty() {
@@ -650,10 +730,35 @@ impl Parser<'_> {
                     );
                     self.eof_help_with_outer("`)`", &suffix)
                 }
-                Some(sig) if given > sig.params.len() => self.eof_help_with_outer(
-                    "`)`",
-                    "remove the extra argument and add `)` to close the argument list",
-                ),
+                Some(sig) if given > sig.params.len() => {
+                    let mut base =
+                        "remove the extra argument and add `)` to close the argument list"
+                            .to_string();
+                    // A unit callee in a `return` value of a unit or `main`
+                    // function still needs the move to a statement and
+                    // `return;` (review33 P2-08).
+                    if sig.returns.is_none()
+                        && self.calls.len() == 1
+                        && self.condition_base().is_none()
+                        && self.in_return_value()
+                    {
+                        if self.function_returns_value && !self.function_is_main {
+                            let (declared, sample) = match self.function_return_type {
+                                Some(Type::Int) => ("Int", "0"),
+                                Some(Type::Bool) => ("Bool", "false"),
+                                None => ("", ""),
+                            };
+                            base.push_str(&format!(
+                                ", write `;` after it, move the call before the `return`, and return a value of type `{declared}` (such as `{sample}`)"
+                            ));
+                        } else {
+                            base.push_str(
+                                ", write `;` after it, move the call before the `return`, and write `return;` without a value",
+                            );
+                        }
+                    }
+                    self.eof_help_with_outer("`)`", &base)
+                }
                 Some(sig) => {
                     let mut parts = Vec::new();
                     if let Some((index, expected)) = self.mismatched_argument(given) {
@@ -1095,7 +1200,22 @@ impl Parser<'_> {
                             && !condition_is_print
                             && self.calls.len() == 1
                         {
-                            self.unit_call_value_step(is_print)
+                            self.unit_call_value_step(is_print).or_else(|| {
+                                if self.in_return_value()
+                                    && (!self.function_returns_value || self.function_is_main)
+                                {
+                                    let (noun, before) = if is_print {
+                                        ("`print` call", "`print`")
+                                    } else {
+                                        ("call", "call")
+                                    };
+                                    Some(format!(
+                                        "add `)` to close the {noun}, write `;` after it, move the {before} before the `return`, and write `return;` without a value"
+                                    ))
+                                } else {
+                                    None
+                                }
+                            })
                         } else {
                             None
                         };

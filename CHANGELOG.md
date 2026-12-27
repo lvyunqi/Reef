@@ -535,6 +535,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   argument still names the enclosing call's remaining parameter
   (`pair(1 < (2` adds `, false`). Three repair rows joined the table
   (73 rows in total) with a parser test (review33 P2-04, P2-05 and P2-06).
+  A unit call in a value position still names the move and value when its
+  argument is another call cut off at end of file (`let value = u(n(1`),
+  and a `print` or unit call in the value of a unit or `main` return names
+  the move and `return;` (`return print(1`, `return u(1`), with the
+  returned value in a value function. Four repair rows joined the table
+  (77 rows in total) with a parser test (review33 P2-07 and P2-08).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
