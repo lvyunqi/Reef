@@ -477,6 +477,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   item 9). `docs/development/m1-review.md` records the review32 pass;
   all 48 repair rows were read against their help text and every edit
   matches the help.
+  A call cut off at end of file in a value position now names the step the
+  position still needs: an `Int` result in a `Bool` slot is compared (in
+  parentheses only as an operator operand, so `let b: Bool = n(1` names
+  `== 0` and `!n(1` keeps the parenthesised form), a `Bool` result in an
+  `Int` slot is replaced (`let a: Int = b(1`), a unit call feeding another
+  call's argument moves to a statement and the slot takes a value
+  (`take(u(1`), and a unit call in an operator operand moves and writes
+  the operand type (`1 + u(1`). Five repair rows joined the table (53 rows
+  in total) with a parser test for the five shapes.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

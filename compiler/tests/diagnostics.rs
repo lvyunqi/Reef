@@ -7152,6 +7152,66 @@ fn main() -> Int {
 }
 fn main() { }",
     },
+    Repair {
+        name: "review32_let_bool_int_call",
+        source: "fn n(x: Int) -> Int { x }\nfn main() { let b: Bool = n(1",
+        code: "E0201",
+        line: 2,
+        column: 30,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, then compare the call's result with an `Int` value (such as `== 0`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let b: Bool = n(1", "let b: Bool = n(1) == 0; }")],
+        control: "fn n(x: Int) -> Int { x }\nfn main() { let b: Bool = false; }",
+    },
+    Repair {
+        name: "review32_let_int_bool_call",
+        source: "fn b(x: Int) -> Bool { true }\nfn main() { let a: Int = b(1",
+        code: "E0201",
+        line: 2,
+        column: 29,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, then replace the call with an `Int` value (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let a: Int = b(1", "let a: Int = 0; }")],
+        control: "fn b(x: Int) -> Bool { true }\nfn main() { let a: Int = 1; }",
+    },
+    Repair {
+        name: "review32_operand_bool_int_call",
+        source: "fn n(x: Int) -> Int { x }\nfn main() { let z = !n(1",
+        code: "E0201",
+        line: 2,
+        column: 25,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, then compare the call's result with an `Int` value and put the comparison in parentheses (such as `(n(...) == 0)`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let z = !n(1", "let z = !(n(1) == 0); }")],
+        control: "fn n(x: Int) -> Int { x }\nfn main() { let z = !(n(2) == 0); }",
+    },
+    Repair {
+        name: "review32_unit_call_argument",
+        source: "fn u(x: Int) {} fn take(x: Int) {} fn main() { take(u(1",
+        code: "E0201",
+        line: 1,
+        column: 56,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the call, write `;` after it, move the call before the enclosing call, and pass a value such as `0` instead, add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("take(u(1", "u(1); take(0); }")],
+        control: "fn u(x: Int) {} fn take(x: Int) {} fn main() { u(0); take(1); }",
+    },
+    Repair {
+        name: "review32_unit_call_operand",
+        source: "fn u(x: Int) {} fn main() { let x = 1 + u(1",
+        code: "E0201",
+        line: 1,
+        column: 44,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the call, write `;` after it, move the call before the statement, and write an expression of type `Int` (such as `0`) instead at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let x = 1 + u(1", "u(1); let x = 1 + 0; }")],
+        control: "fn u(x: Int) {} fn main() { let x = 1 + 0; }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7189,7 +7249,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 48, "the repair table has 48 rows");
+    assert_eq!(REPAIRS.len(), 53, "the repair table has 53 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

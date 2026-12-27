@@ -3301,3 +3301,64 @@ fn main() { if !(n(0) == 0) { } }"
         "fn pred(x: Int) -> Bool { true } fn main() { if pred((0)) { } }"
     ));
 }
+
+// a call cut off at end of file in a value position names the step the
+// position still needs: an Int result in a Bool slot is compared (in
+// parentheses only as an operator operand), a Bool result in an Int slot
+// is replaced, a unit call in another call's argument moves, and a unit
+// call in an operator operand moves and writes the operand type.
+#[test]
+fn value_position_call_completion_names_the_position_step() {
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let b: Bool = n(1");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, then compare the call's result with an `Int` value (such as `== 0`) at the end of the file"
+        ) && !d.help.contains("in parentheses"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let b: Bool = n(1) == 0; }"
+    ));
+    let d = parse_err("fn b(x: Int) -> Bool { true } fn main() { let a: Int = b(1");
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, then replace the call with an `Int` value (such as `0`) at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn b(x: Int) -> Bool { true } fn main() { let a: Int = 0; }"
+    ));
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z = !n(1");
+    assert!(
+        d.help.contains("put the comparison in parentheses"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z = !(n(1) == 0); }"
+    ));
+    let d = parse_err("fn u(x: Int) {} fn take(x: Int) {} fn main() { take(u(1");
+    assert!(
+        d.help.contains(
+            "add `)` to close the call, write `;` after it, move the call before the enclosing call, and pass a value such as `0` instead"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn take(x: Int) {} fn main() { u(1); take(0); }"
+    ));
+    let d = parse_err("fn u(x: Int) {} fn main() { let x = 1 + u(1");
+    assert!(
+        d.help.contains(
+            "add `)` to close the call, write `;` after it, move the call before the statement, and write an expression of type `Int` (such as `0`) instead"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn u(x: Int) {} fn main() { u(1); let x = 1 + 0; }"));
+}
