@@ -58,6 +58,22 @@ fn problems(help: &str) -> Vec<&'static str> {
     if help.contains("replace the condition") && help.contains("compare the call's result") {
         out.push("condition replacement beside call comparison");
     }
+    if help.contains("replace the condition") && help.contains("compare the condition") {
+        out.push("condition replacement beside condition comparison");
+    }
+    if help.matches("move the call before the condition").count() > 1 {
+        out.push("condition move named twice");
+    }
+    if help
+        .matches("move the `print` statement before the condition")
+        .count()
+        > 1
+    {
+        out.push("print condition move named twice");
+    }
+    if help.matches("replace the condition").count() > 1 {
+        out.push("condition replacement named twice");
+    }
     if help.contains("at the end of the file at the end of the file") {
         out.push("end of file phrase repeated");
     }
@@ -230,6 +246,25 @@ fn completion_help_has_no_contradictions_across_operator_shapes() {
         "n((1",
         "b((1",
         "u((1",
+        "u(u(1",
+        "u(u(1,",
+        "u(u(true",
+        "u(u(true,",
+        "u(print(1",
+        "u(print(1,",
+        "print(u(1",
+        "print(u(1,",
+        "u(1, true",
+        "u(1, true,",
+        "u(u(print(1",
+        "u(u(print(1,",
+        "print(print(1",
+        "print(print(1,",
+        "1 + u(u(1",
+        "1 + u(print(1",
+        "1 + u(print(1,",
+        "!u(u(1",
+        "!print(1",
     ];
     let mut prefixes = Vec::new();
     for decl in decls {
