@@ -9,6 +9,7 @@ adopts it (see [GOVERNANCE.md](../../GOVERNANCE.md) section 3).
 | --- | --- | --- |
 | [0001](0001-initial-proposal.md) | Reef: initial design proposal | Draft for review |
 | [0002](0002-language-and-tooling.md) | Language and tools for reviewable changes | Draft for review |
+| [0003](0003-structured-repair-actions.md) | Structured repair actions for diagnostics | Draft for review |
 
 Start with 0002 for current design questions and the
 [delivery plan](../development/roadmap.md) for proposed sequencing.

@@ -195,6 +195,24 @@ revision.
   move, and the matching-equality outer step), and the `REQ-072`
   conformance row now names that table's test and the new parser
   completion tests.
+- The review32 pass (#349 to #352) fixed six completion and binding
+  defects a follow-up review reported for `e38628f`: a trailing-comma
+  `print` in a value position names its closer once, the terminal
+  condition move keeps the original call in the checked repair, a nested
+  mixed-type condition chain names the `Int` replacement and still compares
+  the outer call, a group with a replaced inner value still names the
+  enclosing call's parameter, a unit call in a value position names the
+  move and the value, and a re-declaration of the tracked name no longer
+  hides aliases created before it. The two test counters in
+  `main_signature` are thread-local now. Five repair rows joined the
+  table (48 rows in total), and all 48 rows were read against their help
+  text: every edit matches what the help asks for. The review's
+  structured-repair proposal is recorded as
+  [design 0003](../design/0003-structured-repair-actions.md), a draft that
+  changes no M1 rule; the quadratic binding-use rescans for used bindings
+  remain open because a shared walk cannot keep each binding's inferred
+  scope and alias state, and the measured cost on the diagnostic path is
+  recorded there.
 
 ## What this review does not claim
 

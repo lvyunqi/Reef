@@ -467,6 +467,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   (review32 P2-06). The two test counters in `main_signature` are now
   thread-local cells, so parallel tests cannot read each other's counts
   (review32 P3-01).
+  `docs/design/0003-structured-repair-actions.md` records the review32
+  request for structured repair actions: a diagnostic's mechanical edit
+  and the sentence that describes it should come from one description, so
+  a repair-verification row applies the reported edit instead of a
+  hand-written one. It is a draft with provisional `REQ-901` to
+  `REQ-903`, changes no M1 rule and records the measured quadratic cost
+  of the binding-use rescans that remain open (review32 architecture
+  item 9). `docs/development/m1-review.md` records the review32 pass;
+  all 48 repair rows were read against their help text and every edit
+  matches the help.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
@@ -1614,7 +1624,7 @@ states the new limits and the cleanup rule.
   is now a valid tail expression where `print(1)` is, instead of `E1111`
   (REQ-014, REQ-060).
 - A source path that contains a line feed, carriage return, or backslash is
-  escaped as `\\`, `\n`, `\r` in text diagnostics, trap messages, and
+  escaped as `\`, `\n`, `\r` in text diagnostics, trap messages, and
   driver errors, so their line formats hold for any path (REQ-090); JSON
   output keeps the raw path.
 - A function declaration may have at most 1024 parameters: a longer parameter
