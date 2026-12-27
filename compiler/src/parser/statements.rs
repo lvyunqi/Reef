@@ -370,7 +370,7 @@ impl Parser<'_> {
             })
             .or_else(|| self.static_type(&init))
         {
-            self.locals.push((name.clone(), binding_type));
+            self.locals.push(name.clone(), binding_type);
         }
         Ok(Stmt::Let {
             location,
@@ -464,12 +464,7 @@ impl Parser<'_> {
         // The value must fit the visible target binding's type, so an
         // unfinished group in it checks against that type (`x = (true` with `x: Int` names the
         // `Int` replacement instead of closing the group into a type error).
-        let target_type = self
-            .locals
-            .iter()
-            .rev()
-            .find(|(local, _)| local == &name)
-            .map(|(_, ty)| *ty);
+        let target_type = self.locals.get(&name);
         if let Some(required) = target_type {
             self.constraints.push(Constraint {
                 required: Some(required),

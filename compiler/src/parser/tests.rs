@@ -3614,3 +3614,32 @@ fn trailing_comma_operator_conflict_names_the_replacement() {
         "fn n(x: Int) -> Int { x } fn main() { let z: Bool = true; }"
     ));
 }
+
+// the local type index restores the outer binding when an inner block
+// shadows a name with another type, and the lookup stays exact across
+// many bindings.
+#[test]
+fn local_type_index_restores_outer_binding_after_shadowing() {
+    let d = parse_err("fn main() { let x: Bool = true; { let x: Int = 0; } let y: Int = (x");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "replace the value inside the parentheses with an expression of type `Int` (such as `0`)"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn main() { let x: Bool = true; { let x: Int = 0; } let y: Int = (0); }"
+    ));
+    // A parameter is visible to the body, and an inner shadow does not
+    // leak past its block.
+    let d = parse_err("fn f(x: Bool) { let y: Int = (x");
+    assert!(
+        d.help
+            .contains("replace the value inside the parentheses with an expression of type `Int`"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn f(x: Bool) { let y: Int = (0); }\nfn main() { }"));
+}

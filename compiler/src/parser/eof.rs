@@ -352,17 +352,11 @@ impl Parser<'_> {
             ExprKind::Int(_) => Some(HType::Int),
             ExprKind::Bool(_) => Some(HType::Bool),
             ExprKind::Str(_) => None,
-            ExprKind::Var { name, .. } => self
-                .locals
-                .iter()
-                .rev()
-                .find(|(local, _)| local == name)
-                .map(|(_, ty)| *ty)
-                .or_else(|| {
-                    self.declared
-                        .get(name)
-                        .map(|sig| HType::from_declared(sig.returns))
-                }),
+            ExprKind::Var { name, .. } => self.locals.get(name).or_else(|| {
+                self.declared
+                    .get(name)
+                    .map(|sig| HType::from_declared(sig.returns))
+            }),
             ExprKind::Call { name, .. } => self
                 .declared
                 .get(name)

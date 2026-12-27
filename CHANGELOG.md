@@ -514,6 +514,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   when the operator's result conflicts with the value position
   (`let z: Bool = 1 + n(1,`), with the replaced group's `)` accounted too.
   One repair row joined the table (67 rows in total) with a parser test.
+  The parser's local-binding types moved to a hash index (`Locals`), so a
+  variable's type is one lookup instead of a backward scan over every
+  binding; operand-mismatch recording inside operators runs only while a
+  call argument is open, so the normal parse path no longer builds it
+  (review33 P2-01).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
