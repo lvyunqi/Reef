@@ -4092,3 +4092,60 @@ fn replaced_enclosing_call_keeps_only_the_replacing_step() {
         "fn n(x: Int) -> Int { x } fn b(x: Int) -> Bool { true } fn main() { if n(0) == 0 { } }"
     ));
 }
+
+// A trailing comma on a unit call inside a condition names the move and the
+// condition replacement, and a nested unit call in a value position names
+// the move before the enclosing call and the value that position owes.
+#[test]
+fn trailing_comma_condition_and_unit_call_completions() {
+    let d = parse_err("fn u(x: Int) {} fn main() { if 1 + u(1,");
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(
+        d.help,
+        "remove the `,` after the last argument, add `)` to close the argument list, write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1` at the end of the file, then write `{ }` for the block after the condition, then close the remaining open blocks or parentheses with `}`."
+    );
+    assert!(checks("fn u(x: Int) {} fn main() { u(1); if 0 < 1 { } }"));
+
+    let d = parse_err("fn u(x: Int) {} fn main() { if 1 + u(print(1,");
+    assert_eq!(
+        d.help,
+        "write an argument after `,` (such as `0`), add `)` to close the `print` call, move the `print(...)` statement before the condition, and pass a value such as `0` instead, add `)` to close the argument list, write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1` at the end of the file, then write `{ }` for the block after the condition, then close the remaining open blocks or parentheses with `}`."
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn main() { print(1, 0); u(0); if 0 < 1 { } }"
+    ));
+
+    let d = parse_err("fn u(x: Int) {} fn main() { let z: Bool = u(u(1,");
+    assert_eq!(
+        d.help,
+        "remove the `,` after the last argument, then add `)` to close the call, write `;` after it, move the call before the enclosing call, and pass a value such as `0` instead, add `)` to close the argument list, write `;` after it, move the call before the `let`, and initialize the variable with a value of type `Bool` (such as `false`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn main() { u(1); u(0); let z: Bool = false; }"
+    ));
+
+    let d = parse_err("fn u(x: Int) {} fn main() { let z: Bool = u(1, true");
+    assert_eq!(
+        d.help,
+        "remove the extra argument and add `)` to close the argument list, write `;` after it, move the call before the `let`, and initialize the variable with a value of type `Bool` (such as `false`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn main() { u(1); let z: Bool = false; }"
+    ));
+
+    let d = parse_err("fn u(x: Int) {} fn main() { let z: Bool = 1 + print(1");
+    assert_eq!(
+        d.help,
+        "add `)` to close the `print` call, write `;` after it, move the `print` before the statement, and replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn main() { print(1); let z: Bool = true; }"
+    ));
+
+    let d = parse_err("fn u(x: Int) {} fn main() { print(u(true,");
+    assert_eq!(
+        d.help,
+        "remove the `,` after the last argument, then replace argument 1 with a value of type `Int` (such as `0`), then add `)` to close the call, write `;` after it, move the call before the enclosing call, and pass a value such as `0` instead at the end of the file, and close the remaining open blocks or parentheses with `)`, `;` and `}`."
+    );
+    assert!(checks("fn u(x: Int) {} fn main() { u(0); print(0); }"));
+}

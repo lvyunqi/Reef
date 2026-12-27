@@ -245,7 +245,15 @@ expression's own shape:
   callee, and for a declared callee reads its arity and parameter types:
   `pair(1` names the missing `, 0`, `g(1` on a zero-parameter callee names
   removing the extra argument, and a `print` nested as an argument of
-  another call names moving the statement and passing a value. An
+  another call names moving the statement and passing a value. A trailing
+  comma on a unit call inside a condition names the move and the condition
+  replacement once (`if 1 + u(1,`), and a nested unit call in a value
+  position names the move before the enclosing call and the value the
+  position owes (`let z: Bool = u(u(1,`); an over-full unit call in a
+  value position still names the move and the value (`let z: Bool = u(1,
+  true`), and a `print` inside an operator whose result conflicts with the
+  position names the outer position's type (`let z: Bool = 1 + print(1`).
+  An
   end-of-file position that M1 restricts further names the restriction:
   `fn main(` asks for `) {}`, and a parameter list that already reached the
   limit of 1024 names removing the trailing comma or the extra parameter

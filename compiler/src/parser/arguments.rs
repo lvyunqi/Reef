@@ -207,6 +207,7 @@ impl Parser<'_> {
                             !is_print && sig.as_ref().is_some_and(|s| s.returns.is_none());
                         let value_print_step = if (is_print || is_unit_call)
                             && !condition_is_print
+                            && self.condition_base().is_none()
                             && self.calls.len() == 1
                         {
                             self.unit_call_value_step(is_print).or_else(|| {
@@ -230,6 +231,25 @@ impl Parser<'_> {
                         };
                         if let Some(step) = &value_print_step {
                             suffix.push_str(&format!(", {step}"));
+                        }
+                        // A unit call feeding another call's argument cannot
+                        // stay a value: it closes, moves to a statement before
+                        // the enclosing call, and the enclosing slot takes a
+                        // value, as the non-trailing path names it.
+                        let nested_unit_step = if !is_print
+                            && self.calls.len() >= 2
+                            && self.condition_base().is_none()
+                            && sig.as_ref().is_some_and(|s| s.returns.is_none())
+                        {
+                            Some(format!(
+                                "add `)` to close the call, write `;` after it, move the call before the enclosing call, and {}",
+                                self.enclosing_slot_value()
+                            ))
+                        } else {
+                            None
+                        };
+                        if let Some(step) = &nested_unit_step {
+                            suffix.push_str(&format!(", then {step}"));
                         }
                         let (local_step, condition_step) =
                             if condition_is_print || value_print_step.is_some() {
@@ -303,7 +323,7 @@ impl Parser<'_> {
                             .as_ref()
                             .map(|(_, parens)| *parens)
                             .unwrap_or(0);
-                        let condition = if local_step == Some(MOVE_CALL_STEP) {
+                        let condition = if local_step == Some(MOVE_CALL_STEP) || tail_terminal {
                             String::new()
                         } else {
                             condition_step
@@ -320,7 +340,10 @@ impl Parser<'_> {
                         } else {
                             tail
                         };
-                        let current_named = if nested_print || value_print_step.is_some() {
+                        let current_named = if nested_print
+                            || value_print_step.is_some()
+                            || nested_unit_step.is_some()
+                        {
                             // The move sentence above already names the
                             // `print` call's `)`: one for a nested `print` and
                             // one for the value-position step.

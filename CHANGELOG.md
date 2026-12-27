@@ -62,6 +62,19 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- Trailing-comma completion inside a condition names the move and the
+  condition replacement once (`if 1 + u(1,` now matches the non-trailing
+  path instead of saying to move the call before the statement), and a
+  nested `print` inside such a condition no longer repeats the condition
+  step. A nested unit call in a value position names the move before the
+  enclosing call and the value that position owes (`let z: Bool = u(u(1,`),
+  an over-full unit call in a value position names the move and the value
+  (`let z: Bool = u(1, true`), a `print` inside a conflicting operator
+  names the outer position's type (`let z: Bool = 1 + print(1`), and a
+  trailing-comma nested argument names its type fix before the move
+  (`print(u(true,`). Six repair rows joined the table (89 rows in total)
+  with one parser test.
+
 - A completion inside nested calls no longer repeats an inner step when an
   enclosing call frame is replaced as a whole: `b(b((1`, `b(b(true,` and
   `n(b(b(1` name the replacing frame once, and the frames outside it still

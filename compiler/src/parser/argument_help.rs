@@ -691,9 +691,21 @@ impl Parser<'_> {
                         (Some((declared, sample)), ConstraintOrigin::LetInit) => Some(format!(
                             "add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
                         )),
-                        (Some((declared, sample)), ConstraintOrigin::Operand) => Some(format!(
-                            "add `)` to close the `print` call, write `;` after it, move the `print` before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
-                        )),
+                        (Some((declared, sample)), ConstraintOrigin::Operand) => {
+                            if let Some(outer) = self.enclosing_result_requirement() {
+                                let (name, sample) = match outer {
+                                    HType::Bool => ("Bool", "true"),
+                                    _ => ("Int", "0"),
+                                };
+                                Some(format!(
+                                    "add `)` to close the `print` call, write `;` after it, move the `print` before the statement, and replace the expression with a value of type `{name}` (such as `{sample}`)"
+                                ))
+                            } else {
+                                Some(format!(
+                                    "add `)` to close the `print` call, write `;` after it, move the `print` before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
+                                ))
+                            }
+                        }
                         (Some((declared, sample)), ConstraintOrigin::Argument) => Some(format!(
                             "add `)` to close the `print` call, write `;` after it, move the `print` before the call, and pass a value of type `{declared}` (such as `{sample}`) instead"
                         )),
@@ -808,7 +820,41 @@ impl Parser<'_> {
                     // A unit call feeding another call's argument cannot
                     // stay a value: it moves to a statement before the
                     // enclosing call, which then takes a value of its
-                    // parameter type.
+                    // parameter type. Extra or wrongly typed arguments are
+                    // corrected first, as the trailing-comma path names them.
+                    let mut parts: Vec<String> = Vec::new();
+                    let replaces = self.replaces_enclosing_expression()
+                        || self.replaced_enclosing_call().is_some();
+                    if given > sig.params.len() {
+                        let extra = given - sig.params.len();
+                        if extra == 1 {
+                            parts.push("remove the extra argument".to_string());
+                        } else {
+                            parts.push(format!("remove the {extra} extra arguments"));
+                        }
+                    }
+                    if !replaces {
+                        if let Some((index, expected)) = self.mismatched_argument(given) {
+                            let (name, sample) = match expected {
+                                HType::Bool => ("Bool", "false"),
+                                _ => ("Int", "0"),
+                            };
+                            parts.push(format!(
+                                "replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                                index + 1
+                            ));
+                        } else if let Some((index, required)) = self.operand_mismatch_in_argument()
+                        {
+                            let (name, sample) = match required {
+                                HType::Bool => ("Bool", "false"),
+                                _ => ("Int", "0"),
+                            };
+                            parts.push(format!(
+                                "replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                                index + 1
+                            ));
+                        }
+                    }
                     let mut missing = Vec::new();
                     for ty in sig.params.iter().skip(given) {
                         missing.push(match ty {
@@ -825,37 +871,41 @@ impl Parser<'_> {
                             if missing.len() > 1 { "s" } else { "" }
                         )
                     };
-                    let suffix = format!(
+                    parts.push(format!(
                         "{close} to close the call, write `;` after it, move the call before the enclosing call, and {}",
                         self.enclosing_slot_value()
-                    );
+                    ));
+                    let suffix = parts.join(", then ");
                     self.eof_help_with_outer("`)`", &suffix)
                 }
                 Some(sig) if given > sig.params.len() => {
                     let mut base =
                         "remove the extra argument and add `)` to close the argument list"
                             .to_string();
-                    // A unit callee in a `return` value of a unit or `main`
-                    // function still needs the move to a statement and
-                    // `return;`.
+                    // A unit callee in a value position still needs the move
+                    // to a statement and the value that position owes, as the
+                    // trailing-comma path names it.
                     if sig.returns.is_none()
                         && self.calls.len() == 1
                         && self.condition_base().is_none()
-                        && self.in_return_value()
                     {
-                        if self.function_returns_value && !self.function_is_main {
-                            let (declared, sample) = match self.function_return_type {
-                                Some(Type::Int) => ("Int", "0"),
-                                Some(Type::Bool) => ("Bool", "false"),
-                                None => ("", ""),
-                            };
-                            base.push_str(&format!(
-                                ", write `;` after it, move the call before the `return`, and return a value of type `{declared}` (such as `{sample}`)"
-                            ));
-                        } else {
-                            base.push_str(
-                                ", write `;` after it, move the call before the `return`, and write `return;` without a value",
-                            );
+                        let step = self.unit_call_value_step(false).or_else(|| {
+                            if self.in_return_value()
+                                && (!self.function_returns_value || self.function_is_main)
+                            {
+                                Some(
+                                    "add `)` to close the call, write `;` after it, move the call before the `return`, and write `return;` without a value"
+                                        .to_string(),
+                                )
+                            } else {
+                                None
+                            }
+                        });
+                        if let Some(step) = step
+                            && let Some((_, rest)) = step.split_once(", ")
+                        {
+                            base.push_str(", ");
+                            base.push_str(rest);
                         }
                     }
                     self.eof_help_with_outer("`)`", &base)

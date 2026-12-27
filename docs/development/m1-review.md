@@ -292,6 +292,15 @@ revision.
   enclosing call frame is replaced as a whole, and the frames outside it
   still check their positions against the replacement value. Two repair rows
   joined the table (83 rows in total) with one parser test.
+- A trailing comma on a unit call inside a condition now names the move and
+  the condition replacement once, matching the non-trailing path; a nested
+  `print` in that shape no longer repeats the condition step. A nested unit
+  call in a value position names the move before the enclosing call and the
+  value the position owes, an over-full unit call names the move and the
+  value, a `print` inside a conflicting operator names the outer position's
+  type, and a trailing-comma nested argument names its type fix before the
+  move. Six repair rows joined the table (89 rows in total) with one parser
+  test.
 
 ## What this review does not claim
 
