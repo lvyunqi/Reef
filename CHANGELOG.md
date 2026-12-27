@@ -62,6 +62,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- The fixed-seed random program generator in
+  `compiler/tests/help_invariants.rs` now also draws `else` branches, nested
+  blocks, `loop`, extra declarations and parameters, and runs 20,000
+  programs; every rejected program still has to keep the diagnostic field
+  rules.
+
 - `compiler/tests/help_invariants.rs` gains a declaration-prefix matrix over
   function, parameter, return-type, body and statement prefixes cut off at
   end of file, checked against the same help invariants as the other
