@@ -322,6 +322,9 @@ revision.
   replaced comparison operand whose type differs from the parameter is
   fixed once for the slot. One repair row joined the table (95 rows in
   total) with one parser test.
+- A recursive call whose result feeds an operator inside a discarded
+  nested-block tail keeps the return type, while a bare call in a
+  discarded tail still names removing it; one sema test covers the shapes.
 
 ## What this review does not claim
 
