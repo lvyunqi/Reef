@@ -62,6 +62,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- The three review33 progress markers that had been added back to compiler
+  comments (`review33 P2-07` and `P2-08` in
+  `compiler/src/parser/argument_help.rs`, `review33 P2-09` in
+  `compiler/src/sema/check/binding_use.rs`) were dropped; the explanations
+  around them stay in place and the review round remains recorded in this
+  file. No behavior change.
+
 - M2 preparation: RFC 0006 is opened as a draft for the first M2 data types
   (nominal records, closed variants, explicit option and exhaustive
   `match`) following roadmap order 1 and design 0002, with no M1 rule
