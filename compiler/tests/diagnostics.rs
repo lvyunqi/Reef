@@ -7238,6 +7238,66 @@ fn main() { let z: Bool = false; }",
         control: "fn n(x: Int) -> Int { x }
 fn main() { let z: Int = 1; }",
     },
+    Repair {
+        name: "review32_argument_bool_for_int",
+        source: "fn n(x: Int) -> Int { x } fn main() { let z = n(true",
+        code: "E0201",
+        line: 1,
+        column: 53,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "replace argument 1 with a value of type `Int` (such as `0`), then add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("n(true", "n(0); }")],
+        control: "fn n(x: Int) -> Int { x } fn main() { let z = n(1); }",
+    },
+    Repair {
+        name: "review32_argument_unit_callee",
+        source: "fn take(x: Int) {} fn main() { take(true",
+        code: "E0201",
+        line: 1,
+        column: 41,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "replace argument 1 with a value of type `Int` (such as `0`) then add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("take(true", "take(0); }")],
+        control: "fn take(x: Int) {} fn main() { take(1); }",
+    },
+    Repair {
+        name: "review32_argument_trailing_comma",
+        source: "fn take(x: Int) {} fn main() { take(true,",
+        code: "E0201",
+        line: 1,
+        column: 42,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "remove the `,` after the last argument, then replace argument 1 with a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `)`, `;` and `}`.",
+        edits: &[("take(true,", "take(0); }")],
+        control: "fn take(x: Int) {} fn main() { take(2); }",
+    },
+    Repair {
+        name: "review32_argument_second_parameter",
+        source: "fn n(x: Int, y: Bool) -> Int { x } fn main() { let z = n(1, 2",
+        code: "E0201",
+        line: 1,
+        column: 62,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "replace argument 2 with a value of type `Bool` (such as `false`), then add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("n(1, 2", "n(1, false); }")],
+        control: "fn n(x: Int, y: Bool) -> Int { x } fn main() { let z = n(0, true); }",
+    },
+    Repair {
+        name: "review32_argument_int_for_bool",
+        source: "fn n(x: Bool) -> Bool { x } fn main() { let z = n(1",
+        code: "E0201",
+        line: 1,
+        column: 52,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "replace argument 1 with a value of type `Bool` (such as `false`), then add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("n(1", "n(false); }")],
+        control: "fn n(x: Bool) -> Bool { x } fn main() { let z = n(true); }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7275,7 +7335,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 55, "the repair table has 55 rows");
+    assert_eq!(REPAIRS.len(), 60, "the repair table has 60 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(
