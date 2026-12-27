@@ -425,6 +425,14 @@ impl Parser<'_> {
     /// a mismatched literal is named first.
     pub(super) fn eof_grouped_value_help(&self, inner: &Expr) -> String {
         let tail = self.eof_grouped_value_tail(inner);
+        // The tail already names the inner replacement when the literal or
+        // unit call does not fit the declared return type, so the prefix is
+        // only added when it does not.
+        if tail.contains("replace the value inside the parentheses")
+            || tail.contains("replace the unfinished parenthesised expression")
+        {
+            return tail;
+        }
         match self.group_inner_replacement(inner) {
             Some(prefix) => {
                 let mut chars = tail.chars();
@@ -540,6 +548,11 @@ impl Parser<'_> {
     /// value under an enclosing operator or call slot is replaced first.
     pub(super) fn eof_grouped_nested_help(&self, inner: &Expr) -> String {
         let tail = self.eof_grouped_nested_tail(inner);
+        if tail.contains("replace the value inside the parentheses")
+            || tail.contains("replace the unfinished parenthesised expression")
+        {
+            return tail;
+        }
         match self.group_inner_replacement(inner) {
             Some(prefix) => {
                 let mut chars = tail.chars();
