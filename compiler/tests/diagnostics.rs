@@ -7067,6 +7067,57 @@ fn main() { }",
         )],
         control: "fn id(x: Int) -> Int { x }\nfn main() { let result: Int = 0; print(id(1) == 0); }",
     },
+    Repair {
+        name: "review32_bool_call_in_int_slot",
+        source: "fn n(x: Int) -> Int { x }\nfn pred(x: Int) -> Bool { true }\nfn main() { if !n(pred(1",
+        code: "E0201",
+        line: 3,
+        column: 25,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, then replace the call with an `Int` value (such as `0`), add `)` to close the argument list, then compare the call's result with an `Int` value and put the comparison in parentheses (such as `(n(...) == 0)`) at the end of the file, then write `{ }` for the block after the condition, then close the remaining open blocks or parentheses with `}`.",
+        edits: &[("if !n(pred(1", "if !(n(0) == 0) { } }")],
+        control: "fn n(x: Int) -> Int { x }
+fn pred(x: Int) -> Bool { true }
+fn main() { if !(n(1) == 0) { } }",
+    },
+    Repair {
+        name: "review32_group_replacement_keeps_enclosing_parameter",
+        source: "fn pair(x: Int, y: Bool) {}\nfn main() { pair((true",
+        code: "E0201",
+        line: 2,
+        column: 23,
+        message: "expected `)` to close the parenthesised expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "replace the value inside the parentheses with an expression of type `Int` (such as `0`), write `)` to close the parenthesised expression, add `, false` for the remaining parameter and `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("pair((true", "pair((0), false); }")],
+        control: "fn pair(x: Int, y: Bool) {}
+fn main() { pair((1), true); }",
+    },
+    Repair {
+        name: "review32_unit_call_initializer",
+        source: "fn u(x: Int) {} fn main() { let value = u(1",
+        code: "E0201",
+        line: 1,
+        column: 44,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the call, write `;` after it, move the call before the `let`, and initialize the variable with a value such as `0` at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let value = u(1", "u(1); let value = 0; }")],
+        control: "fn u(x: Int) {} fn main() { let value = 0; }",
+    },
+    Repair {
+        name: "review32_unit_call_return",
+        source: "fn u(x: Int) {} fn main() {} fn f() -> Int { return u(1",
+        code: "E0201",
+        line: 1,
+        column: 56,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the call, write `;` after it, move the call before the `return`, and return a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `}`.",
+        edits: &[("return u(1", "u(1); return 0; }")],
+        control: "fn u(x: Int) {} fn main() {} fn f() -> Int { u(0); return 1; }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7104,7 +7155,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 43, "the repair table has 43 rows");
+    assert_eq!(REPAIRS.len(), 47, "the repair table has 47 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

@@ -600,11 +600,15 @@ impl Parser<'_> {
                 return self.eof_replace_expression_help(&replacement, parens);
             }
             if let Some(prefix) = self.group_inner_replacement(inner) {
-                let base = self.eof_help(
-                    "`)` to close the parenthesised expression",
-                    "write `)` to close the parenthesised expression",
-                    &[],
-                );
+                let base = self
+                    .eof_group_replacement_help("write `)` to close the parenthesised expression")
+                    .unwrap_or_else(|| {
+                        self.eof_help(
+                            "`)` to close the parenthesised expression",
+                            "write `)` to close the parenthesised expression",
+                            &[],
+                        )
+                    });
                 let mut chars = base.chars();
                 let first: String = chars
                     .by_ref()
@@ -634,11 +638,15 @@ impl Parser<'_> {
                 return self.eof_replace_expression_help(&replacement, parens);
             }
             if let Some(prefix) = self.group_inner_replacement(inner) {
-                let base = self.eof_help(
-                    "`)` to close the parenthesised expression",
-                    "write `)` to close the parenthesised expression",
-                    &[],
-                );
+                let base = self
+                    .eof_group_replacement_help("write `)` to close the parenthesised expression")
+                    .unwrap_or_else(|| {
+                        self.eof_help(
+                            "`)` to close the parenthesised expression",
+                            "write `)` to close the parenthesised expression",
+                            &[],
+                        )
+                    });
                 let mut chars = base.chars();
                 let first: String = chars
                     .by_ref()
@@ -665,11 +673,15 @@ impl Parser<'_> {
             return self.eof_replace_expression_help(&replacement, parens);
         }
         if let Some(prefix) = self.group_inner_replacement(inner) {
-            let base = self.eof_help(
-                "`)` to close the parenthesised expression",
-                "write `)` to close the parenthesised expression",
-                &[],
-            );
+            let base = self
+                .eof_group_replacement_help("write `)` to close the parenthesised expression")
+                .unwrap_or_else(|| {
+                    self.eof_help(
+                        "`)` to close the parenthesised expression",
+                        "write `)` to close the parenthesised expression",
+                        &[],
+                    )
+                });
             let mut chars = base.chars();
             let first: String = chars
                 .by_ref()

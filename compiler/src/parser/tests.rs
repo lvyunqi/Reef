@@ -3032,15 +3032,17 @@ fn main() { if !n(n(n(1",
 fn main() { if !(n(n(n(1))) == 0) { } }"
     ));
 
-    // An inner Bool call feeding an Int slot still compares nothing: the
-    // inner result is already the outer parameter's type.
+    // An inner Bool call feeding an Int slot is replaced there, and the
+    // outer Int call is still compared for the Bool the operator needs.
     let d = parse_err(
         "fn n(x: Int) -> Int { x }
 fn pred(x: Int) -> Bool { true }
 fn main() { if !n(pred(1",
     );
     assert!(
-        !d.help.contains("compare the call's result") && !d.help.contains("compare the condition"),
+        d.help.contains(
+            "then replace the call with an `Int` value (such as `0`), add `)` to close the argument list, then compare the call's result with an `Int` value and put the comparison in parentheses (such as `(n(...) == 0)`)"
+        ),
         "{}",
         d.help
     );
@@ -3194,4 +3196,108 @@ fn trailing_comma_print_value_step_names_one_closer() {
         assert_eq!(d.help, expected, "{source}");
         assert!(checks(repaired), "{repaired}");
     }
+}
+
+// a Bool call feeding an Int slot is replaced there and the outer Int call
+// is still compared for the Bool the operator needs; a unit call in a value
+// position names moving it and the value; a group with a replaced inner
+// value still names the enclosing call's remaining parameter.
+#[test]
+fn review32_value_and_group_completions() {
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn pred(x: Int) -> Bool { true }
+fn main() { if !n(pred(1",
+    );
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "then replace the call with an `Int` value (such as `0`), add `)` to close the argument list, then compare the call's result with an `Int` value and put the comparison in parentheses (such as `(n(...) == 0)`)"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn pred(x: Int) -> Bool { true }
+fn main() { if !(n(0) == 0) { } }"
+    ));
+
+    // A unit call in a value position moves to a statement and leaves a value.
+    let d = parse_err("fn u(x: Int) {} fn main() { let value = u(1");
+    assert!(
+        d.help.contains(
+            "add `)` to close the call, write `;` after it, move the call before the `let`, and initialize the variable with a value such as `0`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn u(x: Int) {} fn main() { u(1); let value = 0; }"));
+    let d = parse_err("fn u(x: Int) {} fn main() { let value: Int = u(1");
+    assert!(
+        d.help
+            .contains("initialize the variable with a value of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn main() { u(1); let value: Int = 0; }"
+    ));
+    let d = parse_err("fn u(x: Int) {} fn main() { let mut x = 0; x = u(1");
+    assert!(
+        d.help.contains(
+            "move the call before the assignment, and assign a value of type `Int` (such as `0`)"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn main() { let mut x = 0; u(1); x = 0; }"
+    ));
+    let d = parse_err("fn u(x: Int) {} fn main() {} fn f() -> Int { return u(1");
+    assert!(
+        d.help.contains(
+            "move the call before the `return`, and return a value of type `Int` (such as `0`)"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn main() {} fn f() -> Int { u(1); return 0; }"
+    ));
+    // A trailing comma on the same unit call names the argument and the move.
+    let d = parse_err("fn u(x: Int) {} fn main() { let mut x = 0; x = u(1,");
+    assert!(
+        d.help.contains("remove the `,` after the last argument")
+            && d.help.contains("move the call before the assignment"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn main() { let mut x = 0; u(1); x = 0; }"
+    ));
+
+    // A replaced inner value still names the enclosing call's parameter.
+    let d = parse_err("fn pair(x: Int, y: Bool) {} fn main() { pair((true");
+    assert!(
+        d.help.contains(
+            "replace the value inside the parentheses with an expression of type `Int` (such as `0`), write `)` to close the parenthesised expression, add `, false` for the remaining parameter and `)` to close the argument list at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn pair(x: Int, y: Bool) {} fn main() { pair((0), false); }"
+    ));
+    let d = parse_err("fn pred(x: Int) -> Bool { true } fn main() { if pred((true");
+    assert!(
+        d.help.contains(
+            "replace the value inside the parentheses with an expression of type `Int` (such as `0`), write `)` to close the parenthesised expression, add `)` to close the argument list at the end of the file, then write `{ }` for the block after the condition"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn pred(x: Int) -> Bool { true } fn main() { if pred((0)) { } }"
+    ));
 }
