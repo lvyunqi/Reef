@@ -2865,7 +2865,7 @@ fn main() { m(n(1, 0), 0); }"
 
 // a group inside a call argument completes in source order: the inner call
 // closes, then the group, then the enclosing call's remaining parameter and
-// closer (review31 P2-02).
+// closer.
 #[test]
 fn group_inside_a_call_closes_before_the_enclosing_parameter() {
     let d = parse_err(
@@ -2949,7 +2949,7 @@ fn main() { pair((1), false); }"
 
 // every call on a nested condition chain checks its own result against the
 // position around it, so the outermost call still compares its Int result
-// for the Bool the operator needs (review31 P2-03).
+// for the Bool the operator needs.
 #[test]
 fn nested_condition_call_checks_each_enclosing_call_result() {
     let d = parse_err(
@@ -3066,5 +3066,98 @@ fn main() { if pred(n(1",
         "fn n(x: Int) -> Int { x }
 fn pred(x: Int) -> Bool { true }
 fn main() { if pred(n(1)) { } }"
+    ));
+}
+
+// a call that moves out of the condition replaces the whole condition, so
+// the calls further out close with it: their closers and steps are neither
+// named nor owed.
+#[test]
+fn a_moved_call_drops_the_enclosing_call_completion() {
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn u(x: Int) {}
+fn main() { if !n(u(1",
+    );
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`"
+        ) && !d.help.contains("compare the call's result")
+            && !d.help.contains("add `)` to close the argument list at the end of the file"),
+        "{}",
+        d.help
+    );
+    assert!(
+        d.help
+            .contains("close the remaining open blocks or parentheses with `}`."),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn u(x: Int) {}
+fn main() { print(1); if 0 < 1 { } }"
+    ));
+
+    // The same shape with a trailing comma keeps the current call's closer
+    // and drops the enclosing one.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn u(x: Int) {}
+fn main() { if !n(u(1,",
+    );
+    assert!(
+        d.help.contains("remove the `,` after the last argument")
+            && d.help.contains("move the call before the condition")
+            && !d
+                .help
+                .contains("add `)` to close the argument list at the end of the file"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn u(x: Int) {}
+fn main() { print(1); if 0 < 1 { } }"
+    ));
+
+    // A group between the calls is discarded with the replaced condition
+    // too: its closer is not owed.
+    let d = parse_err(
+        "fn u(x: Int) {}
+fn pred(x: Int) -> Bool { true }
+fn main() { if pred((u(1",
+    );
+    assert!(
+        d.help.contains("move the call before the condition")
+            && !d.help.contains("parenthesised expression")
+            && d.help
+                .contains("close the remaining open blocks or parentheses with `}`."),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn u(x: Int) {}
+fn pred(x: Int) -> Bool { true }
+fn main() { print(1); if 0 < 1 { } }"
+    ));
+
+    // A `print` feeding an outer `Bool` call moves and closes the outer
+    // call: the condition itself is already `Bool` so nothing is replaced.
+    let d = parse_err(
+        "fn pred(x: Int) -> Bool { true }
+fn main() { if pred(print(1",
+    );
+    assert!(
+        d.help
+            .contains("add `)` to close the argument list at the end of the file")
+            && !d.help.contains("replace the condition"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn pred(x: Int) -> Bool { true }
+fn main() { print(1); if pred(0) { } }"
     ));
 }
