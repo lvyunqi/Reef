@@ -62,6 +62,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- An enclosing call frame past its declared arity now names removing the
+  extra argument (`let z = n2(1, 2, n(1` with two parameters), and an
+  enclosing unit call that feeds another call's argument list names its
+  move to a statement and the value that slot needs (`take(u(n(1`,
+  `let z: Bool = u(u(u(1`). Both were found by an expanded 200,000-program
+  random scan; a replaced enclosing frame still names only its own edit.
+  Three repair rows joined the table (93 rows in total) with one parser
+  test.
+
 - A trailing comma after an operand whose comparison result mismatches the
   parameter (`pair(1 != true, `) now names the argument replacement once:
   the operand-mismatch and argument-mismatch branches no longer both emit

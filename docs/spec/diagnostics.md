@@ -260,7 +260,10 @@ expression's own shape:
   past the limit instead of completing one that `E0205` rejects; a trailing
   comma after an operand whose comparison result mismatches the parameter
   names the argument replacement once (`pair(1 != true,` does not repeat
-  it);
+  it); an enclosing call frame past its declared arity names removing the
+  extra argument (`let z = n2(1, 2, n(1`), and an enclosing unit call that
+  feeds another call's argument list names its move to a statement and the
+  value the slot needs (`take(u(n(1`, `let z: Bool = u(u(u(1`);
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a
