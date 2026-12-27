@@ -3161,3 +3161,37 @@ fn main() { if pred(print(1",
 fn main() { print(1); if pred(0) { } }"
     ));
 }
+
+// a print cut off after a trailing comma in a value position names its own
+// closing parenthesis once: the value step already asks for it, so the owed
+// closer list must not repeat it.
+#[test]
+fn trailing_comma_print_value_step_names_one_closer() {
+    for (source, expected, repaired) in [
+        (
+            "fn main() {} fn f() -> Int { return print(1,",
+            "write an argument after `,` (such as `0`), add `)` to close the `print` call, write `;` after it, move the `print` before the `return`, and return a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `}`.",
+            "fn main() {} fn f() -> Int { print(1, 0); return 0; }",
+        ),
+        (
+            "fn main() { let x = print(1,",
+            "write an argument after `,` (such as `0`), add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value such as `0` at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+            "fn main() { print(1, 0); let x = 0; }",
+        ),
+        (
+            "fn main() { let x: Int = print(1,",
+            "write an argument after `,` (such as `0`), add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+            "fn main() { print(1, 0); let x: Int = 0; }",
+        ),
+        (
+            "fn main() { let mut x = 0; x = print(1,",
+            "write an argument after `,` (such as `0`), add `)` to close the `print` call, write `;` after it, move the `print` before the assignment, and assign a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+            "fn main() { let mut x = 0; print(1, 0); x = 0; }",
+        ),
+    ] {
+        let d = parse_err(source);
+        assert_eq!(d.code, codes::E0201);
+        assert_eq!(d.help, expected, "{source}");
+        assert!(checks(repaired), "{repaired}");
+    }
+}
