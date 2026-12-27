@@ -7703,6 +7703,18 @@ fn main() { }",
         control: "fn pair(x: Int, y: Bool) {} fn main() { pair(2, true); }",
     },
     Repair {
+        name: "review39_argument_replacement_uses_parameter_type",
+        source: "fn pair(x: Int, y: Bool) {} fn main() { pair(true != 1, ",
+        code: "E0201",
+        line: 1,
+        column: 58,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write an argument after `,` (such as `false`), then replace argument 1 with a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `)`, `;` and `}`.",
+        edits: &[("pair(true != 1, ", "pair(0, false); }")],
+        control: "fn pair(x: Int, y: Bool) {} fn main() { pair(3, true); }",
+    },
+    Repair {
         name: "review38_overfull_enclosing_frame",
         source: "fn n(x: Int) -> Int { x } fn n2(x: Int, y: Int) -> Int { x } fn main() { let z = n2(1, 2, n(1",
         code: "E0201",
@@ -7778,7 +7790,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 94, "the repair table has 94 rows");
+    assert_eq!(REPAIRS.len(), 95, "the repair table has 95 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

@@ -317,6 +317,11 @@ revision.
   distinct, and placing the shadow at the body start keeps a loop that
   assigns the parameter terminating where a per-iteration shadow would reset
   every pass. One repair row joined the table (94 rows in total).
+- A whole-argument replacement names the declared parameter type rather
+  than an operator operand type (`pair(true != 1,` names `Int`); a
+  replaced comparison operand whose type differs from the parameter is
+  fixed once for the slot. One repair row joined the table (95 rows in
+  total) with one parser test.
 
 ## What this review does not claim
 

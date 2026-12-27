@@ -62,6 +62,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- A whole-argument replacement now names the declared parameter type
+  rather than an operator operand type: `pair(true != 1,` used to name
+  `Bool` for the `Int` slot, which would still fail the check. The
+  replacement is an `Int` value (`0`) as the slot requires, matching
+  `pair(1 != true,`. One repair row joined the table (95 rows in total)
+  with one parser test.
+
 - An assignment to a parameter now names a mutable local that shadows it
   (`let mut a = a;`) at the start of the function body instead of asking to
   declare the binding as `let mut a = ...;`, which a parameter list cannot
