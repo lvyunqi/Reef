@@ -331,6 +331,13 @@ revision.
   empty-argument completion and `print(` in a value position shares the
   same context analysis through one `print_move_step` helper. One repair
   row joined the table (96 rows in total) with one parser test.
+- A `let` that shadows a removed `main` parameter now hides it: a body
+  that only uses the shadow needs no replacement binding and a shadowed
+  parameter is not marked mutable by an assignment to the shadow, while
+  the shadowing initializer still reads the parameter and a shadow in a
+  nested block ends with that block. `collect_param_uses` replaces the
+  name-only `collect_used_names` scan. One repair row joined the table
+  (97 rows in total) with one sema test.
 
 ## What this review does not claim
 

@@ -62,6 +62,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- A `let` that shadows a removed `main` parameter now hides it: a body
+  whose only uses are the shadow needs no replacement binding, and an
+  assignment to the shadow does not mark the removed parameter mutable
+  (`fn main(x: Int) { let mut x = x; x = 2; }` names `let x = 0;`). The
+  shadowing initializer still reads the parameter and a shadow inside a
+  nested block ends with that block. One repair row joined the table (97
+  rows in total) with one sema test.
+
 - A `print` cut off before its `(` (`let x: Bool = print`) now names the
   move to a statement and the value the position needs, instead of only
   suggesting `()` which leaves `E1111`; a standalone `print` statement

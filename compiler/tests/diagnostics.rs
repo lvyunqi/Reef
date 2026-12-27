@@ -7765,6 +7765,18 @@ fn main() { }",
         edits: &[("let x: Bool = print", "print(); let x: Bool = false; }")],
         control: "fn main() { print(0); let x: Bool = true; }",
     },
+    Repair {
+        name: "review41_main_param_shadow_uses",
+        source: "fn main(x: Int) { let mut x = x; x = 2; }",
+        code: "E1006",
+        line: 1,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and declare `let x = 0;` inside `main` before its use.",
+        edits: &[("fn main(x: Int) {", "fn main() { let x = 0;")],
+        control: "fn main() { let x = 1; let mut x = x; x = 3; }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7802,7 +7814,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 96, "the repair table has 96 rows");
+    assert_eq!(REPAIRS.len(), 97, "the repair table has 97 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(
