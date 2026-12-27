@@ -139,6 +139,26 @@ fn diagnostic_of(source: &str) -> Option<reef::diag::Diagnostic> {
     }
 }
 
+/// Returns the help of the diagnostic the checker reports for a complete
+/// program. Panics when the source fails to lex or parse, so a matrix that
+/// means to exercise the checker cannot silently test the parser instead.
+fn checker_help_of(source: &str) -> Option<String> {
+    let tokens = match lex(source) {
+        Ok(tokens) => tokens,
+        Err(diagnostic) => panic!("lex failed on {source:?}: {}", diagnostic.message),
+    };
+    let program = match parse(&tokens) {
+        Ok(program) => program,
+        Err(diagnostic) => {
+            panic!("parse failed on {source:?}: {}", diagnostic.message)
+        }
+    };
+    match check(&program) {
+        Ok(_) => None,
+        Err(diagnostic) => Some(diagnostic.help),
+    }
+}
+
 fn check_all(prefixes: &[String]) -> usize {
     let mut seen = 0;
     for source in prefixes {
@@ -401,30 +421,35 @@ fn completion_help_has_no_contradictions_for_tail_and_group_shapes() {
 // The checker's operator and comparison help uses the same invariants:
 // no repeated or contradictory edit, no misplaced punctuation and no
 // unbalanced code span across positions and nested operator shapes.
+// The checker's operator and comparison help uses the same invariants:
+// no repeated or contradictory edit, no misplaced punctuation and no
+// unbalanced code span across positions and nested operator shapes. Every
+// program is complete and syntactically valid, so each case really reaches
+// the checker; a parser or lexer failure panics instead of being counted.
 #[test]
 fn checker_help_has_no_contradictions_across_operator_positions() {
     let decls = [
-        "fn g() { } ",
-        "fn g() { } fn n(x: Int) -> Int { x } ",
-        "fn g() { } fn b(x: Int) -> Bool { true } ",
-        "fn g() { } fn u(x: Int) {} ",
+        "fn g() { } fn take(x: Bool) { } fn pair(x: Int, y: Bool) { } ",
+        "fn g() { } fn n(x: Int) -> Int { x } fn take(x: Bool) { } fn pair(x: Int, y: Bool) { } ",
+        "fn g() { } fn b(x: Int) -> Bool { true } fn take(x: Bool) { } fn pair(x: Int, y: Bool) { } ",
+        "fn g() { } fn u(x: Int) {} fn take(x: Bool) { } fn pair(x: Int, y: Bool) { } ",
     ];
     let heads = [
-        "fn main() { ",
-        "fn main() { print(",
-        "fn main() { let x = ",
-        "fn main() { let x: Int = ",
-        "fn main() { let x: Bool = ",
-        "fn main() { let mut x = 0; x = ",
-        "fn main() { if ",
-        "fn main() { while ",
-        "fn main() { return ",
-        "fn f() -> Bool { return ",
-        "fn f() -> Int { return ",
-        "fn f() -> Bool { ",
-        "fn f() -> Int { ",
-        "fn main() { take(",
-        "fn main() { pair(",
+        ("fn main() { print(", "); }"),
+        ("fn main() { let x = ", "; }"),
+        ("fn main() { let x: Int = ", "; }"),
+        ("fn main() { let x: Bool = ", "; }"),
+        ("fn main() { let mut x = 0; x = ", "; }"),
+        ("fn main() { if ", " { } }"),
+        ("fn main() { while ", " { } }"),
+        ("fn main() { return ", "; }"),
+        ("fn f() -> Bool { return ", "; } fn main() { }"),
+        ("fn f() -> Int { return ", "; } fn main() { }"),
+        ("fn f() -> Bool { ", " } fn main() { }"),
+        ("fn f() -> Int { ", " } fn main() { }"),
+        ("fn main() { take(", "); }"),
+        ("fn main() { pair(", ", false); }"),
+        ("fn main() { pair(1, ", "); }"),
     ];
     let tails = [
         "g()",
@@ -462,7 +487,6 @@ fn checker_help_has_no_contradictions_across_operator_positions() {
         "b(g())",
         "u(g())",
         "u(g() + 1)",
-        "g() + 1, g()",
         "1 + g() + true",
         "g() + 1 + true",
         "g() + true + 1",
@@ -472,16 +496,50 @@ fn checker_help_has_no_contradictions_across_operator_positions() {
         "g() + 1 < true",
         "g() + 1 == true",
     ];
-    let mut prefixes = Vec::new();
+    let mut seen = 0usize;
+    let mut codes: std::collections::BTreeSet<&'static str> = std::collections::BTreeSet::new();
     for decl in decls {
-        for head in heads {
+        for (head, close) in heads {
             for tail in tails {
-                prefixes.push(format!("{decl}{head}{tail}"));
+                let source = format!("{decl}{head}{tail}{close}");
+                let tokens = lex(&source)
+                    .unwrap_or_else(|d| panic!("lex failed on {source:?}: {}", d.message));
+                let program = parse(&tokens)
+                    .unwrap_or_else(|d| panic!("parse failed on {source:?}: {}", d.message));
+                let diagnostic = check(&program)
+                    .err()
+                    .unwrap_or_else(|| panic!("expected a checker diagnostic on {source:?}"));
+                seen += 1;
+                codes.insert(diagnostic.code);
+                let found = problems(&diagnostic.help);
+                assert!(
+                    found.is_empty(),
+                    "{}: {} {source:?} => {:?}",
+                    found.join(", "),
+                    diagnostic.code,
+                    diagnostic.help
+                );
             }
         }
     }
-    let seen = check_all(&prefixes);
-    assert!(seen > 1_000, "expected many rejected prefixes, saw {seen}");
+    assert!(
+        seen > 2_000,
+        "expected many checker diagnostics, saw {seen}"
+    );
+    // Every operator and condition position in this matrix is an error; the
+    // codes reached are the checker's type and condition diagnostics. A
+    // parser or lexer diagnostic would not be in this set, which guards the
+    // matrix against falling back to the earlier parse-error mistake.
+    for expected in ["E1102", "E1104", "E1105"] {
+        assert!(
+            codes.contains(expected),
+            "the matrix should reach {expected}, saw {codes:?}"
+        );
+    }
+    assert!(
+        !codes.contains("E0201") && !codes.contains("E0101"),
+        "the matrix must not be rejected before the checker: {codes:?}"
+    );
 }
 
 // Random character noise and token soup must never panic the pipeline and,
