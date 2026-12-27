@@ -288,6 +288,10 @@ revision.
 - `compiler/tests/help_invariants.rs` gains a declaration-prefix matrix over
   function, parameter, return-type, body and statement prefixes cut off at
   end of file.
+- A completion inside nested calls no longer repeats an inner step when an
+  enclosing call frame is replaced as a whole, and the frames outside it
+  still check their positions against the replacement value. Two repair rows
+  joined the table (83 rows in total) with one parser test.
 
 ## What this review does not claim
 

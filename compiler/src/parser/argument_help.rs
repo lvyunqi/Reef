@@ -140,8 +140,7 @@ impl Parser<'_> {
                 _ => None,
             })
         };
-        let mut steps_open = replacing.is_none()
-            && !self.replaces_enclosing_expression()
+        let mut steps_open = !self.replaces_enclosing_expression()
             && self
                 .calls
                 .last()
@@ -185,11 +184,20 @@ impl Parser<'_> {
                 out.push_str(", add `)` to close the argument list");
             }
             named_parens += 1;
+            // A frame inside the replaced one has its step discarded; the
+            // replacing frame names its own edit, and the frames outside it
+            // still check their positions against the replacement value.
             if let Some((replace_at, text)) = replacing {
+                if k > replace_at {
+                    continue;
+                }
                 if k == replace_at {
                     out.push_str(&format!(", {text}"));
+                    steps_open = true;
+                    continue;
                 }
-            } else if steps_open {
+            }
+            if steps_open {
                 match CallStep::of(frame) {
                     CallStep::Fits => {}
                     CallStep::MoveCall => {
@@ -329,6 +337,17 @@ impl Parser<'_> {
         let mut out = String::new();
         let mut named_parens = 0usize;
         let mut terminal = false;
+        // When an enclosing call frame is replaced as a whole, the steps
+        // inside it (argument fixes, comparisons, replacements) are moot:
+        // only that frame's replacement is named.
+        let replacing = if self.replaces_enclosing_expression() || frames < 2 {
+            None
+        } else {
+            (0..frames - 1).find_map(|k| match CallStep::of(&self.calls[k]) {
+                CallStep::Replace(text) => Some((k, text)),
+                _ => None,
+            })
+        };
         let mut steps_open = !self.replaces_enclosing_expression()
             && self
                 .calls
@@ -384,6 +403,19 @@ impl Parser<'_> {
                 out.push_str(", add `)` to close the argument list");
             }
             named_parens += 1;
+            // A frame inside the replaced one has its step discarded; the
+            // replacing frame names its own edit, and the frames outside it
+            // still check their positions against the replacement value.
+            if let Some((replace_at, text)) = replacing {
+                if k > replace_at {
+                    continue;
+                }
+                if k == replace_at {
+                    out.push_str(&format!(", {text}"));
+                    steps_open = true;
+                    continue;
+                }
+            }
             if steps_open {
                 match CallStep::of(frame) {
                     CallStep::Fits => {}
@@ -694,7 +726,8 @@ impl Parser<'_> {
                     let mut parts = Vec::new();
                     // A whole-expression replacement makes an argument
                     // replacement moot, so it is skipped then.
-                    let replaces = self.replaces_enclosing_expression();
+                    let replaces = self.replaces_enclosing_expression()
+                        || self.replaced_enclosing_call().is_some();
                     if replaces {
                         // no argument-level step
                     } else if let Some((index, expected)) = self.mismatched_argument(given) {
@@ -831,7 +864,8 @@ impl Parser<'_> {
                     let mut parts = Vec::new();
                     // A whole-expression replacement makes an argument
                     // replacement moot, so it is skipped then.
-                    let replaces = self.replaces_enclosing_expression();
+                    let replaces = self.replaces_enclosing_expression()
+                        || self.replaced_enclosing_call().is_some();
                     if replaces {
                         // no argument-level step
                     } else if let Some((index, expected)) = self.mismatched_argument(given) {

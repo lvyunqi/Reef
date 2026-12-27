@@ -4045,3 +4045,50 @@ fn grouped_tail_replacement_is_named_once() {
         "fn u(x: Int) {} fn f() -> Bool { u(1); true }\nfn main() { }"
     ));
 }
+
+// A replaced enclosing call frame drops the steps inside it, and the frames
+// outside it still check their positions against the replacement value: the
+// inner argument and call steps are not repeated, while an outer compare step
+// remains.
+#[test]
+fn replaced_enclosing_call_keeps_only_the_replacing_step() {
+    let d = parse_err("fn b(x: Int) -> Bool { true } fn main() { let z: Int = b(b((1");
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(
+        d.help,
+        "write `)` to close the parenthesised expression, add `)` to close the argument list, add `)` to close the argument list, then replace the call with an `Int` value (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+    );
+    assert!(checks(
+        "fn b(x: Int) -> Bool { true } fn main() { let z: Int = 0; }"
+    ));
+
+    let d = parse_err("fn b(x: Int) -> Bool { true } fn main() { let z: Int = b(b(true,");
+    assert_eq!(
+        d.help,
+        "remove the `,` after the last argument, add `)` to close the argument list, add `)` to close the argument list, then replace the call with an `Int` value (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+    );
+    assert!(checks(
+        "fn b(x: Int) -> Bool { true } fn main() { let z: Int = 0; }"
+    ));
+
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x } fn b(x: Int) -> Bool { true } fn main() { let z: Bool = n(b(b(1",
+    );
+    assert_eq!(
+        d.help,
+        "add `)` to close the argument list, add `)` to close the argument list, then replace the call with an `Int` value (such as `0`), add `)` to close the argument list, then compare the call's result with an `Int` value (such as `== 0`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn b(x: Int) -> Bool { true } fn main() { let z: Bool = n(0) == 0; }"
+    ));
+
+    let d =
+        parse_err("fn n(x: Int) -> Int { x } fn b(x: Int) -> Bool { true } fn main() { if n(b(b(1");
+    assert_eq!(
+        d.help,
+        "add `)` to close the argument list, add `)` to close the argument list, then replace the call with an `Int` value (such as `0`), add `)` to close the argument list, then compare the condition with an `Int` value (such as `== 0`) at the end of the file, then write `{ }` for the block after the condition, then close the remaining open blocks or parentheses with `}`."
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn b(x: Int) -> Bool { true } fn main() { if n(0) == 0 { } }"
+    ));
+}
