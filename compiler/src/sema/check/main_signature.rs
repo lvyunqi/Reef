@@ -8,6 +8,13 @@
 use super::flow::collect_used_names;
 use super::*;
 
+#[cfg(test)]
+pub(crate) static USE_WALKS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+#[cfg(test)]
+pub(crate) static USE_SKIPS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
 /// Where the body uses a call to `main`, so a signature change can name the
 /// edit for each shape: a call with arguments, a call whose result is used in
 /// an expression or initializer, or a parameter that the body writes.
@@ -235,6 +242,11 @@ fn main_call_shape(
         // as it is passed. A `let` initializer is visited before its own
         // binding is added, so `let x = x;` reads the earlier binding.
         let mut scope: Vec<(String, Option<HType>)> = scope_in.to_vec();
+        // A name no statement or tail in this block's subtree reads needs no
+        // binding-use walk at all: its uses are empty by construction. The
+        // set is collected once per block, on the first unannotated `main()`
+        // binding, so many such bindings do not each rescan the block.
+        let mut mentions: Option<std::collections::HashSet<String>> = None;
         for statement in &block.statements {
             match statement {
                 Stmt::Let { name, init, ty, .. } => {
@@ -246,6 +258,18 @@ fn main_call_shape(
                         if !is_main_call(init) {
                             return None;
                         }
+                        let mentioned = mentions.get_or_insert_with(|| {
+                            let mut set = std::collections::HashSet::new();
+                            mentioned_names(block, &mut set);
+                            set
+                        });
+                        if !mentioned.contains(name.as_str()) {
+                            #[cfg(test)]
+                            USE_SKIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            return None;
+                        }
+                        #[cfg(test)]
+                        USE_WALKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                         let uses = name_use_in(
                             block,
                             name,
@@ -482,6 +506,71 @@ fn main_function_in(program: &ast::Program) -> &ast::Function {
         .expect("the checker already verified that `main` exists")
 }
 
+/// Collects every name the block (including its nested blocks) mentions as
+/// a read or an assignment target, in one pass. A binding-use walk for a
+/// name outside this set cannot find any use: reads of the tracked binding
+/// and of its aliases all start from a `main()`-initialized binding named
+/// here, so the set is a conservative filter for skipping the walk.
+fn mentioned_names(block: &ast::Block, names: &mut std::collections::HashSet<String>) {
+    fn walk_expr(expr: &ast::Expr, names: &mut std::collections::HashSet<String>) {
+        match &expr.kind {
+            ExprKind::Var { name, .. } => {
+                names.insert(name.clone());
+            }
+            ExprKind::Paren(inner) => walk_expr(inner, names),
+            ExprKind::Unary { operand, .. } => walk_expr(operand, names),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                walk_expr(lhs, names);
+                walk_expr(rhs, names);
+            }
+            ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
+                for arg in args {
+                    walk_expr(arg, names);
+                }
+            }
+            _ => {}
+        }
+    }
+    fn walk_stmt(statement: &ast::Stmt, names: &mut std::collections::HashSet<String>) {
+        match statement {
+            Stmt::Let { init, .. } => walk_expr(init, names),
+            Stmt::Assign { name, value, .. } => {
+                names.insert(name.clone());
+                walk_expr(value, names);
+            }
+            Stmt::Expr { expr: inner } => walk_expr(inner, names),
+            Stmt::Block(body) => mentioned_names(body, names),
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, body) in branches {
+                    walk_expr(cond, names);
+                    mentioned_names(body, names);
+                }
+                if let Some(body) = else_block {
+                    mentioned_names(body, names);
+                }
+            }
+            Stmt::While { cond, body } => {
+                walk_expr(cond, names);
+                mentioned_names(body, names);
+            }
+            Stmt::Loop { body } => mentioned_names(body, names),
+            Stmt::Return {
+                value: Some(value), ..
+            } => walk_expr(value, names),
+            _ => {}
+        }
+    }
+    for statement in &block.statements {
+        walk_stmt(statement, names);
+    }
+    if let Some(tail) = &block.tail {
+        walk_expr(tail, names);
+    }
+}
+
 /// Whether `expr` is a call to `main`, possibly wrapped in parentheses.
 fn is_main_call(expr: &ast::Expr) -> bool {
     match &expr.kind {
@@ -629,4 +718,68 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
         "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
         help,
     )
+}
+
+#[cfg(test)]
+mod rescans {
+    use super::{USE_SKIPS, USE_WALKS};
+    use crate::lexer::lex;
+    use crate::parser::parse;
+    use crate::sema::check;
+    use std::sync::atomic::Ordering;
+
+    fn first_help(source: &str) -> Option<String> {
+        let tokens = lex(source).ok()?;
+        let program = parse(&tokens).ok()?;
+        check(&program).err().map(|d| d.help)
+    }
+
+    // A block with several unannotated `main()` bindings whose names the
+    // block never reads must skip every binding-use walk, and still name
+    // the former return type as the replacement sample.
+    #[test]
+    fn unmentioned_bindings_skip_the_binding_use_walk() {
+        let source = "fn main() -> Int {
+    let a = main();
+    let b = main();
+    let c = main();
+    let d = main();
+    0
+}";
+        USE_WALKS.store(0, Ordering::Relaxed);
+        USE_SKIPS.store(0, Ordering::Relaxed);
+        let help = first_help(source).expect("rejected");
+        assert!(
+            USE_SKIPS.load(Ordering::Relaxed) >= 4,
+            "four unmentioned bindings skip: {}",
+            USE_SKIPS.load(Ordering::Relaxed)
+        );
+        assert_eq!(
+            USE_WALKS.load(Ordering::Relaxed),
+            0,
+            "no mentioned binding to walk"
+        );
+        assert!(help.contains("with a value such as `0`"), "{}", help);
+
+        // A block where the bindings are read still walks each one.
+        let source = "fn main() -> Int {
+    let a = main();
+    let b = main();
+    print(a + b);
+    0
+}";
+        USE_WALKS.store(0, Ordering::Relaxed);
+        USE_SKIPS.store(0, Ordering::Relaxed);
+        let _ = first_help(source);
+        assert!(
+            USE_WALKS.load(Ordering::Relaxed) >= 2,
+            "mentioned bindings walk: {}",
+            USE_WALKS.load(Ordering::Relaxed)
+        );
+        assert_eq!(
+            USE_SKIPS.load(Ordering::Relaxed),
+            0,
+            "no skip when every binding is read"
+        );
+    }
 }

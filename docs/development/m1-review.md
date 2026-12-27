@@ -177,6 +177,18 @@ revision.
   (`open_closers`, `constraints`, `enclosing_results`, `locals`) is
   still separate; the separate `enclosing_call_results` stack was folded
   into the call frame in #315.
+- The review31 pass (#342 to #346) fixed five completion defects a
+  follow-up review reported for `33315f8`: a call result that already
+  matched its position no longer gets a bogus type claim, nested groups
+  and calls close in source order (`Closer::GroupParen` records groups
+  apart from argument lists), every call in a condition chain checks its
+  own position and a condition-replacing move is terminal, an inner
+  block restores the outer aliases a shadowing `let` removed, and an
+  unannotated `let` keeps its non-unit value requirement. The review's
+  performance finding was taken as well: the `main` signature diagnostic
+  filters its binding-use rescans with one mention scan per block. The
+  repair-verification table keeps its 34 rows; adding this round's
+  counterexamples to it is tracked as an open follow-up.
 
 ## What this review does not claim
 
