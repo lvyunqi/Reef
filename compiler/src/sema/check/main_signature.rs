@@ -9,11 +9,10 @@ use super::flow::collect_used_names;
 use super::*;
 
 #[cfg(test)]
-pub(crate) static USE_WALKS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
-#[cfg(test)]
-pub(crate) static USE_SKIPS: std::sync::atomic::AtomicUsize =
-    std::sync::atomic::AtomicUsize::new(0);
+std::thread_local! {
+    pub(crate) static USE_WALKS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    pub(crate) static USE_SKIPS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+}
 
 /// Where the body uses a call to `main`, so a signature change can name the
 /// edit for each shape: a call with arguments, a call whose result is used in
@@ -265,11 +264,11 @@ fn main_call_shape(
                         });
                         if !mentioned.contains(name.as_str()) {
                             #[cfg(test)]
-                            USE_SKIPS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            USE_SKIPS.with(|count| count.set(count.get() + 1));
                             return None;
                         }
                         #[cfg(test)]
-                        USE_WALKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        USE_WALKS.with(|count| count.set(count.get() + 1));
                         let uses = name_use_in(
                             block,
                             name,
@@ -726,7 +725,6 @@ mod rescans {
     use crate::lexer::lex;
     use crate::parser::parse;
     use crate::sema::check;
-    use std::sync::atomic::Ordering;
 
     fn first_help(source: &str) -> Option<String> {
         let tokens = lex(source).ok()?;
@@ -746,16 +744,16 @@ mod rescans {
     let d = main();
     0
 }";
-        USE_WALKS.store(0, Ordering::Relaxed);
-        USE_SKIPS.store(0, Ordering::Relaxed);
+        USE_WALKS.with(|c| c.set(0));
+        USE_SKIPS.with(|c| c.set(0));
         let help = first_help(source).expect("rejected");
         assert!(
-            USE_SKIPS.load(Ordering::Relaxed) >= 4,
+            USE_SKIPS.with(|c| c.get()) >= 4,
             "four unmentioned bindings skip: {}",
-            USE_SKIPS.load(Ordering::Relaxed)
+            USE_SKIPS.with(|c| c.get())
         );
         assert_eq!(
-            USE_WALKS.load(Ordering::Relaxed),
+            USE_WALKS.with(|c| c.get()),
             0,
             "no mentioned binding to walk"
         );
@@ -768,16 +766,16 @@ mod rescans {
     print(a + b);
     0
 }";
-        USE_WALKS.store(0, Ordering::Relaxed);
-        USE_SKIPS.store(0, Ordering::Relaxed);
+        USE_WALKS.with(|c| c.set(0));
+        USE_SKIPS.with(|c| c.set(0));
         let _ = first_help(source);
         assert!(
-            USE_WALKS.load(Ordering::Relaxed) >= 2,
+            USE_WALKS.with(|c| c.get()) >= 2,
             "mentioned bindings walk: {}",
-            USE_WALKS.load(Ordering::Relaxed)
+            USE_WALKS.with(|c| c.get())
         );
         assert_eq!(
-            USE_SKIPS.load(Ordering::Relaxed),
+            USE_SKIPS.with(|c| c.get()),
             0,
             "no skip when every binding is read"
         );
