@@ -2183,13 +2183,20 @@ fn pair(x: Int, y: Int) {}
 fn main() { pair(n(1), 0); }"
     ));
 
-    // A two-level call counts both closers and still closes the body once.
+    // A two-level call names the inner callee's missing parameter and the
+    // enclosing call's closer, then closes the body once.
     let d = parse_err(
         "fn n(x: Int) -> Int { x }
 fn pair(x: Int, y: Int) {}
 fn main() { pair(1, n(",
     );
-    assert!(d.help.contains("with `)`, `)`, `;` and `}`"), "{}", d.help);
+    assert!(
+        d.help.contains(
+            "add `0` for the parameter and `)` to close the argument list, add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+        ),
+        "{}",
+        d.help
+    );
     assert!(checks(
         "fn n(x: Int) -> Int { x }
 fn pair(x: Int, y: Int) {}
@@ -3642,4 +3649,66 @@ fn local_type_index_restores_outer_binding_after_shadowing() {
         d.help
     );
     assert!(checks("fn f(x: Bool) { let y: Int = (0); }\nfn main() { }"));
+}
+
+// a trailing comma on a call in a value position still names the position
+// step (compare an `Int` result in a `Bool` slot, replace a `Bool` result
+// in an `Int` slot), and a call cut off right after its opening `(` names
+// the callee's remaining parameters or that it takes no arguments.
+#[test]
+fn trailing_comma_value_step_and_empty_argument_list() {
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let b: Bool = n(1,");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "remove the `,` after the last argument, add `)` to close the argument list, then compare the call's result with an `Int` value (such as `== 0`) at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let b: Bool = n(1) == 0; }"
+    ));
+    let d = parse_err("fn b(x: Int) -> Bool { true } fn main() { let a: Int = b(1,");
+    assert!(
+        d.help.contains(
+            "then replace the call with an `Int` value (such as `0`) at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn b(x: Int) -> Bool { true } fn main() { let a: Int = 0; }"
+    ));
+
+    // A call cut off right after its opening `(`.
+    let d = parse_err("fn zero() {} fn main() { zero(");
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, because the call takes no arguments at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn zero() {} fn main() { zero(); }"));
+    let d = parse_err("fn take(x: Int) {} fn main() { take(");
+    assert!(
+        d.help.contains(
+            "add `0` for the parameter and `)` to close the argument list at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn take(x: Int) {} fn main() { take(0); }"));
+    let d = parse_err("fn pair(x: Int, y: Bool) {} fn main() { pair(");
+    assert!(
+        d.help.contains(
+            "add `0, false` for the parameters and `)` to close the argument list at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn pair(x: Int, y: Bool) {} fn main() { pair(0, false); }"
+    ));
 }

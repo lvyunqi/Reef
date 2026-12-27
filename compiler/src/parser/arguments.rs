@@ -442,6 +442,40 @@ impl Parser<'_> {
             .map(|(_, required)| required)
     }
 
+    /// The end-of-file help for a call cut off right after its opening `(`:
+    /// a zero-parameter callee closes the list, a declared callee names the
+    /// remaining arguments, and an unknown callee keeps the expression
+    /// request.
+    fn eof_empty_argument_list_help(&self, callee: &str) -> String {
+        if callee == "print" {
+            return self.eof_help("`)`", "write an expression", &[]);
+        }
+        let Some(sig) = self.declared.get(callee) else {
+            return self.eof_help("`)`", "write an expression", &[]);
+        };
+        if sig.params.is_empty() {
+            return self.eof_help_with_outer(
+                "`)`",
+                "add `)` to close the argument list, because the call takes no arguments",
+            );
+        }
+        // The declared callee names every parameter it still needs; the
+        // first one takes no leading comma because no argument is written.
+        let mut missing = Vec::new();
+        for ty in &sig.params {
+            missing.push(match ty {
+                Type::Int => "0",
+                Type::Bool => "false",
+            });
+        }
+        let base = format!(
+            "add `{}` for the parameter{} and `)` to close the argument list",
+            missing.join(", "),
+            if missing.len() > 1 { "s" } else { "" }
+        );
+        self.eof_help_with_outer("`)`", &base)
+    }
+
     /// The end-of-file help for an argument list cut off after an argument:
     /// arity-aware for a declared callee, condition-aware for `print` inside
     /// a condition, and a single sentence.
@@ -890,6 +924,23 @@ impl Parser<'_> {
             self.open_closers.pop();
             return Ok((args, 0));
         }
+        // A call cut off right after its opening `(` names what the callee
+        // still needs: a zero-parameter callee only closes the list, a
+        // declared callee names the remaining arguments, and an unknown one
+        // keeps the ordinary expression request.
+        if self.peek().kind == TokenKind::Eof {
+            let help = self.eof_empty_argument_list_help(callee);
+            let location = self.peek().location;
+            self.calls.pop();
+            self.open_closers.pop();
+            return Err(Diagnostic::new(
+                codes::E0201,
+                location,
+                "expected an expression, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                help,
+            ));
+        }
         let mut tallest = 0u32;
         loop {
             let slot = self.current_callee().and_then(|callee| {
@@ -1044,6 +1095,23 @@ impl Parser<'_> {
                             } else {
                                 self.condition_steps()
                             };
+                        // Outside a condition the innermost call's own position
+                        // still decides, as the non-trailing path does: an
+                        // `Int` result in a `Bool` slot is compared, a `Bool`
+                        // result in an `Int` slot is replaced.
+                        let local_step = local_step.or_else(|| {
+                            self.calls
+                                .last()
+                                .and_then(|frame| match CallStep::of(frame) {
+                                    CallStep::Compare(operand) => Some(if operand {
+                                        COMPARE_OPERAND_STEP
+                                    } else {
+                                        COMPARE_CALL_STEP
+                                    }),
+                                    CallStep::Replace(text) => Some(text),
+                                    _ => None,
+                                })
+                        });
                         let local = local_step
                             .map(|step| format!(", {step}"))
                             .unwrap_or_default();
