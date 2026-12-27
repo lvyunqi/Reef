@@ -418,11 +418,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   REQ-072). Each `CallFrame` records the position requirement around the
   call, so a nested call cut off inside a condition checks every call on
   the chain against the position around it: `if !n(n(1` compares the
-  outer `n` result (in parentheses for the `!` operand), a unit call in
-  the chain moves to a statement and stops the comparison, and a call
-  that already fits adds nothing (review31 P2-03). Parser unit tests
-  cover the group-in-call order, the trailing-comma form, and the
-  multi-level condition chain with `if`, `while` and negative controls.
+  outer `n` result (in parentheses for the `!` operand), and a call that
+  already fits adds nothing. A unit call in the chain moves before the
+  condition and replaces it, which is terminal: the frames further out
+  are discarded with the condition, so their groups, parameters, closers
+  and comparison steps are neither named nor owed (review31 P2-03).
+  Parser unit tests cover the group-in-call order, the trailing-comma
+  form, the multi-level condition chain with `if`, `while` and negative
+  controls, and the terminal move.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

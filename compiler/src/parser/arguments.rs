@@ -108,14 +108,15 @@ impl Parser<'_> {
     /// closing `)`, innermost first, and the position step each enclosing
     /// call needs inside a condition. Returns the text and how many `)`
     /// closers it already names.
-    fn enclosing_argument_tail(&self) -> (String, usize) {
+    fn enclosing_argument_tail(&self) -> (String, usize, bool) {
         let frames = self.calls.len();
         if frames < 2 {
-            return (String::new(), 0);
+            return (String::new(), 0, false);
         }
         let in_condition = self.condition_base().is_some();
         let mut out = String::new();
         let mut named_parens = 0usize;
+        let mut terminal = false;
         // An inner call whose result cannot fit its position stops the chain:
         // the steps further out would describe a program that still fails.
         let mut steps_open = in_condition
@@ -167,7 +168,8 @@ impl Parser<'_> {
                     CallStep::Fits => {}
                     CallStep::MoveCall => {
                         out.push_str(&format!(", {MOVE_CALL_STEP}"));
-                        steps_open = false;
+                        terminal = true;
+                        break;
                     }
                     CallStep::Compare(operand) => {
                         let text = if operand {
@@ -183,7 +185,7 @@ impl Parser<'_> {
                 }
             }
         }
-        (out, named_parens)
+        (out, named_parens, terminal)
     }
 
     /// Describes what the calls enclosing the group being closed still
@@ -192,14 +194,15 @@ impl Parser<'_> {
     /// enclosing call needs inside a condition, innermost first. Returns
     /// the text and how many `)` closers it already names. `named` is the
     /// index of the group closer the message itself asks for.
-    fn enclosing_group_tail(&self, named: usize) -> (String, usize) {
+    fn enclosing_group_tail(&self, named: usize) -> (String, usize, bool) {
         let frames = self.calls.len();
         if frames == 0 {
-            return (String::new(), 0);
+            return (String::new(), 0, false);
         }
         let in_condition = self.condition_base().is_some();
         let mut out = String::new();
         let mut named_parens = 0usize;
+        let mut terminal = false;
         let mut steps_open = in_condition
             && self
                 .calls
@@ -260,7 +263,8 @@ impl Parser<'_> {
                     CallStep::Fits => {}
                     CallStep::MoveCall => {
                         out.push_str(&format!(", {MOVE_CALL_STEP}"));
-                        steps_open = false;
+                        terminal = true;
+                        break;
                     }
                     CallStep::Compare(operand) => {
                         let text = if operand {
@@ -276,7 +280,7 @@ impl Parser<'_> {
                 }
             }
         }
-        (out, named_parens)
+        (out, named_parens, terminal)
     }
 
     /// The end-of-file help for a group closing inside a call's argument:
@@ -292,14 +296,27 @@ impl Parser<'_> {
         {
             return None;
         }
-        let (tail, named_parens) = self.enclosing_group_tail(named);
+        let (tail, named_parens, terminal) = self.enclosing_group_tail(named);
         if tail.is_empty() {
             return None;
+        }
+        let suffix = format!("write `)` to close the parenthesised expression{tail}");
+        if terminal {
+            // The moved call replaces the whole condition, so the frames
+            // further out are discarded with it: only the closers outside
+            // the condition (and the condition block itself) stay owed.
+            let block = self.condition_base()?;
+            return Some(self.eof_help_for(
+                &self.open_closers[..block],
+                "`)` to close the parenthesised expression",
+                &suffix,
+                &[Closer::Block],
+            ));
         }
         Some(self.eof_help_for_accounted(
             &self.open_closers,
             "`)` to close the parenthesised expression",
-            &format!("write `)` to close the parenthesised expression{tail}"),
+            &suffix,
             &[],
             named_parens,
         ))
@@ -452,10 +469,29 @@ impl Parser<'_> {
         let Some(block) = self.condition_base() else {
             return (None, None);
         };
-        // A `print` gets its own move instruction from its caller.
+        // A `print` gets its own move instruction from its caller, but an
+        // enclosing call can still make the whole condition unit-valued,
+        // so the condition-level step below still applies.
         let callee = self.current_callee();
         if callee == Some("print") {
-            return (None, None);
+            let top_operator = self
+                .enclosing_results
+                .iter()
+                .find(|enclosing| enclosing.call_depth == 0 && enclosing.open_len > block)
+                .map(|enclosing| enclosing.result);
+            let condition_result = match top_operator {
+                Some(result) => Some(result),
+                None => self
+                    .calls
+                    .first()
+                    .and_then(|frame| self.call_result_type(&frame.callee)),
+            };
+            let condition = match condition_result {
+                Some(HType::Int) => Some(COMPARE_CONDITION_STEP),
+                Some(HType::Unit) => Some(MOVE_CALL_STEP),
+                _ => None,
+            };
+            return (None, condition);
         }
         let mut local = None;
         if let Some(frame) = self.calls.last() {
@@ -531,14 +567,36 @@ impl Parser<'_> {
     /// them. The `)` each named enclosing call will close is dropped from
     /// the owed list.
     fn eof_help_with_outer(&self, what: &str, suffix: &str) -> String {
-        let (tail, named_parens) = self.enclosing_argument_tail();
         let (local_step, condition_step) = self.condition_steps();
         let local = local_step
             .map(|step| format!(", {step}"))
             .unwrap_or_default();
-        let condition = condition_step
-            .map(|step| format!(", {step}"))
-            .unwrap_or_default();
+        let local_moves = local_step == Some(MOVE_CALL_STEP);
+        let (tail, named_parens, tail_terminal) = self.enclosing_argument_tail();
+        let tail = if local_moves { String::new() } else { tail };
+        if local_moves || tail_terminal {
+            // A moved call leaves the condition to be replaced, so the
+            // frames further out are discarded with it: only the closers
+            // outside the condition (and the condition block itself) stay
+            // owed, and no condition-level step follows.
+            if let Some(block) = self.condition_base() {
+                return self.eof_help_for(
+                    &self.open_closers[..block],
+                    what,
+                    &format!("{suffix}{local}{tail}"),
+                    &[Closer::Block],
+                );
+            }
+        }
+        // A move anywhere in the chain replaces the condition, so no
+        // condition-level step follows it.
+        let condition = if local_moves || tail_terminal {
+            String::new()
+        } else {
+            condition_step
+                .map(|step| format!(", {step}"))
+                .unwrap_or_default()
+        };
         if tail.is_empty() {
             self.eof_help(what, &format!("{suffix}{local}{condition}"), &[])
         } else {
@@ -689,14 +747,28 @@ impl Parser<'_> {
                         let local = local_step
                             .map(|step| format!(", {step}"))
                             .unwrap_or_default();
-                        let condition = condition_step
-                            .map(|step| format!(", {step}"))
-                            .unwrap_or_default();
+                        let condition = if local_step == Some(MOVE_CALL_STEP) {
+                            String::new()
+                        } else {
+                            condition_step
+                                .map(|step| format!(", {step}"))
+                                .unwrap_or_default()
+                        };
                         // A trailing comma closes the current call before
                         // naming the enclosing calls' remaining parameters
                         // and the condition steps, so the completion stays in
                         // the order the source must be written.
-                        let (tail, outer_named) = self.enclosing_argument_tail();
+                        let (tail, outer_named, tail_terminal) = self.enclosing_argument_tail();
+                        let tail = if local_step == Some(MOVE_CALL_STEP) {
+                            // The moved innermost call is part of the
+                            // condition that gets replaced, so the frames
+                            // further out are discarded with it: name
+                            // nothing of theirs (the terminal branch below
+                            // also leaves their closers unowed).
+                            String::new()
+                        } else {
+                            tail
+                        };
                         let current_named = if nested_print {
                             // The move sentence above already names the
                             // `print` call's `)`.
@@ -711,13 +783,29 @@ impl Parser<'_> {
                             0
                         };
                         let suffix = format!("{suffix}{local}{tail}{condition}");
-                        let base = self.eof_help_for_accounted(
-                            &self.open_closers,
-                            "an expression",
-                            &suffix,
-                            &[],
-                            outer_named + current_named,
-                        );
+                        let base = if (local_step == Some(MOVE_CALL_STEP) || tail_terminal)
+                            && self.condition_base().is_some()
+                        {
+                            // The moved call replaces the condition, so
+                            // the frames further out are discarded with
+                            // it: only the closers outside the condition
+                            // (and the condition block) stay owed.
+                            let block = self.condition_base().unwrap();
+                            self.eof_help_for(
+                                &self.open_closers[..block],
+                                "an expression",
+                                &suffix,
+                                &[Closer::Block],
+                            )
+                        } else {
+                            self.eof_help_for_accounted(
+                                &self.open_closers,
+                                "an expression",
+                                &suffix,
+                                &[],
+                                outer_named + current_named,
+                            )
+                        };
                         self.calls.pop();
                         self.open_closers.pop();
                         return Err(Diagnostic::new(
