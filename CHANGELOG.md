@@ -62,6 +62,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- `compiler/tests/help_invariants.rs` gains a checker-side matrix over
+  operator and comparison positions and nested shapes (calls, groups, unit
+  calls, argument lists, value and tail positions), checked against the same
+  repeated-edit, contradiction, punctuation and code-span invariants as the
+  end-of-file matrices.
+
 - A comparison whose unit operand's inner operator failed now rewrites the
   statement alternative with both edits: the moved call supplies a value of
   the inner operand type and the unit sibling is called as a statement and

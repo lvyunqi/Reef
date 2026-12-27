@@ -315,3 +315,89 @@ fn completion_help_has_no_contradictions_for_tail_and_group_shapes() {
     let seen = check_all(&prefixes);
     assert!(seen > 1_000, "expected many rejected prefixes, saw {seen}");
 }
+
+// The checker's operator and comparison help uses the same invariants:
+// no repeated or contradictory edit, no misplaced punctuation and no
+// unbalanced code span across positions and nested operator shapes.
+#[test]
+fn checker_help_has_no_contradictions_across_operator_positions() {
+    let decls = [
+        "fn g() { } ",
+        "fn g() { } fn n(x: Int) -> Int { x } ",
+        "fn g() { } fn b(x: Int) -> Bool { true } ",
+        "fn g() { } fn u(x: Int) {} ",
+    ];
+    let heads = [
+        "fn main() { ",
+        "fn main() { print(",
+        "fn main() { let x = ",
+        "fn main() { let x: Int = ",
+        "fn main() { let x: Bool = ",
+        "fn main() { let mut x = 0; x = ",
+        "fn main() { if ",
+        "fn main() { while ",
+        "fn main() { return ",
+        "fn f() -> Bool { return ",
+        "fn f() -> Int { return ",
+        "fn f() -> Bool { ",
+        "fn f() -> Int { ",
+        "fn main() { take(",
+        "fn main() { pair(",
+    ];
+    let tails = [
+        "g()",
+        "g() + 1",
+        "1 + g()",
+        "g() + true",
+        "true + g()",
+        "g() && 1",
+        "1 && g()",
+        "g() < 1",
+        "g() == 1",
+        "g() == true",
+        "g() == g()",
+        "g() == g() + 1",
+        "g() + 1 == g()",
+        "g() == 1 + g()",
+        "1 + g() == g()",
+        "g() == g() + g()",
+        "g() + g() == 1",
+        "g() == !g()",
+        "g() == -g()",
+        "g() == g() < 1",
+        "g() == g() == true",
+        "g() && g() + 1",
+        "g() + 1 && g()",
+        "g() < g() + 1",
+        "g() == (g() + 1)",
+        "(g()) == g() + 1",
+        "g() == g() + true",
+        "g() == g() && true",
+        "g() + 1 == g() + 1",
+        "1 + true == g() + 1",
+        "n(g())",
+        "n(g() + 1)",
+        "b(g())",
+        "u(g())",
+        "u(g() + 1)",
+        "g() + 1, g()",
+        "1 + g() + true",
+        "g() + 1 + true",
+        "g() + true + 1",
+        "!(g() + 1)",
+        "-(g() + 1)",
+        "!(g() == 1)",
+        "g() + 1 < true",
+        "g() + 1 == true",
+    ];
+    let mut prefixes = Vec::new();
+    for decl in decls {
+        for head in heads {
+            for tail in tails {
+                prefixes.push(format!("{decl}{head}{tail}"));
+            }
+        }
+    }
+    let seen = check_all(&prefixes);
+    assert!(seen > 1_000, "expected many rejected prefixes, saw {seen}");
+}
