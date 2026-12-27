@@ -127,7 +127,7 @@ const CASES: &[Case] = &[
         column: 5,
         message: "cannot assign to immutable variable `a`",
         reason: "the binding was declared without `mut`, and parameters are always immutable.",
-        help: "declare a mutable local that shadows the parameter with `let mut a = a;` before the assignment if it must change.",
+        help: "declare a mutable local that shadows the parameter with `let mut a = a;` at the start of the function body if it must change.",
     },
     Case {
         name: "assign_wrong_type",
@@ -6623,8 +6623,8 @@ const REPAIRS: &[Repair] = &[
         column: 16,
         message: "cannot assign to immutable variable `a`",
         reason: "the binding was declared without `mut`, and parameters are always immutable.",
-        help: "declare a mutable local that shadows the parameter with `let mut a = a;` before the assignment if it must change.",
-        edits: &[("a = 2", "let mut a = a; a = 2")],
+        help: "declare a mutable local that shadows the parameter with `let mut a = a;` at the start of the function body if it must change.",
+        edits: &[("fn f(a: Int) { ", "fn f(a: Int) { let mut a = a; ")],
         control: "fn f(a: Int) { let mut b = a; b = 2; } fn main() { }",
     },
     Repair {
@@ -7703,6 +7703,18 @@ fn main() { }",
         control: "fn pair(x: Int, y: Bool) {} fn main() { pair(2, true); }",
     },
     Repair {
+        name: "review39_argument_replacement_uses_parameter_type",
+        source: "fn pair(x: Int, y: Bool) {} fn main() { pair(true != 1, ",
+        code: "E0201",
+        line: 1,
+        column: 57,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write an argument after `,` (such as `false`), then replace argument 1 with a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `)`, `;` and `}`.",
+        edits: &[("pair(true != 1, ", "pair(0, false); }")],
+        control: "fn pair(x: Int, y: Bool) {} fn main() { pair(3, true); }",
+    },
+    Repair {
         name: "review38_overfull_enclosing_frame",
         source: "fn n(x: Int) -> Int { x } fn n2(x: Int, y: Int) -> Int { x } fn main() { let z = n2(1, 2, n(1",
         code: "E0201",
@@ -7741,6 +7753,30 @@ fn main() { }",
         )],
         control: "fn u(x: Int) {} fn main() { u(7); u(0); u(0); let z: Bool = true; }",
     },
+    Repair {
+        name: "review40_truncated_print_initializer",
+        source: "fn main() { let x: Bool = print",
+        code: "E0201",
+        line: 1,
+        column: 32,
+        message: "expected `(` after `print`, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write `()` after `print`, write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `Bool` (such as `false`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let x: Bool = print", "print(); let x: Bool = false; }")],
+        control: "fn main() { print(0); let x: Bool = true; }",
+    },
+    Repair {
+        name: "review41_main_param_shadow_uses",
+        source: "fn main(x: Int) { let mut x = x; x = 2; }",
+        code: "E1006",
+        line: 1,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and declare `let x = 0;` inside `main` before its use.",
+        edits: &[("fn main(x: Int) {", "fn main() { let x = 0;")],
+        control: "fn main() { let x = 1; let mut x = x; x = 3; }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7778,7 +7814,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 94, "the repair table has 94 rows");
+    assert_eq!(REPAIRS.len(), 97, "the repair table has 97 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

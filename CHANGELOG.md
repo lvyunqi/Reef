@@ -62,10 +62,40 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- A `let` that shadows a removed `main` parameter now hides it: a body
+  whose only uses are the shadow needs no replacement binding, and an
+  assignment to the shadow does not mark the removed parameter mutable
+  (`fn main(x: Int) { let mut x = x; x = 2; }` names `let x = 0;`). The
+  shadowing initializer still reads the parameter and a shadow inside a
+  nested block ends with that block. One repair row joined the table (97
+  rows in total) with one sema test.
+
+- A `print` cut off before its `(` (`let x: Bool = print`) now names the
+  move to a statement and the value the position needs, instead of only
+  suggesting `()` which leaves `E1111`; a standalone `print` statement
+  keeps the empty-argument completion, and `print(` in a value position
+  reuses the same completion. One repair row joined the table (96 rows in
+  total) with one parser test.
+
+- A recursive call whose result feeds an operator inside a discarded
+  nested-block tail (`if n > 0 { f(n - 1) + 1 }`) now keeps the return
+  type: finishing the nested block's tail still requires `f` to produce a
+  value. A bare call in a discarded tail (`{ f() }`) still names removing
+  the return type. One sema test covers both cases.
+
+- A whole-argument replacement now names the declared parameter type
+  rather than an operator operand type: `pair(true != 1,` used to name
+  `Bool` for the `Int` slot, which would still fail the check. The
+  replacement is an `Int` value (`0`) as the slot requires, matching
+  `pair(1 != true,`. One repair row joined the table (95 rows in total)
+  with one parser test.
+
 - An assignment to a parameter now names a mutable local that shadows it
-  (`let mut a = a;`) instead of asking to declare the binding as
-  `let mut a = ...;`, which a parameter list cannot carry. One repair row
-  joined the table (94 rows in total).
+  (`let mut a = a;`) at the start of the function body instead of asking to
+  declare the binding as `let mut a = ...;`, which a parameter list cannot
+  carry. Placing the shadow at the start keeps a loop that assigns the
+  parameter terminating, where a per-iteration binding would reset every
+  pass. One repair row joined the table (94 rows in total).
 
 - An enclosing call frame past its declared arity now names removing the
   extra argument (`let z = n2(1, 2, n(1` with two parameters), and an

@@ -212,6 +212,64 @@ fn assignment_rules() {
     assert_eq!(d.code, codes::E1106);
 }
 
+// An assignment to a parameter names a mutable local that shadows it at the
+// start of the function body. The shadow must not sit immediately before the
+// assignment: inside a loop that would reset the value on every pass and the
+// loop would never finish. Applying the named edit in a branch, a loop or a
+// nested block leaves the program accepted.
+#[test]
+fn parameter_assignment_shadow() {
+    let cases = [
+        (
+            "fn f(a: Int) { a = 2; } fn main() { }",
+            "fn f(a: Int) { let mut a = a; a = 2; } fn main() { }",
+        ),
+        (
+            "fn f(a: Int) { if a == 0 { a = 2; } } fn main() { }",
+            "fn f(a: Int) { let mut a = a; if a == 0 { a = 2; } } fn main() { }",
+        ),
+        (
+            "fn f(a: Int) { while a > 0 { a = a - 1; } } fn main() { }",
+            "fn f(a: Int) { let mut a = a; while a > 0 { a = a - 1; } } fn main() { }",
+        ),
+        (
+            "fn f(a: Int) { loop { a = 1; break; } } fn main() { }",
+            "fn f(a: Int) { let mut a = a; loop { a = 1; break; } } fn main() { }",
+        ),
+        (
+            "fn f(a: Int) { if true { { a = 2; } } } fn main() { }",
+            "fn f(a: Int) { let mut a = a; if true { { a = 2; } } } fn main() { }",
+        ),
+    ];
+    for (source, repaired) in cases {
+        let d = err(source);
+        assert_eq!(d.code, codes::E1106, "{source}");
+        assert!(
+            d.help
+                .contains("`let mut a = a;` at the start of the function body"),
+            "{source}: {}",
+            d.help
+        );
+        assert!(!d.help.contains("before the assignment"), "{}", d.help);
+        assert!(
+            checked(repaired).is_ok(),
+            "the repaired program should check: {repaired}"
+        );
+    }
+    // A `let` that shadows the parameter is a plain binding, so the edit is
+    // the `let mut` form on that binding rather than a parameter shadow.
+    let d = err("fn f(a: Int) { let a = 1; a = 2; } fn main() { }");
+    assert_eq!(d.code, codes::E1106);
+    assert!(
+        d.help.contains("`let mut a = ...;`") && !d.help.contains("shadows the parameter"),
+        "{}",
+        d.help
+    );
+    let d = err("fn f(a: Int) { if true { let a = 1; a = 2; } } fn main() { }");
+    assert_eq!(d.code, codes::E1106);
+    assert!(!d.help.contains("shadows the parameter"), "{}", d.help);
+}
+
 #[test]
 fn block_values_and_scopes() {
     assert!(checked("fn f() -> Int { 1 }\nfn main() { }").is_ok());
@@ -4094,6 +4152,49 @@ fn main_signature_help_uses_each_result_type_and_discarded_tails() {
     assert!(checked("fn main() { let x = 0; let y: Int = 0; print(x); print(y); }").is_ok());
 }
 
+// A `let` that shadows a removed `main` parameter hides it: the shadow's
+// uses neither keep a replacement binding alive nor make that binding
+// mutable, while the shadowing initializer still reads the parameter.
+#[test]
+fn main_parameter_shadow_uses_respect_scope() {
+    // The parameter is never referenced: no replacement binding is needed.
+    let d = err("fn main(x: Int) { let mut x = 1; x = 2; print(x); }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help == "declare `main` as `fn main() { ... }`.",
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { let mut x = 1; x = 2; print(x); }").is_ok());
+
+    // The shadowing initializer reads the parameter once; the later
+    // assignment targets the shadow, so the replacement stays immutable.
+    let d = err("fn main(x: Int) { let mut x = x; x = 2; }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains("declare `let x = 0;`") && !d.help.contains("let mut x = 0;"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { let x = 0; let mut x = x; x = 2; }").is_ok());
+
+    // A shadow inside an inner block ends with that block, so a use after
+    // it still refers to the parameter.
+    let d = err("fn main(x: Int) { { let x = 1; print(x); } print(x); }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(d.help.contains("declare `let x = 0;`"), "{}", d.help);
+    assert!(checked("fn main() { let x = 0; { let x = 1; print(x); } print(x); }").is_ok());
+
+    // A use only inside a block that shadows the parameter adds no binding.
+    let d = err("fn main(x: Int) { { let x = 1; print(x); } }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help == "declare `main` as `fn main() { ... }`.",
+        "{}",
+        d.help
+    );
+}
+
 // annotation help starts at the declaring block
 // and reads the binding's real uses (shadowing initializer, condition,
 // argument, tail, equality peer, assignment), and a discarded statement
@@ -5118,4 +5219,54 @@ fn comparison_unit_sibling_names_both_edits() {
         d.help
     );
     assert!(checked("fn g() { }\nfn main() { g(); print(0 == 0 + 1); }").is_ok());
+}
+
+// A recursive call whose result is consumed inside a nested block's tail
+// keeps the return type: `if n > 0 { f(n - 1) + 1 }` still needs `f` to
+// produce an `Int`, even though the block's own tail is discarded. A bare
+// call in a discarded tail (`{ f() }`) still needs no return type.
+#[test]
+fn nested_block_tail_recursive_use_keeps_the_return_type() {
+    let d = err("fn f(n: Int) -> Int { if n > 0 { f(n - 1) + 1 } return; } fn main() { }");
+    assert_eq!(d.code, codes::E1107);
+    assert!(
+        d.help
+            .contains("recursive call in this function needs that result type"),
+        "{}",
+        d.help
+    );
+    let d = err("fn f(n: Int) -> Int { { f(n - 1) + 1 } true } fn main() { }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help
+            .contains("changing the return type would invalidate the recursive call"),
+        "{}",
+        d.help
+    );
+    // A discarded nested block tail whose call's result is not used keeps
+    // the permitted edit: removing the return type stays legal.
+    let d = err("fn f() -> Int { { f() } true } fn main() { }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        !d.help.contains("invalidate the recursive call"),
+        "{}",
+        d.help
+    );
+    let d = err("fn f() -> Int { { f() } true } fn main() { }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help.contains("change the expected type to `Bool`"),
+        "{}",
+        d.help
+    );
+    // A call whose result feeds a discarded operator whose operand is the
+    // recursion still keeps the return type.
+    let d = err("fn f() -> Int { if true { f() + 1 } return; } fn main() { }");
+    assert_eq!(d.code, codes::E1107);
+    assert!(
+        d.help
+            .contains("recursive call in this function needs that result type"),
+        "{}",
+        d.help
+    );
 }

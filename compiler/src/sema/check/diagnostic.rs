@@ -873,9 +873,12 @@ pub(super) fn non_bool_condition(location: Location, keyword: &str, found: HType
 pub(super) fn assign_to_immutable(location: &Location, name: &str, parameter: bool) -> Diagnostic {
     let help = if parameter {
         // A parameter list cannot carry `mut`, so the edit shadows the
-        // parameter with a mutable local instead.
+        // parameter with a mutable local. The shadowing `let` goes at the
+        // start of the function body, not immediately before the
+        // assignment: inside a loop a per-iteration binding would reset
+        // every pass and the loop would never finish.
         format!(
-            "declare a mutable local that shadows the parameter with `let mut {name} = {name};` before the assignment if it must change."
+            "declare a mutable local that shadows the parameter with `let mut {name} = {name};` at the start of the function body if it must change."
         )
     } else {
         format!("declare the binding as `let mut {name} = ...;` if it must change.")

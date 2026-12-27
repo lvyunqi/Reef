@@ -311,10 +311,33 @@ revision.
   names its move and the slot value; both came from an expanded 200,000
   random-program scan. Three repair rows joined the table (93 rows in
   total) with one parser test.
-- An assignment to a parameter names a mutable local that shadows it
-  (`let mut a = a;`) rather than `let mut a = ...;`; the binding carries a
-  parameter flag so the `let` and parameter edits stay distinct. One repair
-  row joined the table (94 rows in total).
+- An assignment to a parameter names a mutable local that shadows it at the
+  start of the function body (`let mut a = a;`) rather than `let mut a = ...;`;
+  the binding carries a parameter flag so the `let` and parameter edits stay
+  distinct, and placing the shadow at the body start keeps a loop that
+  assigns the parameter terminating where a per-iteration shadow would reset
+  every pass. One repair row joined the table (94 rows in total).
+- A whole-argument replacement names the declared parameter type rather
+  than an operator operand type (`pair(true != 1,` names `Int`); a
+  replaced comparison operand whose type differs from the parameter is
+  fixed once for the slot. One repair row joined the table (95 rows in
+  total) with one parser test.
+- A recursive call whose result feeds an operator inside a discarded
+  nested-block tail keeps the return type, while a bare call in a
+  discarded tail still names removing it; one sema test covers the shapes.
+- A `print` cut off before its `(` (`let x: Bool = print`) names the move
+  to a statement and the value its position needs instead of writing `()`
+  alone, which would still fail `E1111`; a standalone `print` keeps the
+  empty-argument completion and `print(` in a value position shares the
+  same context analysis through one `print_move_step` helper. One repair
+  row joined the table (96 rows in total) with one parser test.
+- A `let` that shadows a removed `main` parameter now hides it: a body
+  that only uses the shadow needs no replacement binding and a shadowed
+  parameter is not marked mutable by an assignment to the shadow, while
+  the shadowing initializer still reads the parameter and a shadow in a
+  nested block ends with that block. `collect_param_uses` replaces the
+  name-only `collect_used_names` scan. One repair row joined the table
+  (97 rows in total) with one sema test.
 
 ## What this review does not claim
 

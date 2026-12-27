@@ -105,7 +105,10 @@ expression's own shape:
 - a call whose own result is discarded still consumes its arguments, so a
   recursive call used as a statement argument keeps the return type, and a
   bare `return;` in a function that also has value returns names the tail
-  value the completing path still needs;
+  value the completing path still needs; a recursive call whose result
+  feeds an operator inside a discarded nested-block tail (`{ f(n - 1) + 1 }`)
+  keeps the return type while a bare call in a discarded tail (`{ f() }`)
+  does not;
 - the replacement for an operator inside another operator produces the
   immediate enclosing operator's required operand type, not that
   operator's result type (`(true + 1) < 2` names an `Int` expression for the
@@ -120,8 +123,11 @@ expression's own shape:
   reachable tail, value return or recursive call conflicts, changing a
   tail's expected type names every `return` statement, and declaring
   `main` without parameters names a local `let` binding for each removed
-  parameter the body still reads (mutable only when the body assigns to
-  that parameter), or the value to print or remove when the removed return
+  parameter the body still reads or writes while it is visible (mutable
+  only when the body assigns to that parameter outside a `let` that
+  shadows it; the shadowing initializer still reads the parameter, and a
+  shadow inside a nested block ends with that block), or the value to
+  print or remove when the removed return
   type had one. Calls to `main` in other functions are part of the same
   edit: a pass-argument call and a consumed result are named too, including
   a `main()` operand of `==`/`!=` whose sibling has no syntactic type; a
@@ -260,10 +266,17 @@ expression's own shape:
   past the limit instead of completing one that `E0205` rejects; a trailing
   comma after an operand whose comparison result mismatches the parameter
   names the argument replacement once (`pair(1 != true,` does not repeat
-  it); an enclosing call frame past its declared arity names removing the
+  it), and a whole-argument replacement names the declared parameter type
+  rather than an operator operand type (`pair(true != 1,` names `Int`); an enclosing call frame past its declared arity names removing the
   extra argument (`let z = n2(1, 2, n(1`), and an enclosing unit call that
   feeds another call's argument list names its move to a statement and the
-  value the slot needs (`take(u(n(1`, `let z: Bool = u(u(u(1`);
+  value the slot needs (`take(u(n(1`, `let z: Bool = u(u(u(1`); a `print`
+  cut off before its `(` uses the same context: a standalone statement asks
+  for `()`, while a value position or a nested call names the move to a
+  statement and the value the position needs (`let x: Bool = print` names
+  the `let` move and a `Bool` initializer, and `take(print` names the
+  enclosing-call move and slot value) instead of writing `()` that would
+  still fail the check.
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a
@@ -365,7 +378,7 @@ Codes in use in M1:
 | `E1103` | Call passes a different number of arguments than the declaration has parameters | The callee name |
 | `E1104` | Operator is applied to operands of the wrong type | The operator token |
 | `E1105` | An expression that produces no value (unit) is used where a value is required | The expression |
-| `E1106` | Assignment to an immutable binding or to a parameter | The assignment target name. An assignment to a plain `let` binding names `let mut`; an assignment to a parameter names a mutable local that shadows it (`let mut a = a;`), because a parameter list cannot declare `mut`. |
+| `E1106` | Assignment to an immutable binding or to a parameter | The assignment target name. An assignment to a plain `let` binding names `let mut`; an assignment to a parameter names a mutable local that shadows it at the start of the function body (`let mut a = a;`), because a parameter list cannot declare `mut` and a per-iteration shadow inside a loop would reset each pass. |
 | `E1107` | A value is missing: bare `return;` in a non-unit function, or a non-unit body with no tail that can complete normally | The `return` keyword, or the function name |
 | `E1108` | An argument of `print` is neither a string literal, an `Int`, nor a `Bool` | The argument expression |
 | `E1109` | A string literal appears anywhere other than directly as a `print` argument | The string literal |

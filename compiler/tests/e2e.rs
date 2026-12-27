@@ -3446,3 +3446,32 @@ fn req_029_while_condition_reevaluation() {
     let run = run_source("req029-recheck", source);
     assert_ran(&run, 0, "check\n--\ncheck\n");
 }
+
+// A repaired parameter assignment places the shadowing mutable local at the
+// start of the function body, so a loop that assigns the parameter counts
+// down and terminates. Placing the shadow immediately before the assignment
+// inside the loop would reset the value every pass and never finish; the
+// timeout turns that failure into a test failure instead of a hang.
+#[test]
+fn repaired_parameter_shadow_terminates() {
+    require_linux!();
+    let source = concat!(
+        "fn countdown(n: Int) -> Int {\n",
+        "    let mut n = n;\n",
+        "    while n > 0 {\n",
+        "        n = n - 1;\n",
+        "    }\n",
+        "    n\n",
+        "}\n",
+        "\n",
+        "fn main() {\n",
+        "    print(countdown(3));\n",
+        "}\n",
+    );
+    let dir = TempDir::new("repaired-param-shadow");
+    let input = write_source(&dir, "case.rf", source);
+    build_ok(&dir, &input, "prog");
+    let run = run_program_with_timeout(&dir.join("prog"), std::time::Duration::from_secs(10))
+        .expect("the repaired program should finish");
+    assert_ran(&run, 0, "0\n");
+}
