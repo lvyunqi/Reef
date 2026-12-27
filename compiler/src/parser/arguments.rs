@@ -5,6 +5,46 @@
 
 use super::*;
 
+const COMPARE_CALL_STEP: &str =
+    "then compare the call's result with an `Int` value (such as `== 0`)";
+const COMPARE_OPERAND_STEP: &str = "then compare the call's result with an `Int` value and put the comparison in parentheses (such as `(n(...) == 0)`)";
+const COMPARE_CONDITION_STEP: &str =
+    "then compare the condition with an `Int` value (such as `== 0`)";
+const MOVE_CALL_STEP: &str = "write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`";
+const MOVE_PRINT_STEP: &str = "write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`";
+
+/// The step one call's own result needs inside a condition to fit the
+/// position around it.
+#[derive(Clone, Copy)]
+enum CallStep {
+    /// The result fits the position, or the position places no requirement.
+    Fits,
+    /// Compare the `Int` result with an `Int` value; `true` when the call is
+    /// an operator operand, so the comparison needs its own parentheses.
+    Compare(bool),
+    /// A unit call moves to a statement and the condition is replaced.
+    MoveCall,
+    /// The result cannot be repaired by a step this completion names.
+    Unfixable,
+}
+
+impl CallStep {
+    /// The step for one call frame: a call whose `Int` result fills a `Bool`
+    /// position is compared, a unit call moves to a statement, and a call
+    /// that already fits is left alone.
+    fn of(frame: &CallFrame) -> Self {
+        let Some(required) = frame.outer else {
+            return Self::Fits;
+        };
+        match (required, frame.result) {
+            (HType::Bool, Some(HType::Int)) => Self::Compare(frame.outer_is_operand),
+            (_, Some(HType::Unit)) => Self::MoveCall,
+            _ if frame.result != Some(required) => Self::Unfixable,
+            _ => Self::Fits,
+        }
+    }
+}
+
 impl Parser<'_> {
     /// The typed samples for every argument still owed by a declared
     /// callee after `given` arguments, joined for one suggestion. Unknown
@@ -46,17 +86,43 @@ impl Parser<'_> {
         }
     }
 
+    /// How many parenthesised groups wrap the inner call inside the argument
+    /// of the call that encloses it.
+    fn groups_between(&self, outer: usize, inner: usize) -> usize {
+        let (Some(outer_frame), Some(inner_frame)) = (self.calls.get(outer), self.calls.get(inner))
+        else {
+            return 0;
+        };
+        if outer_frame.paren_index >= inner_frame.paren_index {
+            return 0;
+        }
+        self.open_closers[outer_frame.paren_index + 1..inner_frame.paren_index]
+            .iter()
+            .filter(|closer| matches!(closer, Closer::GroupParen))
+            .count()
+    }
+
     /// Describes what the calls enclosing the innermost argument list still
-    /// need once that list closes: the remaining parameters of each enclosing
-    /// call and its closing `)`, innermost first. Returns
-    /// the text and how many `)` closers it already names.
+    /// need once that list closes: the parenthesised groups wrapping each
+    /// inner call, the remaining parameters of each enclosing call and its
+    /// closing `)`, innermost first, and the position step each enclosing
+    /// call needs inside a condition. Returns the text and how many `)`
+    /// closers it already names.
     fn enclosing_argument_tail(&self) -> (String, usize) {
         let frames = self.calls.len();
         if frames < 2 {
             return (String::new(), 0);
         }
+        let in_condition = self.condition_base().is_some();
         let mut out = String::new();
         let mut named_parens = 0usize;
+        // An inner call whose result cannot fit its position stops the chain:
+        // the steps further out would describe a program that still fails.
+        let mut steps_open = in_condition
+            && self
+                .calls
+                .last()
+                .is_some_and(|frame| !matches!(CallStep::of(frame), CallStep::Unfixable));
         for k in (0..frames - 1).rev() {
             let Some(frame) = self.calls.get(k) else {
                 break;
@@ -67,6 +133,18 @@ impl Parser<'_> {
             let Some(sig) = self.declared.get(&frame.callee) else {
                 break;
             };
+            let groups = self.groups_between(k, k + 1);
+            if groups > 0 {
+                if groups == 1 {
+                    out.push_str(", add `)` to close the parenthesised expression");
+                } else {
+                    out.push_str(&format!(
+                        ", add `{}` to close the {groups} parenthesised expressions",
+                        ")".repeat(groups)
+                    ));
+                }
+                named_parens += groups;
+            }
             let mut missing = Vec::new();
             for ty in sig.params.iter().skip(index + 1) {
                 missing.push(match ty {
@@ -84,8 +162,147 @@ impl Parser<'_> {
                 out.push_str(", add `)` to close the argument list");
             }
             named_parens += 1;
+            if steps_open {
+                match CallStep::of(frame) {
+                    CallStep::Fits => {}
+                    CallStep::MoveCall => {
+                        out.push_str(&format!(", {MOVE_CALL_STEP}"));
+                        steps_open = false;
+                    }
+                    CallStep::Compare(operand) => {
+                        let text = if operand {
+                            COMPARE_OPERAND_STEP
+                        } else {
+                            COMPARE_CALL_STEP
+                        };
+                        out.push_str(&format!(", {text}"));
+                    }
+                    CallStep::Unfixable => {
+                        steps_open = false;
+                    }
+                }
+            }
         }
         (out, named_parens)
+    }
+
+    /// Describes what the calls enclosing the group being closed still
+    /// need: the parenthesised groups wrapping it, each enclosing call's
+    /// remaining parameters and closing `)`, and the position step each
+    /// enclosing call needs inside a condition, innermost first. Returns
+    /// the text and how many `)` closers it already names. `named` is the
+    /// index of the group closer the message itself asks for.
+    fn enclosing_group_tail(&self, named: usize) -> (String, usize) {
+        let frames = self.calls.len();
+        if frames == 0 {
+            return (String::new(), 0);
+        }
+        let in_condition = self.condition_base().is_some();
+        let mut out = String::new();
+        let mut named_parens = 0usize;
+        let mut steps_open = in_condition
+            && self
+                .calls
+                .last()
+                .is_some_and(|frame| !matches!(CallStep::of(frame), CallStep::Unfixable));
+        for k in (0..frames).rev() {
+            let Some(frame) = self.calls.get(k) else {
+                break;
+            };
+            let Some(index) = frame.argument_index else {
+                break;
+            };
+            let Some(sig) = self.declared.get(&frame.callee) else {
+                break;
+            };
+            let groups = if k + 1 == frames {
+                if frame.paren_index < named {
+                    self.open_closers[frame.paren_index + 1..named]
+                        .iter()
+                        .filter(|closer| matches!(closer, Closer::GroupParen))
+                        .count()
+                } else {
+                    0
+                }
+            } else {
+                self.groups_between(k, k + 1)
+            };
+            if groups > 0 {
+                if groups == 1 {
+                    out.push_str(", add `)` to close the parenthesised expression");
+                } else {
+                    out.push_str(&format!(
+                        ", add `{}` to close the {groups} parenthesised expressions",
+                        ")".repeat(groups)
+                    ));
+                }
+                named_parens += groups;
+            }
+            let mut missing = Vec::new();
+            for ty in sig.params.iter().skip(index + 1) {
+                missing.push(match ty {
+                    Type::Int => "0",
+                    Type::Bool => "false",
+                });
+            }
+            if !missing.is_empty() {
+                out.push_str(&format!(
+                    ", add `, {}` for the remaining parameter{} and `)` to close the argument list",
+                    missing.join(", "),
+                    if missing.len() > 1 { "s" } else { "" }
+                ));
+            } else {
+                out.push_str(", add `)` to close the argument list");
+            }
+            named_parens += 1;
+            if steps_open {
+                match CallStep::of(frame) {
+                    CallStep::Fits => {}
+                    CallStep::MoveCall => {
+                        out.push_str(&format!(", {MOVE_CALL_STEP}"));
+                        steps_open = false;
+                    }
+                    CallStep::Compare(operand) => {
+                        let text = if operand {
+                            COMPARE_OPERAND_STEP
+                        } else {
+                            COMPARE_CALL_STEP
+                        };
+                        out.push_str(&format!(", {text}"));
+                    }
+                    CallStep::Unfixable => {
+                        steps_open = false;
+                    }
+                }
+            }
+        }
+        (out, named_parens)
+    }
+
+    /// The end-of-file help for a group closing inside a call's argument:
+    /// the group closes first, then the enclosing calls name their groups,
+    /// remaining parameters and closers. `None` when no call encloses the
+    /// group, so the ordinary closer list is already complete.
+    pub(super) fn eof_group_in_call_help(&self) -> Option<String> {
+        let named = self.open_closers.len().checked_sub(1)?;
+        if !self
+            .calls
+            .last()
+            .is_some_and(|frame| frame.argument_index.is_some())
+        {
+            return None;
+        }
+        let (tail, named_parens) = self.enclosing_group_tail(named);
+        if tail.is_empty() {
+            return None;
+        }
+        Some(self.eof_help_for_accounted(
+            &self.open_closers,
+            "`)` to close the parenthesised expression",
+            &format!("write `)` to close the parenthesised expression{tail}"),
+            &[],
+            named_parens,
+        ))
     }
 
     /// The sample value for a required slot type, or `0` when unknown.
@@ -221,33 +438,17 @@ impl Parser<'_> {
     }
 
     /// The completion steps a call whose argument list is cut off at end of
-    /// file still needs inside a condition. Returns the
-    /// step for the call's own position first, which must precede the
-    /// enclosing calls' remaining parameters, and the step for the whole
-    /// condition second, after every enclosing call closes.
-    ///
-    /// The call's own position is its innermost constraint. A call whose
-    /// `Int` result fills a `Bool` operand or parameter is compared with an
-    /// `Int` value (in parentheses for an operand so `!` and `==` keep the
-    /// call as their operand), and a unit call moves to a statement; a call
-    /// that already fits its position is left alone. The condition's own
-    /// type decides the second step: a top-level operator inside the
-    /// condition, or the outermost call when no operator sits there, is
-    /// compared when it produces an `Int` and moved when it produces unit.
-    /// An inner call feeding an outer `Bool` parameter slot therefore never
-    /// compares its own result, and an operator that already produces the
-    /// condition's `Bool` adds nothing.
+    /// file still needs inside a condition: the step for the call's own
+    /// position, which precedes the enclosing calls' remaining parameters,
+    /// and the step for the whole condition, which follows every enclosing
+    /// call's closer. Each enclosing call on the chain is checked in turn:
+    /// its result must fit the position around it, whether that is an
+    /// operator operand or an outer parameter slot, so a call that produces
+    /// an `Int` for a `Bool` position is compared (in parentheses for an
+    /// operand) and a unit call moves to a statement. A call that already
+    /// fits its position adds nothing, and an `Int` condition result is
+    /// compared while a `Bool` one is already the condition's value.
     fn condition_steps(&self) -> (Option<&'static str>, Option<&'static str>) {
-        const COMPARE_CALL: &str =
-            "then compare the call's result with an `Int` value (such as `== 0`)";
-        // A comparison in an operand position needs its own parentheses so
-        // `!` and `==` keep the call as their operand: `!(n(...) == 0)`.
-        const COMPARE_OPERAND: &str = "then compare the call's result with an `Int` value and put the comparison in parentheses (such as `(n(...) == 0)`)";
-        const COMPARE_CONDITION: &str =
-            "then compare the condition with an `Int` value (such as `== 0`)";
-        const MOVE_CALL: &str = "write `;` and move the call before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`";
-        const MOVE_PRINT: &str = "write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`";
-
         let Some(block) = self.condition_base() else {
             return (None, None);
         };
@@ -256,28 +457,19 @@ impl Parser<'_> {
         if callee == Some("print") {
             return (None, None);
         }
-        let call_result = callee.and_then(|name| self.call_result_type(name));
         let mut local = None;
-        if let Some(required) = self.enclosing_requirement() {
-            match (required, call_result) {
-                (HType::Bool, Some(HType::Int)) => {
-                    let operand = self
-                        .enclosing_constraint()
-                        .is_some_and(|constraint| constraint.origin != ConstraintOrigin::Argument);
+        if let Some(frame) = self.calls.last() {
+            match CallStep::of(frame) {
+                CallStep::Compare(operand) => {
                     local = Some(if operand {
-                        COMPARE_OPERAND
+                        COMPARE_OPERAND_STEP
                     } else {
-                        COMPARE_CALL
+                        COMPARE_CALL_STEP
                     });
                 }
-                // Once the call moves to a statement the condition itself is
-                // replaced, so no further comparison applies.
-                (_, Some(HType::Unit)) => return (Some(MOVE_CALL), None),
-                _ => {
-                    if call_result != Some(required) {
-                        return (None, None);
-                    }
-                }
+                CallStep::MoveCall => return (Some(MOVE_CALL_STEP), None),
+                CallStep::Fits => {}
+                CallStep::Unfixable => return (None, None),
             }
         }
         let top_operator = self
@@ -287,24 +479,24 @@ impl Parser<'_> {
             .map(|enclosing| enclosing.result);
         let nested = self.calls.len() > 1;
         let (condition_result, compare) = match top_operator {
-            Some(result) => (Some(result), COMPARE_CONDITION),
+            Some(result) => (Some(result), COMPARE_CONDITION_STEP),
             None => (
                 self.calls
                     .first()
                     .and_then(|frame| self.call_result_type(&frame.callee)),
                 if nested {
-                    COMPARE_CONDITION
+                    COMPARE_CONDITION_STEP
                 } else {
-                    COMPARE_CALL
+                    COMPARE_CALL_STEP
                 },
             ),
         };
         let condition = match condition_result {
             Some(HType::Int) => Some(compare),
             Some(HType::Unit) if self.calls.first().is_some_and(|f| f.callee == "print") => {
-                Some(MOVE_PRINT)
+                Some(MOVE_PRINT_STEP)
             }
-            Some(HType::Unit) => Some(MOVE_CALL),
+            Some(HType::Unit) => Some(MOVE_CALL_STEP),
             _ => None,
         };
         (local, condition)
@@ -335,9 +527,9 @@ impl Parser<'_> {
     }
 
     /// `eof_help` plus the parameters the enclosing calls still owe once the
-    /// innermost argument list closes, and any condition
-    /// result step after them. The `)` each named enclosing
-    /// call will close is dropped from the owed list.
+    /// innermost argument list closes, and any condition result step after
+    /// them. The `)` each named enclosing call will close is dropped from
+    /// the owed list.
     fn eof_help_with_outer(&self, what: &str, suffix: &str) -> String {
         let (tail, named_parens) = self.enclosing_argument_tail();
         let (local_step, condition_step) = self.condition_steps();
@@ -368,11 +560,20 @@ impl Parser<'_> {
     /// with arguments adds one above its tallest argument.
     pub(super) fn arguments(&mut self, callee: &str) -> Result<(Vec<Expr>, u32), Diagnostic> {
         let mut args = Vec::new();
+        let outer_is_operand = self
+            .enclosing_constraint()
+            .is_some_and(|constraint| constraint.origin != ConstraintOrigin::Argument);
+        let outer = self.enclosing_requirement();
+        let result = self.call_result_type(callee);
         self.open_closers.push(Closer::Paren);
+        let paren_index = self.open_closers.len() - 1;
         self.calls.push(CallFrame {
             callee: callee.to_string(),
             argument_index: None,
-            result: self.call_result_type(callee),
+            result,
+            outer,
+            outer_is_operand,
+            paren_index,
         });
         if self.peek().kind == TokenKind::RParen {
             self.bump();

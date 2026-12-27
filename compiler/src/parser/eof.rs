@@ -90,7 +90,7 @@ impl Parser<'_> {
             if remaining == 0 {
                 break;
             }
-            if *closer == Closer::Paren && Some(index) != named {
+            if matches!(closer, Closer::Paren | Closer::GroupParen) && Some(index) != named {
                 accounted.push(index);
                 remaining -= 1;
             }
@@ -126,7 +126,7 @@ impl Parser<'_> {
         for entry in owed {
             match entry {
                 Closer::Brace => closers.push("`}`"),
-                Closer::Paren => closers.push("`)`"),
+                Closer::Paren | Closer::GroupParen => closers.push("`)`"),
                 Closer::Semicolon | Closer::Stmt => closers.push("`;`"),
                 Closer::Block => {
                     if !closers.is_empty() {
@@ -260,7 +260,7 @@ impl Parser<'_> {
                 .open_closers
                 .iter()
                 .skip(enclosing.open_len)
-                .filter(|closer| **closer == Closer::Paren)
+                .filter(|closer| matches!(closer, Closer::Paren | Closer::GroupParen))
                 .count();
             return Some((
                 format!(
@@ -332,7 +332,7 @@ impl Parser<'_> {
         let parens = self
             .open_closers
             .iter()
-            .filter(|closer| **closer == Closer::Paren)
+            .filter(|closer| matches!(closer, Closer::Paren | Closer::GroupParen))
             .count()
             .max(1);
         if parens <= 1 {
@@ -563,8 +563,23 @@ impl Parser<'_> {
     }
 
     /// Chooses the end-of-file help for an unfinished group by the position
-    /// it sits in.
+    /// it sits in. When the position itself needs no replacement, a group
+    /// inside a call's argument still names the enclosing calls' groups,
+    /// remaining parameters and closers.
     pub(super) fn eof_group_end_help(&self, inner: &Expr) -> String {
+        let help = self.eof_group_end_help_for_position(inner);
+        if help.is_empty() {
+            if let Some(help) = self.eof_group_in_call_help() {
+                return help;
+            }
+        }
+        help
+    }
+
+    /// The end-of-file help for an unfinished group decided by the position
+    /// around it: a condition, a `return` value, a function or block tail,
+    /// or a call slot that needs its inner value replaced.
+    fn eof_group_end_help_for_position(&self, inner: &Expr) -> String {
         if let Some(block) = self.condition_base() {
             // The condition's own result type decides whether the condition
             // must be replaced; when that result is already `Bool`, a
@@ -695,7 +710,7 @@ impl Parser<'_> {
         for closer in self.open_closers.iter().skip(1).rev() {
             match closer {
                 Closer::Brace => inner.push("`}`"),
-                Closer::Paren => inner.push("`)`"),
+                Closer::Paren | Closer::GroupParen => inner.push("`)`"),
                 Closer::Semicolon | Closer::Stmt => inner.push("`;`"),
                 Closer::Block | Closer::Body | Closer::ReturnValue | Closer::TailExpr => {}
             }
@@ -769,7 +784,7 @@ impl Parser<'_> {
         for closer in self.open_closers.iter().rev() {
             match closer {
                 Closer::Brace => closers.push("`}`"),
-                Closer::Paren => closers.push("`)`"),
+                Closer::Paren | Closer::GroupParen => closers.push("`)`"),
                 Closer::Semicolon | Closer::Stmt => closers.push("`;`"),
                 Closer::Block | Closer::Body | Closer::ReturnValue | Closer::TailExpr => {}
             }

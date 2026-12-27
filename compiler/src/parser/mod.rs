@@ -81,8 +81,10 @@ pub const MAX_NESTING_DEPTH: u32 = 512;
 enum Closer {
     /// A block's closing `}`.
     Brace,
-    /// A parenthesised group's or argument list's closing `)`.
+    /// An argument list's closing `)`.
     Paren,
+    /// A parenthesised expression group's closing `)`.
+    GroupParen,
     /// A `let` or assignment statement's closing `;`.
     Semicolon,
     /// An expression that started as a call or `print`, so it is a statement
@@ -107,7 +109,7 @@ impl Closer {
     fn text(self) -> Option<&'static str> {
         match self {
             Closer::Brace => Some("`}`"),
-            Closer::Paren => Some("`)`"),
+            Closer::Paren | Closer::GroupParen => Some("`)`"),
             Closer::Semicolon | Closer::Stmt => Some("`;`"),
             Closer::Block | Closer::Body | Closer::ReturnValue | Closer::TailExpr => None,
         }
@@ -277,6 +279,17 @@ struct CallFrame {
     /// The type the call produces, when its callee is declared, so a group
     /// cut off inside an argument knows the call's result type.
     result: Option<HType>,
+    /// The position requirement around the call expression, when it was
+    /// parsed, so a completion inside its argument can tell whether the
+    /// call's own result still needs a position step (`!n(n(1`).
+    outer: Option<HType>,
+    /// Whether that requirement is an operator operand (true) or a call
+    /// argument slot (false), so the comparison can be parenthesised only
+    /// where an operator keeps the call as its operand.
+    outer_is_operand: bool,
+    /// Index of this call's `)` in `open_closers`, so a completion inside its
+    /// argument can count the parenthesised groups wrapping it.
+    paren_index: usize,
 }
 
 /// One entry in the parser's ordered constraint stack: the type a construct
