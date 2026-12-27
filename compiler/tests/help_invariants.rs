@@ -431,8 +431,8 @@ fn random_expr(rng: &mut Lcg, depth: usize) -> String {
     if depth == 0 {
         return rng
             .pick(&[
-                "1", "true", "false", "x", "y", "g()", "n(1)", "b(1)", "u(1)", "print(1)", "(1",
-                "\"s\"",
+                "1", "true", "false", "x", "y", "p", "g()", "n(1)", "b(1)", "u(1)", "print(1)",
+                "(1", "\"s\"",
             ])
             .to_string();
     }
@@ -442,33 +442,42 @@ fn random_expr(rng: &mut Lcg, depth: usize) -> String {
     let lhs = random_expr(rng, depth - 1);
     let rhs = random_expr(rng, depth - 1);
     let folded = format!("{lhs} {op} {rhs}");
-    match rng.below(6) {
+    match rng.below(8) {
         0 => format!("({folded}"),
         1 => format!("!{folded}"),
         2 => format!("-{folded}"),
         3 => format!("n({folded}"),
         4 => format!("g() + {folded}"),
+        5 => format!("log({folded}"),
+        6 => format!("({folded})"),
         _ => folded,
     }
 }
 
 fn random_program(rng: &mut Lcg) -> String {
     let mut source = String::new();
-    if rng.below(2) == 0 {
-        source.push_str("fn g() { } ");
-    }
-    if rng.below(2) == 0 {
-        source.push_str("fn n(x: Int) -> Int { x } ");
-    }
-    if rng.below(2) == 0 {
-        source.push_str("fn b(x: Int) -> Bool { true } ");
-    }
-    if rng.below(2) == 0 {
-        source.push_str("fn u(x: Int) {} ");
+    for declaration in [
+        "fn g() { } ",
+        "fn n(x: Int) -> Int { x } ",
+        "fn b(x: Int) -> Bool { true } ",
+        "fn u(x: Int) {} ",
+        "fn log(x: Int) {} ",
+        "fn zero() {} ",
+    ] {
+        if rng.below(2) == 0 {
+            source.push_str(declaration);
+        }
     }
     let return_type = rng.pick(&["", " -> Int", " -> Bool"]);
-    source.push_str(&format!("fn f(){return_type} {{ "));
-    for _ in 0..rng.below(5) {
+    let params = rng.pick(&["", "p: Int", "p: Bool", "p: Int, q: Bool"]);
+    source.push_str(&format!("fn f({params}){return_type} {{ "));
+    random_block(rng, 1, &mut source);
+    source.push_str("} fn main() { }");
+    source
+}
+
+fn random_block(rng: &mut Lcg, depth: usize, source: &mut String) {
+    for _ in 0..rng.below(4) {
         let depth = rng.below(3);
         let depth = if rng.below(2) == 0 {
             depth
@@ -476,15 +485,28 @@ fn random_program(rng: &mut Lcg) -> String {
             rng.below(2)
         };
         let expr = random_expr(rng, depth);
-        match rng.below(7) {
+        match rng.below(9) {
             0 => source.push_str(&format!("let x = {expr}; ")),
             1 => source.push_str(&format!("let mut y = {expr}; ")),
-            2 => source.push_str(&format!("if {expr} {{ }} ")),
+            2 => source.push_str(&format!("if {expr} {{ ")),
             3 => source.push_str(&format!("return {expr}; ")),
             4 => source.push_str(&format!("print({expr}); ")),
             5 => source.push_str(&format!("y = {expr}; ")),
-            _ => source.push_str(&format!("while {expr} {{ break; }} ")),
+            6 => source.push_str(&format!("while {expr} {{ break; }} ")),
+            7 => source.push_str("loop { break; } "),
+            _ => source.push_str(&format!("log({expr}); ")),
         }
+        if rng.below(3) == 0 {
+            source.push_str("} ");
+        }
+    }
+    if depth > 0 && rng.below(3) == 0 {
+        let condition = random_expr(rng, 1);
+        source.push_str(&format!("if {condition} {{ "));
+        random_block(rng, depth - 1, source);
+        source.push_str("} else { ");
+        random_block(rng, depth - 1, source);
+        source.push_str("} ");
     }
     let tail_depth = rng.below(3);
     let tail = random_expr(rng, tail_depth);
@@ -492,15 +514,13 @@ fn random_program(rng: &mut Lcg) -> String {
     if rng.below(3) == 0 {
         source.push_str("; ");
     }
-    source.push_str("} fn main() { }");
-    source
 }
 
 #[test]
 fn random_programs_keep_diagnostic_fields_well_formed() {
     let mut rng = Lcg(0x1234_5678_9abc_def1);
     let mut seen = 0usize;
-    for _ in 0..5_000 {
+    for _ in 0..20_000 {
         let mut source = random_program(&mut rng);
         if rng.below(2) == 0 && source.len() > 10 {
             let mut cut = rng.below(source.len() - 1);
