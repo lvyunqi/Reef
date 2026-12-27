@@ -528,6 +528,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   (review33 P2-02 and P2-03). The conflicting-assignment repair row no longer
   changes the initializer value, and the CHANGELOG line #356 broke is
   restored (review33 P3-01 and P3-03).
+  An operator operand mismatch inside an earlier argument now survives a
+  later argument (`take(1 + true, 0` names argument 1), a chained unary
+  operand checks every layer from the outermost in (`take(!-true` names the
+  `Bool` the `!` needs), and a replaced operator expression inside a call
+  argument still names the enclosing call's remaining parameter
+  (`pair(1 < (2` adds `, false`). Three repair rows joined the table
+  (73 rows in total) with a parser test (review33 P2-04, P2-05 and P2-06).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

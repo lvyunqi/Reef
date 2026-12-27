@@ -249,15 +249,27 @@ impl Parser<'_> {
             self.enclosing_results.pop();
         }
         if self.in_call_argument()
-            && let (Some((op, _)), Ok((operand_expr, _))) = (operators.first(), &result)
+            && let Ok((operand_expr, _)) = &result
         {
-            // The operand requirement comes from the shared `HType` rule, so
-            // the walk carries no private operator table.
-            let required = HType::unary_result(*op);
-            if let Some(actual) = self.static_type(operand_expr)
-                && actual != required
-            {
-                self.note_operand_mismatch(actual, required);
+            // Check each operator layer from the outermost in: a layer's
+            // operand is the next operator's result, or the primary when it
+            // is the last layer. The first layer whose operand does not fit
+            // names the replacement (`!-true` names the `!` layer's `Bool`,
+            // so `!false` fixes it).
+            for (index, (op, _)) in operators.iter().enumerate() {
+                // The operand requirement comes from the shared `HType` rule,
+                // so the walk carries no private operator table.
+                let required = HType::unary_result(*op);
+                let actual = match operators.get(index + 1) {
+                    Some((inner_op, _)) => Some(HType::unary_result(*inner_op)),
+                    None => self.static_type(operand_expr),
+                };
+                if let Some(actual) = actual
+                    && actual != required
+                {
+                    self.note_operand_mismatch(actual, required);
+                    break;
+                }
             }
         }
         self.depth -= count;

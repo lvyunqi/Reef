@@ -2251,8 +2251,8 @@ fn main() { accept(true == (true",
     assert!(
         !d.help.contains("replace the value inside the parentheses")
             && d.help
-                .contains("replace the expression with a value of type `Int` (such as `0`)")
-            && d.help.contains("with `)`, `;` and `}`"),
+                .contains("replace the expression with a value of type `Int` (such as `0`), add `)` to close the argument list at the end of the file")
+            && d.help.contains("with `;` and `}`"),
         "{}",
         d.help
     );
@@ -3511,7 +3511,7 @@ fn argument_operand_mismatch_at_eof_names_the_replacement() {
     assert_eq!(d.code, codes::E0201);
     assert!(
         d.help.contains(
-            "replace the operand with a value of type `Int` (such as `0`), then add `)` to close the argument list at the end of the file"
+            "replace argument 1 with a value of type `Int` (such as `0`), then add `)` to close the argument list at the end of the file"
         ),
         "{}",
         d.help
@@ -3522,7 +3522,7 @@ fn argument_operand_mismatch_at_eof_names_the_replacement() {
     let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z = n(true + 1");
     assert!(
         d.help
-            .contains("replace the operand with a value of type `Int` (such as `0`)"),
+            .contains("replace argument 1 with a value of type `Int` (such as `0`)"),
         "{}",
         d.help
     );
@@ -3532,7 +3532,7 @@ fn argument_operand_mismatch_at_eof_names_the_replacement() {
     let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z = n(-true");
     assert!(
         d.help
-            .contains("replace the operand with a value of type `Int` (such as `0`)"),
+            .contains("replace argument 1 with a value of type `Int` (such as `0`)"),
         "{}",
         d.help
     );
@@ -3542,7 +3542,7 @@ fn argument_operand_mismatch_at_eof_names_the_replacement() {
     let d = parse_err("fn n(x: Bool) -> Bool { x } fn main() { let z = n(true && 1");
     assert!(
         d.help
-            .contains("replace the operand with a value of type `Bool` (such as `false`)"),
+            .contains("replace argument 1 with a value of type `Bool` (such as `false`)"),
         "{}",
         d.help
     );
@@ -3552,7 +3552,7 @@ fn argument_operand_mismatch_at_eof_names_the_replacement() {
     let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z = n(1 + true,");
     assert!(
         d.help.contains(
-            "remove the `,` after the last argument, then replace the operand with a value of type `Int` (such as `0`) at the end of the file"
+            "remove the `,` after the last argument, then replace argument 1 with a value of type `Int` (such as `0`) at the end of the file"
         ),
         "{}",
         d.help
@@ -3704,6 +3704,45 @@ fn trailing_comma_value_step_and_empty_argument_list() {
     assert!(
         d.help.contains(
             "add `0, false` for the parameters and `)` to close the argument list at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn pair(x: Int, y: Bool) {} fn main() { pair(0, false); }"
+    ));
+}
+
+// an operand mismatch in an earlier argument survives a later argument,
+// a chained unary operand names the innermost layer's requirement, and a
+// replaced operator expression inside a call argument still names the
+// enclosing call's remaining parameter.
+#[test]
+fn earlier_argument_and_chained_unary_and_replaced_expression_completion() {
+    let d = parse_err("fn take(a: Int, b: Int) {} fn main() { take(1 + true, 0");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "replace argument 1 with a value of type `Int` (such as `0`) then add `)` to close the argument list at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn take(a: Int, b: Int) {} fn main() { take(1 + 0, 0); }"
+    ));
+    let d = parse_err("fn take(x: Bool) {} fn main() { take(!-true");
+    assert!(
+        d.help
+            .contains("replace argument 1 with a value of type `Bool` (such as `false`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn take(x: Bool) {} fn main() { take(false); }"));
+    let d = parse_err("fn pair(x: Int, y: Bool) {} fn main() { pair(1 < (2");
+    assert!(
+        d.help.contains(
+            "write `)` to close the parenthesised expression and replace the expression with a value of type `Int` (such as `0`), add `, false` for the remaining parameter and `)` to close the argument list at the end of the file"
         ),
         "{}",
         d.help

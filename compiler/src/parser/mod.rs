@@ -294,9 +294,12 @@ struct CallFrame {
     /// at end of file can name an argument whose literal type differs from
     /// its declared parameter type.
     arg_types: Vec<Option<HType>>,
-    /// The first operator operand inside the argument being parsed whose
+    /// For each parsed argument, the first operator operand inside it whose
     /// type differs from the operator's operand type, with the required
-    /// type, so a completion can name that replacement too.
+    /// type, so a completion can name that replacement even after a later
+    /// argument was parsed.
+    arg_operand_mismatches: Vec<Option<(HType, HType)>>,
+    /// The first operand mismatch of the argument currently being parsed.
     arg_operand_mismatch: Option<(HType, HType)>,
 }
 
