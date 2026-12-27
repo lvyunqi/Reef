@@ -426,6 +426,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   Parser unit tests cover the group-in-call order, the trailing-comma
   form, the multi-level condition chain with `if`, `while` and negative
   controls, and the terminal move.
+  The `main` signature diagnostic no longer rescans the block for every
+  unannotated `main()`-initialized binding whose name the block never
+  reads: one mention scan per block (collected on the first such binding)
+  filters the binding-use walks, so a block with many unread `main()`
+  bindings no longer repeats their statement walks (review31 P3-01).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
