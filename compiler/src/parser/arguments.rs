@@ -125,11 +125,10 @@ impl Parser<'_> {
         let mut terminal = false;
         // An inner call whose result cannot fit its position stops the chain:
         // the steps further out would describe a program that still fails.
-        let mut steps_open = in_condition
-            && self
-                .calls
-                .last()
-                .is_some_and(|frame| !matches!(CallStep::of(frame), CallStep::Unfixable));
+        let mut steps_open = self
+            .calls
+            .last()
+            .is_some_and(|frame| !matches!(CallStep::of(frame), CallStep::Unfixable));
         for k in (0..frames - 1).rev() {
             let Some(frame) = self.calls.get(k) else {
                 break;
@@ -173,9 +172,16 @@ impl Parser<'_> {
                 match CallStep::of(frame) {
                     CallStep::Fits => {}
                     CallStep::MoveCall => {
-                        out.push_str(&format!(", {MOVE_CALL_STEP}"));
-                        terminal = true;
-                        break;
+                        if !in_condition {
+                            // The move wording names the condition; outside
+                            // one a unit call's edit is named by its own
+                            // branch, so no step follows for these frames.
+                            steps_open = false;
+                        } else {
+                            out.push_str(&format!(", {MOVE_CALL_STEP}"));
+                            terminal = true;
+                            break;
+                        }
                     }
                     CallStep::Compare(operand) => {
                         let text = if operand {
@@ -212,11 +218,10 @@ impl Parser<'_> {
         let mut out = String::new();
         let mut named_parens = 0usize;
         let mut terminal = false;
-        let mut steps_open = in_condition
-            && self
-                .calls
-                .last()
-                .is_some_and(|frame| !matches!(CallStep::of(frame), CallStep::Unfixable));
+        let mut steps_open = self
+            .calls
+            .last()
+            .is_some_and(|frame| !matches!(CallStep::of(frame), CallStep::Unfixable));
         for k in (0..frames).rev() {
             let Some(frame) = self.calls.get(k) else {
                 break;
@@ -271,9 +276,16 @@ impl Parser<'_> {
                 match CallStep::of(frame) {
                     CallStep::Fits => {}
                     CallStep::MoveCall => {
-                        out.push_str(&format!(", {MOVE_CALL_STEP}"));
-                        terminal = true;
-                        break;
+                        if !in_condition {
+                            // The move wording names the condition; outside
+                            // one a unit call's edit is named by its own
+                            // branch, so no step follows for these frames.
+                            steps_open = false;
+                        } else {
+                            out.push_str(&format!(", {MOVE_CALL_STEP}"));
+                            terminal = true;
+                            break;
+                        }
                     }
                     CallStep::Compare(operand) => {
                         let text = if operand {
@@ -392,6 +404,9 @@ impl Parser<'_> {
             ConstraintOrigin::Assignment if !declared.is_empty() => Some(format!(
                 "add `)` to close the {noun}, write `;` after it, move the {call} before the assignment, and assign a value of type `{declared}` (such as `{sample}`)"
             )),
+            ConstraintOrigin::Operand if !declared.is_empty() => Some(format!(
+                "add `)` to close the {noun}, write `;` after it, move the {call} before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
+            )),
             _ => None,
         }
     }
@@ -509,6 +524,37 @@ impl Parser<'_> {
                             &[],
                         ),
                     }
+                }
+                Some(sig)
+                    if sig.returns.is_none()
+                        && self.calls.len() >= 2
+                        && self.condition_base().is_none() =>
+                {
+                    // A unit call feeding another call's argument cannot
+                    // stay a value: it moves to a statement before the
+                    // enclosing call, which then takes a value of its
+                    // parameter type.
+                    let mut missing = Vec::new();
+                    for ty in sig.params.iter().skip(given) {
+                        missing.push(match ty {
+                            Type::Int => "0",
+                            Type::Bool => "false",
+                        });
+                    }
+                    let close = if missing.is_empty() {
+                        "add `)`".to_string()
+                    } else {
+                        format!(
+                            "add `, {}` for the remaining parameter{} and `)`",
+                            missing.join(", "),
+                            if missing.len() > 1 { "s" } else { "" }
+                        )
+                    };
+                    let suffix = format!(
+                        "{close} to close the call, write `;` after it, move the call before the enclosing call, and {}",
+                        self.enclosing_slot_value()
+                    );
+                    self.eof_help_with_outer("`)`", &suffix)
                 }
                 Some(sig) if given > sig.params.len() => self.eof_help_with_outer(
                     "`)`",
@@ -650,6 +696,22 @@ impl Parser<'_> {
     /// the owed list.
     fn eof_help_with_outer(&self, what: &str, suffix: &str) -> String {
         let (local_step, condition_step) = self.condition_steps();
+        let local_step = local_step.or_else(|| {
+            // Outside a condition the innermost call's own position still
+            // decides: an `Int` result in a `Bool` slot is compared, a
+            // `Bool` result in an `Int` slot is replaced.
+            self.calls
+                .last()
+                .and_then(|frame| match CallStep::of(frame) {
+                    CallStep::Compare(operand) => Some(if operand {
+                        COMPARE_OPERAND_STEP
+                    } else {
+                        COMPARE_CALL_STEP
+                    }),
+                    CallStep::Replace(text) => Some(text),
+                    _ => None,
+                })
+        });
         let local = local_step
             .map(|step| format!(", {step}"))
             .unwrap_or_default();
@@ -702,7 +764,7 @@ impl Parser<'_> {
         let mut args = Vec::new();
         let outer_is_operand = self
             .enclosing_constraint()
-            .is_some_and(|constraint| constraint.origin != ConstraintOrigin::Argument);
+            .is_some_and(|constraint| constraint.origin == ConstraintOrigin::Operand);
         let outer = self.enclosing_requirement();
         let result = self.call_result_type(callee);
         self.open_closers.push(Closer::Paren);
