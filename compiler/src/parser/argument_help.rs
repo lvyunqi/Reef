@@ -648,6 +648,27 @@ impl Parser<'_> {
         None
     }
 
+    /// The type to name when replacing the whole argument at `index` in the
+    /// current callee: its declared parameter type when the slot exists,
+    /// or `fallback` (the operator's operand type) when it does not.
+    /// Replacing the whole argument with the operand type is wrong when the
+    /// operator's requirement differs from the parameter (a `Bool` parameter
+    /// compared with an `Int` operand), because the replacement is then
+    /// rejected again for the parameter.
+    pub(super) fn argument_replacement_type(&self, index: usize, fallback: HType) -> HType {
+        let Some(frame) = self.calls.last() else {
+            return fallback;
+        };
+        let Some(sig) = self.declared.get(&frame.callee) else {
+            return fallback;
+        };
+        match sig.params.get(index) {
+            Some(Type::Int) => HType::Int,
+            Some(Type::Bool) => HType::Bool,
+            None => fallback,
+        }
+    }
+
     /// The first operator-operand mismatch among the arguments parsed so far,
     /// with the argument index and the type the operator requires.
     pub(super) fn operand_mismatch_in_argument(&self) -> Option<(usize, HType)> {
@@ -810,6 +831,7 @@ impl Parser<'_> {
                             index + 1
                         ));
                     } else if let Some((index, required)) = self.operand_mismatch_in_argument() {
+                        let required = self.argument_replacement_type(index, required);
                         let (name, sample) = match required {
                             HType::Bool => ("Bool", "false"),
                             _ => ("Int", "0"),
@@ -903,6 +925,7 @@ impl Parser<'_> {
                             ));
                         } else if let Some((index, required)) = self.operand_mismatch_in_argument()
                         {
+                            let required = self.argument_replacement_type(index, required);
                             let (name, sample) = match required {
                                 HType::Bool => ("Bool", "false"),
                                 _ => ("Int", "0"),
@@ -986,6 +1009,7 @@ impl Parser<'_> {
                             index + 1
                         ));
                     } else if let Some((index, required)) = self.operand_mismatch_in_argument() {
+                        let required = self.argument_replacement_type(index, required);
                         let (name, sample) = match required {
                             HType::Bool => ("Bool", "false"),
                             _ => ("Int", "0"),

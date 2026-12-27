@@ -4166,6 +4166,56 @@ fn trailing_comma_argument_replacement_named_once() {
     ));
 }
 
+// Replacing the whole argument names the declared parameter type, not the
+// operator's operand type: `pair(true != 1,` compares a Bool with an Int,
+// but the argument that stands in the `Int` slot must become an Int value.
+// The same holds in nested calls and with the comparison reversed.
+#[test]
+fn argument_replacement_uses_the_parameter_type() {
+    let cases = [
+        (
+            "fn pair(x: Int, y: Bool) {} fn main() { pair(true != 1, ",
+            "fn pair(x: Int, y: Bool) {} fn main() { pair(0, false); }",
+        ),
+        (
+            "fn pair(x: Int, y: Bool) {} fn main() { pair(true != 1",
+            "fn pair(x: Int, y: Bool) {} fn main() { pair(0, false); }",
+        ),
+        (
+            "fn pair(x: Int, y: Bool) {} fn main() { pair(1 == true, ",
+            "fn pair(x: Int, y: Bool) {} fn main() { pair(0, false); }",
+        ),
+        (
+            "fn take(x: Bool) {} fn main() { take(1 != true, ",
+            "fn take(x: Bool) {} fn main() { take(false); }",
+        ),
+        (
+            "fn pair(x: Int, y: Bool) {} fn main() { pair(true != 1, false",
+            "fn pair(x: Int, y: Bool) {} fn main() { pair(0, false); }",
+        ),
+    ];
+    for (source, repaired) in cases {
+        let d = parse_err(source);
+        assert_eq!(d.code, codes::E0201, "{source}");
+        let expected = if source.contains("take(") {
+            "replace argument 1 with a value of type `Bool` (such as `false`)"
+        } else {
+            "replace argument 1 with a value of type `Int` (such as `0`)"
+        };
+        assert!(d.help.contains(expected), "{source}: {}", d.help);
+        assert!(
+            checks(repaired),
+            "the repaired program should check: {repaired}"
+        );
+    }
+    // A comparison whose operand type matches the parameter keeps that type.
+    let d = parse_err("fn pair(x: Int, y: Bool) {} fn main() { pair(1 != true, ");
+    assert!(d.help.contains("`Int`"), "{}", d.help);
+    assert!(checks(
+        "fn pair(x: Int, y: Bool) {} fn main() { pair(0, false); }"
+    ));
+}
+
 // An enclosing call frame past its declared arity names removing the extra
 // argument, and an enclosing unit call feeding another call's argument names
 // its move and the value that slot needs.

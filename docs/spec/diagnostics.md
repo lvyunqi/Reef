@@ -260,7 +260,8 @@ expression's own shape:
   past the limit instead of completing one that `E0205` rejects; a trailing
   comma after an operand whose comparison result mismatches the parameter
   names the argument replacement once (`pair(1 != true,` does not repeat
-  it); an enclosing call frame past its declared arity names removing the
+  it), and a whole-argument replacement names the declared parameter type
+  rather than an operator operand type (`pair(true != 1,` names `Int`); an enclosing call frame past its declared arity names removing the
   extra argument (`let z = n2(1, 2, n(1`), and an enclosing unit call that
   feeds another call's argument list names its move to a statement and the
   value the slot needs (`take(u(n(1`, `let z: Bool = u(u(u(1`);

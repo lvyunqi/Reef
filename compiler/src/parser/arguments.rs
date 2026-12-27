@@ -134,6 +134,7 @@ impl Parser<'_> {
                             && !replaces
                             && let Some((index, required)) = self.operand_mismatch_in_argument()
                         {
+                            let required = self.argument_replacement_type(index, required);
                             let (name, sample) = match required {
                                 HType::Bool => ("Bool", "false"),
                                 _ => ("Int", "0"),
