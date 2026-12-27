@@ -1047,6 +1047,22 @@ impl Parser<'_> {
                         let local = local_step
                             .map(|step| format!(", {step}"))
                             .unwrap_or_default();
+                        // An enclosing operator whose result conflicts with
+                        // the value position around it names the replacement,
+                        // as the non-trailing path does.
+                        let operator_replacement = if self.condition_base().is_none() {
+                            self.enclosing_result_replacement()
+                        } else {
+                            None
+                        };
+                        let operator = operator_replacement
+                            .as_ref()
+                            .map(|(replacement, _)| format!(", then {replacement}"))
+                            .unwrap_or_default();
+                        let operator_parens = operator_replacement
+                            .as_ref()
+                            .map(|(_, parens)| *parens)
+                            .unwrap_or(0);
                         let condition = if local_step == Some(MOVE_CALL_STEP) {
                             String::new()
                         } else {
@@ -1077,13 +1093,14 @@ impl Parser<'_> {
                         } else if !tail.is_empty()
                             || local_step.is_some()
                             || condition_step.is_some()
+                            || !operator.is_empty()
                         {
                             suffix.push_str(", add `)` to close the argument list");
                             1
                         } else {
                             0
                         };
-                        let suffix = format!("{suffix}{local}{tail}{condition}");
+                        let suffix = format!("{suffix}{local}{tail}{operator}{condition}");
                         let base = if (local_step == Some(MOVE_CALL_STEP) || tail_terminal)
                             && self.condition_base().is_some()
                         {
@@ -1104,7 +1121,7 @@ impl Parser<'_> {
                                 "an expression",
                                 &suffix,
                                 &[],
-                                outer_named + current_named,
+                                outer_named + current_named + operator_parens,
                             )
                         };
                         self.calls.pop();

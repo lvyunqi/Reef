@@ -510,6 +510,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   (`let z: Bool = 1 + (n(1`), that group's `)` leaves the owed closer
   list too, so the completion names only `;` and `}`. One repair row joined
   the table (66 rows in total) with a parser test.
+  The trailing-comma path names the same enclosing-operator replacement
+  when the operator's result conflicts with the value position
+  (`let z: Bool = 1 + n(1,`), with the replaced group's `)` accounted too.
+  One repair row joined the table (67 rows in total) with a parser test.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

@@ -7371,6 +7371,18 @@ fn main() { let z: Int = 1; }",
         control: "fn n(x: Int) -> Int { x }
 fn main() { let z: Bool = false; }",
     },
+    Repair {
+        name: "review32_trailing_comma_operator_conflict",
+        source: "fn n(x: Int) -> Int { x } fn main() { let z: Bool = 1 + n(1,",
+        code: "E0201",
+        line: 1,
+        column: 61,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "remove the `,` after the last argument, add `)` to close the argument list, then replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let z: Bool = 1 + n(1,", "let z: Bool = true; }")],
+        control: "fn n(x: Int) -> Int { x } fn main() { let z: Bool = false; }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7408,7 +7420,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 66, "the repair table has 66 rows");
+    assert_eq!(REPAIRS.len(), 67, "the repair table has 67 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(
