@@ -769,9 +769,10 @@ impl Parser<'_> {
                         } else {
                             tail
                         };
-                        let current_named = if nested_print {
+                        let current_named = if nested_print || value_print_step.is_some() {
                             // The move sentence above already names the
-                            // `print` call's `)`.
+                            // `print` call's `)`: one for a nested `print` and
+                            // one for the value-position step.
                             1
                         } else if !tail.is_empty()
                             || local_step.is_some()

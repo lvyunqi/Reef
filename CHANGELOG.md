@@ -440,6 +440,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   with its exact fields, applied edits and a distinct legal control.
   `docs/spec/conformance.md` links that table's test and the new parser
   completion tests under `REQ-072` (review31 P3-02).
+  A `print` cut off after a trailing comma in a value position repeats its
+  closing `)`: the value-position move step already names that `)`, so the
+  owed closer list now accounts for it and names only the remaining
+  closers (`return print(1,` names `}`, not `)` and `}`). The repair row
+  and parser tests apply an edit that follows the help exactly
+  (`print(1, 0); return 0; }`) and the terminal-move rows now keep the
+  original call (`u(1); if 0 < 1 { } }`) instead of substituting `print(1)`
+  (review32 P2-01 and P2-02).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
