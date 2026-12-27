@@ -62,6 +62,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- A recursive call whose result feeds an operator inside a discarded
+  nested-block tail (`if n > 0 { f(n - 1) + 1 }`) now keeps the return
+  type: finishing the nested block's tail still requires `f` to produce a
+  value. A bare call in a discarded tail (`{ f() }`) still names removing
+  the return type. One sema test covers both cases.
+
 - A whole-argument replacement now names the declared parameter type
   rather than an operator operand type: `pair(true != 1,` used to name
   `Bool` for the `Int` slot, which would still fail the check. The

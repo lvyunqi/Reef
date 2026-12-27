@@ -180,38 +180,51 @@ pub(super) fn body_calls_own_name(block: &ast::Block, name: &str) -> bool {
         }
     }
     // A discarded statement's own result is not used, but its arguments are
-    // consumed values.
+    // consumed values, and so are the operands of an operator or unary
+    // expression whose own result is discarded: in `{ f(n - 1) + 1 }` the
+    // `+` still needs `f(n - 1)` to produce an `Int`.
     fn visit_discarded(expr: &ast::Expr, name: &str) -> bool {
         match &expr.kind {
             ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
                 args.iter().any(|arg| visit(arg, name))
             }
             ExprKind::Paren(inner) => visit_discarded(inner, name),
+            ExprKind::Unary { operand, .. } => visit(operand, name),
+            ExprKind::Binary { lhs, rhs, .. } => visit(lhs, name) || visit(rhs, name),
             _ => false,
         }
     }
-    // A nested statement block's tail value is discarded, so a call there is
-    // not a consumed result; only the function body's own tail is used.
+    // A nested block's tail value is itself discarded, so a call there is
+    // consumed only when an enclosing expression uses it: `{ f() }` does not
+    // need the result, while `{ f() + 1 }` does. Only the function body's own
+    // tail is a consumed value directly.
+    fn walk_block(body: &ast::Block, name: &str) -> bool {
+        walk_statements(body, name)
+            || body
+                .tail
+                .as_ref()
+                .is_some_and(|tail| visit_discarded(tail, name))
+    }
     fn walk_statements(block: &ast::Block, name: &str) -> bool {
         for statement in &block.statements {
             let hit = match statement {
                 Stmt::Let { init, .. } => visit(init, name),
                 Stmt::Assign { value, .. } => visit(value, name),
                 Stmt::Expr { expr } => visit_discarded(expr, name),
-                Stmt::Block(body) => walk_statements(body, name),
+                Stmt::Block(body) => walk_block(body, name),
                 Stmt::If {
                     branches,
                     else_block,
                 } => {
                     branches
                         .iter()
-                        .any(|(cond, body)| visit(cond, name) || walk_statements(body, name))
+                        .any(|(cond, body)| visit(cond, name) || walk_block(body, name))
                         || else_block
                             .as_ref()
-                            .is_some_and(|body| walk_statements(body, name))
+                            .is_some_and(|body| walk_block(body, name))
                 }
-                Stmt::While { cond, body } => visit(cond, name) || walk_statements(body, name),
-                Stmt::Loop { body } => walk_statements(body, name),
+                Stmt::While { cond, body } => visit(cond, name) || walk_block(body, name),
+                Stmt::Loop { body } => walk_block(body, name),
                 Stmt::Return {
                     value: Some(value), ..
                 } => visit(value, name),

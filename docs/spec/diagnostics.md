@@ -105,7 +105,10 @@ expression's own shape:
 - a call whose own result is discarded still consumes its arguments, so a
   recursive call used as a statement argument keeps the return type, and a
   bare `return;` in a function that also has value returns names the tail
-  value the completing path still needs;
+  value the completing path still needs; a recursive call whose result
+  feeds an operator inside a discarded nested-block tail (`{ f(n - 1) + 1 }`)
+  keeps the return type while a bare call in a discarded tail (`{ f() }`)
+  does not;
 - the replacement for an operator inside another operator produces the
   immediate enclosing operator's required operand type, not that
   operator's result type (`(true + 1) < 2` names an `Int` expression for the

@@ -5177,3 +5177,53 @@ fn comparison_unit_sibling_names_both_edits() {
     );
     assert!(checked("fn g() { }\nfn main() { g(); print(0 == 0 + 1); }").is_ok());
 }
+
+// A recursive call whose result is consumed inside a nested block's tail
+// keeps the return type: `if n > 0 { f(n - 1) + 1 }` still needs `f` to
+// produce an `Int`, even though the block's own tail is discarded. A bare
+// call in a discarded tail (`{ f() }`) still needs no return type.
+#[test]
+fn nested_block_tail_recursive_use_keeps_the_return_type() {
+    let d = err("fn f(n: Int) -> Int { if n > 0 { f(n - 1) + 1 } return; } fn main() { }");
+    assert_eq!(d.code, codes::E1107);
+    assert!(
+        d.help
+            .contains("recursive call in this function needs that result type"),
+        "{}",
+        d.help
+    );
+    let d = err("fn f(n: Int) -> Int { { f(n - 1) + 1 } true } fn main() { }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help
+            .contains("changing the return type would invalidate the recursive call"),
+        "{}",
+        d.help
+    );
+    // A discarded nested block tail whose call's result is not used keeps
+    // the permitted edit: removing the return type stays legal.
+    let d = err("fn f() -> Int { { f() } true } fn main() { }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        !d.help.contains("invalidate the recursive call"),
+        "{}",
+        d.help
+    );
+    let d = err("fn f() -> Int { { f() } true } fn main() { }");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help.contains("change the expected type to `Bool`"),
+        "{}",
+        d.help
+    );
+    // A call whose result feeds a discarded operator whose operand is the
+    // recursion still keeps the return type.
+    let d = err("fn f() -> Int { if true { f() + 1 } return; } fn main() { }");
+    assert_eq!(d.code, codes::E1107);
+    assert!(
+        d.help
+            .contains("recursive call in this function needs that result type"),
+        "{}",
+        d.help
+    );
+}
