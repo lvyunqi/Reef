@@ -271,6 +271,10 @@ revision.
   one more shape: a non-equality operator whose operand fails names a
   wrong-type sibling operand too, so the help's edit leaves the operator
   accepted. One sema test covers the shapes.
+- A comparison whose unit operand's inner operator failed now rewrites the
+  statement alternative with both edits: the moved call supplies a value of
+  the inner operand type and the unit sibling is called and replaced too.
+  One sema test covers the shapes.
 
 ## What this review does not claim
 

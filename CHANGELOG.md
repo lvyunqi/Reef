@@ -62,6 +62,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- A comparison whose unit operand's inner operator failed now rewrites the
+  statement alternative with both edits: the moved call supplies a value of
+  the inner operand type and the unit sibling is called as a statement and
+  replaced too (`g() == g() + 1`, `g() + 1 == g()`, `let x: Bool = g() == 1 + g()`,
+  and a parenthesised unit sibling is unwrapped first). One sema test covers
+  the shapes.
+
 - When a non-equality operator's operand fails and the sibling operand has
   another non-unit type, the checker help now also names replacing that
   other operand (`1 + g() + true` and `print(1 + g() < true)` name both

@@ -234,6 +234,31 @@ fn rewrite_statement_alternative(
             ),
             true,
         ),
+        // A comparison whose sibling operand is unit: the moved call leaves a
+        // hole of the operator's result type, and the unit sibling must be
+        // called as a statement and replaced too, or the comparison stays
+        // rejected.
+        Context::OperandSame(Some(HType::Unit), peer_wrapped) => {
+            let unwrap_peer = if peer_wrapped {
+                "remove the parentheses around the `()` operand, "
+            } else {
+                ""
+            };
+            (
+                format!(
+                    "or {unwrap}call the function as a separate statement first, then supply a value of type `{}` here, and {unwrap_peer}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type.",
+                    result.name(),
+                    operand_article(result)
+                ),
+                true,
+            )
+        }
+        Context::OperandSame(None, _) => (
+            format!(
+                "or {unwrap}call the function as a separate statement first, then compare two values of the same type."
+            ),
+            true,
+        ),
         // An unconstrained value position (a `print` argument or an untyped
         // operand): the moved call still needs a replacement for the operand.
         Context::Value => (
