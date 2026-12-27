@@ -3464,3 +3464,32 @@ fn argument_type_mismatch_at_eof_names_the_replacement() {
         "fn n(x: Bool) -> Bool { x } fn main() { let z = n(false); }"
     ));
 }
+
+// a trailing comma on a call already past its declared arity names the
+// extra argument to remove as well as the comma: removing only the comma
+// would leave E1103.
+#[test]
+fn excess_argument_trailing_comma_names_the_removal() {
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z = n(1, true,");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "remove the `,` after the last argument, then remove the extra argument at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z = n(1); }"
+    ));
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z = n(1, 2, 3,");
+    assert!(
+        d.help
+            .contains("then remove the 2 extra arguments at the end of the file"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z = n(1); }"
+    ));
+}

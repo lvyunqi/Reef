@@ -496,6 +496,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   `n(true` names argument 1 as an `Int`, `n(1, 2` argument 2 as a `Bool`,
   a unit callee and a trailing comma name it too. Five repair rows joined
   the table (60 rows in total) with a parser test.
+  A trailing comma on a call already past its declared arity names the
+  extra argument to remove as well as the comma (`n(1, true,` removes the
+  extra argument), because removing only the comma leaves E1103. One
+  repair row joined the table (61 rows in total) with a parser test.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

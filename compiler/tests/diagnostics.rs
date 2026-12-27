@@ -7298,6 +7298,18 @@ fn main() { let z: Int = 1; }",
         edits: &[("n(1", "n(false); }")],
         control: "fn n(x: Bool) -> Bool { x } fn main() { let z = n(true); }",
     },
+    Repair {
+        name: "review32_excess_argument_trailing_comma",
+        source: "fn n(x: Int) -> Int { x } fn main() { let z = n(1, true,",
+        code: "E0201",
+        line: 1,
+        column: 57,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "remove the `,` after the last argument, then remove the extra argument at the end of the file, and close the remaining open blocks or parentheses with `)`, `;` and `}`.",
+        edits: &[("n(1, true,", "n(1); }")],
+        control: "fn n(x: Int) -> Int { x } fn main() { let z = n(2); }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7335,7 +7347,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 60, "the repair table has 60 rows");
+    assert_eq!(REPAIRS.len(), 61, "the repair table has 61 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

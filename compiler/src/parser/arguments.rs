@@ -913,6 +913,22 @@ impl Parser<'_> {
                         } else {
                             "remove the `,` after the last argument".to_string()
                         };
+                        // An argument list already past the declared arity
+                        // must lose the extra arguments too: removing only
+                        // the comma leaves E1103.
+                        if let Some(sig) = &sig
+                            && !is_print
+                            && args.len() > sig.params.len()
+                        {
+                            let extra = args.len() - sig.params.len();
+                            if extra == 1 {
+                                suffix.push_str(", then remove the extra argument");
+                            } else {
+                                suffix.push_str(&format!(
+                                    ", then remove the {extra} extra arguments"
+                                ));
+                            }
+                        }
                         if !is_print
                             && let Some((index, expected)) = self.mismatched_argument(args.len())
                         {
