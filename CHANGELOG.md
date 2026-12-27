@@ -62,6 +62,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- `compiler/tests/help_invariants.rs` gains a declaration-prefix matrix over
+  function, parameter, return-type, body and statement prefixes cut off at
+  end of file, checked against the same help invariants as the other
+  matrices.
+
 - `compiler/tests/help_invariants.rs` gains a fixed-seed random program
   generator (half the programs truncated at a character boundary): every
   rejected program must carry a registered code, a non-empty message and
