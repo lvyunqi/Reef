@@ -1,11 +1,12 @@
-//! Combinatorial invariants over end-of-file completion help.
+//! Combinatorial invariants over diagnostic help text.
 //!
 //! Each prefix is compiled through the library pipeline and, when it is
 //! rejected, its help text is checked for malformed or contradictory wording:
 //! an edit that is asked for twice, two replacement steps that discard each
-//! other, missing punctuation or unbalanced code spans. The matrix pairs
-//! declarations, statement heads and cut-off tails, so a completion added for
-//! one shape is checked against the shapes around it as well.
+//! other, missing punctuation or unbalanced code spans. The matrices pair
+//! declarations, statement heads and cut-off tails or nested operators, and a
+//! fixed-seed random program generator, half of them truncated, checks the
+//! diagnostic field rules on every rejected program as well.
 
 use reef::lexer::lex;
 use reef::parser::parse;
@@ -400,4 +401,153 @@ fn checker_help_has_no_contradictions_across_operator_positions() {
     }
     let seen = check_all(&prefixes);
     assert!(seen > 1_000, "expected many rejected prefixes, saw {seen}");
+}
+
+// A fixed-seed generator of small programs, half of them truncated, checks
+// the diagnostic fields of every rejected program: a registered code,
+// non-empty message and reason with the required punctuation, and help text
+// with no repeated phrase, misplaced punctuation or unbalanced code span.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+
+    fn pick<'a>(&mut self, choices: &'a [&'a str]) -> &'a str {
+        choices[(self.next() as usize) % choices.len()]
+    }
+
+    fn below(&mut self, limit: usize) -> usize {
+        (self.next() as usize) % limit
+    }
+}
+
+fn random_expr(rng: &mut Lcg, depth: usize) -> String {
+    if depth == 0 {
+        return rng
+            .pick(&[
+                "1", "true", "false", "x", "y", "g()", "n(1)", "b(1)", "u(1)", "print(1)", "(1",
+                "\"s\"",
+            ])
+            .to_string();
+    }
+    let op = rng.pick(&[
+        "+", "-", "*", "/", "%", "<", "<=", ">", ">=", "==", "!=", "&&", "||",
+    ]);
+    let lhs = random_expr(rng, depth - 1);
+    let rhs = random_expr(rng, depth - 1);
+    let folded = format!("{lhs} {op} {rhs}");
+    match rng.below(6) {
+        0 => format!("({folded}"),
+        1 => format!("!{folded}"),
+        2 => format!("-{folded}"),
+        3 => format!("n({folded}"),
+        4 => format!("g() + {folded}"),
+        _ => folded,
+    }
+}
+
+fn random_program(rng: &mut Lcg) -> String {
+    let mut source = String::new();
+    if rng.below(2) == 0 {
+        source.push_str("fn g() { } ");
+    }
+    if rng.below(2) == 0 {
+        source.push_str("fn n(x: Int) -> Int { x } ");
+    }
+    if rng.below(2) == 0 {
+        source.push_str("fn b(x: Int) -> Bool { true } ");
+    }
+    if rng.below(2) == 0 {
+        source.push_str("fn u(x: Int) {} ");
+    }
+    let return_type = rng.pick(&["", " -> Int", " -> Bool"]);
+    source.push_str(&format!("fn f(){return_type} {{ "));
+    for _ in 0..rng.below(5) {
+        let depth = rng.below(3);
+        let depth = if rng.below(2) == 0 {
+            depth
+        } else {
+            rng.below(2)
+        };
+        let expr = random_expr(rng, depth);
+        match rng.below(7) {
+            0 => source.push_str(&format!("let x = {expr}; ")),
+            1 => source.push_str(&format!("let mut y = {expr}; ")),
+            2 => source.push_str(&format!("if {expr} {{ }} ")),
+            3 => source.push_str(&format!("return {expr}; ")),
+            4 => source.push_str(&format!("print({expr}); ")),
+            5 => source.push_str(&format!("y = {expr}; ")),
+            _ => source.push_str(&format!("while {expr} {{ break; }} ")),
+        }
+    }
+    let tail_depth = rng.below(3);
+    let tail = random_expr(rng, tail_depth);
+    source.push_str(&tail);
+    if rng.below(3) == 0 {
+        source.push_str("; ");
+    }
+    source.push_str("} fn main() { }");
+    source
+}
+
+#[test]
+fn random_programs_keep_diagnostic_fields_well_formed() {
+    let mut rng = Lcg(0x1234_5678_9abc_def1);
+    let mut seen = 0usize;
+    for _ in 0..5_000 {
+        let mut source = random_program(&mut rng);
+        if rng.below(2) == 0 && source.len() > 10 {
+            let mut cut = rng.below(source.len() - 1);
+            while !source.is_char_boundary(cut) {
+                cut -= 1;
+            }
+            source.truncate(cut);
+        }
+        let diagnostic = match lex(&source) {
+            Ok(tokens) => match parse(&tokens) {
+                Ok(program) => match check(&program) {
+                    Ok(_) => None,
+                    Err(diagnostic) => Some(diagnostic),
+                },
+                Err(diagnostic) => Some(diagnostic),
+            },
+            Err(diagnostic) => Some(diagnostic),
+        };
+        let Some(diagnostic) = diagnostic else {
+            continue;
+        };
+        seen += 1;
+        assert!(
+            reef::diag::codes::ALL.contains(&diagnostic.code),
+            "unregistered code {}: {source:?}",
+            diagnostic.code
+        );
+        assert!(
+            !diagnostic.message.is_empty() && !diagnostic.reason.is_empty(),
+            "empty field: {source:?}"
+        );
+        assert!(
+            !diagnostic.message.ends_with('.') && diagnostic.reason.ends_with('.'),
+            "field punctuation: {} {source:?}",
+            diagnostic.code
+        );
+        let found = problems(&diagnostic.help);
+        assert!(
+            found.is_empty(),
+            "{}: {} {source:?} => {:?}",
+            found.join(", "),
+            diagnostic.code,
+            diagnostic.help
+        );
+    }
+    assert!(
+        seen > 1_000,
+        "the generator should reject most programs, saw {seen}"
+    );
 }

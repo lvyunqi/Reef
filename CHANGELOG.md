@@ -62,6 +62,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- `compiler/tests/help_invariants.rs` gains a fixed-seed random program
+  generator (half the programs truncated at a character boundary): every
+  rejected program must carry a registered code, a non-empty message and
+  reason with the required punctuation, and help text without repeated
+  phrases, misplaced punctuation or unbalanced code spans.
+
 - The `REQ-072` conformance row now names the completion and checker tests
   added since the review33 pass: the operator-conflict, unit-call, value-tail
   and grouped-tail parser tests, the wrong-sibling and comparison unit-peer
