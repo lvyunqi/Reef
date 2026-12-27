@@ -449,6 +449,17 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   The terminal condition-move repair row and parser tests now complete to
   the moved call `u(1); if 0 < 1 { } }` instead of substituting `print(1)`,
   so the checked repair keeps the original call's effect (review32 P2-02).
+  A nested mixed-type condition chain no longer drops the outer step: a
+  `Bool` call feeding an `Int` slot names replacing it with an `Int` value
+  and still compares the outer `Int` call for the `Bool` the operator
+  needs (`if !n(pred(1` -> `if !(n(0) == 0) { } }`, review32 P2-03). A group
+  whose inner value is replaced inside a call argument also names the
+  enclosing call's remaining parameter and closer (`pair((true` ->
+  `pair((0), false); }`, review32 P2-04). A unit call in a value position
+  now names moving it to a statement and the value the position needs,
+  like `print` (`let value = u(1` -> `u(1); let value = 0; }`, and the
+  matching `return` and assignment forms, review32 P2-05). Four review32
+  repair rows and a parser test cover the shapes.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
