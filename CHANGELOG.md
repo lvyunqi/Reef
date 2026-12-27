@@ -62,6 +62,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- A `print` cut off before its `(` (`let x: Bool = print`) now names the
+  move to a statement and the value the position needs, instead of only
+  suggesting `()` which leaves `E1111`; a standalone `print` statement
+  keeps the empty-argument completion, and `print(` in a value position
+  reuses the same completion. One repair row joined the table (96 rows in
+  total) with one parser test.
+
 - A recursive call whose result feeds an operator inside a discarded
   nested-block tail (`if n > 0 { f(n - 1) + 1 }`) now keeps the return
   type: finishing the nested block's tail still requires `f` to produce a

@@ -7753,6 +7753,18 @@ fn main() { }",
         )],
         control: "fn u(x: Int) {} fn main() { u(7); u(0); u(0); let z: Bool = true; }",
     },
+    Repair {
+        name: "review40_truncated_print_initializer",
+        source: "fn main() { let x: Bool = print",
+        code: "E0201",
+        line: 1,
+        column: 32,
+        message: "expected `(` after `print`, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write `()` after `print`, write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `Bool` (such as `false`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let x: Bool = print", "print(); let x: Bool = false; }")],
+        control: "fn main() { print(0); let x: Bool = true; }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7790,7 +7802,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 95, "the repair table has 95 rows");
+    assert_eq!(REPAIRS.len(), 96, "the repair table has 96 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

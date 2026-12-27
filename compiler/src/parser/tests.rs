@@ -4216,6 +4216,65 @@ fn argument_replacement_uses_the_parameter_type() {
     ));
 }
 
+// A `print` cut off before its `(` is unit in every context, so the help
+// names the move to a statement and the value the position needs instead of
+// only writing `()`, which would leave E1111; a standalone statement keeps
+// the plain empty-argument completion.
+#[test]
+fn truncated_print_names_the_value_of_its_position() {
+    let cases = [
+        (
+            "fn main() { let x: Bool = print",
+            "write `()` after `print`, write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `Bool` (such as `false`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+            "fn main() { print(); let x: Bool = false; }",
+        ),
+        (
+            "fn main() { let mut x = 0; x = print",
+            "write `()` after `print`, write `;` after it, move the `print` before the assignment, and assign a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+            "fn main() { let mut x = 0; print(); x = 0; }",
+        ),
+        (
+            "fn main() {} fn f() -> Int { return print",
+            "write `()` after `print`, write `;` after it, move the `print` before the `return`, and return a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `}`.",
+            "fn main() {} fn f() -> Int { print(); return 0; }",
+        ),
+        (
+            "fn main() { let z: Bool = 1 + print",
+            "write `()` after `print`, write `;` after it, move the `print` before the statement, and replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+            "fn main() { print(); let z: Bool = true; }",
+        ),
+        (
+            "fn main() { let x: Int = 1 + print",
+            "write `()` after `print`, write `;` after it, move the `print` before the statement, and write an expression of type `Int` (such as `0`) instead at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+            "fn main() { print(); let x: Int = 1 + 0; }",
+        ),
+        (
+            "fn main() { let x: Bool = print(",
+            "add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `Bool` (such as `false`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+            "fn main() { print(); let x: Bool = false; }",
+        ),
+        (
+            "fn main() { print(",
+            "add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+            "fn main() { print(); }",
+        ),
+        (
+            "fn take(x: Bool) {} fn main() { take(print",
+            "write `()` after `print`, move the `print(...)` statement before the enclosing call, and pass a value of type `Bool` such as `false` instead, add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+            "fn take(x: Bool) {} fn main() { print(); take(false); }",
+        ),
+    ];
+    for (source, expected, repaired) in cases {
+        let d = parse_err(source);
+        assert_eq!(d.code, codes::E0201, "{source}");
+        assert_eq!(d.help, expected, "{source}");
+        assert!(checks(repaired), "{repaired}");
+    }
+    let d = parse_err("fn main() { print");
+    assert!(d.help.contains("write `()` after `print`"), "{}", d.help);
+    assert!(checks("fn main() { print(); }"));
+}
+
 // An enclosing call frame past its declared arity names removing the extra
 // argument, and an enclosing unit call feeding another call's argument names
 // its move and the value that slot needs.

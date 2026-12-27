@@ -335,6 +335,70 @@ impl Parser<'_> {
         }
     }
 
+    /// The move-to-statement step for a `print` that sits as the whole value
+    /// of a `let` initializer, `return` value, assignment or operator
+    /// operand (not a condition, not a call argument and not inside another
+    /// call), with no enclosing call. The `opener` names the edit that gives
+    /// the `print` its argument list: closing an open list or writing an
+    /// empty `()` after a keyword cut off before it. The wording comes from
+    /// the constraint's origin so a `return` value or assignment is not
+    /// called a `let`.
+    pub(super) fn print_move_step(&self, opener: &str) -> Option<String> {
+        let step = self.enclosing_constraint().and_then(|constraint| {
+            let typed = constraint.required.map(|required| match required {
+                HType::Int => ("Int", "0"),
+                HType::Bool => ("Bool", "false"),
+                HType::Unit => ("", ""),
+            });
+            match (typed, constraint.origin) {
+                (Some((declared, sample)), ConstraintOrigin::ReturnValue) => Some(format!(
+                    "write `;` after it, move the `print` before the `return`, and return a value of type `{declared}` (such as `{sample}`)"
+                )),
+                (Some((declared, sample)), ConstraintOrigin::Assignment) => Some(format!(
+                    "write `;` after it, move the `print` before the assignment, and assign a value of type `{declared}` (such as `{sample}`)"
+                )),
+                (Some((declared, sample)), ConstraintOrigin::LetInit) => Some(format!(
+                    "write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
+                )),
+                (Some((declared, sample)), ConstraintOrigin::Operand) => {
+                    if let Some(outer) = self.enclosing_result_requirement() {
+                        let (name, outer_sample) = match outer {
+                            HType::Bool => ("Bool", "true"),
+                            _ => ("Int", "0"),
+                        };
+                        Some(format!(
+                            "write `;` after it, move the `print` before the statement, and replace the expression with a value of type `{name}` (such as `{outer_sample}`)"
+                        ))
+                    } else {
+                        Some(format!(
+                            "write `;` after it, move the `print` before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
+                        ))
+                    }
+                }
+                (Some((declared, sample)), ConstraintOrigin::Argument) => Some(format!(
+                    "write `;` after it, move the `print` before the call, and pass a value of type `{declared}` (such as `{sample}`) instead"
+                )),
+                (None, ConstraintOrigin::LetInit) => Some(
+                    "write `;` after it, move the `print` before the `let`, and initialize the variable with a value such as `0`".to_string(),
+                ),
+                _ => None,
+            }
+        });
+        let step = step.or_else(|| {
+            // A `print` in the value of a `return` from a function that
+            // returns no value: the statement moves before the `return`,
+            // which itself loses the value.
+            if self.in_return_value() && (!self.function_returns_value || self.function_is_main) {
+                Some(
+                    "write `;` after it, move the `print` before the `return`, and write `return;` without a value".to_string(),
+                )
+            } else {
+                None
+            }
+        });
+        step.map(|step| format!("{opener}, {step}"))
+    }
+
     /// Whether the innermost open construct is a `return` value.
     pub(super) fn in_return_value(&self) -> bool {
         let return_index = self
@@ -683,13 +747,94 @@ impl Parser<'_> {
             .map(|(_, required)| (frame.arg_operand_mismatches.len(), required))
     }
 
+    /// The end-of-file help for `print` cut off right after its keyword,
+    /// before its `(`. A standalone statement only writes `()`; a condition
+    /// names the move and the comparison; a value position names the move
+    /// and the value; and inside another call's argument list the `print`
+    /// moves before the call and the slot takes its value.
+    pub(super) fn eof_print_keyword_help(&mut self) -> String {
+        if self.calls.is_empty() {
+            if let Some(block) = self.condition_base() {
+                return self.eof_help_for(
+                    &self.open_closers[..block],
+                    "`{` to start a block",
+                    "write `()` after `print`, write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
+                    &[Closer::Block],
+                );
+            }
+            return self.print_list_help(
+                "(` after `print`",
+                "write `()` after `print`",
+                "write `()` after `print` to give an empty argument list",
+            );
+        }
+        // A `print` inside another call's argument list cannot stay a value:
+        // push a synthetic frame for the cut-off `print` so the enclosing-call
+        // completion counts the open list and its remaining parameters exactly
+        // as it does for `print(...`, then drop the frame.
+        let outer = self.enclosing_requirement();
+        let outer_is_operand = self
+            .enclosing_constraint()
+            .is_some_and(|constraint| constraint.origin == ConstraintOrigin::Operand);
+        let paren_index = self.open_closers.len();
+        self.calls.push(CallFrame {
+            callee: "print".to_string(),
+            argument_index: None,
+            result: Some(HType::Unit),
+            outer,
+            outer_is_operand,
+            paren_index,
+            arg_types: Vec::new(),
+            arg_operand_mismatches: Vec::new(),
+            arg_operand_mismatch: None,
+        });
+        let help = self.print_list_help(
+            "(` after `print`",
+            "write `()` after `print`",
+            "write `()` after `print` to give an empty argument list",
+        );
+        self.calls.pop();
+        help
+    }
+
+    /// The completion for a `print` whose argument list is cut off at end of
+    /// file. `what` names the closer the message itself supplies, `opener`
+    /// names the edit that finishes the list and `plain` is the fallback when
+    /// no value-position step applies. When the `print` sits in
+    /// another call's argument list, the `print(...)` itself moves to a
+    /// statement (E1111) and the enclosing slot takes a value of its parameter
+    /// type; in a value position the move to a statement and the value the
+    /// position needs are named from the constraint's origin.
+    pub(super) fn print_list_help(&self, what: &str, opener: &str, plain: &str) -> String {
+        if self.calls.len() >= 2 {
+            let destination = if self.condition_base().is_some() {
+                "condition"
+            } else {
+                "enclosing call"
+            };
+            let suffix = format!(
+                "{opener}, move the `print(...)` statement before the {destination}, and {}",
+                self.enclosing_slot_value()
+            );
+            return self.eof_help_with_outer(what, &suffix);
+        }
+        if let Some(suffix) = self.print_move_step(opener) {
+            return self.eof_help(what, &suffix, &[]);
+        }
+        self.eof_help(what, plain, &[])
+    }
+
     /// The end-of-file help for a call cut off right after its opening `(`:
     /// a zero-parameter callee closes the list, a declared callee names the
     /// remaining arguments, and an unknown callee keeps the expression
     /// request.
     pub(super) fn eof_empty_argument_list_help(&self, callee: &str) -> String {
         if callee == "print" {
-            return self.eof_help("`)`", "write an expression", &[]);
+            // `print` takes no required argument, so closing the list is
+            // already a valid `print()` statement; in a value position or
+            // inside another call the shared completion still names the
+            // move to a statement and the value the position needs.
+            return self.eof_argument_list_help(0);
         }
         let Some(sig) = self.declared.get(callee) else {
             return self.eof_help("`)`", "write an expression", &[]);
@@ -733,80 +878,11 @@ impl Parser<'_> {
             }
         }
         match callee {
-            Some("print") => {
-                // `print` takes a variadic list; a finished list closes with
-                // `)`. When it sits inside another call's argument list, the
-                // `print(...)` itself must move to a statement (E1111) and
-                // the enclosing slot takes a value of its parameter type.
-                if self.calls.len() >= 2 {
-                    let destination = if self.condition_base().is_some() {
-                        "condition"
-                    } else {
-                        "enclosing call"
-                    };
-                    let suffix = format!(
-                        "add `)` to close the `print` call, move the `print(...)` statement before the {destination}, and {}",
-                        self.enclosing_slot_value()
-                    );
-                    return self.eof_help_with_outer("`)`", &suffix);
-                }
-                // A `print` in a value position cannot be a value: name the
-                // value the position still needs after the statement moves,
-                // choosing the wording from the constraint's origin so a
-                // `return` value or assignment is not called a `let`.
-                if let Some(constraint) = self.enclosing_constraint() {
-                    let typed = constraint.required.map(|required| match required {
-                        HType::Int => ("Int", "0"),
-                        HType::Bool => ("Bool", "false"),
-                        HType::Unit => ("", ""),
-                    });
-                    let suffix = match (typed, constraint.origin) {
-                        (Some((declared, sample)), ConstraintOrigin::ReturnValue) => Some(format!(
-                            "add `)` to close the `print` call, write `;` after it, move the `print` before the `return`, and return a value of type `{declared}` (such as `{sample}`)"
-                        )),
-                        (Some((declared, sample)), ConstraintOrigin::Assignment) => Some(format!(
-                            "add `)` to close the `print` call, write `;` after it, move the `print` before the assignment, and assign a value of type `{declared}` (such as `{sample}`)"
-                        )),
-                        (Some((declared, sample)), ConstraintOrigin::LetInit) => Some(format!(
-                            "add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
-                        )),
-                        (Some((declared, sample)), ConstraintOrigin::Operand) => {
-                            if let Some(outer) = self.enclosing_result_requirement() {
-                                let (name, sample) = match outer {
-                                    HType::Bool => ("Bool", "true"),
-                                    _ => ("Int", "0"),
-                                };
-                                Some(format!(
-                                    "add `)` to close the `print` call, write `;` after it, move the `print` before the statement, and replace the expression with a value of type `{name}` (such as `{sample}`)"
-                                ))
-                            } else {
-                                Some(format!(
-                                    "add `)` to close the `print` call, write `;` after it, move the `print` before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
-                                ))
-                            }
-                        }
-                        (Some((declared, sample)), ConstraintOrigin::Argument) => Some(format!(
-                            "add `)` to close the `print` call, write `;` after it, move the `print` before the call, and pass a value of type `{declared}` (such as `{sample}`) instead"
-                        )),
-                        (None, ConstraintOrigin::LetInit) => Some(
-                            "add `)` to close the `print` call, write `;` after it, move the `print` before the `let`, and initialize the variable with a value such as `0`".to_string()
-                        ),
-                        _ => None,
-                    };
-                    if let Some(suffix) = suffix {
-                        return self.eof_help("`)`", &suffix, &[]);
-                    }
-                }
-                if self.in_return_value() && (!self.function_returns_value || self.function_is_main)
-                {
-                    return self.eof_help(
-                        "`)`",
-                        "add `)` to close the `print` call, write `;` after it, move the `print` before the `return`, and write `return;` without a value",
-                        &[],
-                    );
-                }
-                self.eof_help("`)`", "add `)` to close the argument list", &[])
-            }
+            Some("print") => self.print_list_help(
+                "`)`",
+                "add `)` to close the `print` call",
+                "add `)` to close the argument list",
+            ),
             Some(name) => match self.declared.get(name).cloned() {
                 Some(sig)
                     if sig.returns.is_none()
