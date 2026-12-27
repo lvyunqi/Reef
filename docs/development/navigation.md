@@ -46,6 +46,9 @@ index from a task to the files and tests that own it.
 - `compiler/tests/cli.rs` — exit status, streams, permission and cleanup cases.
 - `compiler/tests/e2e.rs` — builds and runs fixtures; the single source for
   trap positions, output bytes and evaluation order.
+- `compiler/tests/help_invariants.rs` — combinatorial invariants over
+  end-of-file completion help: no repeated, contradictory or malformed edit
+  across operator, call, group and tail shapes.
 - `scripts/check_repo.py` — repository conventions, the guide task table,
   YAML syntax, workflow pinning and the guide's deterministic evidence scan.
 

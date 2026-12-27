@@ -262,6 +262,11 @@ revision.
   replacement, so the prefix is no longer repeated (`fn f() -> Bool { (1`
   and `(print(1)` name the replacement once). One parser test covers the
   shapes.
+- `compiler/tests/help_invariants.rs` guards the same invariants as a test:
+  a matrix of declarations, statement heads and cut-off tails is compiled and
+  every rejected help is checked for a repeated or contradictory edit,
+  misplaced punctuation and unbalanced code spans. `navigation.md` names the
+  file under test surfaces.
 
 ## What this review does not claim
 

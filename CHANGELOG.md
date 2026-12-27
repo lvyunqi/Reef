@@ -62,6 +62,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- `compiler/tests/help_invariants.rs` adds two combinatorial invariants over
+  end-of-file completion help: a matrix of declarations, statement heads and
+  cut-off tails is compiled and each rejected help is checked for a repeated
+  or contradictory edit (a call, argument, comparison or operand write beside
+  a whole-expression replacement, a doubled inner replacement, a repeated
+  end-of-file phrase), misplaced punctuation and unbalanced code spans. A
+  second matrix covers tail and group shapes the repair rows do not pin.
+
 - A grouped value tail names its inner replacement once: the tail text already
   names replacing the value inside the parentheses (or the unfinished
   parenthesised expression) when the inner value does not fit the declared

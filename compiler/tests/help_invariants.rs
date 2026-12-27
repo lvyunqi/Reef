@@ -1,0 +1,317 @@
+//! Combinatorial invariants over end-of-file completion help.
+//!
+//! Each prefix is compiled through the library pipeline and, when it is
+//! rejected, its help text is checked for malformed or contradictory wording:
+//! an edit that is asked for twice, two replacement steps that discard each
+//! other, missing punctuation or unbalanced code spans. The matrix pairs
+//! declarations, statement heads and cut-off tails, so a completion added for
+//! one shape is checked against the shapes around it as well.
+
+use reef::lexer::lex;
+use reef::parser::parse;
+use reef::sema::check;
+
+fn help_of(source: &str) -> Option<String> {
+    match lex(source) {
+        Ok(tokens) => match parse(&tokens) {
+            Ok(program) => match check(&program) {
+                Ok(_) => None,
+                Err(diagnostic) => Some(diagnostic.help),
+            },
+            Err(diagnostic) => Some(diagnostic.help),
+        },
+        Err(diagnostic) => Some(diagnostic.help),
+    }
+}
+
+fn problems(help: &str) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    let expression = "replace the expression with a value";
+    let inner = "replace the value inside the parentheses";
+    if help.matches(inner).count() > 1 {
+        out.push("inner replacement named twice");
+    }
+    if help.contains(inner) && help.contains("replace the unfinished parenthesised expression") {
+        out.push("inner and unfinished replacement together");
+    }
+    if help.contains(expression) {
+        if help.contains("replace the call") {
+            out.push("call replacement beside expression replacement");
+        }
+        if help.contains("replace argument") {
+            out.push("argument replacement beside expression replacement");
+        }
+        if help.contains("compare the call's result") {
+            out.push("comparison beside expression replacement");
+        }
+        if help.contains("write an expression of type") {
+            out.push("operand write beside expression replacement");
+        }
+        if help.matches(expression).count() > 1 {
+            out.push("expression replacement named twice");
+        }
+    }
+    if help.contains("replace the call") && help.matches("replace the call").count() > 1 {
+        out.push("call replacement named twice");
+    }
+    if help.contains("replace the condition") && help.contains("compare the call's result") {
+        out.push("condition replacement beside call comparison");
+    }
+    if help.contains("at the end of the file at the end of the file") {
+        out.push("end of file phrase repeated");
+    }
+    if help.contains(", ,")
+        || help.contains(", .")
+        || help.contains("then .")
+        || help.contains("and .")
+    {
+        out.push("misplaced punctuation");
+    }
+    if help.contains("  ") {
+        out.push("double space");
+    }
+    if help.contains("``") {
+        out.push("empty code span");
+    }
+    if !help.ends_with('.') {
+        out.push("missing final period");
+    }
+    if help.matches('`').count() % 2 != 0 {
+        out.push("unbalanced code spans");
+    }
+    out
+}
+
+fn check_all(prefixes: &[String]) -> usize {
+    let mut seen = 0;
+    for source in prefixes {
+        if let Some(help) = help_of(source) {
+            seen += 1;
+            let found = problems(&help);
+            assert!(
+                found.is_empty(),
+                "{}: {source:?} => {help:?}",
+                found.join(", ")
+            );
+        }
+    }
+    seen
+}
+
+#[test]
+fn completion_help_has_no_contradictions_across_operator_shapes() {
+    let decls = [
+        "",
+        "fn n(x: Int) -> Int { x } ",
+        "fn b(x: Int) -> Bool { true } ",
+        "fn u(x: Int) {} ",
+        "fn pair(x: Int, y: Bool) {} ",
+        "fn take(x: Bool) {} ",
+        "fn pred(x: Int) -> Bool { true } ",
+    ];
+    let heads = [
+        "fn main() { let z: Bool = ",
+        "fn main() { let z: Int = ",
+        "fn main() { let z = ",
+        "fn main() { let mut z = true; z = ",
+        "fn main() { let mut z = 0; z = ",
+        "fn main() { if ",
+        "fn main() { while ",
+        "fn main() { return ",
+        "fn main() { print(",
+        "fn main() { take(",
+        "fn main() { pair(",
+        "fn main() { ",
+        "fn f() -> Bool { ",
+        "fn f() -> Int { ",
+        "fn f() { ",
+        "fn main() { let z: Bool = 1 + ",
+        "fn main() { let z: Int = 1 < ",
+        "fn main() { let z: Bool = !",
+        "fn main() { let z: Int = !",
+        "fn main() { let z: Bool = (",
+        "fn main() { let z: Int = (",
+        "fn main() { if 1 + ",
+        "fn main() { take(1 + ",
+        "fn main() { take(1 < ",
+        "fn main() { pair(1 + ",
+        "fn main() { pair(1 < ",
+        "fn f() -> Bool { 1 + ",
+        "fn f() -> Int { 1 < ",
+        "fn f() -> Bool { !",
+        "fn f() -> Int { !",
+        "fn f() -> Bool { (",
+        "fn f() -> Int { (",
+        "fn f() { (",
+        "fn f() -> Bool { return ",
+        "fn f() -> Int { return ",
+        "fn main() { let z: Bool = 1 + (",
+        "fn main() { let z: Int = 1 < (",
+    ];
+    let tails = [
+        "",
+        "1",
+        "1,",
+        "true",
+        "true,",
+        "n(1",
+        "n(1,",
+        "n(",
+        "b(1",
+        "b(1,",
+        "u(1",
+        "u(1,",
+        "u(",
+        "u(true",
+        "pair(1",
+        "pair(1,",
+        "pair(",
+        "n(1 + true",
+        "n(1 + true,",
+        "b(1 + true",
+        "b(1 + true,",
+        "n(n(1",
+        "b(b(1",
+        "n(b(1",
+        "b(n(1",
+        "n(true",
+        "b(true",
+        "(1",
+        "(true",
+        "(n(1",
+        "(b(1",
+        "(u(1",
+        "(1 + n(1",
+        "(1 + b(1",
+        "((1",
+        "(n(1)",
+        "(b(1)",
+        "(u(1)",
+        "(print(1)",
+        "(1 + true",
+        "1 + n(1",
+        "1 + b(1",
+        "1 + u(1",
+        "1 + u(1,",
+        "1 + u(true",
+        "1 + (n(1",
+        "1 + (b(1)",
+        "1 + n(1 + true",
+        "1 + b(1 + true",
+        "1 + u(n(1",
+        "n(1) == 0",
+        "n(1) +",
+        "true &&",
+        "1 ==",
+        "x",
+        "x,",
+        "u(n(1",
+        "u(n(1,",
+        "u(1 + true",
+        "n(1 2",
+        "n(1 == true",
+        "n(1 < true",
+        "pred(1",
+        "pred(n(1",
+        "pred(b(1",
+        "pred(u(1",
+        "u(1) + 1",
+        "b(1) + 1",
+        "n(1) + true",
+        "n(1) < true",
+        "n(1)",
+        "b(1)",
+        "u(1)",
+        "print(1)",
+        "1 + (n(1)",
+        "1 + (2",
+        "1 < (2",
+        "n((1",
+        "b((1",
+        "u((1",
+    ];
+    let mut prefixes = Vec::new();
+    for decl in decls {
+        for head in heads {
+            for tail in tails {
+                prefixes.push(format!("{decl}{head}{tail}"));
+            }
+        }
+    }
+    let seen = check_all(&prefixes);
+    assert!(
+        seen > 5_000,
+        "the matrix should reject thousands of prefixes, saw {seen}"
+    );
+}
+
+// The repair rows in tests/diagnostics.rs pin the checked repairs; this
+// guards the help text of nearby shapes those rows do not cover, such as a
+// unit call in a conflicting operator and a grouped value tail.
+#[test]
+fn completion_help_has_no_contradictions_for_tail_and_group_shapes() {
+    let decls = [
+        "fn n(x: Int) -> Int { x } ",
+        "fn b(x: Int) -> Bool { true } ",
+        "fn u(x: Int) {} ",
+    ];
+    let heads = [
+        "fn f() -> Bool { ",
+        "fn f() -> Int { ",
+        "fn f() -> Bool { (",
+        "fn f() -> Int { (",
+        "fn f() -> Bool { 1 + ",
+        "fn f() -> Int { 1 < ",
+        "fn main() { let z: Bool = 1 + ",
+        "fn main() { let z: Int = 1 < ",
+        "fn main() { take(1 + ",
+        "fn main() { pair(1 < ",
+    ];
+    let tails = [
+        "1",
+        "true",
+        "n(1",
+        "n(1)",
+        "b(1",
+        "b(1)",
+        "u(1",
+        "u(1)",
+        "print(1",
+        "print(1)",
+        "1 + n(1",
+        "1 + b(1",
+        "1 + u(1",
+        "1 + n(1)",
+        "1 + b(1)",
+        "!n(1",
+        "!u(1",
+        "!b(1",
+        "(1",
+        "(true",
+        "(n(1",
+        "(u(1",
+        "(print(1",
+        "(1 + n(1",
+        "(1 + b(1",
+        "1 + (n(1",
+        "1 < (2",
+        "1 + true",
+        "n(1 + true",
+        "n(1, true",
+        "b(1 + true",
+        "u(1 + true",
+        "n(1,",
+        "b(1,",
+        "u(1,",
+    ];
+    let mut prefixes = Vec::new();
+    for decl in decls {
+        for head in heads {
+            for tail in tails {
+                prefixes.push(format!("{decl}{head}{tail}"));
+            }
+        }
+    }
+    let seen = check_all(&prefixes);
+    assert!(seen > 1_000, "expected many rejected prefixes, saw {seen}");
+}
