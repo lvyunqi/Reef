@@ -431,6 +431,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   reads: one mention scan per block (collected on the first such binding)
   filters the binding-use walks, so a block with many unread `main()`
   bindings no longer repeats their statement walks (review31 P3-01).
+  The repair-verification table in `compiler/tests/diagnostics.rs` gains
+  nine review31 rows: the unannotated `let` and trailing-comma `return`
+  `print` completions, the alias that survives a shadowing inner block,
+  the group-in-call closer order, the nested condition chain compare, the
+  already-matching call result, the nested-operator operand step, the
+  terminal condition move, and the matching-equality outer step, each
+  with its exact fields, applied edits and a distinct legal control.
+  `docs/spec/conformance.md` links that table's test and the new parser
+  completion tests under `REQ-072` (review31 P3-02).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
