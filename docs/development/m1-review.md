@@ -267,6 +267,10 @@ revision.
   every rejected help is checked for a repeated or contradictory edit,
   misplaced punctuation and unbalanced code spans. `navigation.md` names the
   file under test surfaces.
+- A checker-side gap recorded in `docs/spec/diagnostics.md` is closed for
+  one more shape: a non-equality operator whose operand fails names a
+  wrong-type sibling operand too, so the help's edit leaves the operator
+  accepted. One sema test covers the shapes.
 
 ## What this review does not claim
 

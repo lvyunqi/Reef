@@ -62,6 +62,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- When a non-equality operator's operand fails and the sibling operand has
+  another non-unit type, the checker help now also names replacing that
+  other operand (`1 + g() + true` and `print(1 + g() < true)` name both
+  edits, while `1 + g() + 2` and a help that already names the other operand
+  are unchanged). One sema test covers the shapes.
+
 - M2 preparation: RFC 0007 is opened as a draft for a language consistency
   pass before M2: `if` as an expression, rejecting implicitly discarded
   non-unit values, one semicolon rule, rejecting unparenthesised chained
