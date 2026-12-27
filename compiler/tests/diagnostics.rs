@@ -7455,6 +7455,58 @@ fn main() { let z: Bool = false; }",
         edits: &[("pair(1 < (2", "pair(0, false); }")],
         control: "fn pair(x: Int, y: Bool) {} fn main() { pair(1, true); }",
     },
+    Repair {
+        name: "review33_unit_call_nested_initializer",
+        source: "fn n(x: Int) -> Int { x } fn u(x: Int) {} fn main() { let value = u(n(1",
+        code: "E0201",
+        line: 1,
+        column: 72,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, add `)` to close the argument list, write `;` after it, move the call before the `let`, and initialize the variable with a value such as `0` at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let value = u(n(1", "u(n(1)); let value = 0; }")],
+        control: "fn n(x: Int) -> Int { x } fn u(x: Int) {} fn main() { u(n(2)); let value = 1; }",
+    },
+    Repair {
+        name: "review33_unit_return_print",
+        source: "fn main() { return print(1",
+        code: "E0201",
+        line: 1,
+        column: 27,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the `print` call, write `;` after it, move the `print` before the `return`, and write `return;` without a value at the end of the file, and close the remaining open blocks or parentheses with `}`.",
+        edits: &[("return print(1", "print(1); return; }")],
+        control: "fn main() { print(2); return; }",
+    },
+    Repair {
+        name: "review33_unit_return_call",
+        source: "fn u(x: Int) {} fn main() { return u(1",
+        code: "E0201",
+        line: 1,
+        column: 39,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the call, write `;` after it, move the call before the `return`, and write `return;` without a value at the end of the file, and close the remaining open blocks or parentheses with `}`.",
+        edits: &[("return u(1", "u(1); return; }")],
+        control: "fn u(x: Int) {} fn main() { u(2); return; }",
+    },
+    Repair {
+        name: "review33_unit_return_value_function",
+        source: "fn u() {} fn f() -> Int { return u(1",
+        code: "E0201",
+        line: 1,
+        column: 37,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "remove the extra argument and add `)` to close the argument list, write `;` after it, move the call before the `return`, and return a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `}`.",
+        edits: &[(
+            "return u(1",
+            "u(); return 0; }
+fn main() { }",
+        )],
+        control: "fn u() {} fn f() -> Int { u(); return 1; }\nfn main() { }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7492,7 +7544,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 73, "the repair table has 73 rows");
+    assert_eq!(REPAIRS.len(), 77, "the repair table has 77 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

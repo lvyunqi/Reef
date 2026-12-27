@@ -3751,3 +3751,62 @@ fn earlier_argument_and_chained_unary_and_replaced_expression_completion() {
         "fn pair(x: Int, y: Bool) {} fn main() { pair(0, false); }"
     ));
 }
+
+// a unit call in a `let` initializer still names the move and value when
+// its argument is another call cut off at end of file, and a `print` or
+// unit call in the value of a unit or `main` return names the move and
+// `return;` (or the returned value in a value function).
+#[test]
+fn unit_return_and_nested_unit_call_completion() {
+    let d = parse_err("fn n(x: Int) -> Int { x } fn u(x: Int) {} fn main() { let value = u(n(1");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, add `)` to close the argument list, write `;` after it, move the call before the `let`, and initialize the variable with a value such as `0` at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn u(x: Int) {} fn main() { u(n(1)); let value = 0; }"
+    ));
+    let d = parse_err("fn main() { return print(1");
+    assert!(
+        d.help.contains(
+            "add `)` to close the `print` call, write `;` after it, move the `print` before the `return`, and write `return;` without a value at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { print(1); return; }"));
+    let d = parse_err("fn main() { return print(1,");
+    assert!(
+        d.help.contains(
+            "write an argument after `,` (such as `0`), add `)` to close the `print` call, write `;` after it, move the `print` before the `return`, and write `return;` without a value"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn main() { print(1, 0); return; }"));
+    let d = parse_err("fn u(x: Int) {} fn main() { return u(1");
+    assert!(
+        d.help.contains(
+            "add `)` to close the call, write `;` after it, move the call before the `return`, and write `return;` without a value"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks("fn u(x: Int) {} fn main() { u(1); return; }"));
+    let d = parse_err("fn u() {} fn f() -> Int { return u(1");
+    assert!(
+        d.help.contains(
+            "remove the extra argument and add `)` to close the argument list, write `;` after it, move the call before the `return`, and return a value of type `Int` (such as `0`)"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn u() {} fn f() -> Int { u(); return 0; }
+fn main() { }"
+    ));
+}
