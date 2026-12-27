@@ -207,7 +207,17 @@ revision.
   `main_signature` are thread-local now. Five repair rows joined the
   table (48 rows in total), and all 48 rows were read against their help
   text: every edit matches what the help asks for. The review's
-  structured-repair proposal is recorded as
+  follow-up completions (#354 to #358) extended the same value-position
+  rule to the rest of the end-of-file path: a call cut off in a value
+  position names the step the position needs (compare an `Int` in a `Bool`
+  slot, replace a `Bool` in an `Int` slot, move a unit call), an enclosing
+  operator whose result conflicts with the position names its replacement,
+  an argument whose literal type differs from its parameter or carries a
+  mismatched operator operand names that replacement, and an over-full
+  trailing comma names the extra argument to remove. Seventeen more repair
+  rows joined the table (65 rows in total), each with a checked repair and
+  a distinct legal control. The review's structured-repair proposal is
+  recorded as
   [design 0003](../design/0003-structured-repair-actions.md), a draft that
   changes no M1 rule; the quadratic binding-use rescans for used bindings
   remain open because a shared walk cannot keep each binding's inferred
