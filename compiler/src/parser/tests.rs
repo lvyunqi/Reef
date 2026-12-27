@@ -3097,7 +3097,7 @@ fn main() { if !n(u(1",
     assert!(checks(
         "fn n(x: Int) -> Int { x }
 fn u(x: Int) {}
-fn main() { print(1); if 0 < 1 { } }"
+fn main() { u(1); if 0 < 1 { } }"
     ));
 
     // The same shape with a trailing comma keeps the current call's closer
@@ -3119,7 +3119,7 @@ fn main() { if !n(u(1,",
     assert!(checks(
         "fn n(x: Int) -> Int { x }
 fn u(x: Int) {}
-fn main() { print(1); if 0 < 1 { } }"
+fn main() { u(1); if 0 < 1 { } }"
     ));
 
     // A group between the calls is discarded with the replaced condition
@@ -3140,7 +3140,7 @@ fn main() { if pred((u(1",
     assert!(checks(
         "fn u(x: Int) {}
 fn pred(x: Int) -> Bool { true }
-fn main() { print(1); if 0 < 1 { } }"
+fn main() { u(1); if 0 < 1 { } }"
     ));
 
     // A `print` feeding an outer `Bool` call moves and closes the outer

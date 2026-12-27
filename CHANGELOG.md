@@ -446,6 +446,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   closers (`return print(1,` names `}`, not `)` and `}`). The repair row
   and new parser test apply an edit that follows the help exactly
   (`print(1, 0); return 0; }`) (review32 P2-01).
+  The terminal condition-move repair row and parser tests now complete to
+  the moved call `u(1); if 0 < 1 { } }` instead of substituting `print(1)`,
+  so the checked repair keeps the original call's effect (review32 P2-02).
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
