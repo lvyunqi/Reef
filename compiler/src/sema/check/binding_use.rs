@@ -205,6 +205,18 @@ pub(super) fn name_use_in(
                         // that binding an alias; any other assigned value
                         // stops it being one.
                         let from_tracked = self.reads_tracked(value);
+                        let was_alias = self.aliases.iter().any(|(alias, _)| alias == name);
+                        if was_alias {
+                            // An alias was initialized from the tracked value,
+                            // so its declared type is the tracked binding's
+                            // type: assigning a value to the alias requires
+                            // that value to fit it (review33 P2-09).
+                            match syntactic_type(value, &self.scope, self.functions, self.program) {
+                                Some(HType::Int) => self.uses.int_write = true,
+                                Some(HType::Bool) => self.uses.bool_write = true,
+                                _ => {}
+                            }
+                        }
                         self.aliases.retain(|(alias, _)| alias != name);
                         if from_tracked {
                             self.aliases.push((name.clone(), target));
