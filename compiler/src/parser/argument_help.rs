@@ -203,8 +203,7 @@ impl Parser<'_> {
             }
         }
         // A unit call enclosing the chain sits in a value position, so after
-        // its own `)` the value position still needs the move and a value
-        // (review33 P2-07).
+        // its own `)` the value position still needs the move and a value.
         if !terminal && let Some(step) = self.outer_unit_call_step() {
             out.push_str(&format!(", {step}"));
         }
@@ -738,7 +737,7 @@ impl Parser<'_> {
                             .to_string();
                     // A unit callee in a `return` value of a unit or `main`
                     // function still needs the move to a statement and
-                    // `return;` (review33 P2-08).
+                    // `return;`.
                     if sig.returns.is_none()
                         && self.calls.len() == 1
                         && self.condition_base().is_none()

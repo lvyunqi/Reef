@@ -210,7 +210,7 @@ pub(super) fn name_use_in(
                             // An alias was initialized from the tracked value,
                             // so its declared type is the tracked binding's
                             // type: assigning a value to the alias requires
-                            // that value to fit it (review33 P2-09).
+                            // that value to fit it.
                             match syntactic_type(value, &self.scope, self.functions, self.program) {
                                 Some(HType::Int) => self.uses.int_write = true,
                                 Some(HType::Bool) => self.uses.bool_write = true,
