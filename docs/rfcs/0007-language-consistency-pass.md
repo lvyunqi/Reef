@@ -1,0 +1,267 @@
+# RFC 0007: Language consistency pass before M2
+
+- **Status:** Draft
+- **Author:** mryunqi (@lvyunqi)
+- **Created:** 2026-12-27
+- **Supersedes:** None
+- **Superseded by:** None
+- **Decision:** Pending
+
+## Summary
+
+M1 is frozen and the first M2 drafts (RFC 0005, RFC 0006) are open. This
+draft records a language-design review that asks for one consistency pass
+over the base syntax and semantics before M2 is built on it: expressions
+and discarded values, semicolons, chained comparisons, shadowing, trailing
+commas, type naming and conversions, and the error-handling and ownership
+spelling the M2 drafts leave open. It is a draft: every requirement is a
+proposal, and no M1 rule changes until the owner records a decision and the
+follow-up RFCs or specification changes land.
+
+## Motivation
+
+The review was made against `main` after the review33 fixes and checked
+every claim below against the specification and the compiler:
+
+- `if` is a statement with type unit (semantics REQ-028), so a value chosen
+  by a branch needs a mutable binding, `return`, or a duplicated tail. A
+  program such as `fn max(a: Int, b: Int) -> Int { if a > b { return a; } b }`
+  works, but `if a > b { a } else { b }` does not parse as a value.
+- A block whose value is discarded accepts any tail expression (semantics
+  REQ-027). `fn shipping_fee(vip: Bool) -> Int { if vip { 0 } 10 }` compiles
+  and returns `10` for both inputs; the `0` is computed and dropped without
+  a diagnostic.
+- `return`, `break` and `continue` may omit the semicolon directly before
+  `}` (grammar REQ-012), while `let` and assignment may not. The exception
+  is small, but it splits one rule into two forms that error recovery and
+  formatting must both know.
+- Comparison operators share one precedence level and are left-associative
+  (grammar REQ-015). `a == b == c` with three `Bool` values and
+  `a < b == true` both type check today, as `(a == b) == c` and
+  `(a < b) == true`; `a < b < c` is rejected with `E1104` because the
+  comparison produces a `Bool` where `<` needs an `Int`, not because
+  chaining is forbidden. A reader who expects `a == b == c` to mean "all
+  equal" gets a different program.
+- A `let` may shadow an outer binding, an earlier binding in the same block,
+  and a parameter (semantics REQ-024). `let price = 100; let price = price - 10;
+  let price = false;` compiles; `_` is an ordinary variable name, not a
+  discard marker, so `let _ = 1; print(_);` compiles and prints `1`.
+- Parameter lists and call argument lists reject a trailing comma
+  (`fn f(a: Int, b: Int,) -> Int { a }` and `f(1, 2,)` are `E0201`).
+- M1 has `Int`, `Bool` and unit only. RFC 0006 proposes `Option<T>` as a
+  built-in closed variant and leaves `Result` out; its `Parsed` example
+  carries `quantity: Option<Quantity>` and `error: Option<ParseError>`,
+  which admits four states where a parse has two outcomes. RFC 0005 says the
+  compiler infers a borrow at the call site and leaves explicit `&` syntax
+  as an option, so a reader of `process(data);` cannot tell from the call
+  site whether the value is read, written or moved.
+
+These are design questions, not defects: each is a deliberate M1 choice or a
+draft left open. The cost of deciding them grows once M2 records, variants,
+ownership and a standard library depend on the answers.
+
+## Scope and non-goals
+
+Each item is a draft requirement. The items are independent enough to be
+accepted or rejected separately; a later RFC may split them.
+
+**REQ-001 (draft).** `if` is an expression. Used as a value it MUST have an
+`else` branch, every value-producing branch MUST have the same type, and
+`return`, `break` and `continue` MAY exit early. An `if` without `else`
+stays a statement. `match` and blocks follow the same value rule.
+
+**REQ-002 (draft).** A non-unit value MUST NOT be discarded implicitly. A
+statement position accepts a unit-typed expression (a call to a function
+that returns nothing, `print`); a value-typed expression there is a
+diagnostic whose help names the fix (bind it, return it, print it, or use
+the explicit discard form). An explicit discard form MUST exist and MUST NOT
+bypass a future `Result`-style must-use rule.
+
+**REQ-003 (draft).** One semicolon rule covers statements: `let`,
+assignment, `return`, `break`, `continue` and statement calls end with
+`;`; `if`, `while`, `loop` and blocks do not; a block tail takes none.
+No automatic semicolon insertion and no line-based rule.
+
+**REQ-004 (draft).** A comparison operator MUST NOT be the direct operand of
+another comparison without explicit parentheses: `a == b == c`, `a < b < c`
+and `a < b == flag` are rejected, with a help that names the grouping or the
+`&&` form. A help that suggests duplicating an operand MUST NOT duplicate an
+expression with a call, because that would evaluate it twice.
+
+**REQ-005 (draft).** A `let` MUST NOT declare a name already bound in the
+same block or shadow a parameter; an inner block SHOULD warn when it shadows
+an outer binding. Reassignment requires `let mut`. Different functions may
+reuse names.
+
+**REQ-006 (draft).** Parameter lists and call argument lists accept a
+trailing comma; the same rule applies to future record, variant, array and
+`match` arm lists.
+
+**REQ-007 (draft).** Integer types have fixed widths and named conversions:
+no implicit narrowing, no implicit signed/unsigned mixing, checked overflow
+by default with identical semantics in debug and release builds, and
+explicit checked, truncating and wrapping conversions. `Int` stays the
+default 64-bit signed type; `Int64` and `UInt` family names are decided
+with the type RFC.
+
+**REQ-008 (draft).** A fallible operation returns a closed result type with
+two cases (success value, failure value) instead of a record of two
+`Option` fields, so an illegal state cannot be constructed. The name
+(`Result<T, E>`) and its generic or specialised form are decided with RFC
+0006.
+
+**REQ-009 (draft).** `match` is a value-producing expression with
+exhaustiveness checked from the declared case set, unreachable arms rejected,
+one scrutinee evaluation and identical branch types; a `_` arm over a closed
+error type is only accepted when explicitly marked.
+
+**REQ-010 (draft).** The call syntax for ownership operations is decided
+explicitly: a plain call reads without a marker, while mutation and transfer
+carry a visible marker (`&`, `move` or the owner's choice) and the function
+signature states the same contract.
+
+**REQ-011 (draft).** Parentheses affect grouping only, never validity;
+special forms such as `print` are reduced to the smallest set the grammar
+can justify.
+
+**REQ-012 (draft).** An official formatter rule is defined before M2, and
+formatting twice produces the same bytes.
+
+Non-goals: changing any M1 rule before a decision; choosing the exact
+keywords or grammar spelling; generics beyond what REQ-008 and REQ-009
+need; packages, modules, concurrency and the foreign interface.
+
+## Proposed design
+
+The proposal is the consistency pass itself, not a settled design. Each
+item below states the problem, the direction, and what stays open.
+
+1. **Expressions.** Today only a block and an operator produce a value;
+   `if`, `while`, `loop` and `match` (RFC 0006) are statements or a
+   statement form. The direction is one rule: a construct used as a value
+   must produce a value on every path, and a construct used as a statement
+   discards nothing that carries information (REQ-001, REQ-002). This
+   subsumes the "silent discard" case in the Motivation: `if vip { 0 } 10`
+   becomes a rejected program whose help names `return 0;` or a value tail.
+2. **Semicolons.** Replace the "omit before `}`" exception with one rule
+   (REQ-003). Migration is mechanical: the parser's recovery already
+   recognises a missing `;`, so the diagnostic can name the exact insertion.
+3. **Comparisons.** Reject a comparison directly inside a comparison unless
+   grouped (REQ-004). The parser already records the enclosing operator for
+   completion, so the check is local; the help must not copy a call operand.
+4. **Shadowing.** Reject same-block redeclaration and parameter shadowing,
+   warn on inner-block shadowing (REQ-005). `let _` is not a discard marker
+   today; if an explicit discard exists (REQ-002), it is a separate form,
+   not a binding named `_`.
+5. **Trailing commas.** Accept one in parameter and argument lists, and in
+   every list RFC 0006 adds (REQ-006). The parser's argument loop already
+   treats a trailing comma at end of file as a completion case; the change
+   is to accept it before `)` as well.
+6. **Types and conversions.** Keep `Int` as the default signed 64-bit type;
+   add fixed-width and unsigned names, explicit conversions and a checked
+   arithmetic rule with identical debug and release behavior (REQ-007).
+7. **Error handling.** Prefer a closed two-case result over a record of two
+   options (REQ-008), and make `match` a value expression with
+   exhaustiveness and reachability rules (REQ-009).
+8. **Ownership spelling.** Compare inferred-borrow-only calls with visible
+   read/borrow/move markers (REQ-010) and require the signature to state the
+   same contract.
+9. **Parentheses and special forms.** Parentheses group only; special forms
+   such as `print` are reduced where the grammar allows (REQ-011).
+10. **Formatting.** One formatter with idempotent output, defined before M2
+    code is written in bulk (REQ-012).
+
+The order is a proposal: REQ-001 to REQ-006 are small, local changes to the
+M1 grammar and checker that can be specified and implemented independently;
+REQ-007 to REQ-010 belong with the M2 RFCs; REQ-011 and REQ-012 are
+cross-cutting and can be decided in parallel.
+
+## Alternatives considered
+
+- **Do nothing.** M2 builds on the current rules; each M2 feature would then
+  have to work around or restate them. The record of RFC 0005 and RFC 0006
+  shows the questions already surface in the drafts.
+- **Change everything at once.** A single rewrite of the grammar and checker
+  before M2 would maximize breakage and make review harder. The proposal
+  keeps each item separately decidable.
+- **Keep `if` as a statement and add a separate ternary form.** Two forms
+  for one concept; Rust, Kotlin and similar languages show one expression
+  form is enough.
+- **Warn instead of reject for discarded values and chained comparisons.**
+  Warnings can be ignored; the review's goal is that a wrong program does
+  not compile.
+- **Keep same-block shadowing for Rust familiarity.** Shadowing is useful for
+  `let x = x + 1;`; the proposal rejects same-block and parameter shadowing
+  but leaves the question open for inner blocks, where a warning is proposed.
+
+## Trade-offs and risks
+
+- Every rejected program is a compatibility break for code that compiles
+  today (pre-1.0). The review asks for the compatibility impact of each item
+  to be listed before a decision.
+- Rejecting implicit discard changes the meaning of existing M1 programs
+  such as `if vip { 0 } 10`; the M1 specification and tests would need a
+  coordinated change, not only a checker edit.
+- Rejecting chained comparisons may reject a deliberate `(a == b) == c`
+  written without parentheses; the diagnostic names the grouping, and the
+  formatter can add it.
+- Trailing commas and expression `if` add grammar surface; the grammar RFC
+  must reserve any new keywords and keep the M1 diagnostics for the
+  incomplete forms (the completion tests cover them).
+- REQ-010 (ownership markers) adds syntax to every mutating or moving call;
+  the alternative is the inferred borrow of RFC 0005. The trade-off is
+  readability against brevity and must be measured on a real program.
+
+## Verification
+
+Each requirement needs a passing example, a rejected counterexample, a
+checked repair where REQ-072 applies, and a statement in the specification
+or the adopting RFC:
+
+- REQ-001: `if` as a value with both branches; a missing `else` in value
+  position is rejected; branches of different types are rejected.
+- REQ-002: a discarded value is rejected with a help that binds, returns or
+  discards it; a unit call as a statement passes.
+- REQ-003: `return 1` without `;` before `}` is rejected with the insertion.
+- REQ-004: `a == b == c`, `a < b < c` and `a < b == flag` are rejected;
+  the parenthesised form passes; a call operand is not duplicated in the help.
+- REQ-005: same-block redeclaration and parameter shadowing are rejected;
+  inner-block shadowing warns; `let mut` reassignment passes.
+- REQ-006: trailing commas pass in parameter and argument lists and in each
+  M2 list form.
+- REQ-007: narrowing and signed/unsigned mixing are rejected; checked,
+  truncating and wrapping conversions are distinct operations; a trap on
+  overflow is the same in debug and release.
+- REQ-008: a record of two `Option` fields is rejected in favour of the
+  result type; a result value cannot be used without matching it.
+- REQ-009: a match missing a case is rejected with the case name; an arm
+  after a wildcard is rejected; the scrutinee runs once.
+- REQ-010: a mutating and a moving call are distinguishable at the call site
+  and a mismatched signature is rejected.
+- REQ-011: a parenthesised expression has the same type and validity as the
+  unparenthesised form.
+- REQ-012: formatting twice yields identical bytes, checked in CI.
+
+Before a decision on each item, the review asks for three comparison
+artifacts: the grammar production count and the diagnostic count before and
+after the item, the list of M1 programs (from the fixtures and the diagnostic
+corpus) the item rejects, and a small sample set of common human and model
+miswritings (for example `a == b == c`, an `if` tail value in a statement
+position, a shadowed parameter) checked to see whether the compiler names
+the intended edit.
+
+## Compatibility and migration
+
+Pre-1.0. Items REQ-001 to REQ-006 and REQ-011 change rules that M1 programs
+rely on, so each is breaking for the programs it affects; M1 programs that
+do not use the affected shapes keep their behavior. The M1 specification,
+diagnostic corpus, repair table and conformance rows are updated with each
+accepted item, and the CHANGELOG records the break. REQ-007 to REQ-010 are
+M2 additions. No automated migration is planned; the diagnostics name the
+edit.
+
+## Decision
+
+Pending. The owner decides each item separately or as a set, records the
+date and rationale here, and names the RFCs that carry the accepted items
+(grammar, types, error handling, ownership).

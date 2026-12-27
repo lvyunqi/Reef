@@ -62,6 +62,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- M2 preparation: RFC 0007 is opened as a draft for a language consistency
+  pass before M2: `if` as an expression, rejecting implicitly discarded
+  non-unit values, one semicolon rule, rejecting unparenthesised chained
+  comparisons, limiting shadowing, trailing commas, fixed-width types and
+  conversions, a closed result type, value-producing `match`, ownership
+  markers at the call site, parentheses that only group, and an idempotent
+  formatter. Each item is separately decidable; no M1 rule changes.
+
 - `compiler/tests/help_invariants.rs` adds two combinatorial invariants over
   end-of-file completion help: a matrix of declarations, statement heads and
   cut-off tails is compiled and each rejected help is checked for a repeated
