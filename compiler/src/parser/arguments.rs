@@ -715,6 +715,20 @@ impl Parser<'_> {
         let local = local_step
             .map(|step| format!(", {step}"))
             .unwrap_or_default();
+        // An enclosing operator whose result cannot satisfy the position
+        // around it names the replacement: a comparison in an `Int` slot or
+        // an arithmetic expression in a `Bool` slot. Inside a condition the
+        // condition step already names that edit, so it is added only
+        // outside one.
+        let operator_step = if self.condition_base().is_none() {
+            self.enclosing_result_replacement()
+                .map(|(replacement, _)| replacement)
+        } else {
+            None
+        };
+        let operator = operator_step
+            .map(|step| format!(", then {step}"))
+            .unwrap_or_default();
         let local_moves = local_step == Some(MOVE_CALL_STEP);
         let (tail, named_parens, tail_terminal) = self.enclosing_argument_tail();
         let tail = if local_moves { String::new() } else { tail };
@@ -742,12 +756,12 @@ impl Parser<'_> {
                 .unwrap_or_default()
         };
         if tail.is_empty() {
-            self.eof_help(what, &format!("{suffix}{local}{condition}"), &[])
+            self.eof_help(what, &format!("{suffix}{local}{operator}{condition}"), &[])
         } else {
             self.eof_help_for_accounted(
                 &self.open_closers,
                 what,
-                &format!("{suffix}{local}{tail}{condition}"),
+                &format!("{suffix}{local}{tail}{operator}{condition}"),
                 &[],
                 named_parens,
             )

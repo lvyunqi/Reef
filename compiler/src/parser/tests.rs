@@ -3362,3 +3362,46 @@ fn value_position_call_completion_names_the_position_step() {
     );
     assert!(checks("fn u(x: Int) {} fn main() { u(1); let x = 1 + 0; }"));
 }
+
+// an enclosing operator whose result conflicts with the value position around
+// it names the replacement after closing the call: an arithmetic expression in
+// a Bool slot, a comparison in an Int slot.
+#[test]
+fn value_position_operator_conflict_names_the_replacement() {
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z: Bool = 1 + n(1");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, then replace the expression with a value of type `Bool` (such as `true`) at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z: Bool = true; }"
+    ));
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z: Int = 1 < n(1");
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, then replace the expression with a value of type `Int` (such as `0`) at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z: Int = 0; }"
+    ));
+    // Inside a condition the condition step already names the edit, so the
+    // operator step is not repeated.
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { if 1 + n(1");
+    assert!(
+        d.help
+            .contains("compare the condition with an `Int` value (such as `== 0`)")
+            && !d.help.contains("replace the expression with a value"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { if 1 + n(1) == 0 { } }"
+    ));
+}

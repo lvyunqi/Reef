@@ -486,6 +486,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   (`take(u(1`), and a unit call in an operator operand moves and writes
   the operand type (`1 + u(1`). Five repair rows joined the table (53 rows
   in total) with a parser test for the five shapes.
+  An enclosing operator whose result conflicts with the value position
+  around it names the replacement after closing the call (`let z: Bool =
+  1 + n(1` names a `Bool` value, `let z: Int = 1 < n(1` an `Int` one),
+  while a condition keeps its single condition step. Two repair rows joined
+  the table (55 rows in total) with a parser test.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
