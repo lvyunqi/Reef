@@ -462,9 +462,9 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   repair rows and a parser test cover the shapes.
   A re-declaration of the tracked binding no longer stops the binding-use
   walk: the re-declared name hides only itself, while an alias created
-  before it keeps holding the tracked value, so \`let x = main(); let y = x;
-  let x = 1; y\` still names \`false\` as the replacement sample
-  (review32 P2-06). The two test counters in \`main_signature\` are now
+  before it keeps holding the tracked value, so `let x = main(); let y = x;
+  let x = 1; y` still names `false` as the replacement sample
+  (review32 P2-06). The two test counters in `main_signature` are now
   thread-local cells, so parallel tests cannot read each other's counts
   (review32 P3-01).
   review29 P3-01 makes the generated function and parameter samples check
