@@ -301,6 +301,11 @@ revision.
   type, and a trailing-comma nested argument names its type fix before the
   move. Six repair rows joined the table (89 rows in total) with one parser
   test.
+- A trailing comma after an operand whose comparison result mismatches the
+  parameter names the argument replacement once (`pair(1 != true, ` did not
+  repeat it); an expanded fixed-seed random scan over nested `u(`/`print(`
+  calls found and this fixed it. One repair row joined the table (90 rows
+  in total) with one parser test.
 
 ## What this review does not claim
 

@@ -257,7 +257,10 @@ expression's own shape:
   end-of-file position that M1 restricts further names the restriction:
   `fn main(` asks for `) {}`, and a parameter list that already reached the
   limit of 1024 names removing the trailing comma or the extra parameter
-  past the limit instead of completing one that `E0205` rejects;
+  past the limit instead of completing one that `E0205` rejects; a trailing
+  comma after an operand whose comparison result mismatches the parameter
+  names the argument replacement once (`pair(1 != true,` does not repeat
+  it);
 
 **REQ-073.** In text format, which is the default, a diagnostic MUST be
 written to standard error as exactly these three lines, each ending with a
