@@ -62,6 +62,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- The `REQ-072` conformance row now names the completion and checker tests
+  added since the review33 pass: the operator-conflict, unit-call, value-tail
+  and grouped-tail parser tests, the wrong-sibling and comparison unit-peer
+  sema tests, and the three `help_invariants.rs` matrices.
+
 - `compiler/tests/help_invariants.rs` gains a checker-side matrix over
   operator and comparison positions and nested shapes (calls, groups, unit
   calls, argument lists, value and tail positions), checked against the same

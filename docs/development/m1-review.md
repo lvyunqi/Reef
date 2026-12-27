@@ -277,7 +277,8 @@ revision.
   One sema test covers the shapes.
 - `compiler/tests/help_invariants.rs` gains a checker-side matrix over
   operator and comparison positions and nested shapes, checked against the
-  same invariants as the end-of-file matrices.
+  same invariants as the end-of-file matrices. The `REQ-072` conformance row
+  names the parser, sema and invariant tests added for these shapes.
 
 ## What this review does not claim
 
