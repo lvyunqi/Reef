@@ -4152,6 +4152,49 @@ fn main_signature_help_uses_each_result_type_and_discarded_tails() {
     assert!(checked("fn main() { let x = 0; let y: Int = 0; print(x); print(y); }").is_ok());
 }
 
+// A `let` that shadows a removed `main` parameter hides it: the shadow's
+// uses neither keep a replacement binding alive nor make that binding
+// mutable, while the shadowing initializer still reads the parameter.
+#[test]
+fn main_parameter_shadow_uses_respect_scope() {
+    // The parameter is never referenced: no replacement binding is needed.
+    let d = err("fn main(x: Int) { let mut x = 1; x = 2; print(x); }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help == "declare `main` as `fn main() { ... }`.",
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { let mut x = 1; x = 2; print(x); }").is_ok());
+
+    // The shadowing initializer reads the parameter once; the later
+    // assignment targets the shadow, so the replacement stays immutable.
+    let d = err("fn main(x: Int) { let mut x = x; x = 2; }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains("declare `let x = 0;`") && !d.help.contains("let mut x = 0;"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn main() { let x = 0; let mut x = x; x = 2; }").is_ok());
+
+    // A shadow inside an inner block ends with that block, so a use after
+    // it still refers to the parameter.
+    let d = err("fn main(x: Int) { { let x = 1; print(x); } print(x); }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(d.help.contains("declare `let x = 0;`"), "{}", d.help);
+    assert!(checked("fn main() { let x = 0; { let x = 1; print(x); } print(x); }").is_ok());
+
+    // A use only inside a block that shadows the parameter adds no binding.
+    let d = err("fn main(x: Int) { { let x = 1; print(x); } }");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help == "declare `main` as `fn main() { ... }`.",
+        "{}",
+        d.help
+    );
+}
+
 // annotation help starts at the declaring block
 // and reads the binding's real uses (shadowing initializer, condition,
 // argument, tail, equality peer, assignment), and a discarded statement

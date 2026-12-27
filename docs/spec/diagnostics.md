@@ -123,8 +123,11 @@ expression's own shape:
   reachable tail, value return or recursive call conflicts, changing a
   tail's expected type names every `return` statement, and declaring
   `main` without parameters names a local `let` binding for each removed
-  parameter the body still reads (mutable only when the body assigns to
-  that parameter), or the value to print or remove when the removed return
+  parameter the body still reads or writes while it is visible (mutable
+  only when the body assigns to that parameter outside a `let` that
+  shadows it; the shadowing initializer still reads the parameter, and a
+  shadow inside a nested block ends with that block), or the value to
+  print or remove when the removed return
   type had one. Calls to `main` in other functions are part of the same
   edit: a pass-argument call and a consumed result are named too, including
   a `main()` operand of `==`/`!=` whose sibling has no syntactic type; a

@@ -5,7 +5,7 @@
 //! rest of the checker because the help walks every other function body
 //! to name the calls that the signature edit also changes.
 
-use super::flow::collect_used_names;
+use super::flow::collect_param_uses;
 use super::*;
 
 #[cfg(test)]
@@ -33,9 +33,6 @@ struct MainCallShape {
     let_types: Vec<Option<HType>>,
     /// Required types of other expressions that consume a `main` result.
     expr_types: Vec<Option<HType>>,
-    /// Names of parameters the body assigns to, so only those replacement
-    /// locals become mutable.
-    written: Vec<String>,
 }
 
 /// What a `main` call result would have to produce at one use.
@@ -230,7 +227,6 @@ fn main_call_shape(
     fn walk(
         block: &ast::Block,
         shape: &mut MainCallShape,
-        params: &[String],
         scope_in: &[(String, Option<HType>)],
         functions: &HashMap<String, usize>,
         program: &ast::Program,
@@ -300,9 +296,6 @@ fn main_call_shape(
                     scope.push((name.clone(), binding));
                 }
                 Stmt::Assign { name, value, .. } => {
-                    if params.iter().any(|param| param == name) && !shape.written.contains(name) {
-                        shape.written.push(name.clone());
-                    }
                     // The assigned value must fit the binding's type, so a
                     // `main()` assigned to a `Bool` local names `false`
                     // rather than the former return type.
@@ -323,7 +316,6 @@ fn main_call_shape(
                 Stmt::Block(body) => walk(
                     body,
                     shape,
-                    params,
                     &scope,
                     functions,
                     program,
@@ -346,7 +338,6 @@ fn main_call_shape(
                         walk(
                             body,
                             shape,
-                            params,
                             &scope,
                             functions,
                             program,
@@ -358,7 +349,6 @@ fn main_call_shape(
                         walk(
                             body,
                             shape,
-                            params,
                             &scope,
                             functions,
                             program,
@@ -379,7 +369,6 @@ fn main_call_shape(
                     walk(
                         body,
                         shape,
-                        params,
                         &scope,
                         functions,
                         program,
@@ -390,7 +379,6 @@ fn main_call_shape(
                 Stmt::Loop { body } => walk(
                     body,
                     shape,
-                    params,
                     &scope,
                     functions,
                     program,
@@ -430,7 +418,6 @@ fn main_call_shape(
             visit(tail, shape, tail_use, &scope, functions, program);
         }
     }
-    let main_params: Vec<String> = param_names.iter().map(|(name, _)| name.clone()).collect();
     let main_scope: Vec<(String, Option<HType>)> = param_names
         .iter()
         .map(|(name, ty)| (name.clone(), Some(*ty)))
@@ -438,7 +425,6 @@ fn main_call_shape(
     walk(
         block,
         &mut shape,
-        &main_params,
         &main_scope,
         functions,
         program,
@@ -455,7 +441,6 @@ fn main_call_shape(
         if std::ptr::eq(other, main_declaration) {
             continue;
         }
-        let other_params: Vec<String> = other.params.iter().map(|p| p.name.clone()).collect();
         let other_scope: Vec<(String, Option<HType>)> = other
             .params
             .iter()
@@ -478,7 +463,6 @@ fn main_call_shape(
             walk(
                 &other.body,
                 &mut s,
-                &other_params,
                 &other_scope,
                 functions,
                 program,
@@ -634,19 +618,26 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
         .map(|(index, f)| (f.name.clone(), index))
         .collect();
     let shape = main_call_shape(&function.body, &param_names, &functions, program);
-    let mut used = HashSet::new();
-    collect_used_names(&function.body, &mut used);
+    let param_names_only: Vec<String> = function
+        .params
+        .iter()
+        .map(|param| param.name.clone())
+        .collect();
+    let param_uses = collect_param_uses(&function.body, &param_names_only);
     let mut help = "declare `main` as `fn main() { ... }`".to_string();
     // A removed parameter that the body still reads must become a local
     // binding; one the body writes must be mutable, or the replacement
     // local would still be rejected by an immutable assignment. Only the
-    // parameters actually written become mutable.
+    // parameters actually read or written while visible count, so a `let`
+    // that shadows a parameter does not keep it alive or make it mutable.
     let bindings: Vec<String> = function
         .params
         .iter()
-        .filter(|param| used.contains(&param.name))
+        .filter(|param| {
+            param_uses.read.contains(&param.name) || param_uses.written.contains(&param.name)
+        })
         .map(|param| {
-            let mutability = if shape.written.contains(&param.name) {
+            let mutability = if param_uses.written.contains(&param.name) {
                 "mut "
             } else {
                 ""
