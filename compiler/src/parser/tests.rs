@@ -2862,3 +2862,209 @@ fn m(x: Int, y: Int) -> Int { x }
 fn main() { m(n(1, 0), 0); }"
     ));
 }
+
+// a group inside a call argument completes in source order: the inner call
+// closes, then the group, then the enclosing call's remaining parameter and
+// closer (review31 P2-02).
+#[test]
+fn group_inside_a_call_closes_before_the_enclosing_parameter() {
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Bool) {}
+fn main() { pair((n(1",
+    );
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, add `)` to close the parenthesised expression, add `, false` for the remaining parameter and `)` to close the argument list at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Bool) {}
+fn main() { pair((n(1)), false); }"
+    ));
+
+    // A trailing comma inside the group still names the group closer before
+    // the enclosing parameter.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Bool) {}
+fn main() { pair((n(1,",
+    );
+    assert!(
+        d.help.contains(
+            "remove the `,` after the last argument, add `)` to close the argument list, add `)` to close the parenthesised expression, add `, false` for the remaining parameter"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Bool) {}
+fn main() { pair((n(1)), false); }"
+    ));
+
+    // Two groups around the inner call count both closers once.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Bool) {}
+fn main() { pair(((n(1",
+    );
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, add `))` to close the 2 parenthesised expressions, add `, false` for the remaining parameter"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Bool) {}
+fn main() { pair(((n(1))), false); }"
+    ));
+
+    // A group cut off inside a call argument still names the enclosing
+    // call's remaining parameter.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Bool) {}
+fn main() { pair((1",
+    );
+    assert!(
+        d.help.contains(
+            "write `)` to close the parenthesised expression, add `, false` for the remaining parameter and `)` to close the argument list at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn pair(x: Int, y: Bool) {}
+fn main() { pair((1), false); }"
+    ));
+}
+
+// every call on a nested condition chain checks its own result against the
+// position around it, so the outermost call still compares its Int result
+// for the Bool the operator needs (review31 P2-03).
+#[test]
+fn nested_condition_call_checks_each_enclosing_call_result() {
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn main() { if !n(n(1",
+    );
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, add `)` to close the argument list, then compare the call's result with an `Int` value and put the comparison in parentheses (such as `(n(...) == 0)`) at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn main() { if !(n(n(1)) == 0) { } }"
+    ));
+
+    // The same chain in a `while` condition and with a trailing comma.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn main() { while !n(n(1",
+    );
+    assert!(
+        d.help.contains("put the comparison in parentheses"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn main() { while !(n(n(1)) == 0) { } }"
+    ));
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn main() { if !n(n(1,",
+    );
+    assert!(
+        d.help.contains("remove the `,` after the last argument")
+            && d.help.contains("put the comparison in parentheses"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn main() { if !(n(n(1)) == 0) { } }"
+    ));
+
+    // A group between the calls keeps its closer before the enclosing call's.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn main() { if !n((n(1",
+    );
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, add `)` to close the parenthesised expression, add `)` to close the argument list, then compare the call's result with an `Int` value and put the comparison in parentheses"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn main() { if !(n((n(1))) == 0) { } }"
+    ));
+
+    // A three-level chain still compares the outermost call once.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn main() { if !n(n(n(1",
+    );
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, add `)` to close the argument list, add `)` to close the argument list, then compare the call's result with an `Int` value and put the comparison in parentheses"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn main() { if !(n(n(n(1))) == 0) { } }"
+    ));
+
+    // An inner Bool call feeding an Int slot still compares nothing: the
+    // inner result is already the outer parameter's type.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn pred(x: Int) -> Bool { true }
+fn main() { if !n(pred(1",
+    );
+    assert!(
+        !d.help.contains("compare the call's result") && !d.help.contains("compare the condition"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn pred(x: Int) -> Bool { true }
+fn main() { if !(n(0) == 0) { } }"
+    ));
+
+    // An outer Bool call already gives the condition its Bool, so a nested
+    // Int call is only closed.
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x }
+fn pred(x: Int) -> Bool { true }
+fn main() { if pred(n(1",
+    );
+    assert!(
+        !d.help.contains("compare the call's result") && !d.help.contains("compare the condition"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x }
+fn pred(x: Int) -> Bool { true }
+fn main() { if pred(n(1)) { } }"
+    ));
+}

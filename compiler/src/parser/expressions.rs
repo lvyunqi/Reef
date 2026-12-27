@@ -327,7 +327,7 @@ impl Parser<'_> {
             }
             TokenKind::LParen => {
                 self.bump();
-                self.open_closers.push(Closer::Paren);
+                self.open_closers.push(Closer::GroupParen);
                 let parsed = self.expression_at(location, true);
                 let closed = match parsed {
                     Ok((inner, inner_height)) => {

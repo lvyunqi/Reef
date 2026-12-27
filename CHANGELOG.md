@@ -406,6 +406,23 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   instead of only closing the call; the trailing-comma forms in an
   unannotated or annotated `let`, a `return` and an assignment name the
   same move and value step (review31 P2-05).
+  The parser now records a call's opening `(` separately from a
+  parenthesised expression group (`Closer::Paren` versus
+  `Closer::GroupParen`) and keeps each call's paren position, so a
+  completion inside nested calls and groups closes in source order: the
+  inner call's `)`, the group's `)`, the enclosing call's remaining
+  parameter and its `)`. `pair((n(1` now names the group closer before
+  `, false` instead of producing a tuple-shaped edit, and a group cut off
+  directly inside a call argument (`pair((1`, `pair(n((1`) names the
+  enclosing call's remaining parameter and closer (review31 P2-02,
+  REQ-072). Each `CallFrame` records the position requirement around the
+  call, so a nested call cut off inside a condition checks every call on
+  the chain against the position around it: `if !n(n(1` compares the
+  outer `n` result (in parentheses for the `!` operand), a unit call in
+  the chain moves to a statement and stops the comparison, and a call
+  that already fits adds nothing (review31 P2-03). Parser unit tests
+  cover the group-in-call order, the trailing-comma form, and the
+  multi-level condition chain with `if`, `while` and negative controls.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to
