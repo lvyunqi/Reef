@@ -432,14 +432,18 @@ impl Parser<'_> {
         None
     }
 
-    /// The first operator-operand mismatch inside the argument being parsed,
-    /// with the type the operator requires, when the argument's own type
-    /// already matches its parameter.
-    fn operand_mismatch_in_argument(&self) -> Option<HType> {
-        self.calls
-            .last()?
+    /// The first operator-operand mismatch among the arguments parsed so far,
+    /// with the argument index and the type the operator requires.
+    fn operand_mismatch_in_argument(&self) -> Option<(usize, HType)> {
+        let frame = self.calls.last()?;
+        for (index, mismatch) in frame.arg_operand_mismatches.iter().enumerate() {
+            if let Some((_, required)) = mismatch {
+                return Some((index, *required));
+            }
+        }
+        frame
             .arg_operand_mismatch
-            .map(|(_, required)| required)
+            .map(|(_, required)| (frame.arg_operand_mismatches.len(), required))
     }
 
     /// The end-of-file help for a call cut off right after its opening `(`:
@@ -563,13 +567,14 @@ impl Parser<'_> {
                             "replace argument {} with a value of type `{name}` (such as `{sample}`)",
                             index + 1
                         ));
-                    } else if let Some(required) = self.operand_mismatch_in_argument() {
+                    } else if let Some((index, required)) = self.operand_mismatch_in_argument() {
                         let (name, sample) = match required {
                             HType::Bool => ("Bool", "false"),
                             _ => ("Int", "0"),
                         };
                         parts.push(format!(
-                            "replace the operand with a value of type `{name}` (such as `{sample}`)"
+                            "replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                            index + 1
                         ));
                     }
                     let mut missing = Vec::new();
@@ -660,13 +665,14 @@ impl Parser<'_> {
                             "replace argument {} with a value of type `{name}` (such as `{sample}`)",
                             index + 1
                         ));
-                    } else if let Some(required) = self.operand_mismatch_in_argument() {
+                    } else if let Some((index, required)) = self.operand_mismatch_in_argument() {
                         let (name, sample) = match required {
                             HType::Bool => ("Bool", "false"),
                             _ => ("Int", "0"),
                         };
                         parts.push(format!(
-                            "replace the operand with a value of type `{name}` (such as `{sample}`)"
+                            "replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                            index + 1
                         ));
                     }
                     if given < sig.params.len() {
@@ -916,6 +922,7 @@ impl Parser<'_> {
             outer_is_operand,
             paren_index,
             arg_types: Vec::new(),
+            arg_operand_mismatches: Vec::new(),
             arg_operand_mismatch: None,
         });
         if self.peek().kind == TokenKind::RParen {
@@ -977,6 +984,9 @@ impl Parser<'_> {
             let arg_type = self.static_type(&arg);
             if let Some(frame) = self.calls.last_mut() {
                 frame.arg_types.push(arg_type);
+                frame
+                    .arg_operand_mismatches
+                    .push(frame.arg_operand_mismatch);
             }
             args.push(arg);
             match self.peek().kind {
@@ -1007,13 +1017,16 @@ impl Parser<'_> {
                         // An operator operand inside the last argument that
                         // differs from the operator's operand type still needs
                         // its replacement before the list closes.
-                        if !is_print && let Some(required) = self.operand_mismatch_in_argument() {
+                        if !is_print
+                            && let Some((index, required)) = self.operand_mismatch_in_argument()
+                        {
                             let (name, sample) = match required {
                                 HType::Bool => ("Bool", "false"),
                                 _ => ("Int", "0"),
                             };
                             suffix.push_str(&format!(
-                                ", then replace the operand with a value of type `{name}` (such as `{sample}`)"
+                                ", then replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                                index + 1
                             ));
                         }
                         // An argument list already past the declared arity

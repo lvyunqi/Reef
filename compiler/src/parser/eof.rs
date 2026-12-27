@@ -275,15 +275,15 @@ impl Parser<'_> {
     /// Help for replacing the enclosing operator expression with a value of
     /// the required type: the replacement removes the open `(` inside that
     /// expression, so they are dropped from the owed closer list and only
-    /// the closers around the expression remain.
+    /// the closers around the expression remain. When the expression sits in
+    /// a call argument, the enclosing calls' remaining parameters and closers
+    /// follow the replacement.
     pub(super) fn eof_replace_expression_help(&self, replacement: &str, parens: usize) -> String {
-        self.eof_help_for_accounted(
-            &self.open_closers,
-            "",
-            &format!("write `)` to close the parenthesised expression and {replacement}"),
-            &[],
-            parens.max(1),
-        )
+        let lead = format!("write `)` to close the parenthesised expression and {replacement}");
+        if let Some(help) = self.eof_group_replacement_help(&lead) {
+            return help;
+        }
+        self.eof_help_for_accounted(&self.open_closers, "", &lead, &[], parens.max(1))
     }
 
     /// When the expression inside an unfinished group has a type different
