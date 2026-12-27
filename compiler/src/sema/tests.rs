@@ -5018,3 +5018,56 @@ fn main() { }"
         .is_ok()
     );
 }
+
+// A non-equality operator whose operand fails also names a wrong-type
+// sibling: fixing only the reported operand would still leave the operator
+// rejected. A sibling that already fits, or a help that names the other
+// operand, is left alone.
+#[test]
+fn nested_operator_names_the_wrong_sibling() {
+    let d = err("fn g() { }\nfn main() { print(1 + g() + true); }");
+    assert_eq!(d.code, codes::E1104);
+    assert!(
+        d.help.contains(
+            "and replace the other operand of the enclosing operator with an `Int` expression."
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn g() { }\nfn main() { g(); print(1 + 0 + 0); }").is_ok());
+
+    let d = err("fn g() { }\nfn main() { print(g() && true && 1); }");
+    assert_eq!(d.code, codes::E1104);
+    assert!(
+        d.help.contains("and replace the other operand of the enclosing operator with a `Bool` expression such as `0 < 1`."),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn g() { }\nfn main() { g(); print(false && true && false); }").is_ok());
+
+    let d = err("fn g() { }\nfn main() { print(1 + g() < true); }");
+    assert_eq!(d.code, codes::E1104);
+    assert!(
+        d.help.contains(
+            "and replace the other operand of the enclosing operator with an `Int` expression."
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn g() { }\nfn main() { g(); print(1 + 0 < 0); }").is_ok());
+
+    // A sibling that already has the operator's type adds nothing.
+    let d = err("fn g() { }\nfn main() { print(1 + g() + 2); }");
+    assert!(!d.help.contains("replace the other operand"), "{}", d.help);
+    assert!(checked("fn g() { }\nfn main() { g(); print(1 + 0 + 2); }").is_ok());
+
+    // A help that already names the other operand is not repeated.
+    let d = err("fn g() { }\nfn main() { print(g() + true + 1); }");
+    assert!(
+        d.help
+            .contains("and the other operand with an `Int` expression")
+            && d.help.matches("replace the other operand").count() == 0,
+        "{}",
+        d.help
+    );
+}

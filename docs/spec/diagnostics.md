@@ -86,7 +86,10 @@ expression's own shape:
   and a unit return operand adds the bare `return;`. The sibling of a
   repaired comparison operand takes the type the inner operator produces,
   so an arithmetic child asks for an `Int` sibling and a comparison child
-  asks for a `Bool` one. Other nested forms and a second alternative that
+  asks for a `Bool` one. When a non-equality operator's operand fails and
+  the sibling operand has another non-unit type, the help also names
+  replacing the other operand (`1 + g() + true` and `print(1 + g() < true)`
+  name both edits). Other nested forms and a second alternative that
   changes only one operand of a mixed-type operator are not guaranteed to
   name every remaining edit;
 - an annotated `let` initializer's mismatch help starts at the block that

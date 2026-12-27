@@ -653,6 +653,37 @@ impl Checker<'_> {
         }
     }
 
+    /// Appends the replacement for a sibling operand whose type the
+    /// enclosing non-equality operator rejects. A help that fixes only the
+    /// reported operand would leave that operator rejected, so the sibling
+    /// is named too; a help that already names the other operand or both
+    /// operands, or a sibling that is unit, is left unchanged.
+    fn name_wrong_sibling(
+        &self,
+        diagnostic: &mut Diagnostic,
+        wanted: HType,
+        sibling: Option<HType>,
+    ) {
+        let Some(sibling) = sibling else {
+            return;
+        };
+        if sibling == wanted || sibling == HType::Unit {
+            return;
+        }
+        if diagnostic.help.contains("other operand") || diagnostic.help.contains("both operands") {
+            return;
+        }
+        let replacement = match wanted {
+            HType::Int => "an `Int` expression",
+            HType::Bool => "a `Bool` expression such as `0 < 1`",
+            HType::Unit => return,
+        };
+        let help = diagnostic.help.trim_end_matches('.');
+        diagnostic.help = format!(
+            "{help}, and replace the other operand of the enclosing operator with {replacement}."
+        );
+    }
+
     /// Appends the enclosing position's edit to a diagnostic raised inside
     /// an expression whose own result has type `result`: once the inner
     /// error is fixed, the enclosing operator or comparison may still need
@@ -880,9 +911,28 @@ impl Checker<'_> {
                         // the parser cannot disagree.
                         let wanted = HType::binary_operand(*op);
                         let lhs_context = operand_context(self.context, *op, wanted, result_type);
-                        let lhs = self.value_in(lhs, lhs_context)?;
+                        let lhs = match self.value_in(lhs, lhs_context) {
+                            Ok(lhs) => lhs,
+                            Err(mut diagnostic) => {
+                                // The sibling operand can also be the wrong
+                                // type; fixing only the reported operand would
+                                // still leave the operator rejected.
+                                self.name_wrong_sibling(
+                                    &mut diagnostic,
+                                    wanted,
+                                    self.probe_type(rhs),
+                                );
+                                return Err(diagnostic);
+                            }
+                        };
                         let rhs_context = operand_context(self.context, *op, wanted, result_type);
-                        let rhs = self.value_in(rhs, rhs_context)?;
+                        let rhs = match self.value_in(rhs, rhs_context) {
+                            Ok(rhs) => rhs,
+                            Err(mut diagnostic) => {
+                                self.name_wrong_sibling(&mut diagnostic, wanted, Some(lhs.ty));
+                                return Err(diagnostic);
+                            }
+                        };
                         (lhs, rhs)
                     }
                 };
