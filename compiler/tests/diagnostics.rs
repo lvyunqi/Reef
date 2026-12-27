@@ -7118,6 +7118,40 @@ fn main() { pair((1), true); }",
         edits: &[("return u(1", "u(1); return 0; }")],
         control: "fn u(x: Int) {} fn main() {} fn f() -> Int { u(0); return 1; }",
     },
+    Repair {
+        name: "review32_alias_after_redeclaration",
+        source: "fn helper() -> Bool {
+    let x = main();
+    let y = x;
+    let x = 1;
+    y
+}
+fn main() -> Int {
+    1
+}",
+        code: "E1006",
+        line: 7,
+        column: 4,
+        message: "`main` must take no parameters and declare no return type",
+        reason: "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help: "declare `main` as `fn main() { ... }`, and print or remove the returned value in the body because `main` returns no value, and replace `main()` in the `let` initializer with a value such as `false`.",
+        edits: &[
+            ("let x = main();", "let x = false;"),
+            (
+                "fn main() -> Int {
+    1
+}",
+                "fn main() { }",
+            ),
+        ],
+        control: "fn helper() -> Bool {
+    let x = true;
+    let x = 1;
+    let y = x;
+    y == 1
+}
+fn main() { }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7155,7 +7189,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 47, "the repair table has 47 rows");
+    assert_eq!(REPAIRS.len(), 48, "the repair table has 48 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

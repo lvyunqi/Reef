@@ -4936,3 +4936,49 @@ fn main() -> Int { 1 }",
         d.help
     );
 }
+
+// a later re-declaration of the tracked name hides the name itself while an
+// alias created before it keeps holding the value and its uses still count.
+#[test]
+fn alias_after_shadowing_redeclaration_is_still_tracked() {
+    let d = err("fn helper() -> Bool {
+    let x = main();
+    let y = x;
+    let x = 1;
+    y
+}
+fn main() -> Int {
+    1
+}");
+    assert_eq!(d.code, codes::E1006);
+    assert!(
+        d.help.contains("with a value such as `false`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked(
+            "fn helper() -> Bool {
+    let x = false;
+    let y = x;
+    let x = 1;
+    y
+}
+fn main() { }"
+        )
+        .is_ok()
+    );
+
+    // Uses of the re-declared name itself no longer count for the tracked
+    // binding: the alias is unused and the former return type picks the sample.
+    let d = err("fn helper() -> Bool {
+    let x = main();
+    let y = x;
+    let x = 1;
+    x == 1
+}
+fn main() -> Int {
+    1
+}");
+    assert!(d.help.contains("with a value such as `0`"), "{}", d.help);
+}
