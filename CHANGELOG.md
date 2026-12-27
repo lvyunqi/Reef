@@ -62,6 +62,19 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- A completion inside an enclosing operator whose result conflicts with the
+  value position now names only the whole-expression replacement: the inner
+  call replacement, comparison or argument replacement repairs an expression
+  that the replacement discards, so it is dropped (`1 + b(1` with a `Bool`
+  call in a `Bool` slot names `true`, `!n(1` in an `Int` slot names `0`,
+  `1 + n(1 + true` drops the argument step), and a value tail is checked
+  against the declared return type the same way (`fn f() -> Bool { 1 + n(1`).
+  A unit call inside such an operator names the outer position's type rather
+  than the operand type (`let z: Bool = 1 + u(1` replaces the expression with
+  `Bool` after moving `u(1)`), and an enclosing call frame that is itself
+  replaced drops the steps inside it. Three repair rows joined the table
+  (81 rows in total) with three parser tests.
+
 - The three review33 progress markers that had been added back to compiler
   comments (`review33 P2-07` and `P2-08` in
   `compiler/src/parser/argument_help.rs`, `review33 P2-09` in

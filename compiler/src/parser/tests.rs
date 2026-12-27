@@ -3810,3 +3810,192 @@ fn unit_return_and_nested_unit_call_completion() {
 fn main() { }"
     ));
 }
+
+// an enclosing operator whose result conflicts with the value position
+// names only the whole-expression replacement: the inner call, argument or
+// comparison step repairs an expression that replacement discards, and a
+// unit call inside the operator names the outer position's type. A value
+// tail is checked against the declared return type the same way.
+#[test]
+fn operator_conflict_replaces_the_expression_once() {
+    let d = parse_err("fn b(x: Int) -> Bool { true } fn main() { let z: Bool = 1 + b(1");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help
+            .contains("add `)` to close the argument list, then replace the expression with a value of type `Bool` (such as `true`) at the end of the file")
+            && !d.help.contains("replace the call"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn b(x: Int) -> Bool { true } fn main() { let z: Bool = true; }"
+    ));
+
+    let d = parse_err("fn b(x: Int) -> Bool { true } fn main() { let z: Int = 1 < b(1");
+    assert!(
+        d.help.contains(
+            "then replace the expression with a value of type `Int` (such as `0`) at the end of the file"
+        ) && !d.help.contains("replace the call"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn b(x: Int) -> Bool { true } fn main() { let z: Int = 0; }"
+    ));
+
+    let d = parse_err("fn b(x: Int) -> Bool { true } fn main() { let z: Bool = 1 + b(1,");
+    assert!(
+        d.help.contains(
+            "remove the `,` after the last argument, add `)` to close the argument list, then replace the expression with a value of type `Bool` (such as `true`) at the end of the file"
+        ) && !d.help.contains("replace the call"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn b(x: Int) -> Bool { true } fn main() { let z: Bool = true; }"
+    ));
+
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z: Int = !n(1");
+    assert!(
+        d.help.contains(
+            "then replace the expression with a value of type `Int` (such as `0`) at the end of the file"
+        ) && !d.help.contains("compare the call's result"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z: Int = 0; }"
+    ));
+
+    let d = parse_err("fn n(x: Int) -> Int { x } fn take(x: Int) {} fn main() { take(1 < n(1");
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, add `)` to close the argument list, then replace the expression with a value of type `Int` (such as `0`) at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn take(x: Int) {} fn main() { take(0); }"
+    ));
+
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z: Bool = 1 + n(1 + true");
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, then replace the expression with a value of type `Bool` (such as `true`) at the end of the file"
+        ) && !d.help.contains("replace argument"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z: Bool = true; }"
+    ));
+
+    let d = parse_err("fn b(x: Int) -> Bool { true } fn main() { let z: Int = 1 + b(b(1");
+    assert!(
+        d.help.contains(
+            "then replace the call with an `Int` value (such as `0`) at the end of the file"
+        ) && d.help.matches("replace the call").count() == 1,
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn b(x: Int) -> Bool { true } fn main() { let z: Int = 0; }"
+    ));
+}
+
+// a unit call inside an operator whose result conflicts with the value
+// position names the outer position's type.
+#[test]
+fn unit_call_in_conflicting_operator_names_the_outer_type() {
+    let d = parse_err("fn u(x: Int) {} fn main() { let z: Bool = 1 + u(1");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "add `)` to close the call, write `;` after it, move the call before the statement, and replace the expression with a value of type `Bool` (such as `true`) at the end of the file"
+        ) && !d.help.contains("write an expression of type `Int`"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn main() { u(1); let z: Bool = true; }"
+    ));
+
+    let d = parse_err("fn u(x: Int) {} fn main() { let z: Int = !u(1");
+    assert!(
+        d.help.contains(
+            "move the call before the statement, and replace the expression with a value of type `Int` (such as `0`) at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn main() { u(1); let z: Int = 0; }"
+    ));
+
+    let d = parse_err("fn u(x: Int) {} fn take(x: Bool) {} fn main() { take(1 + u(1");
+    assert!(
+        d.help.contains(
+            "pass a value of type `Bool` such as `false` instead, add `)` to close the argument list, then replace the expression with a value of type `Bool` (such as `true`) at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn take(x: Bool) {} fn main() { u(1); take(true); }"
+    ));
+
+    let d = parse_err("fn u(x: Int) {} fn f() -> Bool { 1 + u(1");
+    assert!(
+        d.help.contains(
+            "move the call before the statement, and replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `}`."
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn f() -> Bool { u(1); true }\nfn main() { }"
+    ));
+}
+
+// a value tail is checked against the declared return type: an operator
+// whose result conflicts with it names the whole-expression replacement.
+#[test]
+fn value_tail_operator_conflict_names_the_declared_type() {
+    let d = parse_err("fn n(x: Int) -> Int { x } fn f() -> Bool { 1 + n(1");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, then replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `}`."
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn f() -> Bool { true }\nfn main() { }"
+    ));
+
+    let d = parse_err("fn b(x: Int) -> Bool { true } fn f() -> Int { 1 + b(1");
+    assert!(
+        d.help.contains(
+            "add `)` to close the argument list, then replace the call with an `Int` value (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `}`."
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn b(x: Int) -> Bool { true } fn f() -> Int { 0 }\nfn main() { }"
+    ));
+
+    let d = parse_err("fn n(x: Int) -> Int { x } fn f() -> Bool { 1 + n(1,");
+    assert!(
+        d.help.contains(
+            "remove the `,` after the last argument, add `)` to close the argument list, then replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `}`."
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn f() -> Bool { true }\nfn main() { }"
+    ));
+}

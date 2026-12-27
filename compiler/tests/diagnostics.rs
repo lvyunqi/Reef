@@ -7543,6 +7543,42 @@ fn main() -> Int {
 }
 fn main() { }",
     },
+    Repair {
+        name: "review34_operator_call_conflict",
+        source: "fn b(x: Int) -> Bool { true } fn main() { let z: Bool = 1 + b(1",
+        code: "E0201",
+        line: 1,
+        column: 64,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, then replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let z: Bool = 1 + b(1", "let z: Bool = true; }")],
+        control: "fn b(x: Int) -> Bool { true }\nfn main() { let z: Bool = true; }",
+    },
+    Repair {
+        name: "review34_operator_unit_call_outer_type",
+        source: "fn u(x: Int) {} fn main() { let z: Bool = 1 + u(1",
+        code: "E0201",
+        line: 1,
+        column: 50,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the call, write `;` after it, move the call before the statement, and replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let z: Bool = 1 + u(1", "u(1); let z: Bool = true; }")],
+        control: "fn u(x: Int) {} fn main() { u(0); let z: Bool = true; }",
+    },
+    Repair {
+        name: "review34_tail_operator_conflict",
+        source: "fn n(x: Int) -> Int { x } fn f() -> Bool { 1 + n(1",
+        code: "E0201",
+        line: 1,
+        column: 51,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, then replace the expression with a value of type `Bool` (such as `true`) at the end of the file, and close the remaining open blocks or parentheses with `}`.",
+        edits: &[("1 + n(1", "true }\nfn main() { }")],
+        control: "fn n(x: Int) -> Int { x }\nfn f() -> Bool { true }\nfn main() { }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7580,7 +7616,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 78, "the repair table has 78 rows");
+    assert_eq!(REPAIRS.len(), 81, "the repair table has 81 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

@@ -250,6 +250,14 @@ revision.
   `parser/argument_help.rs`, so the argument-list parser and its
   end-of-file completion text live in separate modules (review33 P3-02,
   #370).
+- The review34 pass checked the end-of-file completion against a wider set of
+  combinations and fixed one more class of contradictions: when an enclosing
+  operator's result conflicts with the value position, the help names only the
+  whole-expression replacement and drops the inner call, argument or
+  comparison step that the replacement discards, a unit call inside such an
+  operator names the outer position's type, and a value tail is checked
+  against the declared return type. Three repair rows joined the table
+  (81 rows in total) with three parser tests.
 
 ## What this review does not claim
 
