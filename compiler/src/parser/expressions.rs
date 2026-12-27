@@ -7,6 +7,18 @@
 use super::*;
 
 impl Parser<'_> {
+    /// Records the first operator-operand mismatch seen while the innermost
+    /// call argument is parsed, so a completion at end of file can name the
+    /// replacement inside the argument.
+    fn note_operand_mismatch(&mut self, actual: HType, required: HType) {
+        if let Some(frame) = self.calls.last_mut()
+            && frame.argument_index.is_some()
+            && frame.arg_operand_mismatch.is_none()
+        {
+            frame.arg_operand_mismatch = Some((actual, required));
+        }
+    }
+
     pub(super) fn expression(&mut self) -> Result<Expr, Diagnostic> {
         self.expression_height().map(|(expr, _)| expr)
     }
@@ -125,12 +137,36 @@ impl Parser<'_> {
                 call_depth: self.calls.len(),
             });
             let rhs_constraint = self.binary_rhs_constraint(op, &lhs);
+            // A left operand whose literal type already differs from the
+            // operator's operand type is recorded too, so a completion at end
+            // of file names the replacement on either side.
+            if let Some(actual) = self.static_type(&lhs) {
+                match HType::binary_operand(op) {
+                    HType::Unit => {
+                        if let Some(required) = rhs_constraint
+                            && actual != required
+                        {
+                            self.note_operand_mismatch(actual, required);
+                        }
+                    }
+                    required if actual != required => {
+                        self.note_operand_mismatch(actual, required);
+                    }
+                    _ => {}
+                }
+            }
             self.constraints.push(Constraint {
                 required: rhs_constraint,
                 origin: ConstraintOrigin::Operand,
             });
             let rhs = self.binary(precedence + 1);
             self.constraints.pop();
+            if let (Some(required), Ok((rhs_expr, _))) = (rhs_constraint, &rhs)
+                && let Some(actual) = self.static_type(rhs_expr)
+                && actual != required
+            {
+                self.note_operand_mismatch(actual, required);
+            }
             self.enclosing_results.pop();
             self.depth -= 1;
             let (rhs, rhs_height) = rhs?;
@@ -198,6 +234,17 @@ impl Parser<'_> {
         if !operators.is_empty() {
             self.constraints.pop();
             self.enclosing_results.pop();
+        }
+        if let (Some((op, _)), Ok((operand_expr, _))) = (operators.first(), &result) {
+            let required = match op {
+                UnOp::Neg => HType::Int,
+                UnOp::Not => HType::Bool,
+            };
+            if let Some(actual) = self.static_type(operand_expr)
+                && actual != required
+            {
+                self.note_operand_mismatch(actual, required);
+            }
         }
         self.depth -= count;
         let (mut expr, operand_height) = result?;

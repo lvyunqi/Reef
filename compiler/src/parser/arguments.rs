@@ -432,6 +432,16 @@ impl Parser<'_> {
         None
     }
 
+    /// The first operator-operand mismatch inside the argument being parsed,
+    /// with the type the operator requires, when the argument's own type
+    /// already matches its parameter.
+    fn operand_mismatch_in_argument(&self) -> Option<HType> {
+        self.calls
+            .last()?
+            .arg_operand_mismatch
+            .map(|(_, required)| required)
+    }
+
     /// The end-of-file help for an argument list cut off after an argument:
     /// arity-aware for a declared callee, condition-aware for `print` inside
     /// a condition, and a single sentence.
@@ -518,6 +528,14 @@ impl Parser<'_> {
                         parts.push(format!(
                             "replace argument {} with a value of type `{name}` (such as `{sample}`)",
                             index + 1
+                        ));
+                    } else if let Some(required) = self.operand_mismatch_in_argument() {
+                        let (name, sample) = match required {
+                            HType::Bool => ("Bool", "false"),
+                            _ => ("Int", "0"),
+                        };
+                        parts.push(format!(
+                            "replace the operand with a value of type `{name}` (such as `{sample}`)"
                         ));
                     }
                     let mut missing = Vec::new();
@@ -607,6 +625,14 @@ impl Parser<'_> {
                         parts.push(format!(
                             "replace argument {} with a value of type `{name}` (such as `{sample}`)",
                             index + 1
+                        ));
+                    } else if let Some(required) = self.operand_mismatch_in_argument() {
+                        let (name, sample) = match required {
+                            HType::Bool => ("Bool", "false"),
+                            _ => ("Int", "0"),
+                        };
+                        parts.push(format!(
+                            "replace the operand with a value of type `{name}` (such as `{sample}`)"
                         ));
                     }
                     if given < sig.params.len() {
@@ -844,6 +870,7 @@ impl Parser<'_> {
             outer_is_operand,
             paren_index,
             arg_types: Vec::new(),
+            arg_operand_mismatch: None,
         });
         if self.peek().kind == TokenKind::RParen {
             self.bump();
@@ -868,6 +895,7 @@ impl Parser<'_> {
             });
             if let Some(frame) = self.calls.last_mut() {
                 frame.argument_index = Some(args.len());
+                frame.arg_operand_mismatch = None;
             }
             let arg_result = self.expression_height();
             if let Some(frame) = self.calls.last_mut() {
@@ -913,6 +941,18 @@ impl Parser<'_> {
                         } else {
                             "remove the `,` after the last argument".to_string()
                         };
+                        // An operator operand inside the last argument that
+                        // differs from the operator's operand type still needs
+                        // its replacement before the list closes.
+                        if !is_print && let Some(required) = self.operand_mismatch_in_argument() {
+                            let (name, sample) = match required {
+                                HType::Bool => ("Bool", "false"),
+                                _ => ("Int", "0"),
+                            };
+                            suffix.push_str(&format!(
+                                ", then replace the operand with a value of type `{name}` (such as `{sample}`)"
+                            ));
+                        }
                         // An argument list already past the declared arity
                         // must lose the extra arguments too: removing only
                         // the comma leaves E1103.

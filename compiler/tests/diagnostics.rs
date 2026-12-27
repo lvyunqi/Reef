@@ -7310,6 +7310,54 @@ fn main() { let z: Int = 1; }",
         edits: &[("n(1, true,", "n(1); }")],
         control: "fn n(x: Int) -> Int { x } fn main() { let z = n(2); }",
     },
+    Repair {
+        name: "review32_argument_operand_int",
+        source: "fn n(x: Int) -> Int { x } fn main() { let z = n(1 + true",
+        code: "E0201",
+        line: 1,
+        column: 57,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "replace the operand with a value of type `Int` (such as `0`), then add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("n(1 + true", "n(1 + 0); }")],
+        control: "fn n(x: Int) -> Int { x } fn main() { let z = n(1 + 1); }",
+    },
+    Repair {
+        name: "review32_argument_operand_bool",
+        source: "fn n(x: Bool) -> Bool { x } fn main() { let z = n(true && 1",
+        code: "E0201",
+        line: 1,
+        column: 60,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "replace the operand with a value of type `Bool` (such as `false`), then add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("n(true && 1", "n(true && false); }")],
+        control: "fn n(x: Bool) -> Bool { x } fn main() { let z = n(true && true); }",
+    },
+    Repair {
+        name: "review32_argument_operand_unary",
+        source: "fn n(x: Int) -> Int { x } fn main() { let z = n(-true",
+        code: "E0201",
+        line: 1,
+        column: 54,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "replace the operand with a value of type `Int` (such as `0`), then add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("n(-true", "n(-0); }")],
+        control: "fn n(x: Int) -> Int { x } fn main() { let z = n(-1); }",
+    },
+    Repair {
+        name: "review32_argument_operand_trailing_comma",
+        source: "fn n(x: Int) -> Int { x } fn main() { let z = n(1 + true,",
+        code: "E0201",
+        line: 1,
+        column: 58,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "remove the `,` after the last argument, then replace the operand with a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `)`, `;` and `}`.",
+        edits: &[("n(1 + true,", "n(1 + 0); }")],
+        control: "fn n(x: Int) -> Int { x } fn main() { let z = n(2 + 1); }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7347,7 +7395,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 61, "the repair table has 61 rows");
+    assert_eq!(REPAIRS.len(), 65, "the repair table has 65 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

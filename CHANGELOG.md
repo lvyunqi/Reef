@@ -500,6 +500,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   extra argument to remove as well as the comma (`n(1, true,` removes the
   extra argument), because removing only the comma leaves E1103. One
   repair row joined the table (61 rows in total) with a parser test.
+  An operator operand inside a call argument whose type differs from the
+  operator's operand type names the replacement when the list is cut off
+  at end of file: `n(1 + true` and `n(true + 1` on either side, a unary
+  `n(-true`, a `Bool` operand `n(true && 1`, and the trailing-comma form
+  name it. Four repair rows joined the table (65 rows in total) with a
+  parser test.
   review29 P3-01 makes the generated function and parameter samples check
   every candidate, numbering a suffix when the short names are in use.
   review29 tasks 8/10 add a repair-verification table to

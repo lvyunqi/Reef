@@ -3493,3 +3493,64 @@ fn excess_argument_trailing_comma_names_the_removal() {
         "fn n(x: Int) -> Int { x } fn main() { let z = n(1); }"
     ));
 }
+
+// an operator operand inside a call argument whose type differs from the
+// operator's operand type names the replacement when the argument list is
+// cut off at end of file, on either side of the operator, for a unary
+// operand, and after a trailing comma.
+#[test]
+fn argument_operand_mismatch_at_eof_names_the_replacement() {
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z = n(1 + true");
+    assert_eq!(d.code, codes::E0201);
+    assert!(
+        d.help.contains(
+            "replace the operand with a value of type `Int` (such as `0`), then add `)` to close the argument list at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z = n(1 + 0); }"
+    ));
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z = n(true + 1");
+    assert!(
+        d.help
+            .contains("replace the operand with a value of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z = n(0 + 1); }"
+    ));
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z = n(-true");
+    assert!(
+        d.help
+            .contains("replace the operand with a value of type `Int` (such as `0`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z = n(-0); }"
+    ));
+    let d = parse_err("fn n(x: Bool) -> Bool { x } fn main() { let z = n(true && 1");
+    assert!(
+        d.help
+            .contains("replace the operand with a value of type `Bool` (such as `false`)"),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Bool) -> Bool { x } fn main() { let z = n(true && false); }"
+    ));
+    let d = parse_err("fn n(x: Int) -> Int { x } fn main() { let z = n(1 + true,");
+    assert!(
+        d.help.contains(
+            "remove the `,` after the last argument, then replace the operand with a value of type `Int` (such as `0`) at the end of the file"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn main() { let z = n(1 + 0); }"
+    ));
+}
