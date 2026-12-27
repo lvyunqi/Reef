@@ -306,6 +306,11 @@ revision.
   repeat it); an expanded fixed-seed random scan over nested `u(`/`print(`
   calls found and this fixed it. One repair row joined the table (90 rows
   in total) with one parser test.
+- An enclosing call frame past its declared arity names removing the extra
+  argument, and an enclosing unit call feeding another call's argument
+  names its move and the slot value; both came from an expanded 200,000
+  random-program scan. Three repair rows joined the table (93 rows in
+  total) with one parser test.
 
 ## What this review does not claim
 

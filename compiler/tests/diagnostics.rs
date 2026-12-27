@@ -7690,6 +7690,45 @@ fn main() { }",
         edits: &[("pair(1 != true, ", "pair(0, false); }")],
         control: "fn pair(x: Int, y: Bool) {} fn main() { pair(2, true); }",
     },
+    Repair {
+        name: "review38_overfull_enclosing_frame",
+        source: "fn n(x: Int) -> Int { x } fn n2(x: Int, y: Int) -> Int { x } fn main() { let z = n2(1, 2, n(1",
+        code: "E0201",
+        line: 1,
+        column: 94,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, remove the extra argument and add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let z = n2(1, 2, n(1", "let z = n2(1, 2); }")],
+        control: "fn n(x: Int) -> Int { x } fn n2(x: Int, y: Int) -> Int { x } fn main() { let z = n2(3, 4); }",
+    },
+    Repair {
+        name: "review38_unit_enclosing_frame",
+        source: "fn n(x: Int) -> Int { x } fn u(x: Int) {} fn take(x: Bool) {} fn main() { take(u(n(1",
+        code: "E0201",
+        line: 1,
+        column: 85,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, add `)` to close the argument list, write `;` after it, move the call before the enclosing call, and pass a value of type `Bool` such as `false` instead, add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("take(u(n(1", "u(0); take(false); }")],
+        control: "fn n(x: Int) -> Int { x } fn u(x: Int) {} fn take(x: Bool) {} fn main() { u(5); take(true); }",
+    },
+    Repair {
+        name: "review38_triple_unit_call",
+        source: "fn u(x: Int) {} fn main() { let z: Bool = u(u(u(1",
+        code: "E0201",
+        line: 1,
+        column: 50,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the call, write `;` after it, move the call before the enclosing call, and pass a value such as `0` instead, add `)` to close the argument list, write `;` after it, move the call before the enclosing call, and pass a value such as `0` instead, add `)` to close the argument list, write `;` after it, move the call before the `let`, and initialize the variable with a value of type `Bool` (such as `false`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[(
+            "let z: Bool = u(u(u(1",
+            "u(1); u(0); u(0); let z: Bool = false; }",
+        )],
+        control: "fn u(x: Int) {} fn main() { u(7); u(0); u(0); let z: Bool = true; }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7727,7 +7766,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 90, "the repair table has 90 rows");
+    assert_eq!(REPAIRS.len(), 93, "the repair table has 93 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(

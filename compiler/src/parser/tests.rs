@@ -4165,3 +4165,41 @@ fn trailing_comma_argument_replacement_named_once() {
         "fn pair(x: Int, y: Bool) {} fn main() { pair(0, false); }"
     ));
 }
+
+// An enclosing call frame past its declared arity names removing the extra
+// argument, and an enclosing unit call feeding another call's argument names
+// its move and the value that slot needs.
+#[test]
+fn enclosing_frame_steps_for_overfull_and_unit_calls() {
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x } fn n2(x: Int, y: Int) -> Int { x } fn main() { let z = n2(1, 2, n(1",
+    );
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(
+        d.help,
+        "add `)` to close the argument list, remove the extra argument and add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn n2(x: Int, y: Int) -> Int { x } fn main() { let z = n2(1, 2); }"
+    ));
+
+    let d = parse_err(
+        "fn n(x: Int) -> Int { x } fn u(x: Int) {} fn take(x: Bool) {} fn main() { take(u(n(1",
+    );
+    assert_eq!(
+        d.help,
+        "add `)` to close the argument list, add `)` to close the argument list, write `;` after it, move the call before the enclosing call, and pass a value of type `Bool` such as `false` instead, add `)` to close the argument list at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+    );
+    assert!(checks(
+        "fn n(x: Int) -> Int { x } fn u(x: Int) {} fn take(x: Bool) {} fn main() { u(0); take(false); }"
+    ));
+
+    let d = parse_err("fn u(x: Int) {} fn main() { let z: Bool = u(u(u(1");
+    assert_eq!(
+        d.help,
+        "add `)` to close the call, write `;` after it, move the call before the enclosing call, and pass a value such as `0` instead, add `)` to close the argument list, write `;` after it, move the call before the enclosing call, and pass a value such as `0` instead, add `)` to close the argument list, write `;` after it, move the call before the `let`, and initialize the variable with a value of type `Bool` (such as `false`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`."
+    );
+    assert!(checks(
+        "fn u(x: Int) {} fn main() { u(1); u(0); u(0); let z: Bool = false; }"
+    ));
+}

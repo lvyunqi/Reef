@@ -174,7 +174,24 @@ impl Parser<'_> {
                     Type::Bool => "false",
                 });
             }
-            if !missing.is_empty() {
+            // The open argument is the frame's `index + 1`-th: past the
+            // declared arity the completion must drop an argument, not
+            // only close the list (`n2(1, 2, n(1` with two parameters).
+            let given = index + 1;
+            let replaced = replacing.is_some_and(|(replace_at, _)| k == replace_at)
+                || self.replaces_enclosing_expression();
+            if given > sig.params.len() && !replaced {
+                let extra = given - sig.params.len();
+                if extra == 1 {
+                    out.push_str(
+                        ", remove the extra argument and add `)` to close the argument list",
+                    );
+                } else {
+                    out.push_str(&format!(
+                        ", remove the {extra} extra arguments and add `)` to close the argument list"
+                    ));
+                }
+            } else if !missing.is_empty() {
                 out.push_str(&format!(
                     ", add `, {}` for the remaining parameter{} and `)` to close the argument list",
                     missing.join(", "),
@@ -202,10 +219,22 @@ impl Parser<'_> {
                     CallStep::Fits => {}
                     CallStep::MoveCall => {
                         if !in_condition {
-                            // The move wording names the condition; outside
-                            // one a unit call's edit is named by its own
-                            // branch, so no step follows for these frames.
-                            steps_open = false;
+                            if k >= 1 {
+                                // The frame feeds another call's argument
+                                // list: like the innermost branches, it
+                                // moves to a statement and the slot takes
+                                // a value (`take(u(n(1`).
+                                out.push_str(&format!(
+                                    ", write `;` after it, move the call before the enclosing call, and {}",
+                                    self.slot_value_of(k - 1)
+                                ));
+                            } else {
+                                // The move wording names the condition;
+                                // outside one the outermost unit call's
+                                // edit is named by the value-position
+                                // helper, so no step follows for it.
+                                steps_open = false;
+                            }
                         } else {
                             out.push_str(&format!(", {MOVE_CALL_STEP}"));
                             terminal = true;
@@ -393,7 +422,24 @@ impl Parser<'_> {
                     Type::Bool => "false",
                 });
             }
-            if !missing.is_empty() {
+            // The open argument is the frame's `index + 1`-th: past the
+            // declared arity the completion must drop an argument, not
+            // only close the list (`n2(1, 2, n(1` with two parameters).
+            let given = index + 1;
+            let replaced = replacing.is_some_and(|(replace_at, _)| k == replace_at)
+                || self.replaces_enclosing_expression();
+            if given > sig.params.len() && !replaced {
+                let extra = given - sig.params.len();
+                if extra == 1 {
+                    out.push_str(
+                        ", remove the extra argument and add `)` to close the argument list",
+                    );
+                } else {
+                    out.push_str(&format!(
+                        ", remove the {extra} extra arguments and add `)` to close the argument list"
+                    ));
+                }
+            } else if !missing.is_empty() {
                 out.push_str(&format!(
                     ", add `, {}` for the remaining parameter{} and `)` to close the argument list",
                     missing.join(", "),
@@ -421,10 +467,22 @@ impl Parser<'_> {
                     CallStep::Fits => {}
                     CallStep::MoveCall => {
                         if !in_condition {
-                            // The move wording names the condition; outside
-                            // one a unit call's edit is named by its own
-                            // branch, so no step follows for these frames.
-                            steps_open = false;
+                            if k >= 1 {
+                                // The frame feeds another call's argument
+                                // list: like the innermost branches, it
+                                // moves to a statement and the slot takes
+                                // a value (`take(u(n(1`).
+                                out.push_str(&format!(
+                                    ", write `;` after it, move the call before the enclosing call, and {}",
+                                    self.slot_value_of(k - 1)
+                                ));
+                            } else {
+                                // The move wording names the condition;
+                                // outside one the outermost unit call's
+                                // edit is named by the value-position
+                                // helper, so no step follows for it.
+                                steps_open = false;
+                            }
                         } else {
                             out.push_str(&format!(", {MOVE_CALL_STEP}"));
                             terminal = true;
@@ -1047,13 +1105,11 @@ impl Parser<'_> {
         (local, condition)
     }
 
-    /// The value the enclosing call's parameter slot needs when the inner
-    /// `print` moves to a statement, naming the type when it is declared.
-    pub(super) fn enclosing_slot_value(&self) -> String {
-        let frames = self.calls.len();
-        let frame = self.calls.get(frames.saturating_sub(2));
-        let index = frame.and_then(|frame| frame.argument_index);
-        let name = frame.map(|frame| frame.callee.as_str());
+    /// The value the slot of the call at `frame` needs when the call
+    /// inside it moves to a statement, naming the type when it is declared.
+    pub(super) fn slot_value_of(&self, frame: usize) -> String {
+        let index = self.calls.get(frame).and_then(|frame| frame.argument_index);
+        let name = self.calls.get(frame).map(|frame| frame.callee.as_str());
         let slot = match (name, index) {
             (Some(name), Some(index)) => self
                 .declared
@@ -1069,6 +1125,13 @@ impl Parser<'_> {
             Some(HType::Bool) => "pass a value of type `Bool` such as `false` instead".to_string(),
             _ => format!("pass a value such as `{}` instead", Self::slot_sample(slot)),
         }
+    }
+
+    /// The value the enclosing call's parameter slot needs when the inner
+    /// `print` moves to a statement, naming the type when it is declared.
+    pub(super) fn enclosing_slot_value(&self) -> String {
+        let frames = self.calls.len();
+        self.slot_value_of(frames.saturating_sub(2))
     }
 
     /// `eof_help` plus the parameters the enclosing calls still owe once the
