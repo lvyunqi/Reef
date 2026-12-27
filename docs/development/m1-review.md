@@ -245,7 +245,11 @@ revision.
   more repair rows joined the table (78 rows in total), each with a checked
   repair and a distinct legal control. The structured-repair proposal stays
   a draft (design 0003), and the quadratic binding-use rescans for used
-  bindings remain open with the measurement recorded there.
+  bindings remain open with the measurement recorded there. The argument
+  completion helpers moved from `parser/arguments.rs` to
+  `parser/argument_help.rs`, so the argument-list parser and its
+  end-of-file completion text live in separate modules (review33 P3-02,
+  #370).
 
 ## What this review does not claim
 
