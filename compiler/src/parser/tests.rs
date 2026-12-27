@@ -4149,3 +4149,19 @@ fn trailing_comma_condition_and_unit_call_completions() {
     );
     assert!(checks("fn u(x: Int) {} fn main() { u(0); print(0); }"));
 }
+
+// A trailing comma after an operand whose comparison result mismatches the
+// parameter names the argument replacement once, not twice.
+#[test]
+fn trailing_comma_argument_replacement_named_once() {
+    let d = parse_err("fn pair(x: Int, y: Bool) {} fn main() { pair(1 != true, ");
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(
+        d.help,
+        "write an argument after `,` (such as `false`), then replace argument 1 with a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `)`, `;` and `}`."
+    );
+    assert_eq!(d.help.matches("replace argument 1").count(), 1);
+    assert!(checks(
+        "fn pair(x: Int, y: Bool) {} fn main() { pair(0, false); }"
+    ));
+}

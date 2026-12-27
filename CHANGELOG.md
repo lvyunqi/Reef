@@ -62,6 +62,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- A trailing comma after an operand whose comparison result mismatches the
+  parameter (`pair(1 != true, `) now names the argument replacement once:
+  the operand-mismatch and argument-mismatch branches no longer both emit
+  the same edit. One repair row joined the table (90 rows in total) with
+  one parser test.
+
 - Trailing-comma completion inside a condition names the move and the
   condition replacement once (`if 1 + u(1,` now matches the non-trailing
   path instead of saying to move the call before the statement), and a

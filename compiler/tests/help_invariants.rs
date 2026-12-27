@@ -55,6 +55,12 @@ fn problems(help: &str) -> Vec<&'static str> {
     if help.contains("replace the call") && help.matches("replace the call").count() > 1 {
         out.push("call replacement named twice");
     }
+    if help.matches("replace argument 1").count() > 1 {
+        out.push("argument replacement named twice");
+    }
+    if help.matches("replace argument 2").count() > 1 {
+        out.push("argument replacement named twice");
+    }
     if help.contains("replace the condition") && help.contains("compare the call's result") {
         out.push("condition replacement beside call comparison");
     }
@@ -246,6 +252,8 @@ fn completion_help_has_no_contradictions_across_operator_shapes() {
         "n((1",
         "b((1",
         "u((1",
+        "1 != true,",
+        "1 != true",
         "u(u(1",
         "u(u(1,",
         "u(u(true",

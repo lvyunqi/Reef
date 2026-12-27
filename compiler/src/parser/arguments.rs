@@ -129,6 +129,7 @@ impl Parser<'_> {
                         // the argument fixes moot, so they are skipped then.
                         let replaces = self.replaces_enclosing_expression()
                             || self.replaced_enclosing_call().is_some();
+                        let mut named_argument: Option<usize> = None;
                         if !is_print
                             && !replaces
                             && let Some((index, required)) = self.operand_mismatch_in_argument()
@@ -137,6 +138,7 @@ impl Parser<'_> {
                                 HType::Bool => ("Bool", "false"),
                                 _ => ("Int", "0"),
                             };
+                            named_argument = Some(index);
                             suffix.push_str(&format!(
                                 ", then replace argument {} with a value of type `{name}` (such as `{sample}`)",
                                 index + 1
@@ -161,6 +163,7 @@ impl Parser<'_> {
                         if !is_print
                             && !replaces
                             && let Some((index, expected)) = self.mismatched_argument(args.len())
+                            && named_argument != Some(index)
                         {
                             let (name, sample) = match expected {
                                 HType::Bool => ("Bool", "false"),

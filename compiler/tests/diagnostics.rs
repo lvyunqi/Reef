@@ -7678,6 +7678,18 @@ fn main() { }",
         edits: &[("print(u(true,", "u(0); print(0); }")],
         control: "fn u(x: Int) {} fn main() { u(6); print(0); }",
     },
+    Repair {
+        name: "review37_trailing_argument_replacement_once",
+        source: "fn pair(x: Int, y: Bool) {} fn main() { pair(1 != true, ",
+        code: "E0201",
+        line: 1,
+        column: 57,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "write an argument after `,` (such as `false`), then replace argument 1 with a value of type `Int` (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `)`, `;` and `}`.",
+        edits: &[("pair(1 != true, ", "pair(0, false); }")],
+        control: "fn pair(x: Int, y: Bool) {} fn main() { pair(2, true); }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7715,7 +7727,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 89, "the repair table has 89 rows");
+    assert_eq!(REPAIRS.len(), 90, "the repair table has 90 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(
