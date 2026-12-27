@@ -124,8 +124,11 @@ impl Parser<'_> {
                         };
                         // An operator operand inside the last argument that
                         // differs from the operator's operand type still needs
-                        // its replacement before the list closes.
-                        let replaces = self.replaces_enclosing_expression();
+                        // its replacement before the list closes. A whole
+                        // enclosing expression or call frame replacement makes
+                        // the argument fixes moot, so they are skipped then.
+                        let replaces = self.replaces_enclosing_expression()
+                            || self.replaced_enclosing_call().is_some();
                         if !is_print
                             && !replaces
                             && let Some((index, required)) = self.operand_mismatch_in_argument()
@@ -251,6 +254,14 @@ impl Parser<'_> {
                                     _ => None,
                                 })
                         });
+                        // When an enclosing call frame is replaced as a whole,
+                        // the innermost call's own step repairs an expression
+                        // that replacement discards, so it is dropped.
+                        let local_step = if self.replaced_enclosing_call().is_some() {
+                            None
+                        } else {
+                            local_step
+                        };
                         // A trailing comma closes the current call before
                         // naming the enclosing calls' remaining parameters
                         // and the condition steps, so the completion stays in

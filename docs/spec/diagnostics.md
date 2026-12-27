@@ -89,7 +89,10 @@ expression's own shape:
   asks for a `Bool` one. When a non-equality operator's operand fails and
   the sibling operand has another non-unit type, the help also names
   replacing the other operand (`1 + g() + true` and `print(1 + g() < true)`
-  name both edits). Other nested forms and a second alternative that
+  name both edits). A replaced enclosing call frame names its own edit once
+  and drops the steps inside it, while the frames outside it still check
+  their positions against the replacement value (`n(b(b(1` keeps the outer
+  compare step). Other nested forms and a second alternative that
   changes only one operand of a mixed-type operator are not guaranteed to
   name every remaining edit;
 - an annotated `let` initializer's mismatch help starts at the block that

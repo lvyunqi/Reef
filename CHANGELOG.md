@@ -62,6 +62,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- A completion inside nested calls no longer repeats an inner step when an
+  enclosing call frame is replaced as a whole: `b(b((1`, `b(b(true,` and
+  `n(b(b(1` name the replacing frame once, and the frames outside it still
+  check their positions against the replacement value (`let z: Bool =
+  n(b(b(1` keeps the outer compare step, `if n(b(b(1` keeps the condition
+  step). Two repair rows joined the table (83 rows in total) with one parser
+  test.
+
 - The fixed-seed random program generator in
   `compiler/tests/help_invariants.rs` now also draws `else` branches, nested
   blocks, `loop`, extra declarations and parameters, and runs 20,000

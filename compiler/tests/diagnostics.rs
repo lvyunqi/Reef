@@ -7579,6 +7579,30 @@ fn main() { }",
         edits: &[("1 + n(1", "true }\nfn main() { }")],
         control: "fn n(x: Int) -> Int { x }\nfn f() -> Bool { true }\nfn main() { }",
     },
+    Repair {
+        name: "review35_replaced_call_drops_inner_argument",
+        source: "fn b(x: Int) -> Bool { true } fn main() { let z: Int = b(b(true,",
+        code: "E0201",
+        line: 1,
+        column: 65,
+        message: "expected an expression, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "remove the `,` after the last argument, add `)` to close the argument list, add `)` to close the argument list, then replace the call with an `Int` value (such as `0`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let z: Int = b(b(true,", "let z: Int = 0; }")],
+        control: "fn b(x: Int) -> Bool { true }\nfn main() { let z: Int = 0; }",
+    },
+    Repair {
+        name: "review35_replaced_call_keeps_outer_compare",
+        source: "fn n(x: Int) -> Int { x } fn b(x: Int) -> Bool { true } fn main() { let z: Bool = n(b(b(1",
+        code: "E0201",
+        line: 1,
+        column: 90,
+        message: "expected `,` or `)` after an argument, found end of file",
+        reason: "the grammar of Reef does not allow this token here.",
+        help: "add `)` to close the argument list, add `)` to close the argument list, then replace the call with an `Int` value (such as `0`), add `)` to close the argument list, then compare the call's result with an `Int` value (such as `== 0`) at the end of the file, and close the remaining open blocks or parentheses with `;` and `}`.",
+        edits: &[("let z: Bool = n(b(b(1", "let z: Bool = n(0) == 0; }")],
+        control: "fn n(x: Int) -> Int { x }\nfn b(x: Int) -> Bool { true }\nfn main() { let z: Bool = n(0) == 0; }",
+    },
 ];
 
 /// Applies a row's edits in order. Each `from` must occur exactly once in the
@@ -7616,7 +7640,7 @@ fn library_diagnostic(source: &str) -> Option<reef::diag::Diagnostic> {
 /// pipeline on the repaired source and on a legal nearby control.
 #[test]
 fn repair_rows_recheck_and_text_json_agree() {
-    assert_eq!(REPAIRS.len(), 81, "the repair table has 81 rows");
+    assert_eq!(REPAIRS.len(), 83, "the repair table has 83 rows");
     let mut names = HashSet::new();
     for repair in REPAIRS {
         assert!(
