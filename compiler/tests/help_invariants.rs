@@ -124,6 +124,21 @@ fn problems(help: &str) -> Vec<&'static str> {
     out
 }
 
+/// Runs the whole library pipeline on `source` and returns the first
+/// diagnostic when the program is rejected.
+fn diagnostic_of(source: &str) -> Option<reef::diag::Diagnostic> {
+    match lex(source) {
+        Ok(tokens) => match parse(&tokens) {
+            Ok(program) => match check(&program) {
+                Ok(_) => None,
+                Err(diagnostic) => Some(diagnostic),
+            },
+            Err(diagnostic) => Some(diagnostic),
+        },
+        Err(diagnostic) => Some(diagnostic),
+    }
+}
+
 fn check_all(prefixes: &[String]) -> usize {
     let mut seen = 0;
     for source in prefixes {
@@ -467,6 +482,127 @@ fn checker_help_has_no_contradictions_across_operator_positions() {
     }
     let seen = check_all(&prefixes);
     assert!(seen > 1_000, "expected many rejected prefixes, saw {seen}");
+}
+
+// Random character noise and token soup must never panic the pipeline and,
+// when rejected, must still obey the diagnostic field rules. The generator
+// is fixed-seed so running the test twice checks the same programs.
+#[test]
+fn malformed_input_never_panics_and_keeps_field_rules() {
+    let alphabet: Vec<char> =
+        "abcdefghijklmnopqrstuvwxyz0123456789_(){}[];,:=!<>+-*/%&|\"'\\ \n\t#@$?^~."
+            .chars()
+            .collect();
+    let tokens = [
+        "fn",
+        "main",
+        "let",
+        "mut",
+        "if",
+        "else",
+        "while",
+        "loop",
+        "break",
+        "continue",
+        "return",
+        "print",
+        "true",
+        "false",
+        "Int",
+        "Bool",
+        "1",
+        "0",
+        "x",
+        "(",
+        ")",
+        "{",
+        "}",
+        ";",
+        ",",
+        ":",
+        "=",
+        "==",
+        "!=",
+        "<",
+        ">",
+        "+",
+        "-",
+        "*",
+        "/",
+        "%",
+        "!",
+        "&&",
+        "||",
+        "->",
+        "\"s\"",
+        "\"",
+        "//",
+        "\n",
+        "@",
+        "#",
+        "`",
+        "\\",
+        "0x1",
+        "1.5",
+        "01",
+        "9999999999999999999999",
+        "/*",
+        "*/",
+        "?",
+        "^",
+        "~",
+        ".",
+        "'",
+    ];
+    let mut rng = Lcg(0x0123_4567_89ab_cdef);
+    let mut rejected = 0usize;
+    for case in 0..6_000 {
+        let mut source = String::new();
+        if case % 2 == 0 {
+            let len = 1 + rng.below(40);
+            for _ in 0..len {
+                source.push(alphabet[rng.below(alphabet.len())]);
+            }
+        } else {
+            let count = 1 + rng.below(18);
+            for _ in 0..count {
+                source.push_str(rng.pick(&tokens));
+                if rng.below(3) != 0 {
+                    source.push(' ');
+                }
+            }
+        }
+        let Some(diagnostic) = diagnostic_of(&source) else {
+            // Random tokens can, very rarely, spell a valid program.
+            continue;
+        };
+        rejected += 1;
+        assert!(
+            reef::diag::codes::ALL.contains(&diagnostic.code),
+            "unregistered {} on {source:?}",
+            diagnostic.code
+        );
+        assert!(
+            !diagnostic.message.is_empty()
+                && !diagnostic.message.ends_with('.')
+                && !diagnostic.reason.is_empty()
+                && diagnostic.reason.ends_with('.'),
+            "field punctuation: {} {source:?}",
+            diagnostic.code
+        );
+        let found = problems(&diagnostic.help);
+        assert!(
+            found.is_empty(),
+            "{}: {} {source:?} => {:?}",
+            found.join(", "),
+            diagnostic.code,
+            diagnostic.help
+        );
+    }
+    assert!(
+        rejected > 5_000,
+        "most malformed cases are rejected, saw {rejected}"
+    );
 }
 
 // A `main` that declares parameters or a return type combines several
