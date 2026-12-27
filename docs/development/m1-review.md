@@ -275,6 +275,9 @@ revision.
   statement alternative with both edits: the moved call supplies a value of
   the inner operand type and the unit sibling is called and replaced too.
   One sema test covers the shapes.
+- `compiler/tests/help_invariants.rs` gains a checker-side matrix over
+  operator and comparison positions and nested shapes, checked against the
+  same invariants as the end-of-file matrices.
 
 ## What this review does not claim
 
