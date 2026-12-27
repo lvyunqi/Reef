@@ -210,8 +210,22 @@ impl Parser<'_> {
     /// operator's operand requirement is nearer than the outer call slot
     /// that contains it.
     pub(super) fn enclosing_requirement(&self) -> Option<HType> {
-        self.enclosing_constraint()
+        if let Some(required) = self
+            .enclosing_constraint()
             .and_then(|constraint| constraint.required)
+        {
+            return Some(required);
+        }
+        // A block-level tail expression in a value-returning function must
+        // produce the declared return type, so an operator or call there is
+        // checked against it even though no constraint entry was pushed.
+        if self.function_returns_value && !self.function_is_main && self.in_top_level_tail() {
+            return self.function_return_type.map(|ty| match ty {
+                Type::Int => HType::Int,
+                Type::Bool => HType::Bool,
+            });
+        }
+        None
     }
 
     /// The innermost constraint entry with its origin, for a completion that
@@ -268,6 +282,33 @@ impl Parser<'_> {
                 ),
                 parens,
             ));
+        }
+        None
+    }
+
+    /// Whether a completion here replaces the whole enclosing operator
+    /// expression with a value of another type: outside a condition, an
+    /// enclosing operator's result conflicts with the position around it.
+    /// Steps that only repair that expression (an argument replacement, a
+    /// call comparison or a call replacement) are moot then.
+    pub(super) fn replaces_enclosing_expression(&self) -> bool {
+        self.condition_base().is_none() && self.enclosing_result_replacement().is_some()
+    }
+
+    /// The type the position around the replaced enclosing operator requires,
+    /// when an enclosing operator's result conflicts with it. `None` when
+    /// every operator result fits its outer position.
+    pub(super) fn enclosing_result_requirement(&self) -> Option<HType> {
+        for enclosing in &self.enclosing_results {
+            let Some(required) = enclosing.outer else {
+                continue;
+            };
+            if enclosing.result == required {
+                continue;
+            }
+            if matches!(required, HType::Int | HType::Bool) {
+                return Some(required);
+            }
         }
         None
     }

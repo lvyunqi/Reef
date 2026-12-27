@@ -127,10 +127,25 @@ impl Parser<'_> {
         let mut terminal = false;
         // An inner call whose result cannot fit its position stops the chain:
         // the steps further out would describe a program that still fails.
-        let mut steps_open = self
-            .calls
-            .last()
-            .is_some_and(|frame| !matches!(CallStep::of(frame), CallStep::Unfixable));
+        // Replacing the whole enclosing operator expression also makes the
+        // per-call steps moot, so they are skipped then.
+        // When an enclosing call in the chain is itself replaced, the steps
+        // inside it (argument fixes, comparisons, replacements) are moot:
+        // only that frame's replacement is named.
+        let replacing = if self.replaces_enclosing_expression() {
+            None
+        } else {
+            (0..frames - 1).find_map(|k| match CallStep::of(&self.calls[k]) {
+                CallStep::Replace(text) => Some((k, text)),
+                _ => None,
+            })
+        };
+        let mut steps_open = replacing.is_none()
+            && !self.replaces_enclosing_expression()
+            && self
+                .calls
+                .last()
+                .is_some_and(|frame| !matches!(CallStep::of(frame), CallStep::Unfixable));
         for k in (0..frames - 1).rev() {
             let Some(frame) = self.calls.get(k) else {
                 break;
@@ -170,7 +185,11 @@ impl Parser<'_> {
                 out.push_str(", add `)` to close the argument list");
             }
             named_parens += 1;
-            if steps_open {
+            if let Some((replace_at, text)) = replacing {
+                if k == replace_at {
+                    out.push_str(&format!(", {text}"));
+                }
+            } else if steps_open {
                 match CallStep::of(frame) {
                     CallStep::Fits => {}
                     CallStep::MoveCall => {
@@ -210,6 +229,20 @@ impl Parser<'_> {
         (out, named_parens, terminal)
     }
 
+    /// The replacement step of an enclosing call frame (not the innermost
+    /// one) whose result cannot fit the position around it, when one exists.
+    /// Steps inside such a frame are moot: the whole call is replaced.
+    pub(super) fn replaced_enclosing_call(&self) -> Option<&'static str> {
+        let frames = self.calls.len();
+        if frames < 2 {
+            return None;
+        }
+        (0..frames - 1).find_map(|k| match CallStep::of(&self.calls[k]) {
+            CallStep::Replace(text) => Some(text),
+            _ => None,
+        })
+    }
+
     /// The move-to-statement step for the outermost enclosing call when that
     /// call produces no value and sits in a `let`, assignment, `return` or
     /// operand position (not a condition and not another call's argument).
@@ -225,6 +258,20 @@ impl Parser<'_> {
         // below them.
         let outer_index = self.constraints.len().checked_sub(self.calls.len())?;
         let constraint = self.constraints.get(outer_index)?;
+        // An operator whose own result conflicts with the position around
+        // it is replaced as a whole, so the value named is the outer
+        // position's type, not the operand's.
+        if constraint.origin == ConstraintOrigin::Operand
+            && let Some(outer) = self.enclosing_result_requirement()
+        {
+            let (declared, sample) = match outer {
+                HType::Bool => ("Bool", "true"),
+                _ => ("Int", "0"),
+            };
+            return Some(format!(
+                "write `;` after it, move the call before the statement, and replace the expression with a value of type `{declared}` (such as `{sample}`)"
+            ));
+        }
         let (declared, sample) = match constraint.required {
             Some(HType::Int) => ("Int", "0"),
             Some(HType::Bool) => ("Bool", "false"),
@@ -282,10 +329,11 @@ impl Parser<'_> {
         let mut out = String::new();
         let mut named_parens = 0usize;
         let mut terminal = false;
-        let mut steps_open = self
-            .calls
-            .last()
-            .is_some_and(|frame| !matches!(CallStep::of(frame), CallStep::Unfixable));
+        let mut steps_open = !self.replaces_enclosing_expression()
+            && self
+                .calls
+                .last()
+                .is_some_and(|frame| !matches!(CallStep::of(frame), CallStep::Unfixable));
         for k in (0..frames).rev() {
             let Some(frame) = self.calls.get(k) else {
                 break;
@@ -468,9 +516,23 @@ impl Parser<'_> {
             ConstraintOrigin::Assignment if !declared.is_empty() => Some(format!(
                 "add `)` to close the {noun}, write `;` after it, move the {call} before the assignment, and assign a value of type `{declared}` (such as `{sample}`)"
             )),
-            ConstraintOrigin::Operand if !declared.is_empty() => Some(format!(
-                "add `)` to close the {noun}, write `;` after it, move the {call} before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
-            )),
+            ConstraintOrigin::Operand if !declared.is_empty() => {
+                // An operator whose own result conflicts with the position
+                // around it is replaced as a whole, so the value named is the
+                // outer position's type, not the operand's.
+                if let Some(outer) = self.enclosing_result_requirement() {
+                    let (name, sample) = match outer {
+                        HType::Bool => ("Bool", "true"),
+                        _ => ("Int", "0"),
+                    };
+                    return Some(format!(
+                        "add `)` to close the {noun}, write `;` after it, move the {call} before the statement, and replace the expression with a value of type `{name}` (such as `{sample}`)"
+                    ));
+                }
+                Some(format!(
+                    "add `)` to close the {noun}, write `;` after it, move the {call} before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
+                ))
+            }
             _ => None,
         }
     }
@@ -630,7 +692,12 @@ impl Parser<'_> {
                         && given <= sig.params.len() =>
                 {
                     let mut parts = Vec::new();
-                    if let Some((index, expected)) = self.mismatched_argument(given) {
+                    // A whole-expression replacement makes an argument
+                    // replacement moot, so it is skipped then.
+                    let replaces = self.replaces_enclosing_expression();
+                    if replaces {
+                        // no argument-level step
+                    } else if let Some((index, expected)) = self.mismatched_argument(given) {
                         let (name, sample) = match expected {
                             HType::Bool => ("Bool", "false"),
                             _ => ("Int", "0"),
@@ -762,7 +829,12 @@ impl Parser<'_> {
                 }
                 Some(sig) => {
                     let mut parts = Vec::new();
-                    if let Some((index, expected)) = self.mismatched_argument(given) {
+                    // A whole-expression replacement makes an argument
+                    // replacement moot, so it is skipped then.
+                    let replaces = self.replaces_enclosing_expression();
+                    if replaces {
+                        // no argument-level step
+                    } else if let Some((index, expected)) = self.mismatched_argument(given) {
                         let (name, sample) = match expected {
                             HType::Bool => ("Bool", "false"),
                             _ => ("Int", "0"),
@@ -937,18 +1009,39 @@ impl Parser<'_> {
                     _ => None,
                 })
         });
-        let local = local_step
-            .map(|step| format!(", {step}"))
-            .unwrap_or_default();
+        // When an enclosing call frame is replaced as a whole, the innermost
+        // call's own step repairs an expression that replacement discards.
+        let local_step = if self.replaced_enclosing_call().is_some() {
+            None
+        } else {
+            local_step
+        };
+        let local_moves = local_step == Some(MOVE_CALL_STEP);
+        let (tail, named_parens, tail_terminal) = self.enclosing_argument_tail();
+        let tail = if local_moves { String::new() } else { tail };
         // An enclosing operator whose result cannot satisfy the position
         // around it names the replacement: a comparison in an `Int` slot or
         // an arithmetic expression in a `Bool` slot. Inside a condition the
         // condition step already names that edit, so it is added only
-        // outside one.
-        let operator_replacement = if self.condition_base().is_none() {
+        // outside one. Replacing the whole enclosing operator expression
+        // makes an inner step that only fixes that expression moot: the
+        // argument replacement, comparison or call replacement is dropped,
+        // unless an inner step already names the whole-expression replacement.
+        let names_replacement = |text: &str| text.contains("replace the expression with a value");
+        let inner_names_replacement = names_replacement(suffix)
+            || local_step.is_some_and(names_replacement)
+            || names_replacement(&tail);
+        let operator_replacement = if self.condition_base().is_none() && !inner_names_replacement {
             self.enclosing_result_replacement()
         } else {
             None
+        };
+        let local = if operator_replacement.is_some() {
+            String::new()
+        } else {
+            local_step
+                .map(|step| format!(", {step}"))
+                .unwrap_or_default()
         };
         let operator = operator_replacement
             .as_ref()
@@ -960,9 +1053,6 @@ impl Parser<'_> {
             .as_ref()
             .map(|(_, parens)| *parens)
             .unwrap_or(0);
-        let local_moves = local_step == Some(MOVE_CALL_STEP);
-        let (tail, named_parens, tail_terminal) = self.enclosing_argument_tail();
-        let tail = if local_moves { String::new() } else { tail };
         if local_moves || tail_terminal {
             // A moved call leaves the condition to be replaced, so the
             // frames further out are discarded with it: only the closers

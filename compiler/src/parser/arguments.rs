@@ -125,7 +125,9 @@ impl Parser<'_> {
                         // An operator operand inside the last argument that
                         // differs from the operator's operand type still needs
                         // its replacement before the list closes.
+                        let replaces = self.replaces_enclosing_expression();
                         if !is_print
+                            && !replaces
                             && let Some((index, required)) = self.operand_mismatch_in_argument()
                         {
                             let (name, sample) = match required {
@@ -154,6 +156,7 @@ impl Parser<'_> {
                             }
                         }
                         if !is_print
+                            && !replaces
                             && let Some((index, expected)) = self.mismatched_argument(args.len())
                         {
                             let (name, sample) = match expected {
@@ -248,17 +251,39 @@ impl Parser<'_> {
                                     _ => None,
                                 })
                         });
+                        // A trailing comma closes the current call before
+                        // naming the enclosing calls' remaining parameters
+                        // and the condition steps, so the completion stays in
+                        // the order the source must be written.
+                        let (tail, outer_named, tail_terminal) = self.enclosing_argument_tail();
+                        // An enclosing operator whose result conflicts with
+                        // the value position around it names the replacement,
+                        // as the non-trailing path does. A step already in the
+                        // suffix or the enclosing tail that names the
+                        // replacement (a unit call's move wording) already
+                        // covers it.
+                        let names_replacement =
+                            |text: &str| text.contains("replace the expression with a value");
+                        let inner_names_replacement = names_replacement(&suffix)
+                            || local_step.is_some_and(names_replacement)
+                            || names_replacement(&tail);
+                        let operator_replacement =
+                            if self.condition_base().is_none() && !inner_names_replacement {
+                                self.enclosing_result_replacement()
+                            } else {
+                                None
+                            };
+                        // Replacing the whole enclosing operator expression
+                        // makes an inner step that only fixes that expression
+                        // moot, so it is dropped.
+                        let local_step = if operator_replacement.is_some() {
+                            None
+                        } else {
+                            local_step
+                        };
                         let local = local_step
                             .map(|step| format!(", {step}"))
                             .unwrap_or_default();
-                        // An enclosing operator whose result conflicts with
-                        // the value position around it names the replacement,
-                        // as the non-trailing path does.
-                        let operator_replacement = if self.condition_base().is_none() {
-                            self.enclosing_result_replacement()
-                        } else {
-                            None
-                        };
                         let operator = operator_replacement
                             .as_ref()
                             .map(|(replacement, _)| format!(", then {replacement}"))
@@ -274,11 +299,6 @@ impl Parser<'_> {
                                 .map(|step| format!(", {step}"))
                                 .unwrap_or_default()
                         };
-                        // A trailing comma closes the current call before
-                        // naming the enclosing calls' remaining parameters
-                        // and the condition steps, so the completion stays in
-                        // the order the source must be written.
-                        let (tail, outer_named, tail_terminal) = self.enclosing_argument_tail();
                         let tail = if local_step == Some(MOVE_CALL_STEP) {
                             // The moved innermost call is part of the
                             // condition that gets replaced, so the frames
