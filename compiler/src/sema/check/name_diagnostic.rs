@@ -1409,156 +1409,19 @@ pub(super) fn wrong_argument_count(
     // operands of an enclosing comparison; later steps read the fact.
     let mut names_sibling = false;
     let help = match context {
-        Context::Return(needed) => {
-            if needed == HType::Unit {
-                // A unit function cannot return a call at all: after fixing
-                // the argument count, `return g();` would be E1105.
-                format!(
-                    "pass exactly {expected} argument{plural} to `{name}` and call it as a statement `{name}(...);` before a bare `return;`, because a unit function cannot return a value."
-                )
-            } else if callee_return == needed {
-                format!(
-                    "pass exactly {expected} argument{plural} to `{name}` and return its `{}` result.",
-                    needed.name()
-                )
-            } else {
-                format!(
-                    "pass exactly {expected} argument{plural} to `{name}` and call it as a statement first, then return a value of type `{}`.",
-                    needed.name()
-                )
-            }
-        }
-        Context::Tail(tail) => {
-            if tail == HType::Unit {
-                format!("pass exactly {expected} argument{plural} to `{name}`.")
-            } else if callee_return == tail {
-                format!(
-                    "pass exactly {expected} argument{plural} to `{name}` and use its `{}` result as the tail value.",
-                    tail.name()
-                )
-            } else {
-                format!(
-                    "pass exactly {expected} argument{plural} to `{name}` and call it as a statement first, then give the function a tail value of type `{}`.",
-                    tail.name()
-                )
-            }
-        }
-        // A position that needs a value type can still reject the call after
-        // its argument count is fixed, when the callee returns another type
-        // (or unit); name that second step too.
-        Context::Condition => {
-            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            if callee_return == HType::Bool {
-                format!("{call}.")
-            } else if callee_return == HType::Unit {
-                format!(
-                    "{call}, then call it as a statement first and compare a value such as `0 < 1`, because the function returns no value."
-                )
-            } else {
-                format!(
-                    "{call} and compare its `{}` result, as in `{name}(...) > 0`, because a condition needs a `Bool`.",
-                    callee_return.name()
-                )
-            }
-        }
-        Context::ExpectedInit(needed) if needed != HType::Unit => {
-            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            if callee_return == needed {
-                format!("{call}.")
-            } else if callee_return == HType::Unit {
-                format!(
-                    "{call} and call it as a statement first, then initialize the variable with a value of type `{}` such as `{}`, because the function returns no value.",
-                    needed.name(),
-                    sample_value(needed)
-                )
-            } else {
-                format!(
-                    "{call}, then initialize the variable with a value of type `{}` instead, because `{name}(...)` returns `{}`.",
-                    needed.name(),
-                    callee_return.name()
-                )
-            }
-        }
-        Context::Expected(needed) if needed != HType::Unit => {
-            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            if callee_return == needed {
-                format!("{call}.")
-            } else if callee_return == HType::Unit {
-                format!(
-                    "{call} and call it as a statement first, then supply a value of type `{}` here, because the function returns no value.",
-                    needed.name()
-                )
-            } else {
-                format!(
-                    "{call}, then supply an expression of type `{}` instead, because `{name}(...)` returns `{}`.",
-                    needed.name(),
-                    callee_return.name()
-                )
-            }
-        }
-        Context::Operand(wanted) => {
-            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            if callee_return == wanted {
-                format!("{call}.")
-            } else if callee_return == HType::Unit {
-                format!(
-                    "{call} and call it as a statement first, then use {} operand, because the function returns no value.",
-                    type_article(wanted)
-                )
-            } else {
-                format!(
-                    "{call}, then use an operand of type `{}` instead, because `{name}(...)` returns `{}`.",
-                    wanted.name(),
-                    callee_return.name()
-                )
-            }
-        }
         Context::OperandSame(other, wrapped) => {
             let (help, sibling) =
                 wrong_argument_operand_same(name, expected, plural, callee_return, other, wrapped);
             names_sibling = sibling;
             help
         }
-        // An unconstrained value position (an unannotated `let` initializer
-        // or a `print` argument) accepts any value type, but not unit: after
-        // the count is fixed, a unit callee still fails as a value.
-        Context::Value | Context::Init => {
-            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            if callee_return == HType::Unit {
-                format!(
-                    "{call} and call it as a statement first, then use a value such as `0` here, because the function returns no value."
-                )
-            } else {
-                format!("{call}.")
-            }
-        }
-        // An operand of an operator whose own result cannot satisfy the
-        // surrounding position: an operand with the wrong type would still
-        // fail the operator after the count is fixed, and the outer position
-        // still needs its edit.
         Context::OperandCut { .. } => {
             let (help, sibling) =
                 wrong_argument_operand_cut(name, expected, plural, callee_return, context);
             names_sibling = sibling;
             help
         }
-        // A unit position (a unit function tail or a `main` tail): a callee
-        // that returns a value still cannot be a unit tail after the count is
-        // fixed, so the call must become a statement.
-        Context::Expected(HType::Unit) => {
-            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            if callee_return == HType::Unit {
-                format!("{call}.")
-            } else {
-                format!(
-                    "{call} and call it as a statement `{name}(...);` instead, because its `{}` result cannot be a unit tail.",
-                    callee_return.name()
-                )
-            }
-        }
-        // A discarded statement accepts any return type, and a value
-        // position accepts any value type, so fixing the count is enough.
-        _ => format!("pass exactly {expected} argument{plural} to `{name}`."),
+        _ => wrong_argument_count_help(name, expected, plural, callee_return, context),
     };
     let help = if parenthesised {
         format!(
@@ -1579,4 +1442,176 @@ pub(super) fn wrong_argument_count(
         help,
     )
     .with_sibling_operand(names_sibling)
+}
+
+/// Help wording for a wrong argument count at a control-flow position
+/// (return, a function tail or a condition).
+fn wrong_argument_count_control_help(
+    name: &str,
+    expected: usize,
+    plural: &str,
+    callee_return: HType,
+    context: Context,
+) -> Option<String> {
+    match context {
+        Context::Return(needed) => Some({
+            if needed == HType::Unit {
+                // A unit function cannot return a call at all: after fixing
+                // the argument count, `return g();` would be E1105.
+                format!(
+                    "pass exactly {expected} argument{plural} to `{name}` and call it as a statement `{name}(...);` before a bare `return;`, because a unit function cannot return a value."
+                )
+            } else if callee_return == needed {
+                format!(
+                    "pass exactly {expected} argument{plural} to `{name}` and return its `{}` result.",
+                    needed.name()
+                )
+            } else {
+                format!(
+                    "pass exactly {expected} argument{plural} to `{name}` and call it as a statement first, then return a value of type `{}`.",
+                    needed.name()
+                )
+            }
+        }),
+        Context::Tail(tail) => Some({
+            if tail == HType::Unit {
+                format!("pass exactly {expected} argument{plural} to `{name}`.")
+            } else if callee_return == tail {
+                format!(
+                    "pass exactly {expected} argument{plural} to `{name}` and use its `{}` result as the tail value.",
+                    tail.name()
+                )
+            } else {
+                format!(
+                    "pass exactly {expected} argument{plural} to `{name}` and call it as a statement first, then give the function a tail value of type `{}`.",
+                    tail.name()
+                )
+            }
+        }),
+        // A position that needs a value type can still reject the call after
+        // its argument count is fixed, when the callee returns another type
+        // (or unit); name that second step too.
+        Context::Condition => Some({
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == HType::Bool {
+                format!("{call}.")
+            } else if callee_return == HType::Unit {
+                format!(
+                    "{call}, then call it as a statement first and compare a value such as `0 < 1`, because the function returns no value."
+                )
+            } else {
+                format!(
+                    "{call} and compare its `{}` result, as in `{name}(...) > 0`, because a condition needs a `Bool`.",
+                    callee_return.name()
+                )
+            }
+        }),
+        _ => None,
+    }
+}
+
+/// Help wording for a wrong argument count at a value, expected or operand
+/// position.
+fn wrong_argument_count_value_help(
+    name: &str,
+    expected: usize,
+    plural: &str,
+    callee_return: HType,
+    context: Context,
+) -> Option<String> {
+    match context {
+        Context::ExpectedInit(needed) if needed != HType::Unit => Some({
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == needed {
+                format!("{call}.")
+            } else if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then initialize the variable with a value of type `{}` such as `{}`, because the function returns no value.",
+                    needed.name(),
+                    sample_value(needed)
+                )
+            } else {
+                format!(
+                    "{call}, then initialize the variable with a value of type `{}` instead, because `{name}(...)` returns `{}`.",
+                    needed.name(),
+                    callee_return.name()
+                )
+            }
+        }),
+        Context::Expected(needed) if needed != HType::Unit => Some({
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == needed {
+                format!("{call}.")
+            } else if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then supply a value of type `{}` here, because the function returns no value.",
+                    needed.name()
+                )
+            } else {
+                format!(
+                    "{call}, then supply an expression of type `{}` instead, because `{name}(...)` returns `{}`.",
+                    needed.name(),
+                    callee_return.name()
+                )
+            }
+        }),
+        Context::Operand(wanted) => Some({
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == wanted {
+                format!("{call}.")
+            } else if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then use {} operand, because the function returns no value.",
+                    type_article(wanted)
+                )
+            } else {
+                format!(
+                    "{call}, then use an operand of type `{}` instead, because `{name}(...)` returns `{}`.",
+                    wanted.name(),
+                    callee_return.name()
+                )
+            }
+        }),
+        Context::Value | Context::Init => Some({
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then use a value such as `0` here, because the function returns no value."
+                )
+            } else {
+                format!("{call}.")
+            }
+        }),
+        // An operand of an operator whose own result cannot satisfy the
+        // surrounding position: an operand with the wrong type would still
+        // fail the operator after the count is fixed, and the outer position
+        // still needs its edit.
+        Context::Expected(HType::Unit) => Some({
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == HType::Unit {
+                format!("{call}.")
+            } else {
+                format!(
+                    "{call} and call it as a statement `{name}(...);` instead, because its `{}` result cannot be a unit tail.",
+                    callee_return.name()
+                )
+            }
+        }),
+        // A discarded statement accepts any return type, and a value
+        // position accepts any value type, so fixing the count is enough.
+        _ => None,
+    }
+}
+
+/// Help wording for a wrong argument count at any other position.
+fn wrong_argument_count_help(
+    name: &str,
+    expected: usize,
+    plural: &str,
+    callee_return: HType,
+    context: Context,
+) -> String {
+    wrong_argument_count_control_help(name, expected, plural, callee_return, context)
+        .or_else(|| wrong_argument_count_value_help(name, expected, plural, callee_return, context))
+        .unwrap_or_else(|| format!("pass exactly {expected} argument{plural} to `{name}`."))
 }
