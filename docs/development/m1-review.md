@@ -497,6 +497,10 @@ revision.
   through `eof_help_with_outer_repair()` and
   `eof_help_for_accounted_repair()`; a call that still owes a parameter or a
   position step stays prose-only (rendered help unchanged).
+- `eof_help_with_outer_repair()`'s position-step selection and its two
+  `format!` sentence builds moved into `enclosing_local_step()` and a
+  sentence/paren-count choice in `parser/argument_help.rs` (pure move,
+  rendered help unchanged).
 - `parser/eof.rs`'s three copies of the lowercase-first-letter prefix join
   moved into `prefixed_sentence()` (pure move, rendered help unchanged).
 - `CHANGELOG.md`'s `[Unreleased]` section was consolidated: one `Added`,

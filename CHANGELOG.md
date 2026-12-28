@@ -1894,6 +1894,13 @@ states the new limits and the cleanup rule.
   because an append alone would not make it legal; rendered help is
   unchanged.
 
+- `eof_help_with_outer_repair()` in `parser/argument_help.rs` no longer
+  inlines the innermost call's position-step selection or the two
+  `format!` sentence builds: the step selection moved into
+  `enclosing_local_step()` and the sentence and accounted-paren count are
+  chosen first, so the append action is added in one place (pure move,
+  rendered help unchanged).
+
 - `parser/eof.rs` no longer repeats the "lowercase the sentence's first letter
   and put a replacement prefix before it" block three times: a shared
   `prefixed_sentence()` helper is used by `eof_grouped_value_help()`,
