@@ -1690,8 +1690,6 @@ impl Parser<'_> {
             return "remove the illegal parts of the `main` signature at the end of the file and write `fn main() { }`; `main` takes no parameters and declares no return type."
                 .to_string();
         }
-        // Strip any parentheses to classify the expression itself, and
-        // remember whether a group stands between it and the block tail.
         let mut inner = expr;
         let mut grouped = false;
         while let ExprKind::Paren(next) = &inner.kind {
@@ -1700,115 +1698,143 @@ impl Parser<'_> {
         }
         let is_print = matches!(inner.kind, ExprKind::Print { .. });
         let is_call = matches!(inner.kind, ExprKind::Call { .. });
-        // A block nested inside the function body discards its own tail, so
-        // the value here cannot become the function's tail; every inner
-        // closer, the tail value and the function body's `}` are named
-        // explicitly.
         if self.function_block_depth > 1 {
-            let inner_blocks = self.function_block_depth as usize - 1;
-            if self.function_returns_value {
-                let inner_text = if inner_blocks == 1 {
-                    "close the inner block with `}`, then ".to_string()
-                } else {
-                    format!(
-                        "close {inner_blocks} inner blocks with {}, then ",
-                        close_braces(inner_blocks)
-                    )
-                };
-                if matches!(inner.kind, ExprKind::Str(_)) {
-                    return format!(
-                        "print the text with `print(\"...\");` inside the nested block, then {inner_text}give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
-                    );
-                }
-                return format!(
-                    "{inner_text}give the function a tail value of type `{declared}` (such as `{sample}`), then close the function body with `}}`."
-                );
-            }
+            return self.value_tail_nested_help(inner, declared, sample);
+        }
+        if self.function_is_main {
+            return self.value_tail_main_help(grouped, is_print, is_call);
+        }
+        if self.function_returns_value {
+            return self
+                .value_tail_return_help(inner, grouped, is_print, is_call, declared, sample);
+        }
+        self.value_tail_unit_help(grouped, is_print, is_call)
+    }
+
+    /// The value-tail help for an expression in a block nested inside the
+    /// function body, where the block's value is discarded.
+    fn value_tail_nested_help(&self, inner: &Expr, declared: &str, sample: &str) -> String {
+        let inner_blocks = self.function_block_depth as usize - 1;
+        if self.function_returns_value {
+            let inner_text = if inner_blocks == 1 {
+                "close the inner block with `}`, then ".to_string()
+            } else {
+                format!(
+                    "close {inner_blocks} inner blocks with {}, then ",
+                    close_braces(inner_blocks)
+                )
+            };
             if matches!(inner.kind, ExprKind::Str(_)) {
                 return format!(
-                    "print the text with `print(\"...\");` inside the nested block, then close the inner block{} and the function body with {}.",
-                    if inner_blocks > 1 { "s" } else { "" },
-                    close_braces(inner_blocks + 1)
+                    "print the text with `print(\"...\");` inside the nested block, then {inner_text}give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
                 );
             }
             return format!(
-                "close the inner block{} and the function body with {}; the nested block discards its value.",
+                "{inner_text}give the function a tail value of type `{declared}` (such as `{sample}`), then close the function body with `}}`."
+            );
+        }
+        if matches!(inner.kind, ExprKind::Str(_)) {
+            return format!(
+                "print the text with `print(\"...\");` inside the nested block, then close the inner block{} and the function body with {}.",
                 if inner_blocks > 1 { "s" } else { "" },
                 close_braces(inner_blocks + 1)
             );
         }
-        if self.function_is_main {
-            // A grouped `print` or call is a valid unit tail, but terminating
-            // it as a statement means removing the parentheses first: a
-            // parenthesised call is not a statement.
-            if grouped {
-                if is_print {
-                    return "remove the parentheses around the `print(...)`, write `;` after the `print(...)` and close the block with `}`; `main` has no return type."
-                        .to_string();
-                }
-                if is_call {
-                    return "remove the parentheses around the call, write `;` after the call and close the block with `}`; `main` has no return type."
-                        .to_string();
-                }
-                return "remove the parentheses, write `print(...);` for the value and close the block with `}`; `main` has no return type."
-                    .to_string();
-            }
+        format!(
+            "close the inner block{} and the function body with {}; the nested block discards its value.",
+            if inner_blocks > 1 { "s" } else { "" },
+            close_braces(inner_blocks + 1)
+        )
+    }
+
+    /// The value-tail help for an expression in `main`, which returns no
+    /// value.
+    fn value_tail_main_help(&self, grouped: bool, is_print: bool, is_call: bool) -> String {
+        // A grouped `print` or call is a valid unit tail, but terminating
+        // it as a statement means removing the parentheses first: a
+        // parenthesised call is not a statement.
+        if grouped {
             if is_print {
-                return "write `;` after the `print(...)` and close the block with `}`; `main` has no return type."
+                return "remove the parentheses around the `print(...)`, write `;` after the `print(...)` and close the block with `}`; `main` has no return type."
                     .to_string();
             }
             if is_call {
-                return "write `;` after the call and close the block with `}`; `main` has no return type."
+                return "remove the parentheses around the call, write `;` after the call and close the block with `}`; `main` has no return type."
                     .to_string();
             }
-            return "write `print(...);` for the value and close the block with `}`; `main` has no return type."
+            return "remove the parentheses, write `print(...);` for the value and close the block with `}`; `main` has no return type."
                 .to_string();
         }
-        if self.function_returns_value {
-            // The value is the function's tail when its type matches; a
-            // mismatched literal needs a replacement of that type, and a call
-            // needs either its value as the tail or a statement plus a tail
-            // value.
-            if is_call {
-                if grouped {
-                    return format!(
-                        "write `}}` to use the call's value as the function's tail only if it has type `{declared}`, or remove the parentheses around the call, write `;` after the call and add a tail value of type `{declared}` (such as `{sample}`) before the closing `}}`."
-                    );
-                }
+        if is_print {
+            return "write `;` after the `print(...)` and close the block with `}`; `main` has no return type."
+                .to_string();
+        }
+        if is_call {
+            return "write `;` after the call and close the block with `}`; `main` has no return type."
+                .to_string();
+        }
+        "write `print(...);` for the value and close the block with `}`; `main` has no return type."
+            .to_string()
+    }
+
+    /// The value-tail help for an expression in a function that declares a
+    /// return type.
+    fn value_tail_return_help(
+        &self,
+        inner: &Expr,
+        grouped: bool,
+        is_print: bool,
+        is_call: bool,
+        declared: &str,
+        sample: &str,
+    ) -> String {
+        // The value is the function's tail when its type matches; a
+        // mismatched literal needs a replacement of that type, and a call
+        // needs either its value as the tail or a statement plus a tail
+        // value.
+        if is_call {
+            if grouped {
                 return format!(
-                    "write `}}` to use the call's value as the function's tail only if it has type `{declared}`, or write `;` after the call and add a tail value of type `{declared}` (such as `{sample}`) before the closing `}}`."
-                );
-            }
-            if is_print {
-                if grouped {
-                    return format!(
-                        "remove the parentheses around the `print(...)`, write `;` after the `print(...)`, then add a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
-                    );
-                }
-                return format!(
-                    "write `;` after the `print(...)`, then add a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
-                );
-            }
-            let literal_matches = match (&inner.kind, self.function_return_type) {
-                (ExprKind::Int(_), Some(Type::Int)) => Some(true),
-                (ExprKind::Bool(_), Some(Type::Bool)) => Some(true),
-                (ExprKind::Int(_), Some(Type::Bool)) | (ExprKind::Bool(_), Some(Type::Int)) => {
-                    Some(false)
-                }
-                _ => None,
-            };
-            if literal_matches == Some(true) {
-                return "write `}` to use the value as the function's tail.".to_string();
-            }
-            if literal_matches == Some(false) {
-                return format!(
-                    "replace the value with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                    "write `}}` to use the call's value as the function's tail only if it has type `{declared}`, or remove the parentheses around the call, write `;` after the call and add a tail value of type `{declared}` (such as `{sample}`) before the closing `}}`."
                 );
             }
             return format!(
-                "use the value as the function's tail only if it has type `{declared}`, or replace it with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                "write `}}` to use the call's value as the function's tail only if it has type `{declared}`, or write `;` after the call and add a tail value of type `{declared}` (such as `{sample}`) before the closing `}}`."
             );
         }
+        if is_print {
+            if grouped {
+                return format!(
+                    "remove the parentheses around the `print(...)`, write `;` after the `print(...)`, then add a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                );
+            }
+            return format!(
+                "write `;` after the `print(...)`, then add a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+            );
+        }
+        let literal_matches = match (&inner.kind, self.function_return_type) {
+            (ExprKind::Int(_), Some(Type::Int)) => Some(true),
+            (ExprKind::Bool(_), Some(Type::Bool)) => Some(true),
+            (ExprKind::Int(_), Some(Type::Bool)) | (ExprKind::Bool(_), Some(Type::Int)) => {
+                Some(false)
+            }
+            _ => None,
+        };
+        if literal_matches == Some(true) {
+            return "write `}` to use the value as the function's tail.".to_string();
+        }
+        if literal_matches == Some(false) {
+            return format!(
+                "replace the value with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+            );
+        }
+        format!(
+            "use the value as the function's tail only if it has type `{declared}`, or replace it with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+        )
+    }
+
+    /// The value-tail help for an expression in a unit function.
+    fn value_tail_unit_help(&self, grouped: bool, is_print: bool, is_call: bool) -> String {
         // A unit function tail with a value: discard the value and close the
         // block, or write `;` after a call.
         if grouped {
