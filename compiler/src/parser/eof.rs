@@ -8,6 +8,60 @@
 use super::*;
 use crate::diag::RepairAction;
 
+/// Accumulates the literal closing characters one end-of-file completion
+/// asks for, in the order the help sentence lists them, so the same walk can
+/// produce both the sentence and an equal `RepairAction::Append`. Once a
+/// closer that is not a plain closing delimiter appears (a pending block, a
+/// function body marker, a return or tail marker), the completion can no
+/// longer be repaired by appending characters and the accumulator clears.
+struct AppendRepair {
+    append: Option<String>,
+}
+
+impl AppendRepair {
+    /// Starts the accumulator: the message's own named closer is written by
+    /// the suffix itself, so its character comes first; every condition that
+    /// blocks a mechanical append clears the accumulator immediately.
+    fn start(what: Expected, trusted: bool) -> Self {
+        let named = match what.names {
+            Some(NamedCloser::Brace) => Some('}'),
+            Some(NamedCloser::Paren) => Some(')'),
+            Some(NamedCloser::Semicolon) => Some(';'),
+            None => None,
+        };
+        let append = match named {
+            Some(ch) if trusted => Some(ch.to_string()),
+            _ => None,
+        };
+        Self { append }
+    }
+
+    /// Adds one owed closer in the order the sentence lists it.
+    fn push(&mut self, closer: Closer) {
+        let Some(append) = self.append.as_mut() else {
+            return;
+        };
+        match closer {
+            Closer::Brace => {
+                if !append.is_empty() {
+                    append.push(' ');
+                }
+                append.push('}');
+            }
+            Closer::Paren | Closer::GroupParen => append.push(')'),
+            Closer::Semicolon | Closer::Stmt => append.push(';'),
+            Closer::Block | Closer::Body | Closer::ReturnValue | Closer::TailExpr => {
+                self.append = None;
+            }
+        }
+    }
+
+    /// The append action, when the whole completion was a mechanical append.
+    fn finish(self) -> Option<RepairAction> {
+        self.append.map(|text| RepairAction::Append { text })
+    }
+}
+
 impl Parser<'_> {
     /// The help for a missing piece of syntax at the end of the file.
     ///
@@ -160,51 +214,48 @@ impl Parser<'_> {
         // removal.
         let named_is_innermost =
             named.is_none() || named.is_some_and(|index| index + 1 == open.len());
-        let mut appendable = extra_owed.is_empty()
+        let trusted = extra_owed.is_empty()
             && accounted_parens == 0
             && !tail
             && !illegal_main
             && !what.alternative
-            && what.names.is_some()
             && named_is_innermost;
-        let mut append = String::new();
-        if appendable {
-            match what.names {
-                Some(NamedCloser::Brace) => append.push('}'),
-                Some(NamedCloser::Paren) => append.push(')'),
-                Some(NamedCloser::Semicolon) => append.push(';'),
-                None => appendable = false,
+        let mut repair = AppendRepair::start(what, trusted);
+        let parts = self.eof_closing_parts(owed, tail, illegal_main, &mut repair);
+        let mut help = format!("{ordinary_suffix} at the end of the file");
+        for (index, (closes_remaining, part)) in parts.iter().enumerate() {
+            if index == 0 && *closes_remaining {
+                help.push_str(", and ");
+            } else {
+                help.push_str(", then ");
             }
+            help.push_str(part);
         }
-        // Each part carries whether it is the trailing-closers clause, so
-        // the connective reads a flag instead of the sentence.
+        help.push('.');
+        (help, repair.finish())
+    }
+
+    /// Builds the trailing clauses of an end-of-file completion from its owed
+    /// closers (innermost first), whether a tail value is owed and whether an
+    /// illegal `main` signature must be removed, and feeds every closer to
+    /// `repair` in the same order. Each clause carries whether it is the
+    /// trailing-closers clause, so the connective reads a flag instead of the
+    /// sentence.
+    fn eof_closing_parts(
+        &self,
+        owed: Vec<Closer>,
+        tail: bool,
+        illegal_main: bool,
+        repair: &mut AppendRepair,
+    ) -> Vec<(bool, String)> {
         let mut parts: Vec<(bool, String)> = Vec::new();
         let mut closers: Vec<&'static str> = Vec::new();
         for entry in owed {
             match entry {
-                Closer::Brace => {
-                    closers.push("`}`");
-                    if appendable {
-                        if !append.is_empty() {
-                            append.push(' ');
-                        }
-                        append.push('}');
-                    }
-                }
-                Closer::Paren | Closer::GroupParen => {
-                    closers.push("`)`");
-                    if appendable {
-                        append.push(')');
-                    }
-                }
-                Closer::Semicolon | Closer::Stmt => {
-                    closers.push("`;`");
-                    if appendable {
-                        append.push(';');
-                    }
-                }
+                Closer::Brace => closers.push("`}`"),
+                Closer::Paren | Closer::GroupParen => closers.push("`)`"),
+                Closer::Semicolon | Closer::Stmt => closers.push("`;`"),
                 Closer::Block => {
-                    appendable = false;
                     if !closers.is_empty() {
                         parts.push((
                             true,
@@ -221,7 +272,6 @@ impl Parser<'_> {
                     ));
                 }
                 Closer::Body => {
-                    appendable = false;
                     if !closers.is_empty() {
                         parts.push((
                             true,
@@ -234,8 +284,9 @@ impl Parser<'_> {
                     }
                     parts.push((false, "write `{ }` for the body".to_string()));
                 }
-                Closer::ReturnValue | Closer::TailExpr => appendable = false,
+                Closer::ReturnValue | Closer::TailExpr => {}
             }
+            repair.push(entry);
         }
         if !closers.is_empty() {
             parts.push((
@@ -264,18 +315,7 @@ impl Parser<'_> {
                 ),
             ));
         }
-        let mut help = format!("{ordinary_suffix} at the end of the file");
-        for (index, (closes_remaining, part)) in parts.iter().enumerate() {
-            if index == 0 && *closes_remaining {
-                help.push_str(", and ");
-            } else {
-                help.push_str(", then ");
-            }
-            help.push_str(part);
-        }
-        help.push('.');
-        let repair = appendable.then_some(RepairAction::Append { text: append });
-        (help, repair)
+        parts
     }
 
     /// The declared return type's name and a sample value of that type, for
