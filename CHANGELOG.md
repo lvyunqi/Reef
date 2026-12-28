@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `wrong_argument_count()`'s three `Context::OperandSame` arms moved
+  into `wrong_argument_operand_same()` in `sema/check/name_diagnostic.rs`,
+  so the equality-operand help for a wrong argument count lives in one
+  named helper; behavior and diagnostics are unchanged.
+
 - `function_used_as_value()`'s `Context::Expected` arm moved into
   `function_value_expected()` in `sema/check/name_diagnostic.rs`, so the
   expected-type help for a function name lives in one named helper;
