@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `eof_trailing_comma_help()` in `parser/argument_help.rs` delegates its
+  suffix and move facts to `trailing_comma_suffix()` and its chain steps to
+  `trailing_comma_chain()`; `eof_help_with_outer()` and the trailing-comma
+  chain share `innermost_call_step()` for the innermost call's position step
+  (behavior and diagnostics unchanged).
+
 - `enclosing_argument_tail()` and `enclosing_group_tail()` in
   `parser/argument_help.rs` no longer duplicate the enclosing-call walk:
   both call `enclosing_chain_tail()`, which uses `frame_closers()` for the
