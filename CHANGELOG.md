@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `eof_value_tail_help()` in `parser/eof.rs` delegates to four helpers by
+  position: `value_tail_nested_help()` (nested block), `value_tail_main_help()`
+  (`main`), `value_tail_return_help()` (function with a return type) and
+  `value_tail_unit_help()` (unit function); behavior and diagnostics are
+  unchanged (pure move).
+
 - `join_step()` in `sema/check.rs` no longer reads `, then` out of the
   sentence text: a new `continue_step(base, step)` joins a clause and its
   `, then` step from structure, and the operator builders pass bases without
