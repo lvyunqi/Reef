@@ -885,7 +885,7 @@ impl Checker<'_> {
         )?;
         Ok(hir::Expr {
             kind: hir::ExprKind::Binary {
-                op: op,
+                op,
                 op_location: op_loc,
                 lhs: Box::new(lhs),
                 rhs: Box::new(rhs),
