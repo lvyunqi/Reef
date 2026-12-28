@@ -741,6 +741,67 @@ impl Checker<'_> {
         diagnostic
     }
 
+    /// Checks a call expression: resolves the callee (REQ-024), checks
+    /// the argument count, checks each argument against its parameter
+    /// type, and completes the enclosing step for an argument error.
+    fn check_call(
+        &mut self,
+        location: Location,
+        name: &str,
+        callee_loc: &Location,
+        args: &[ast::Expr],
+    ) -> Result<hir::Expr, Diagnostic> {
+        // REQ-024: a name followed by `(` denotes a function, so a
+        // declared function wins over a visible variable of that name.
+        let Some(&index) = self.names.get(name) else {
+            return Err(if let Some(binding) = self.lookup(name) {
+                variable_called_as_function(callee_loc, name, binding.ty, self.context)
+            } else {
+                unknown_callee(callee_loc, name, self.context)
+            });
+        };
+        let declared = &self.program.functions[index];
+        let params: Vec<HType> = declared.params.iter().map(|p| ast_type(p.ty)).collect();
+        if params.len() != args.len() {
+            let callee_return = function_return_type(declared);
+            return Err(wrong_argument_count(
+                callee_loc,
+                name,
+                params.len(),
+                args.len(),
+                self.context,
+                callee_return,
+                self.parenthesised,
+            ));
+        }
+        let callee_return = function_return_type(declared);
+        let mut checked = Vec::with_capacity(args.len());
+        for (arg, param_type) in args.iter().zip(params.iter()) {
+            match self.expected(arg, *param_type) {
+                Ok(value) => checked.push(value),
+                Err(mut diagnostic) => {
+                    if diagnostic.code == codes::E1008 && diagnostic.unit_function {
+                        let help = diagnostic.help.trim_end_matches('.');
+                        diagnostic.help = format!(
+                            "{help}, then pass a value of type `{}` such as `{}` to `{name}`.",
+                            param_type.name(),
+                            sample_value(*param_type)
+                        );
+                    }
+                    return Err(self.with_enclosing_step(diagnostic, callee_return));
+                }
+            }
+        }
+        Ok(hir::Expr {
+            kind: hir::ExprKind::Call {
+                function: index,
+                args: checked,
+            },
+            ty: callee_return,
+            location,
+        })
+    }
+
     fn infer(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
         let location = expr.location;
         match &expr.kind {
@@ -778,57 +839,7 @@ impl Checker<'_> {
                 name,
                 callee_loc,
                 args,
-            } => {
-                // REQ-024: a name followed by `(` denotes a function, so a
-                // declared function wins over a visible variable of that name.
-                let Some(&index) = self.names.get(name) else {
-                    return Err(if let Some(binding) = self.lookup(name) {
-                        variable_called_as_function(callee_loc, name, binding.ty, self.context)
-                    } else {
-                        unknown_callee(callee_loc, name, self.context)
-                    });
-                };
-                let declared = &self.program.functions[index];
-                let params: Vec<HType> = declared.params.iter().map(|p| ast_type(p.ty)).collect();
-                if params.len() != args.len() {
-                    let callee_return = function_return_type(declared);
-                    return Err(wrong_argument_count(
-                        callee_loc,
-                        name,
-                        params.len(),
-                        args.len(),
-                        self.context,
-                        callee_return,
-                        self.parenthesised,
-                    ));
-                }
-                let callee_return = function_return_type(declared);
-                let mut checked = Vec::with_capacity(args.len());
-                for (arg, param_type) in args.iter().zip(params.iter()) {
-                    match self.expected(arg, *param_type) {
-                        Ok(value) => checked.push(value),
-                        Err(mut diagnostic) => {
-                            if diagnostic.code == codes::E1008 && diagnostic.unit_function {
-                                let help = diagnostic.help.trim_end_matches('.');
-                                diagnostic.help = format!(
-                                    "{help}, then pass a value of type `{}` such as `{}` to `{name}`.",
-                                    param_type.name(),
-                                    sample_value(*param_type)
-                                );
-                            }
-                            return Err(self.with_enclosing_step(diagnostic, callee_return));
-                        }
-                    }
-                }
-                Ok(hir::Expr {
-                    kind: hir::ExprKind::Call {
-                        function: index,
-                        args: checked,
-                    },
-                    ty: callee_return,
-                    location,
-                })
-            }
+            } => self.check_call(location, name, callee_loc, args),
             ExprKind::Print { kw_loc, args } => {
                 // A parenthesised `print` reaches the checker here; keep the
                 // same argument-first ordering as the direct position, and
