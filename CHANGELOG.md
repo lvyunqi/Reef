@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `eof_group_end_help_for_position()` in `parser/eof.rs` delegates its
+  condition, `return`, replacement and inner-literal branches to
+  `eof_group_end_in_condition()`, `eof_group_end_in_return()`,
+  `eof_group_end_replacement()` and `group_replacement_help()`, leaving the
+  entry the position dispatch (pure move, behavior unchanged).
+
 - `eof_grouped_value_tail()` in `parser/eof.rs` delegates its
   enclosing-result branch to `eof_grouped_overall_tail()` and its inner-type
   branch to `eof_grouped_inner_tail()`, leaving the entry the main-signature
