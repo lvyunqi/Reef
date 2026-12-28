@@ -65,6 +65,26 @@ struct TrailingCommaMoves {
     names_replacement: bool,
 }
 
+/// The text and accounting an enclosing call chain produces.
+struct ChainTail {
+    /// The joined completion steps, innermost frame first.
+    text: String,
+    /// How many `)` closers the text already names.
+    named_parens: usize,
+    /// Whether a moved call ends the chain.
+    terminal: bool,
+}
+
+/// One enclosing frame's position step: the text it appends, whether it ends
+/// the chain (a moved condition call replaces the rest), and whether it stops
+/// further steps from being named.
+#[derive(Default)]
+struct FrameStep {
+    text: String,
+    terminal: bool,
+    closes_steps: bool,
+}
+
 impl Parser<'_> {
     /// The typed samples for every argument still owed by a declared
     /// callee after `given` arguments, joined for one suggestion. Unknown
@@ -130,15 +150,36 @@ impl Parser<'_> {
     /// closers it already names, whether a moved call ends the chain, and
     /// whether the text names replacing the whole enclosing expression.
     pub(super) fn enclosing_argument_tail(&self) -> (String, usize, bool, bool) {
-        let frames = self.calls.len();
-        if frames < 2 {
+        if self.calls.len() < 2 {
             return (String::new(), 0, false, false);
         }
+        let tail = self.enclosing_chain_tail(true, None);
+        let mut out = tail.text;
+        let mut names_replacement = false;
+        // A unit call enclosing the chain sits in a value position, so after
+        // its own `)` the value position still needs the move and a value.
+        if !tail.terminal
+            && let Some((step, replacement)) = self.outer_unit_call_step()
+        {
+            out.push_str(&format!(", {step}"));
+            names_replacement = replacement;
+        }
+        (out, tail.named_parens, tail.terminal, names_replacement)
+    }
+
+    /// The shared walk over the enclosing call frames, innermost first: each
+    /// frame's remaining parameters and its closing `)`, the parenthesised
+    /// groups between frames, and the position step each frame needs inside a
+    /// condition. `skip_innermost` leaves the innermost call frame out (its
+    /// own argument list is the one being closed); `named` is the group
+    /// closer the calling message names, which counts the groups inside a
+    /// frame whose argument list contains it.
+    fn enclosing_chain_tail(&self, skip_innermost: bool, named: Option<usize>) -> ChainTail {
+        let frames = self.calls.len();
         let in_condition = self.condition_base().is_some();
         let mut out = String::new();
         let mut named_parens = 0usize;
         let mut terminal = false;
-        let mut names_replacement = false;
         // An inner call whose result cannot fit its position stops the chain:
         // the steps further out would describe a program that still fails.
         // Replacing the whole enclosing operator expression also makes the
@@ -149,7 +190,7 @@ impl Parser<'_> {
         let replacing = if self.replaces_enclosing_expression() {
             None
         } else {
-            (0..frames - 1).find_map(|k| match CallStep::of(&self.calls[k]) {
+            (0..frames.saturating_sub(1)).find_map(|k| match CallStep::of(&self.calls[k]) {
                 CallStep::Replace(text) => Some((k, text)),
                 _ => None,
             })
@@ -159,62 +200,19 @@ impl Parser<'_> {
                 .calls
                 .last()
                 .is_some_and(|frame| !matches!(CallStep::of(frame), CallStep::Unfixable));
-        for k in (0..frames - 1).rev() {
-            let Some(frame) = self.calls.get(k) else {
-                break;
-            };
-            let Some(index) = frame.argument_index else {
-                break;
-            };
-            let Some(sig) = self.declared.get(&frame.callee) else {
-                break;
-            };
-            let groups = self.groups_between(k, k + 1);
-            if groups > 0 {
-                if groups == 1 {
-                    out.push_str(", add `)` to close the parenthesised expression");
-                } else {
-                    out.push_str(&format!(
-                        ", add `{}` to close the {groups} parenthesised expressions",
-                        ")".repeat(groups)
-                    ));
-                }
-                named_parens += groups;
-            }
-            let mut missing = Vec::new();
-            for ty in sig.params.iter().skip(index + 1) {
-                missing.push(match ty {
-                    Type::Int => "0",
-                    Type::Bool => "false",
-                });
-            }
-            // The open argument is the frame's `index + 1`-th: past the
-            // declared arity the completion must drop an argument, not
-            // only close the list (`n2(1, 2, n(1` with two parameters).
-            let given = index + 1;
+        let limit = if skip_innermost {
+            frames.saturating_sub(1)
+        } else {
+            frames
+        };
+        for k in (0..limit).rev() {
             let replaced = replacing.is_some_and(|(replace_at, _)| k == replace_at)
                 || self.replaces_enclosing_expression();
-            if given > sig.params.len() && !replaced {
-                let extra = given - sig.params.len();
-                if extra == 1 {
-                    out.push_str(
-                        ", remove the extra argument and add `)` to close the argument list",
-                    );
-                } else {
-                    out.push_str(&format!(
-                        ", remove the {extra} extra arguments and add `)` to close the argument list"
-                    ));
-                }
-            } else if !missing.is_empty() {
-                out.push_str(&format!(
-                    ", add `, {}` for the remaining parameter{} and `)` to close the argument list",
-                    missing.join(", "),
-                    if missing.len() > 1 { "s" } else { "" }
-                ));
-            } else {
-                out.push_str(", add `)` to close the argument list");
-            }
-            named_parens += 1;
+            let Some((closers, parens)) = self.frame_closers(k, frames, named, replaced) else {
+                break;
+            };
+            out.push_str(&closers);
+            named_parens += parens;
             // A frame inside the replaced one has its step discarded; the
             // replacing frame names its own edit, and the frames outside it
             // still check their positions against the replacement value.
@@ -229,56 +227,140 @@ impl Parser<'_> {
                 }
             }
             if steps_open {
-                match CallStep::of(frame) {
-                    CallStep::Fits => {}
-                    CallStep::MoveCall => {
-                        if !in_condition {
-                            if k >= 1 {
-                                // The frame feeds another call's argument
-                                // list: like the innermost branches, it
-                                // moves to a statement and the slot takes
-                                // a value (`take(u(n(1`).
-                                out.push_str(&format!(
-                                    ", write `;` after it, move the call before the enclosing call, and {}",
-                                    self.slot_value_of(k - 1)
-                                ));
-                            } else {
-                                // The move wording names the condition;
-                                // outside one the outermost unit call's
-                                // edit is named by the value-position
-                                // helper, so no step follows for it.
-                                steps_open = false;
-                            }
-                        } else {
-                            out.push_str(&format!(", {MOVE_CALL_STEP}"));
-                            terminal = true;
-                            break;
-                        }
-                    }
-                    CallStep::Compare(operand) => {
-                        let text = if operand {
-                            COMPARE_OPERAND_STEP
-                        } else {
-                            COMPARE_CALL_STEP
-                        };
-                        out.push_str(&format!(", {text}"));
-                    }
-                    CallStep::Replace(text) => {
-                        out.push_str(&format!(", {text}"));
-                    }
-                    CallStep::Unfixable => {
-                        steps_open = false;
-                    }
+                let step = self.frame_step(k, in_condition);
+                out.push_str(&step.text);
+                if step.closes_steps {
+                    steps_open = false;
+                }
+                if step.terminal {
+                    terminal = true;
+                    break;
                 }
             }
         }
-        // A unit call enclosing the chain sits in a value position, so after
-        // its own `)` the value position still needs the move and a value.
-        if !terminal && let Some((step, replacement)) = self.outer_unit_call_step() {
-            out.push_str(&format!(", {step}"));
-            names_replacement = replacement;
+        ChainTail {
+            text: out,
+            named_parens,
+            terminal,
         }
-        (out, named_parens, terminal, names_replacement)
+    }
+
+    /// The closer and argument text one enclosing call frame adds: the
+    /// parenthesised groups between it and the next frame, its remaining
+    /// parameters, and its closing `)`. Returns the text and how many `)`
+    /// closers it names, or `None` when the frame has no open argument list
+    /// or no declaration to read.
+    fn frame_closers(
+        &self,
+        k: usize,
+        frames: usize,
+        named: Option<usize>,
+        replaced: bool,
+    ) -> Option<(String, usize)> {
+        let frame = self.calls.get(k)?;
+        let index = frame.argument_index?;
+        let sig = self.declared.get(&frame.callee)?;
+        let mut out = String::new();
+        let mut named_parens = 0usize;
+        let groups = if k + 1 == frames {
+            named.map_or(0, |named| {
+                if frame.paren_index < named {
+                    self.open_closers[frame.paren_index + 1..named]
+                        .iter()
+                        .filter(|closer| matches!(closer, Closer::GroupParen))
+                        .count()
+                } else {
+                    0
+                }
+            })
+        } else {
+            self.groups_between(k, k + 1)
+        };
+        if groups > 0 {
+            if groups == 1 {
+                out.push_str(", add `)` to close the parenthesised expression");
+            } else {
+                out.push_str(&format!(
+                    ", add `{}` to close the {groups} parenthesised expressions",
+                    ")".repeat(groups)
+                ));
+            }
+            named_parens += groups;
+        }
+        let mut missing = Vec::new();
+        for ty in sig.params.iter().skip(index + 1) {
+            missing.push(match ty {
+                Type::Int => "0",
+                Type::Bool => "false",
+            });
+        }
+        // The open argument is the frame's `index + 1`-th: past the
+        // declared arity the completion must drop an argument, not
+        // only close the list (`n2(1, 2, n(1` with two parameters).
+        let given = index + 1;
+        if given > sig.params.len() && !replaced {
+            let extra = given - sig.params.len();
+            if extra == 1 {
+                out.push_str(", remove the extra argument and add `)` to close the argument list");
+            } else {
+                out.push_str(&format!(
+                    ", remove the {extra} extra arguments and add `)` to close the argument list"
+                ));
+            }
+        } else if !missing.is_empty() {
+            out.push_str(&format!(
+                ", add `, {}` for the remaining parameter{} and `)` to close the argument list",
+                missing.join(", "),
+                if missing.len() > 1 { "s" } else { "" }
+            ));
+        } else {
+            out.push_str(", add `)` to close the argument list");
+        }
+        named_parens += 1;
+        Some((out, named_parens))
+    }
+
+    /// The position step one enclosing frame adds after its closer.
+    fn frame_step(&self, k: usize, in_condition: bool) -> FrameStep {
+        let mut step = FrameStep::default();
+        let Some(frame) = self.calls.get(k) else {
+            return step;
+        };
+        match CallStep::of(frame) {
+            CallStep::Fits => {}
+            CallStep::MoveCall => {
+                if !in_condition {
+                    if k >= 1 {
+                        // The frame feeds another call's argument list: like
+                        // the innermost branches, it moves to a statement and
+                        // the slot takes a value (`take(u(n(1`).
+                        step.text = format!(
+                            ", write `;` after it, move the call before the enclosing call, and {}",
+                            self.slot_value_of(k - 1)
+                        );
+                    } else {
+                        // The move wording names the condition; outside one
+                        // the outermost unit call's edit is named by the
+                        // value-position helper, so no step follows for it.
+                        step.closes_steps = true;
+                    }
+                } else {
+                    step.text = format!(", {MOVE_CALL_STEP}");
+                    step.terminal = true;
+                }
+            }
+            CallStep::Compare(operand) => {
+                let text = if operand {
+                    COMPARE_OPERAND_STEP
+                } else {
+                    COMPARE_CALL_STEP
+                };
+                step.text = format!(", {text}");
+            }
+            CallStep::Replace(text) => step.text = format!(", {text}"),
+            CallStep::Unfixable => step.closes_steps = true,
+        }
+        step
     }
 
     /// The replacement step of an enclosing call frame (not the innermost
@@ -452,155 +534,11 @@ impl Parser<'_> {
     /// the text and how many `)` closers it already names. `named` is the
     /// index of the group closer the message itself asks for.
     pub(super) fn enclosing_group_tail(&self, named: usize) -> (String, usize, bool) {
-        let frames = self.calls.len();
-        if frames == 0 {
+        if self.calls.is_empty() {
             return (String::new(), 0, false);
         }
-        let in_condition = self.condition_base().is_some();
-        let mut out = String::new();
-        let mut named_parens = 0usize;
-        let mut terminal = false;
-        // When an enclosing call frame is replaced as a whole, the steps
-        // inside it (argument fixes, comparisons, replacements) are moot:
-        // only that frame's replacement is named.
-        let replacing = if self.replaces_enclosing_expression() || frames < 2 {
-            None
-        } else {
-            (0..frames - 1).find_map(|k| match CallStep::of(&self.calls[k]) {
-                CallStep::Replace(text) => Some((k, text)),
-                _ => None,
-            })
-        };
-        let mut steps_open = !self.replaces_enclosing_expression()
-            && self
-                .calls
-                .last()
-                .is_some_and(|frame| !matches!(CallStep::of(frame), CallStep::Unfixable));
-        for k in (0..frames).rev() {
-            let Some(frame) = self.calls.get(k) else {
-                break;
-            };
-            let Some(index) = frame.argument_index else {
-                break;
-            };
-            let Some(sig) = self.declared.get(&frame.callee) else {
-                break;
-            };
-            let groups = if k + 1 == frames {
-                if frame.paren_index < named {
-                    self.open_closers[frame.paren_index + 1..named]
-                        .iter()
-                        .filter(|closer| matches!(closer, Closer::GroupParen))
-                        .count()
-                } else {
-                    0
-                }
-            } else {
-                self.groups_between(k, k + 1)
-            };
-            if groups > 0 {
-                if groups == 1 {
-                    out.push_str(", add `)` to close the parenthesised expression");
-                } else {
-                    out.push_str(&format!(
-                        ", add `{}` to close the {groups} parenthesised expressions",
-                        ")".repeat(groups)
-                    ));
-                }
-                named_parens += groups;
-            }
-            let mut missing = Vec::new();
-            for ty in sig.params.iter().skip(index + 1) {
-                missing.push(match ty {
-                    Type::Int => "0",
-                    Type::Bool => "false",
-                });
-            }
-            // The open argument is the frame's `index + 1`-th: past the
-            // declared arity the completion must drop an argument, not
-            // only close the list (`n2(1, 2, n(1` with two parameters).
-            let given = index + 1;
-            let replaced = replacing.is_some_and(|(replace_at, _)| k == replace_at)
-                || self.replaces_enclosing_expression();
-            if given > sig.params.len() && !replaced {
-                let extra = given - sig.params.len();
-                if extra == 1 {
-                    out.push_str(
-                        ", remove the extra argument and add `)` to close the argument list",
-                    );
-                } else {
-                    out.push_str(&format!(
-                        ", remove the {extra} extra arguments and add `)` to close the argument list"
-                    ));
-                }
-            } else if !missing.is_empty() {
-                out.push_str(&format!(
-                    ", add `, {}` for the remaining parameter{} and `)` to close the argument list",
-                    missing.join(", "),
-                    if missing.len() > 1 { "s" } else { "" }
-                ));
-            } else {
-                out.push_str(", add `)` to close the argument list");
-            }
-            named_parens += 1;
-            // A frame inside the replaced one has its step discarded; the
-            // replacing frame names its own edit, and the frames outside it
-            // still check their positions against the replacement value.
-            if let Some((replace_at, text)) = replacing {
-                if k > replace_at {
-                    continue;
-                }
-                if k == replace_at {
-                    out.push_str(&format!(", {text}"));
-                    steps_open = true;
-                    continue;
-                }
-            }
-            if steps_open {
-                match CallStep::of(frame) {
-                    CallStep::Fits => {}
-                    CallStep::MoveCall => {
-                        if !in_condition {
-                            if k >= 1 {
-                                // The frame feeds another call's argument
-                                // list: like the innermost branches, it
-                                // moves to a statement and the slot takes
-                                // a value (`take(u(n(1`).
-                                out.push_str(&format!(
-                                    ", write `;` after it, move the call before the enclosing call, and {}",
-                                    self.slot_value_of(k - 1)
-                                ));
-                            } else {
-                                // The move wording names the condition;
-                                // outside one the outermost unit call's
-                                // edit is named by the value-position
-                                // helper, so no step follows for it.
-                                steps_open = false;
-                            }
-                        } else {
-                            out.push_str(&format!(", {MOVE_CALL_STEP}"));
-                            terminal = true;
-                            break;
-                        }
-                    }
-                    CallStep::Compare(operand) => {
-                        let text = if operand {
-                            COMPARE_OPERAND_STEP
-                        } else {
-                            COMPARE_CALL_STEP
-                        };
-                        out.push_str(&format!(", {text}"));
-                    }
-                    CallStep::Replace(text) => {
-                        out.push_str(&format!(", {text}"));
-                    }
-                    CallStep::Unfixable => {
-                        steps_open = false;
-                    }
-                }
-            }
-        }
-        (out, named_parens, terminal)
+        let tail = self.enclosing_chain_tail(false, Some(named));
+        (tail.text, tail.named_parens, tail.terminal)
     }
 
     /// The end-of-file help for a group closing inside a call's argument:
