@@ -377,6 +377,9 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `syntactic_type()` and `assignment_target_type()` share one
+  `visible_local_type()` scan over the visible scope list in
+  `sema/check/main_signature.rs`.
 - `eof_argument_list_help()`'s unit-callee arm moved into
   `eof_unit_argument_list_help()` in `parser/argument_help.rs` (pure move,
   behavior unchanged).

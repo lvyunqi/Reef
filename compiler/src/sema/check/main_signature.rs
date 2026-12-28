@@ -65,11 +65,7 @@ pub(super) fn syntactic_type(
         ast::ExprKind::Paren(inner) => syntactic_type(inner, locals, functions, program),
         ast::ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
         ast::ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
-        ast::ExprKind::Var { name, .. } => locals
-            .iter()
-            .rev()
-            .find(|(local, _)| local == name)
-            .and_then(|(_, ty)| *ty),
+        ast::ExprKind::Var { name, .. } => visible_local_type(locals, name),
         ast::ExprKind::Call { name, .. } => functions.get(name.as_str()).and_then(|&index| {
             program.functions[index].return_type.map(|ty| match ty {
                 ast::Type::Int => HType::Int,
@@ -88,6 +84,15 @@ pub(super) fn assignment_target_type(
     locals: &[(String, Option<HType>)],
     name: &str,
 ) -> Option<HType> {
+    visible_local_type(locals, name)
+}
+
+/// The type of the innermost visible binding named `name` in `locals`
+/// (innermost last); a shadowing binding with no known type hides the outer
+/// name rather than falling through to it. Shared by the syntactic type view
+/// and the assignment-target lookup so both resolve a variable the same
+/// way.
+pub(super) fn visible_local_type(locals: &[(String, Option<HType>)], name: &str) -> Option<HType> {
     locals
         .iter()
         .rev()
