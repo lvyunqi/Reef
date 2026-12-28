@@ -68,6 +68,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- The append action `RepairAction::Append` for a zero-parameter call cut off
+  right after `(` is now recorded only when closing the call completes the
+  whole edit: the call must be the statement-like expression itself
+  (`Closer::Stmt` directly below its argument list), its result must fit its
+  position, and no enclosing call or condition may be open. A unit call in a
+  `let` initializer, an operator operand, another call's argument or a
+  condition, and a call whose result is poured into a binary chain, all stay
+  prose-only because the appended closers would not make them legal. Rendered
+  help is unchanged.
+
 - `codegen.rs` declares `memcpy` after the string-literal and trap-message
   data items again: the `generate()` split in #488 had moved `memcpy` ahead
   of them, which can change the symbol order and so the object bytes. The

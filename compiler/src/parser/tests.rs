@@ -142,6 +142,37 @@ fn zero_parameter_call_eof_records_append_repair() {
     );
 }
 
+// A zero-parameter call cut off at end of file records the append only when
+// closing the call completes the whole edit. A call whose unit result is
+// consumed by a position (a `let` initializer, an operator operand, another
+// call's argument, a condition) or that is not the statement-like expression
+// itself still fails the checker after the closers are appended, so those
+// shapes stay prose-only.
+#[test]
+fn zero_parameter_call_append_needs_a_statement_position() {
+    for source in [
+        // A unit result cannot initialize the annotated binding.
+        "fn zero() {} fn main() { let x: Int = zero(",
+        // An unannotated binding also needs a non-unit value.
+        "fn zero() {} fn main() { let x = zero(",
+        // An operator operand must be a value.
+        "fn zero() {} fn main() { let x: Int = 1 + zero(",
+        "fn zero() {} fn main() { let b: Bool = !zero(",
+        // An enclosing call frame demands a value in its slot.
+        "fn take(x: Int) {} fn zero() {} fn main() { take(zero(",
+        // A condition needs a `Bool`.
+        "fn zero() {} fn main() { if zero(",
+        // A binary chain turns the statement into a tail expression.
+        "fn n() -> Int { 1 } fn main() { n() + n(",
+    ] {
+        assert!(
+            parse_err(source).repairs().is_empty(),
+            "{source} should not record an append: {:?}",
+            parse_err(source).repairs()
+        );
+    }
+}
+
 // A `main` header cut off at end of file records the append that completes
 // the declaration, and applying it yields a program the checker accepts. A
 // `fn` cut off before any name and a non-`main` name record no action,
