@@ -492,6 +492,10 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- The append action's contract now covers a file that ends inside a `//`
+  comment: `RepairAction::apply()` in `diag.rs` puts the appended text on a
+  new line when a scan that skips string literals finds the file ends in a
+  line comment, and the parser tests apply their recorded action through it.
 - The move-to-statement completion step carries a `moves_call` flag in
   `parser/argument_help.rs`'s `StepClause`, so the four places that tested
   the rendered step text against `MOVE_CALL_STEP` read the flag instead

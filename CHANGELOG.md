@@ -68,6 +68,14 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- A `RepairAction::Append` applier now writes the text on a new line when
+  the file ends inside a `//` comment (`fn zero() {} fn main() { zero( //
+  note`), where text appended on the commented line would become part of
+  the comment instead of completing the program. The action's contract and
+  the test-side applier `RepairAction::apply()` in `diag.rs` now say so
+  explicitly; the parser tests apply their recorded action through it
+  instead of formatting the text by hand.
+
 - The append action `RepairAction::Append` for a zero-parameter call cut off
   right after `(` is now recorded only when closing the call completes the
   whole edit: the call must be the statement-like expression itself
