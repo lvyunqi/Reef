@@ -139,6 +139,23 @@ pub fn escape_text(text: &str) -> String {
     out
 }
 
+/// A mechanical edit a diagnostic offers on its source.
+///
+/// Actions stay internal to the compiler while M1 is frozen: they are not
+/// rendered in the text or JSON forms. The help sentence and the action are
+/// built from the same completion data so they cannot disagree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
+pub(crate) enum RepairAction {
+    /// Append text at the end of the source file.
+    Append { text: String },
+}
+
+/// One diagnostic's repair actions, boxed so `Diagnostic` stays small enough
+/// for a `Result` error variant.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Repairs(Vec<RepairAction>);
+
 /// A single error found while compiling a source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -163,6 +180,11 @@ pub struct Diagnostic {
     /// a later step can skip its own sibling clause from this fact instead
     /// of reading the sentence.
     pub(crate) sibling_operand: bool,
+    /// Mechanical edits the help sentence describes, kept out of the
+    /// rendered text and JSON forms; internal to the crate while M1 is
+    /// frozen.
+    #[allow(dead_code)]
+    pub(crate) repairs: Option<Box<Repairs>>,
 }
 
 impl Diagnostic {
@@ -183,7 +205,27 @@ impl Diagnostic {
             help: help.into(),
             unit_function: false,
             sibling_operand: false,
+            repairs: None,
         }
+    }
+
+    /// Records a mechanical repair action the help sentence describes.
+    pub(crate) fn with_repair(mut self, action: RepairAction) -> Self {
+        self.repairs
+            .get_or_insert_with(|| Box::new(Repairs(Vec::new())))
+            .0
+            .push(action);
+        self
+    }
+
+    /// The mechanical repair actions this diagnostic offers; empty for
+    /// prose-only help. Internal to the crate while M1 is frozen.
+    #[cfg(test)]
+    pub(crate) fn repairs(&self) -> &[RepairAction] {
+        self.repairs
+            .as_deref()
+            .map(|repairs| repairs.0.as_slice())
+            .unwrap_or(&[])
     }
 
     /// Records whether the diagnostic was raised by using a function name
@@ -305,6 +347,29 @@ mod tests {
         assert_eq!(
             d.render_json("hello.rf"),
             "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1101\",\"file\":\"hello.rf\",\"line\":3,\"column\":13,\"message\":\"type mismatch: expected `Int`, found `Bool`\",\"reason\":\"a value of type `Bool` is not an `Int`.\",\"help\":\"use an `Int` expression here.\"}]}\n"
+        );
+    }
+
+    #[test]
+    fn repair_actions_stay_out_of_rendered_output() {
+        let plain = Diagnostic::new(
+            codes::E0201,
+            Location::new(1, 1),
+            "expected `)`",
+            "the grammar of Reef does not allow this token here.",
+            "write `)` at the end of the file.",
+        );
+        let repaired = plain.clone().with_repair(RepairAction::Append {
+            text: ")".to_string(),
+        });
+        assert_eq!(plain.render_text("a.rf"), repaired.render_text("a.rf"));
+        assert_eq!(plain.render_json("a.rf"), repaired.render_json("a.rf"));
+        assert!(plain.repairs().is_empty());
+        assert_eq!(
+            repaired.repairs(),
+            &[RepairAction::Append {
+                text: ")".to_string()
+            }]
         );
     }
 

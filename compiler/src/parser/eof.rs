@@ -6,6 +6,7 @@
 //! parsing.
 
 use super::*;
+use crate::diag::RepairAction;
 
 impl Parser<'_> {
     /// The help for a missing piece of syntax at the end of the file.
@@ -34,6 +35,18 @@ impl Parser<'_> {
         self.eof_help_for(&self.open_closers, what, ordinary_suffix, extra_owed)
     }
 
+    /// `eof_help` together with the mechanical append edit its completion
+    /// names: the help sentence and the action come from the same owed-closer
+    /// and tail computation, so the edit cannot disagree with the sentence.
+    pub(super) fn eof_help_with_repair(
+        &self,
+        what: Expected,
+        ordinary_suffix: &str,
+        extra_owed: &[Closer],
+    ) -> (String, Option<RepairAction>) {
+        self.eof_completion(&self.open_closers, what, ordinary_suffix, extra_owed, 0)
+    }
+
     /// `eof_help` over an explicit slice of open closers, so a completion that
     /// replaces a whole construct (a condition, a group chain) can exclude the
     /// closers that construct itself opened.
@@ -58,6 +71,23 @@ impl Parser<'_> {
         extra_owed: &[Closer],
         accounted_parens: usize,
     ) -> String {
+        self.eof_completion(open, what, ordinary_suffix, extra_owed, accounted_parens)
+            .0
+    }
+
+    /// The shared completion computation: returns the help sentence and, when
+    /// the sentence is only `write <missing> at the end of the file` followed
+    /// by plain closing delimiters, an append action with those characters.
+    /// `None` for completions that involve a replacement, a pending block, a
+    /// tail value or an illegal `main` removal.
+    fn eof_completion(
+        &self,
+        open: &[Closer],
+        what: Expected,
+        ordinary_suffix: &str,
+        extra_owed: &[Closer],
+        accounted_parens: usize,
+    ) -> (String, Option<RepairAction>) {
         // A message that names a closer itself (such as "`}` to close the
         // block") accounts for exactly the innermost open closer of that
         // kind; every other open closer is still owed. A message that offers
@@ -121,16 +151,60 @@ impl Parser<'_> {
             owed.pop();
             tail = true;
         }
+        // The append action mirrors the literal closer characters the help
+        // sentence names: the message names one closer that the suffix writes
+        // itself, and that closer is either absent from the open stack or the
+        // innermost one (otherwise completing it would not close the innermost
+        // delimiter last). Every remaining owed closer must then be a plain
+        // delimiter, with no pending block, tail value or illegal `main`
+        // removal.
+        let named_is_innermost =
+            named.is_none() || named.is_some_and(|index| index + 1 == open.len());
+        let mut appendable = extra_owed.is_empty()
+            && accounted_parens == 0
+            && !tail
+            && !illegal_main
+            && !what.alternative
+            && what.names.is_some()
+            && named_is_innermost;
+        let mut append = String::new();
+        if appendable {
+            match what.names {
+                Some(NamedCloser::Brace) => append.push('}'),
+                Some(NamedCloser::Paren) => append.push(')'),
+                Some(NamedCloser::Semicolon) => append.push(';'),
+                None => appendable = false,
+            }
+        }
         // Each part carries whether it is the trailing-closers clause, so
         // the connective reads a flag instead of the sentence.
         let mut parts: Vec<(bool, String)> = Vec::new();
         let mut closers: Vec<&'static str> = Vec::new();
         for entry in owed {
             match entry {
-                Closer::Brace => closers.push("`}`"),
-                Closer::Paren | Closer::GroupParen => closers.push("`)`"),
-                Closer::Semicolon | Closer::Stmt => closers.push("`;`"),
+                Closer::Brace => {
+                    closers.push("`}`");
+                    if appendable {
+                        if !append.is_empty() {
+                            append.push(' ');
+                        }
+                        append.push('}');
+                    }
+                }
+                Closer::Paren | Closer::GroupParen => {
+                    closers.push("`)`");
+                    if appendable {
+                        append.push(')');
+                    }
+                }
+                Closer::Semicolon | Closer::Stmt => {
+                    closers.push("`;`");
+                    if appendable {
+                        append.push(';');
+                    }
+                }
                 Closer::Block => {
+                    appendable = false;
                     if !closers.is_empty() {
                         parts.push((
                             true,
@@ -147,6 +221,7 @@ impl Parser<'_> {
                     ));
                 }
                 Closer::Body => {
+                    appendable = false;
                     if !closers.is_empty() {
                         parts.push((
                             true,
@@ -159,7 +234,7 @@ impl Parser<'_> {
                     }
                     parts.push((false, "write `{ }` for the body".to_string()));
                 }
-                Closer::ReturnValue | Closer::TailExpr => {}
+                Closer::ReturnValue | Closer::TailExpr => appendable = false,
             }
         }
         if !closers.is_empty() {
@@ -199,7 +274,8 @@ impl Parser<'_> {
             help.push_str(part);
         }
         help.push('.');
-        help
+        let repair = appendable.then_some(RepairAction::Append { text: append });
+        (help, repair)
     }
 
     /// The declared return type's name and a sample value of that type, for
