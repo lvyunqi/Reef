@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `infer()` in `sema/check/checker.rs` delegates its `Var`, `Print`,
+  `Unary` and `Paren` arms to `infer_variable()`, `infer_print()`,
+  `infer_unary()` and `infer_parenthesised()`, leaving the entry a dispatch
+  over the expression kinds (pure move, behavior and diagnostics unchanged).
+
 - `statement()` in `sema/check/checker.rs` delegates `Let`, `Assign`, `If`,
   `While` and `Return` to `let_statement()`, `assign_statement()`,
   `if_statement()`, `while_statement()` and `return_statement()`, leaving the

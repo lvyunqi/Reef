@@ -975,6 +975,9 @@ impl Checker<'_> {
         })
     }
 
+    /// Infers the type of an expression in the current context and lowers it
+    /// to typed HIR; literal, name, call, print, unary, binary and group
+    /// forms are checked by their helpers.
     fn infer(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
         let location = expr.location;
         match &expr.kind {
@@ -989,97 +992,134 @@ impl Checker<'_> {
                 location,
             }),
             ExprKind::Str(_) => Err(string_outside_print(location, self.context)),
-            ExprKind::Var { name, name_loc } => {
-                if let Some(binding) = self.lookup(name) {
-                    return Ok(hir::Expr {
-                        kind: hir::ExprKind::Var(binding.slot),
-                        ty: binding.ty,
-                        location,
-                    });
-                }
-                if let Some(&index) = self.names.get(name) {
-                    let function_type = function_return_type(&self.program.functions[index]);
-                    return Err(function_used_as_value(
-                        name_loc,
-                        name,
-                        function_type,
-                        self.context,
-                    ));
-                }
-                Err(undefined_variable(name_loc, name, self.context))
-            }
+            ExprKind::Var { name, name_loc } => self.infer_variable(location, name, name_loc),
             ExprKind::Call {
                 name,
                 callee_loc,
                 args,
             } => self.check_call(location, name, callee_loc, args),
-            ExprKind::Print { kw_loc, args } => {
-                // A parenthesised `print` reaches the checker here; keep the
-                // same argument-first ordering as the direct position, and
-                // keep the tail-aware help of a non-unit function (A3).
-                // A `print` argument error is reported at the argument;
-                // the `print` itself adds its own position step when it is
-                // rejected as a value.
-                self.print_arguments(args)?;
-                Err(print_where_value_in(
-                    *kw_loc,
-                    self.context,
-                    self.parenthesised,
-                ))
-            }
+            ExprKind::Print { kw_loc, args } => self.infer_print(kw_loc, args),
             ExprKind::Unary {
                 op,
                 op_loc,
                 operand,
-            } => {
-                let (wanted, result) = (HType::unary_result(*op), HType::unary_result(*op));
-                // The operand is checked with the operator's requirement as
-                // its context, so a name-resolution help does not suggest an
-                // edit the operator would reject (REQ-072); the type error
-                // itself is still reported at the operator, after the operand.
-                // When the unary result cannot satisfy the surrounding
-                // position (`if -x`), an undefined name inside the operand is
-                // told the position's need too.
-                // When the operator sits inside an operand whose surrounding
-                // position rejects an outer result, the operand carries that
-                // outer mismatch through as well.
-                let operand_wrapped = is_parenthesised(operand);
-                let operand_context = unary_operand_context(self.context, *op, wanted, result);
-                let operand = self.value_in(operand, operand_context)?;
-                if operand.ty != wanted {
-                    return Err(bad_unary_operand(
-                        *op_loc,
-                        *op,
-                        operand.ty,
-                        self.context,
-                        operand_wrapped,
-                    ));
-                }
-                Ok(hir::Expr {
-                    kind: hir::ExprKind::Unary {
-                        op: *op,
-                        op_location: *op_loc,
-                        operand: Box::new(operand),
-                    },
-                    ty: result,
-                    location,
-                })
-            }
+            } => self.infer_unary(location, *op, *op_loc, operand),
             ExprKind::Binary {
                 op,
                 op_loc,
                 lhs,
                 rhs,
             } => self.check_binary(location, *op, *op_loc, lhs, rhs),
-            ExprKind::Paren(inner) => {
-                let was_parenthesised = self.parenthesised;
-                self.parenthesised = true;
-                let result = self.infer(inner);
-                self.parenthesised = was_parenthesised;
-                let mut checked = result?;
-                checked.location = location;
-                Ok(checked)
-            }
+            ExprKind::Paren(inner) => self.infer_parenthesised(location, inner),
         }
+    }
+
+    /// Infers a variable reference: the visible binding, a function name
+    /// used as a value, or an undefined name.
+    fn infer_variable(
+        &self,
+        location: Location,
+        name: &str,
+        name_loc: &Location,
+    ) -> Result<hir::Expr, Diagnostic> {
+        if let Some(binding) = self.lookup(name) {
+            return Ok(hir::Expr {
+                kind: hir::ExprKind::Var(binding.slot),
+                ty: binding.ty,
+                location,
+            });
+        }
+        if let Some(&index) = self.names.get(name) {
+            let function_type = function_return_type(&self.program.functions[index]);
+            return Err(function_used_as_value(
+                name_loc,
+                name,
+                function_type,
+                self.context,
+            ));
+        }
+        Err(undefined_variable(name_loc, name, self.context))
+    }
+
+    /// Infers a `print` reached as an expression: its arguments are checked
+    /// first, then the position rejects the value.
+    fn infer_print(
+        &mut self,
+        kw_loc: &Location,
+        args: &[ast::Expr],
+    ) -> Result<hir::Expr, Diagnostic> {
+        // A parenthesised `print` reaches the checker here; keep the
+        // same argument-first ordering as the direct position, and
+        // keep the tail-aware help of a non-unit function (A3).
+        // A `print` argument error is reported at the argument;
+        // the `print` itself adds its own position step when it is
+        // rejected as a value.
+        self.print_arguments(args)?;
+        Err(print_where_value_in(
+            *kw_loc,
+            self.context,
+            self.parenthesised,
+        ))
+    }
+
+    /// Infers a unary operator expression: the operand is checked with the
+    /// operator's requirement as its context, and a wrong operand type is
+    /// reported at the operator.
+    fn infer_unary(
+        &mut self,
+        location: Location,
+        op: UnOp,
+        op_loc: Location,
+        operand: &ast::Expr,
+    ) -> Result<hir::Expr, Diagnostic> {
+        let (wanted, result) = (HType::unary_result(op), HType::unary_result(op));
+        // The operand is checked with the operator's requirement as
+        // its context, so a name-resolution help does not suggest an
+        // edit the operator would reject (REQ-072); the type error
+        // itself is still reported at the operator, after the operand.
+        // When the unary result cannot satisfy the surrounding
+        // position (`if -x`), an undefined name inside the operand is
+        // told the position's need too.
+        // When the operator sits inside an operand whose surrounding
+        // position rejects an outer result, the operand carries that
+        // outer mismatch through as well.
+        let operand_wrapped = is_parenthesised(operand);
+        let operand_context = unary_operand_context(self.context, op, wanted, result);
+        let operand = self.value_in(operand, operand_context)?;
+        if operand.ty != wanted {
+            return Err(bad_unary_operand(
+                op_loc,
+                op,
+                operand.ty,
+                self.context,
+                operand_wrapped,
+            ));
+        }
+        Ok(hir::Expr {
+            kind: hir::ExprKind::Unary {
+                op,
+                op_location: op_loc,
+                operand: Box::new(operand),
+            },
+            ty: result,
+            location,
+        })
+    }
+
+    /// Infers a parenthesised group: the inner expression is inferred with
+    /// the parenthesised flag set, and the group's own location replaces the
+    /// inner one.
+    fn infer_parenthesised(
+        &mut self,
+        location: Location,
+        inner: &ast::Expr,
+    ) -> Result<hir::Expr, Diagnostic> {
+        let was_parenthesised = self.parenthesised;
+        self.parenthesised = true;
+        let result = self.infer(inner);
+        self.parenthesised = was_parenthesised;
+        let mut checked = result?;
+        checked.location = location;
+        Ok(checked)
     }
 }
