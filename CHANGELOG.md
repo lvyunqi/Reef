@@ -1875,9 +1875,9 @@ states the new limits and the cleanup rule.
 ### Changed
 
 - `function_used_as_value()`'s `Context::Tail` arm moved into
-  `function_value_tail()` in `sema/check/name_diagnostic.rs`, so each
-  function-used-as-value context is one helper call; behavior and
-  diagnostics are unchanged.
+  `function_value_tail()` in `sema/check/name_diagnostic.rs`, so the
+  tail-context help for a function name lives in one named helper;
+  behavior and diagnostics are unchanged.
 
 - `eof_trailing_comma_help()`'s nested-print/unit-call move steps moved
   into `eof_trailing_comma_moves()` (returning a `TrailingCommaMoves` flag
