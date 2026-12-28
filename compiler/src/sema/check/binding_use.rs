@@ -17,6 +17,14 @@ pub(super) struct NameUses {
     pub(super) int_write: bool,
 }
 
+/// The declared functions and the program a binding-use walk resolves calls
+/// against, grouped so the walk takes one context.
+#[derive(Clone, Copy)]
+pub(super) struct UseLookup<'a> {
+    pub(super) functions: &'a HashMap<String, usize>,
+    pub(super) program: &'a ast::Program,
+}
+
 /// Collects how the binding named `name` introduced by the initializer
 /// `binding_init` is used, starting at the block that declares it and
 /// following lexical scopes so a later or inner shadowing `let` is not
@@ -28,8 +36,7 @@ pub(super) fn name_use_in(
     return_type: HType,
     tail_is_return: bool,
     scope: &[(String, Option<HType>)],
-    functions: &HashMap<String, usize>,
-    program: &ast::Program,
+    lookup: UseLookup<'_>,
 ) -> NameUses {
     struct Walk<'a> {
         name: &'a str,
@@ -44,8 +51,7 @@ pub(super) fn name_use_in(
         /// Whether a later binding of the tracked name hides it in the
         /// current block; the aliases created before it stay visible.
         shadowed: bool,
-        functions: &'a HashMap<String, usize>,
-        program: &'a ast::Program,
+        lookup: UseLookup<'a>,
     }
 
     impl Walk<'_> {
@@ -169,7 +175,12 @@ pub(super) fn name_use_in(
                     };
                     self.expr(init, position);
                     let binding = ty.map(ast_type).or_else(|| {
-                        syntactic_type(init, &self.scope, self.functions, self.program)
+                        syntactic_type(
+                            init,
+                            &self.scope,
+                            self.lookup.functions,
+                            self.lookup.program,
+                        )
                     });
                     self.scope.push((bound.clone(), binding));
                     // A binding initialized from the tracked binding (or an
@@ -189,7 +200,12 @@ pub(super) fn name_use_in(
                         // The assigned value must have the binding's type, so
                         // the value's own type fixes the binding's type when
                         // it is known.
-                        match syntactic_type(value, &self.scope, self.functions, self.program) {
+                        match syntactic_type(
+                            value,
+                            &self.scope,
+                            self.lookup.functions,
+                            self.lookup.program,
+                        ) {
                             Some(HType::Int) => self.uses.int_write = true,
                             Some(HType::Bool) => self.uses.bool_write = true,
                             _ => {}
@@ -211,7 +227,12 @@ pub(super) fn name_use_in(
                             // so its declared type is the tracked binding's
                             // type: assigning a value to the alias requires
                             // that value to fit it.
-                            match syntactic_type(value, &self.scope, self.functions, self.program) {
+                            match syntactic_type(
+                                value,
+                                &self.scope,
+                                self.lookup.functions,
+                                self.lookup.program,
+                            ) {
                                 Some(HType::Int) => self.uses.int_write = true,
                                 Some(HType::Bool) => self.uses.bool_write = true,
                                 _ => {}
@@ -272,10 +293,18 @@ pub(super) fn name_use_in(
                         // A comparison operand takes the sibling's type when
                         // it is known from syntax and the visible scope, so
                         // `x == b` with a `Bool` parameter reads `x` as Bool.
-                        let rhs_type =
-                            syntactic_type(rhs, &self.scope, self.functions, self.program);
-                        let lhs_type =
-                            syntactic_type(lhs, &self.scope, self.functions, self.program);
+                        let rhs_type = syntactic_type(
+                            rhs,
+                            &self.scope,
+                            self.lookup.functions,
+                            self.lookup.program,
+                        );
+                        let lhs_type = syntactic_type(
+                            lhs,
+                            &self.scope,
+                            self.lookup.functions,
+                            self.lookup.program,
+                        );
                         self.expr(lhs, position_for(rhs_type));
                         self.expr(rhs, position_for(lhs_type));
                     } else {
@@ -288,8 +317,8 @@ pub(super) fn name_use_in(
                     name: callee, args, ..
                 } => {
                     let params: Option<Vec<HType>> =
-                        self.functions.get(callee.as_str()).map(|&index| {
-                            self.program.functions[index]
+                        self.lookup.functions.get(callee.as_str()).map(|&index| {
+                            self.lookup.program.functions[index]
                                 .params
                                 .iter()
                                 .map(|p| match p.ty {
@@ -347,8 +376,7 @@ pub(super) fn name_use_in(
         scope: scope.to_vec(),
         aliases: Vec::new(),
         shadowed: false,
-        functions,
-        program,
+        lookup,
     };
     // Find the declaring block: the outermost block that directly contains
     // the `let` with this initializer.

@@ -867,15 +867,16 @@ impl Parser<'_> {
     /// a condition, and a single sentence.
     pub(super) fn eof_argument_list_help(&self, given: usize) -> String {
         let callee = self.current_callee();
-        if let Some(block) = self.condition_base() {
-            if callee == Some("print") && self.calls.len() == 1 {
-                return self.eof_help_for(
-                    &self.open_closers[..block],
-                    "`{` to start a block",
-                    "add `)` to close the argument list, write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
-                    &[Closer::Block],
-                );
-            }
+        if let Some(block) = self.condition_base()
+            && callee == Some("print")
+            && self.calls.len() == 1
+        {
+            return self.eof_help_for(
+                &self.open_closers[..block],
+                "`{` to start a block",
+                "add `)` to close the argument list, write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
+                &[Closer::Block],
+            );
         }
         match callee {
             Some("print") => self.print_list_help(
@@ -1360,7 +1361,7 @@ impl Parser<'_> {
         let callee = self.current_callee();
         let is_print = callee == Some("print");
         let sig = callee.and_then(|name| self.declared.get(name).cloned());
-        let owes_argument = is_print || sig.as_ref().map_or(true, |s| args_len < s.params.len());
+        let owes_argument = is_print || sig.as_ref().is_none_or(|s| args_len < s.params.len());
         let remaining = self.remaining_argument_samples(args_len);
         let mut suffix = if owes_argument {
             format!("write an argument after `,` (such as `{remaining}`)")
@@ -1600,8 +1601,7 @@ impl Parser<'_> {
                 0
             };
         let suffix = format!("{suffix}{local}{tail}{operator}{condition}");
-        let base = if (local_step == Some(MOVE_CALL_STEP) || tail_terminal)
-            && self.condition_base().is_some()
+        if (local_step == Some(MOVE_CALL_STEP) || tail_terminal) && self.condition_base().is_some()
         {
             // The moved call replaces the condition, so
             // the frames further out are discarded with
@@ -1622,7 +1622,6 @@ impl Parser<'_> {
                 &[],
                 outer_named + current_named + operator_parens,
             )
-        };
-        base
+        }
     }
 }

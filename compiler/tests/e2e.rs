@@ -672,7 +672,7 @@ fn req_034_main_exit_zero() {
     let run = run_source("req034", source);
     assert_ran(&run, 0, "ok\n");
 
-    let empty = concat!("fn main() {}\n",);
+    let empty = "fn main() {}\n";
     let run = run_source("req034-empty", empty);
     assert_ran(&run, 0, "");
 }

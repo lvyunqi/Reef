@@ -387,8 +387,10 @@ impl Checker<'_> {
             self.return_type,
             true,
             &scope,
-            self.names,
-            self.program,
+            UseLookup {
+                functions: self.names,
+                program: self.program,
+            },
         );
         let found_is_value = matches!(found, HType::Int | HType::Bool);
         // A read forces the binding's type; an assignment's value can be
@@ -831,12 +833,10 @@ impl Checker<'_> {
                 // A parenthesised `print` reaches the checker here; keep the
                 // same argument-first ordering as the direct position, and
                 // keep the tail-aware help of a non-unit function (A3).
-                if let Err(diagnostic) = self.print_arguments(args) {
-                    // A `print` argument error is reported at the argument;
-                    // the `print` itself adds its own position step when it is
-                    // rejected as a value.
-                    return Err(diagnostic);
-                }
+                // A `print` argument error is reported at the argument;
+                // the `print` itself adds its own position step when it is
+                // rejected as a value.
+                self.print_arguments(args)?;
                 Err(print_where_value_in(
                     *kw_loc,
                     self.context,

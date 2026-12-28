@@ -8,7 +8,7 @@ mod main_signature;
 use main_signature::{assignment_target_type, bad_main_signature, syntactic_type};
 
 mod binding_use;
-use binding_use::name_use_in;
+use binding_use::{UseLookup, name_use_in};
 
 mod operand_context;
 mod operator_diagnostic;
@@ -17,8 +17,9 @@ use operand_context::{
     operand_context, outer_value_need, required_type, unary_operand_context,
 };
 use operator_diagnostic::{
-    bad_binary_operands, bad_unary_operand, lower_first, mismatch_in_operator_position,
-    type_mismatch_in_return, type_mismatch_in_tail, type_mismatch_in_unit_tail_with_bare_return,
+    BinaryOperands, bad_binary_operands, bad_unary_operand, lower_first,
+    mismatch_in_operator_position, type_mismatch_in_return, type_mismatch_in_tail,
+    type_mismatch_in_unit_tail_with_bare_return,
 };
 mod diagnostic;
 use diagnostic::{
@@ -335,13 +336,14 @@ fn check_binary_operand_types(
     };
     if !operands_match {
         return Err(bad_binary_operands(
-            op_location,
-            op,
-            lhs,
-            rhs,
-            lhs_wrapped,
-            rhs_wrapped,
-            required_type(context),
+            BinaryOperands {
+                location: op_location,
+                op,
+                lhs,
+                rhs,
+                lhs_wrapped,
+                rhs_wrapped,
+            },
             context,
         ));
     }

@@ -304,7 +304,7 @@ fn unit_where_value_operand_cut(location: Location, context: Context) -> Diagnos
         ),
         (None, None) => (
             join_step(
-                &format!("call the function as a separate statement first, then use a value here"),
+                "call the function as a separate statement first, then use a value here",
                 &step,
             ),
             false,
@@ -888,12 +888,14 @@ pub(super) fn string_outside_print(location: Location, context: Context) -> Diag
                             ty.name()
                         ), &step)
                     }
-                    (None, Some(HType::Unit)) if peer_wrapped => join_step(&format!(
-                        "a string is not a value; print the text with `print(\"...\");` as a statement, remove the parentheses around the `()` operand, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`"
-                    ), &step),
-                    (None, Some(HType::Unit)) => join_step(&format!(
-                        "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`"
-                    ), &step),
+                    (None, Some(HType::Unit)) if peer_wrapped => join_step(
+                        "a string is not a value; print the text with `print(\"...\");` as a statement, remove the parentheses around the `()` operand, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`",
+                        &step,
+                    ),
+                    (None, Some(HType::Unit)) => join_step(
+                        "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`",
+                        &step,
+                    ),
                     (None, Some(ty)) => join_step(&format!(
                         "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} instead and compare the two values",
                         operand_article(ty)
@@ -902,9 +904,10 @@ pub(super) fn string_outside_print(location: Location, context: Context) -> Diag
                         "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} here",
                         operand_article(ty)
                     ), &step),
-                    (None, None) => join_step(&format!(
-                        "a string is not a value; print the text with `print(\"...\");` as a statement, then use an `Int` or `Bool` value here and compare the two values"
-                    ), &step),
+                    (None, None) => join_step(
+                        "a string is not a value; print the text with `print(\"...\");` as a statement, then use an `Int` or `Bool` value here and compare the two values",
+                        &step,
+                    ),
                 }
             }
             _ => {
@@ -1001,9 +1004,8 @@ pub(super) fn bare_return_in_value_function(
             sample_value(return_type)
         )
     } else if block_completes(body) {
-        format!(
-            "return a value on every completing path, or remove the return type so the function returns nothing and write `return;` without a value."
-        )
+        "return a value on every completing path, or remove the return type so the function returns nothing and write `return;` without a value."
+            .to_string()
     } else {
         "return a value, as in `return value;`, or remove the return type so the function returns nothing and write `return;` without a value."
             .to_string()

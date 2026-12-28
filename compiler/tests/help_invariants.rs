@@ -99,7 +99,7 @@ fn problems(help: &str) -> Vec<&'static str> {
     if !help.ends_with('.') {
         out.push("missing final period");
     }
-    if help.matches('`').count() % 2 != 0 {
+    if !help.matches('`').count().is_multiple_of(2) {
         out.push("unbalanced code spans");
     }
     if help.contains(", ,")
@@ -127,36 +127,10 @@ fn problems(help: &str) -> Vec<&'static str> {
 /// Runs the whole library pipeline on `source` and returns the first
 /// diagnostic when the program is rejected.
 fn diagnostic_of(source: &str) -> Option<reef::diag::Diagnostic> {
-    match lex(source) {
-        Ok(tokens) => match parse(&tokens) {
-            Ok(program) => match check(&program) {
-                Ok(_) => None,
-                Err(diagnostic) => Some(diagnostic),
-            },
-            Err(diagnostic) => Some(diagnostic),
-        },
-        Err(diagnostic) => Some(diagnostic),
-    }
-}
-
-/// Returns the help of the diagnostic the checker reports for a complete
-/// program. Panics when the source fails to lex or parse, so a matrix that
-/// means to exercise the checker cannot silently test the parser instead.
-fn checker_help_of(source: &str) -> Option<String> {
-    let tokens = match lex(source) {
-        Ok(tokens) => tokens,
-        Err(diagnostic) => panic!("lex failed on {source:?}: {}", diagnostic.message),
-    };
-    let program = match parse(&tokens) {
-        Ok(program) => program,
-        Err(diagnostic) => {
-            panic!("parse failed on {source:?}: {}", diagnostic.message)
-        }
-    };
-    match check(&program) {
-        Ok(_) => None,
-        Err(diagnostic) => Some(diagnostic.help),
-    }
+    lex(source)
+        .and_then(|tokens| parse(&tokens))
+        .and_then(|program| check(&program))
+        .err()
 }
 
 fn check_all(prefixes: &[String]) -> usize {
@@ -842,16 +816,10 @@ fn random_programs_keep_diagnostic_fields_well_formed() {
             }
             source.truncate(cut);
         }
-        let diagnostic = match lex(&source) {
-            Ok(tokens) => match parse(&tokens) {
-                Ok(program) => match check(&program) {
-                    Ok(_) => None,
-                    Err(diagnostic) => Some(diagnostic),
-                },
-                Err(diagnostic) => Some(diagnostic),
-            },
-            Err(diagnostic) => Some(diagnostic),
-        };
+        let diagnostic = lex(&source)
+            .and_then(|tokens| parse(&tokens))
+            .and_then(|program| check(&program))
+            .err();
         let Some(diagnostic) = diagnostic else {
             continue;
         };

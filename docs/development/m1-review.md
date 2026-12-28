@@ -369,6 +369,14 @@ revision.
   module-level `visit_main_uses()`, `walk_main_uses()` and
   `main_param_type()` in `sema/check/main_signature.rs` (pure move,
   behavior unchanged).
+- Clippy runs in the compiler CI job
+  (`cargo clippy --locked --workspace --all-targets -- -D warnings`) on the
+  pinned 1.97.0 toolchain, with the `clippy` component installed beside
+  `rustfmt`. The 47 default lints that `-D warnings` reported were fixed
+  (collapsed `if`s, redundant `format!`/`return`, iterator checks, the
+  over-long parameter lists of `bad_binary_operands`, `name_use_in` and
+  `emit_function` grouped into `BinaryOperands`, `UseLookup` and
+  `ModuleContext`) with no behavior or diagnostic change.
 
 ## What this review does not claim
 

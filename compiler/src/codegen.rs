@@ -209,21 +209,19 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
         .declare_function("reef.write_all", Linkage::Local, &write_all_sig)
         .map_err(|e| e.to_string())?;
 
+    let context = ModuleContext {
+        func_ids: &func_ids,
+        write_all_id,
+        exit_id,
+        file,
+        literal_ids: &literal_ids,
+        literals: &literals,
+        memcpy_id,
+        message_ids: &message_ids,
+        messages: &messages,
+    };
     for (index, function) in program.functions.iter().enumerate() {
-        emit_function(
-            &mut module,
-            index,
-            function,
-            &func_ids,
-            write_all_id,
-            exit_id,
-            file,
-            &literal_ids,
-            &literals,
-            memcpy_id,
-            &message_ids,
-            &messages,
-        )?;
+        emit_function(&mut module, index, function, &context)?;
     }
     emit_write_all(&mut module, write_all_id, write_id, errno_id, poll_id)?;
 
@@ -406,7 +404,7 @@ fn literals_in_statement(statement: &hir::Stmt, literals: &mut Vec<Vec<u8>>) {
         }
         hir::Stmt::Expr(expr) => literals_in_expr(expr, literals),
         hir::Stmt::Block(block) => literals_in_block(block, literals),
-        hir::Stmt::Break { .. } | hir::Stmt::Continue { .. } => {}
+        hir::Stmt::Break | hir::Stmt::Continue => {}
     }
 }
 
@@ -512,7 +510,7 @@ fn traps_in_statement(statement: &hir::Stmt, file: &str, messages: &mut Vec<Stri
         }
         hir::Stmt::Expr(expr) => traps_in_expr(expr, file, messages),
         hir::Stmt::Block(block) => traps_in_block(block, file, messages),
-        hir::Stmt::Break { .. } | hir::Stmt::Continue { .. } => {}
+        hir::Stmt::Break | hir::Stmt::Continue => {}
     }
 }
 
@@ -655,10 +653,8 @@ fn widest_print_block_ending(block: &hir::Block, with_tail: bool, widest: &mut u
     for statement in &block.statements {
         widest_print_statement(statement, widest);
     }
-    if with_tail {
-        if let Some(tail) = &block.tail {
-            widest_print_expr(tail, widest);
-        }
+    if with_tail && let Some(tail) = &block.tail {
+        widest_print_expr(tail, widest);
     }
 }
 
@@ -780,10 +776,8 @@ fn widest_staging_block_ending(block: &hir::Block, with_tail: bool, widest: &mut
     for statement in &block.statements {
         widest_staging_statement(statement, widest);
     }
-    if with_tail {
-        if let Some(tail) = &block.tail {
-            widest_staging_expr(tail, widest);
-        }
+    if with_tail && let Some(tail) = &block.tail {
+        widest_staging_expr(tail, widest);
     }
 }
 
@@ -975,21 +969,36 @@ fn emit_write_all(
         .map_err(|e| e.to_string())
 }
 
+/// The module-level tables and ids one function's emission reads, built once
+/// for the module so `emit_function` takes a single context.
+struct ModuleContext<'a> {
+    func_ids: &'a [FuncId],
+    write_all_id: FuncId,
+    exit_id: FuncId,
+    file: &'a str,
+    literal_ids: &'a [DataId],
+    literals: &'a [Vec<u8>],
+    memcpy_id: FuncId,
+    message_ids: &'a [DataId],
+    messages: &'a [String],
+}
+
 /// Emits one Reef function into the object module.
 fn emit_function(
     module: &mut ObjectModule,
     index: usize,
     function: &hir::Function,
-    func_ids: &[FuncId],
-    write_all_id: FuncId,
-    exit_id: FuncId,
-    file: &str,
-    literal_ids: &[DataId],
-    literals: &[Vec<u8>],
-    memcpy_id: FuncId,
-    message_ids: &[DataId],
-    messages: &[String],
+    context: &ModuleContext<'_>,
 ) -> Result<(), String> {
+    let func_ids = context.func_ids;
+    let write_all_id = context.write_all_id;
+    let exit_id = context.exit_id;
+    let file = context.file;
+    let literal_ids = context.literal_ids;
+    let literals = context.literals;
+    let memcpy_id = context.memcpy_id;
+    let message_ids = context.message_ids;
+    let messages = context.messages;
     let id = func_ids[index];
     let mut ctx = module.make_context();
     ctx.func = Function::with_name_signature(

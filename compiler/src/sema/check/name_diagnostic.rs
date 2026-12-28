@@ -953,7 +953,7 @@ pub(super) fn unknown_callee(location: &Location, name: &str, context: Context) 
     // help names the second step too: a return type plus a comparison for a
     // condition, a statement form where a value is needed
     // without a type, and the bare `return;` in a unit function.
-    let declare = format!("declare the function at the top level with a return type of");
+    let declare = "declare the function at the top level with a return type of";
     // Set by an arm whose help names replacing the other operand or both
     // operands of an enclosing comparison; later steps read the fact.
     let mut names_sibling = false;
@@ -1239,7 +1239,7 @@ fn wrong_argument_operand_cut(
                     &step,
                 )
             }
-            (_, _) => join_step(&format!("{call}"), &step),
+            (_, _) => join_step(&call, &step),
         },
     };
     (help, names_sibling)

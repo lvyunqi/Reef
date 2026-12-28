@@ -85,8 +85,8 @@ fn remove_scratch_dir(path: &Path) -> std::io::Result<()> {
     // it. A missing tree is already gone.
     restore_owner_access(path);
     match fs::remove_dir_all(path) {
-        Ok(()) => return Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(error) => {
             #[cfg(unix)]
             {
@@ -963,7 +963,7 @@ fn check_linked(partial: &Path) -> Result<(), String> {
                 if p_filesz == 0 {
                     return Err("the linker output has an empty interpreter segment".to_string());
                 }
-                if p_filesz < 2 || p_filesz > MAX_INTERPRETER_SIZE {
+                if !(2..=MAX_INTERPRETER_SIZE).contains(&p_filesz) {
                     return Err("the linker output has an invalid interpreter segment".to_string());
                 }
                 let path_len = p_filesz as usize;
