@@ -86,6 +86,45 @@ fn expected_token_eof_records_append_repair() {
     assert!(parse_err("fn f(x: Int").repairs().is_empty());
 }
 
+// A `main` header cut off at end of file records the append that completes
+// the declaration, and applying it yields a program the checker accepts. A
+// `fn` cut off before any name and a non-`main` name record no action,
+// because completing either would still leave the program without `main`.
+#[test]
+fn main_header_eof_records_append_repair() {
+    let source = "fn main";
+    let d = parse_err(source);
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: "() { }".to_string()
+        }]
+    );
+    let repaired = match &d.repairs()[0] {
+        crate::diag::RepairAction::Append { text } => format!("{source}{text}"),
+    };
+    assert_eq!(repaired, "fn main() { }");
+    assert!(checks(&repaired), "{repaired}");
+
+    let source = "fn main(";
+    let d = parse_err(source);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: ") { }".to_string()
+        }]
+    );
+    let repaired = match &d.repairs()[0] {
+        crate::diag::RepairAction::Append { text } => format!("{source}{text}"),
+    };
+    assert_eq!(repaired, "fn main() { }");
+    assert!(checks(&repaired), "{repaired}");
+
+    assert!(parse_err("fn").repairs().is_empty());
+    assert!(parse_err("fn helper").repairs().is_empty());
+}
+
 // A long prefix-operator chain is parsed without consuming parser stack per
 // operator, and a chain past the nesting bound is rejected before the tree
 // becomes too deep to drop.

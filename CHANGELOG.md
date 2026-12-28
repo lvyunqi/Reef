@@ -1903,7 +1903,10 @@ states the new limits and the cleanup rule.
   asks for as one append action from the same owed-closer and tail
   computation that renders the sentence. Actions stay out of the text and
   JSON renderings and no public API changes; a parser test applies the
-  recorded action to the rejected source and checks the result.
+  recorded action to the rejected source and checks the result. A `main`
+  header cut off before its parameter list (`fn main`, `fn main(`) now
+  records the append that completes the declaration, so it is repaired by
+  applying the action alone.
 
 - `bare_return_in_value_function()` in `sema/check/diagnostic.rs` runs the
   block flow pass once and reuses its result for the tail, recursion and

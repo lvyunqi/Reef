@@ -1126,9 +1126,11 @@ impl Parser<'_> {
     }
 
     /// The end-of-file diagnostic for a function name whose `(` is missing
-    /// at the end of the file.
+    /// at the end of the file. A `main` declaration is the whole program, so
+    /// appending the empty parameter list and body is the complete repair the
+    /// help names; any other name still needs a `main` function elsewhere.
     pub(super) fn function_signature_open_eof(&self, name: &str) -> Diagnostic {
-        Diagnostic::new(
+        let diagnostic = Diagnostic::new(
             codes::E0201,
             self.peek().location,
             "expected `(` after the function name, found end of file",
@@ -1141,7 +1143,14 @@ impl Parser<'_> {
                     "write `() {{ }}` after the function name at the end of the file; `{name}` still needs a parameter list and a body."
                 )
             },
-        )
+        );
+        if name == "main" {
+            diagnostic.with_repair(RepairAction::Append {
+                text: "() { }".to_string(),
+            })
+        } else {
+            diagnostic
+        }
     }
 
     /// The end-of-file diagnostic for a `main` return type cut off right
@@ -1189,7 +1198,9 @@ impl Parser<'_> {
     }
 
     /// The end-of-file diagnostic for a parameter list cut off right after
-    /// its opening `(`: the empty list closes and the body follows.
+    /// its opening `(`: the empty list closes and the body follows. For
+    /// `main` the appended `)` and body complete the whole program, so the
+    /// diagnostic also records that append action.
     pub(super) fn empty_parameter_list_eof(&self, function_name: &str) -> Diagnostic {
         let help = if function_name == "main" {
             "write `)` to close the parameter list at the end of the file, then `{}` for the body; `main` takes no parameters."
@@ -1201,13 +1212,20 @@ impl Parser<'_> {
             "write `)` to close the empty parameter list at the end of the file, then `{}` for the body."
                 .to_string()
         };
-        Diagnostic::new(
+        let diagnostic = Diagnostic::new(
             codes::E0201,
             self.peek().location,
             "expected a parameter name, found end of file",
             "the grammar of Reef does not allow this token here.",
             help,
-        )
+        );
+        if function_name == "main" {
+            diagnostic.with_repair(RepairAction::Append {
+                text: ") { }".to_string(),
+            })
+        } else {
+            diagnostic
+        }
     }
 
     /// The end-of-file diagnostic for a missing parameter name in a
