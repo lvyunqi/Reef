@@ -1874,6 +1874,13 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `wrong_argument_count()` in `sema/check/name_diagnostic.rs` delegates
+  its position wording to `wrong_argument_count_control_help()` (return,
+  tail, condition) and `wrong_argument_count_value_help()` (expected,
+  operand, value positions), leaving `wrong_argument_count_help()` as the
+  ordered lookup and the entry point to handle the equality-operand arms
+  and the diagnostic assembly; behavior and diagnostics are unchanged.
+
 - `print_where_value_in()` in `sema/check/diagnostic.rs` delegates its
   value-requiring positions to `print_value_required_in()` and its
   operator-operand positions to `print_operand_required_in()`, leaving the

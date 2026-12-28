@@ -1409,6 +1409,51 @@ pub(super) fn wrong_argument_count(
     // operands of an enclosing comparison; later steps read the fact.
     let mut names_sibling = false;
     let help = match context {
+        Context::OperandSame(other, wrapped) => {
+            let (help, sibling) =
+                wrong_argument_operand_same(name, expected, plural, callee_return, other, wrapped);
+            names_sibling = sibling;
+            help
+        }
+        Context::OperandCut { .. } => {
+            let (help, sibling) =
+                wrong_argument_operand_cut(name, expected, plural, callee_return, context);
+            names_sibling = sibling;
+            help
+        }
+        _ => wrong_argument_count_help(name, expected, plural, callee_return, context),
+    };
+    let help = if parenthesised {
+        format!(
+            "remove the parentheses around the call and {}",
+            lower_first(&help)
+        )
+    } else {
+        help
+    };
+    Diagnostic::new(
+        codes::E1103,
+        *location,
+        format!(
+            "function `{name}` takes {} argument{}, found {found}",
+            expected, plural
+        ),
+        "the number of arguments in a call must equal the number of parameters in the declaration.",
+        help,
+    )
+    .with_sibling_operand(names_sibling)
+}
+
+/// Help wording for a wrong argument count at a control-flow position
+/// (return, a function tail or a condition).
+fn wrong_argument_count_control_help(
+    name: &str,
+    expected: usize,
+    plural: &str,
+    callee_return: HType,
+    context: Context,
+) -> Option<String> {
+    match context {
         Context::Return(needed) => {
             if needed == HType::Unit {
                 // A unit function cannot return a call at all: after fixing
@@ -1461,6 +1506,20 @@ pub(super) fn wrong_argument_count(
                 )
             }
         }
+        _ => None,
+    }
+}
+
+/// Help wording for a wrong argument count at a value, expected or operand
+/// position.
+fn wrong_argument_count_value_help(
+    name: &str,
+    expected: usize,
+    plural: &str,
+    callee_return: HType,
+    context: Context,
+) -> Option<String> {
+    match context {
         Context::ExpectedInit(needed) if needed != HType::Unit => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == needed {
@@ -1513,15 +1572,6 @@ pub(super) fn wrong_argument_count(
                 )
             }
         }
-        Context::OperandSame(other, wrapped) => {
-            let (help, sibling) =
-                wrong_argument_operand_same(name, expected, plural, callee_return, other, wrapped);
-            names_sibling = sibling;
-            help
-        }
-        // An unconstrained value position (an unannotated `let` initializer
-        // or a `print` argument) accepts any value type, but not unit: after
-        // the count is fixed, a unit callee still fails as a value.
         Context::Value | Context::Init => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
@@ -1536,15 +1586,6 @@ pub(super) fn wrong_argument_count(
         // surrounding position: an operand with the wrong type would still
         // fail the operator after the count is fixed, and the outer position
         // still needs its edit.
-        Context::OperandCut { .. } => {
-            let (help, sibling) =
-                wrong_argument_operand_cut(name, expected, plural, callee_return, context);
-            names_sibling = sibling;
-            help
-        }
-        // A unit position (a unit function tail or a `main` tail): a callee
-        // that returns a value still cannot be a unit tail after the count is
-        // fixed, so the call must become a statement.
         Context::Expected(HType::Unit) => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
@@ -1558,25 +1599,19 @@ pub(super) fn wrong_argument_count(
         }
         // A discarded statement accepts any return type, and a value
         // position accepts any value type, so fixing the count is enough.
-        _ => format!("pass exactly {expected} argument{plural} to `{name}`."),
-    };
-    let help = if parenthesised {
-        format!(
-            "remove the parentheses around the call and {}",
-            lower_first(&help)
-        )
-    } else {
-        help
-    };
-    Diagnostic::new(
-        codes::E1103,
-        *location,
-        format!(
-            "function `{name}` takes {} argument{}, found {found}",
-            expected, plural
-        ),
-        "the number of arguments in a call must equal the number of parameters in the declaration.",
-        help,
-    )
-    .with_sibling_operand(names_sibling)
+        _ => None,
+    }
+}
+
+/// Help wording for a wrong argument count at any other position.
+fn wrong_argument_count_help(
+    name: &str,
+    expected: usize,
+    plural: &str,
+    callee_return: HType,
+    context: Context,
+) -> String {
+    wrong_argument_count_control_help(name, expected, plural, callee_return, context)
+        .or_else(|| wrong_argument_count_value_help(name, expected, plural, callee_return, context))
+        .unwrap_or_else(|| format!("pass exactly {expected} argument{plural} to `{name}`."))
 }
