@@ -111,10 +111,7 @@ pub fn build(args: &[String]) -> i32 {
                     BUILD_USAGE,
                 );
             }
-            return match write_stdout(&format!("{BUILD_USAGE}\n")) {
-                Ok(()) => 0,
-                Err(error) => driver_error(&format!("cannot write to standard output: {error}")),
-            };
+            return build_help();
         }
         if argument == "--" {
             let rest = &args[index + 1..];
@@ -128,53 +125,13 @@ pub fn build(args: &[String]) -> i32 {
                 BUILD_USAGE,
             );
         }
-        if argument == "-o" {
-            if output.is_some() {
-                return usage_error("option `-o` given more than once", BUILD_USAGE);
+        match build_option(args, index, &mut output, &mut error_format) {
+            Ok(0) => {}
+            Ok(advance) => {
+                index += advance;
+                continue;
             }
-            let Some(value) = args.get(index + 1) else {
-                return usage_error("missing value for `-o`", BUILD_USAGE);
-            };
-            if value.starts_with('-') {
-                return usage_error("missing value for `-o`", BUILD_USAGE);
-            }
-            output = Some(value.as_str());
-            index += 2;
-            continue;
-        }
-        if let Some(value) = argument.strip_prefix("-o") {
-            if output.is_some() {
-                return usage_error("option `-o` given more than once", BUILD_USAGE);
-            }
-            if value.is_empty() || value.starts_with('-') {
-                return usage_error("missing value for `-o`", BUILD_USAGE);
-            }
-            output = Some(value);
-            index += 1;
-            continue;
-        }
-        if let Some(value) = argument.strip_prefix("--error-format=") {
-            if error_format.is_some() {
-                return usage_error("option `--error-format` given more than once", BUILD_USAGE);
-            }
-            if value != "text" && value != "json" {
-                return usage_error(
-                    &format!(
-                        "unknown error format `{}` (expected `text` or `json`)",
-                        crate::diag::escape_text(value)
-                    ),
-                    BUILD_USAGE,
-                );
-            }
-            error_format = Some(value);
-            index += 1;
-            continue;
-        }
-        if argument == "--error-format" {
-            return usage_error(
-                "missing value for `--error-format` (use `--error-format=text|json`)",
-                BUILD_USAGE,
-            );
+            Err(code) => return code,
         }
         if argument.starts_with('-') {
             return usage_error(
@@ -194,6 +151,78 @@ pub fn build(args: &[String]) -> i32 {
     let output = output.unwrap_or("a.out");
     let json = error_format == Some("json");
     compile(input, output, json)
+}
+
+/// The `--help` text for `reef build`, written to standard output; a failed
+/// write is reported as a driver error.
+fn build_help() -> i32 {
+    match write_stdout(&format!("{BUILD_USAGE}\n")) {
+        Ok(()) => 0,
+        Err(error) => driver_error(&format!("cannot write to standard output: {error}")),
+    }
+}
+
+/// Parses the option forms at `args[index]`: `-o VALUE`, `-oVALUE`,
+/// `--error-format=TEXT|json` and the bare `--error-format`. Returns how many
+/// arguments the option consumed, `0` when the argument is not an option
+/// form handled here (including a positional argument or an unknown `-`
+/// argument, which `build()` reports), or the usage-error exit status.
+fn build_option<'a>(
+    args: &'a [String],
+    index: usize,
+    output: &mut Option<&'a str>,
+    error_format: &mut Option<&'a str>,
+) -> Result<usize, i32> {
+    let argument = args[index].as_str();
+    if argument == "-o" {
+        if output.is_some() {
+            return Err(usage_error("option `-o` given more than once", BUILD_USAGE));
+        }
+        let Some(value) = args.get(index + 1) else {
+            return Err(usage_error("missing value for `-o`", BUILD_USAGE));
+        };
+        if value.starts_with('-') {
+            return Err(usage_error("missing value for `-o`", BUILD_USAGE));
+        }
+        *output = Some(value.as_str());
+        return Ok(2);
+    }
+    if let Some(value) = argument.strip_prefix("-o") {
+        if output.is_some() {
+            return Err(usage_error("option `-o` given more than once", BUILD_USAGE));
+        }
+        if value.is_empty() || value.starts_with('-') {
+            return Err(usage_error("missing value for `-o`", BUILD_USAGE));
+        }
+        *output = Some(value);
+        return Ok(1);
+    }
+    if let Some(value) = argument.strip_prefix("--error-format=") {
+        if error_format.is_some() {
+            return Err(usage_error(
+                "option `--error-format` given more than once",
+                BUILD_USAGE,
+            ));
+        }
+        if value != "text" && value != "json" {
+            return Err(usage_error(
+                &format!(
+                    "unknown error format `{}` (expected `text` or `json`)",
+                    crate::diag::escape_text(value)
+                ),
+                BUILD_USAGE,
+            ));
+        }
+        *error_format = Some(value);
+        return Ok(1);
+    }
+    if argument == "--error-format" {
+        return Err(usage_error(
+            "missing value for `--error-format` (use `--error-format=text|json`)",
+            BUILD_USAGE,
+        ));
+    }
+    Ok(0)
 }
 
 /// Writes `text` to standard output and flushes it.
