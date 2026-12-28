@@ -192,128 +192,132 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
             )
             .with_sibling_operand(true)
         }
-        Context::OperandCut {
-            wanted,
-            peer,
-            peer_wrapped,
-            result,
-            own,
-            needed,
-            kind,
-            source,
-            produces,
-        } => {
-            let step = outer_need_step(kind, needed, result, source, produces);
-            let reason = match wanted {
-                Some(ty) => format!(
-                    "the expression has type `()`, so it cannot be used where `{}` is required.",
-                    ty.name()
-                ),
-                None => {
-                    "the expression has type `()`, so it cannot be used where a value is required."
-                        .to_string()
-                }
-            };
-            let (help, names_sibling) = match (wanted, peer) {
-                (Some(ty), Some(HType::Unit)) => {
-                    let unwrap = if peer_wrapped {
-                        "remove the parentheses around the `()` operand, "
-                    } else {
-                        ""
-                    };
-                    (
-                        join_step(
-                            &format!(
-                                "call the function as a separate statement first, then use {} as the operand, {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
-                                operand_article(ty),
-                                operand_article(ty)
-                            ),
-                            &step,
-                        ),
-                        true,
-                    )
-                }
-                (Some(ty), Some(other)) if other != HType::Unit && other != ty => (
-                    join_step(
-                        &format!(
-                            "call the function as a separate statement first, then use {} as the operand and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
-                            operand_article(ty),
-                            other.name(),
-                            operand_article(ty)
-                        ),
-                        &step,
-                    ),
-                    true,
-                ),
-                (None, Some(other)) if other != HType::Unit && other != own => (
-                    join_step(
-                        &format!(
-                            "call the function as a separate statement first, then use {} here and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
-                            operand_article(own),
-                            other.name(),
-                            operand_article(own)
-                        ),
-                        &step,
-                    ),
-                    true,
-                ),
-                (Some(ty), _) => (
-                    join_step(
-                        &format!(
-                            "call the function as a separate statement first, then use {} here",
-                            operand_article(ty)
-                        ),
-                        &step,
-                    ),
-                    false,
-                ),
-                (None, Some(HType::Unit)) => {
-                    let unwrap = if peer_wrapped {
-                        "remove the parentheses around the `()` operand, "
-                    } else {
-                        ""
-                    };
-                    (
-                        join_step(
-                            &format!(
-                                "call the function as a separate statement first, {unwrap}call the `()` operand as a statement too, then compare two values of the same type, either `Int` or `Bool`"
-                            ),
-                            &step,
-                        ),
-                        false,
-                    )
-                }
-                (None, Some(ty)) => (
-                    join_step(
-                        &format!(
-                            "call the function as a separate statement first, then use {} here",
-                            operand_article(ty)
-                        ),
-                        &step,
-                    ),
-                    false,
-                ),
-                (None, None) => (
-                    join_step(
-                        &format!(
-                            "call the function as a separate statement first, then use a value here"
-                        ),
-                        &step,
-                    ),
-                    false,
-                ),
-            };
-            Diagnostic::new(
-                codes::E1105,
-                location,
-                "expression produces no value",
-                reason,
-                help,
-            )
-            .with_sibling_operand(names_sibling)
-        }
+        Context::OperandCut { .. } => unit_where_value_operand_cut(location, context),
         _ => unit_where_value(location),
     }
+}
+/// E1105 for an expression in the operand of an operator whose own result
+/// cannot satisfy the surrounding position: the operand or sibling fix and
+/// the outer position step, with the sibling fact recorded.
+fn unit_where_value_operand_cut(location: Location, context: Context) -> Diagnostic {
+    let Context::OperandCut {
+        wanted,
+        peer,
+        peer_wrapped,
+        result,
+        own,
+        needed,
+        kind,
+        source,
+        produces,
+    } = context
+    else {
+        return unit_where_value(location);
+    };
+    let step = outer_need_step(kind, needed, result, source, produces);
+    let reason = match wanted {
+        Some(ty) => format!(
+            "the expression has type `()`, so it cannot be used where `{}` is required.",
+            ty.name()
+        ),
+        None => "the expression has type `()`, so it cannot be used where a value is required."
+            .to_string(),
+    };
+    let (help, names_sibling) = match (wanted, peer) {
+        (Some(ty), Some(HType::Unit)) => {
+            let unwrap = if peer_wrapped {
+                "remove the parentheses around the `()` operand, "
+            } else {
+                ""
+            };
+            (
+                join_step(
+                    &format!(
+                        "call the function as a separate statement first, then use {} as the operand, {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                        operand_article(ty),
+                        operand_article(ty)
+                    ),
+                    &step,
+                ),
+                true,
+            )
+        }
+        (Some(ty), Some(other)) if other != HType::Unit && other != ty => (
+            join_step(
+                &format!(
+                    "call the function as a separate statement first, then use {} as the operand and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
+                    operand_article(ty),
+                    other.name(),
+                    operand_article(ty)
+                ),
+                &step,
+            ),
+            true,
+        ),
+        (None, Some(other)) if other != HType::Unit && other != own => (
+            join_step(
+                &format!(
+                    "call the function as a separate statement first, then use {} here and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
+                    operand_article(own),
+                    other.name(),
+                    operand_article(own)
+                ),
+                &step,
+            ),
+            true,
+        ),
+        (Some(ty), _) => (
+            join_step(
+                &format!(
+                    "call the function as a separate statement first, then use {} here",
+                    operand_article(ty)
+                ),
+                &step,
+            ),
+            false,
+        ),
+        (None, Some(HType::Unit)) => {
+            let unwrap = if peer_wrapped {
+                "remove the parentheses around the `()` operand, "
+            } else {
+                ""
+            };
+            (
+                join_step(
+                    &format!(
+                        "call the function as a separate statement first, {unwrap}call the `()` operand as a statement too, then compare two values of the same type, either `Int` or `Bool`"
+                    ),
+                    &step,
+                ),
+                false,
+            )
+        }
+        (None, Some(ty)) => (
+            join_step(
+                &format!(
+                    "call the function as a separate statement first, then use {} here",
+                    operand_article(ty)
+                ),
+                &step,
+            ),
+            false,
+        ),
+        (None, None) => (
+            join_step(
+                &format!("call the function as a separate statement first, then use a value here"),
+                &step,
+            ),
+            false,
+        ),
+    };
+    Diagnostic::new(
+        codes::E1105,
+        location,
+        "expression produces no value",
+        reason,
+        help,
+    )
+    .with_sibling_operand(names_sibling)
 }
 
 /// Returns "an `Int` expression" or "a `Bool` expression" for an operand

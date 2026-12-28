@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `unit_where_value_in()`'s `Context::OperandCut` arm moved into
+  `unit_where_value_operand_cut()` in `sema/check/diagnostic.rs`, so the
+  unit-value help for an operator operand lives in one named helper;
+  behavior and diagnostics are unchanged.
+
 - `wrong_argument_count()`'s `Context::OperandCut` arm moved into
   `wrong_argument_operand_cut()` in `sema/check/name_diagnostic.rs`, so the
   argument-count help for an operator operand lives in one named helper;

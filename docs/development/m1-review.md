@@ -359,6 +359,9 @@ revision.
 - `function_used_as_value()`'s `Context::OperandCut` arm moved into
   `function_value_operand_cut()` in `sema/check/name_diagnostic.rs` (pure
   move, behavior unchanged).
+- `unit_where_value_in()`'s `Context::OperandCut` arm moved into
+  `unit_where_value_operand_cut()` in `sema/check/diagnostic.rs` (pure
+  move, behavior unchanged).
 - `wrong_argument_count()`'s `Context::OperandCut` arm moved into
   `wrong_argument_operand_cut()` in `sema/check/name_diagnostic.rs` (pure
   move, behavior unchanged).
