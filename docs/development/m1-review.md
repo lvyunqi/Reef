@@ -377,6 +377,11 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `binary_operand_help()` and `binary_operand_result_help()` in
+  `sema/check/operator_diagnostic.rs` return whether their help carries the
+  "or call the function as a separate statement instead" alternative, so
+  `rewrite_statement_alternative()` no longer compares rewritten text with
+  the original to detect a match (behavior unchanged).
 - `eof_help_with_outer()` and the trailing-comma completion in
   `parser/argument_help.rs` take the "names the expression replacement"
   fact from `outer_unit_call_step()` and `unit_call_value_step()` as

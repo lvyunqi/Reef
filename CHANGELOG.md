@@ -1874,6 +1874,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `rewrite_statement_alternative()` in `sema/check/operator_diagnostic.rs`
+  no longer decides whether its rewrite matched by comparing the rewritten
+  text with the original; `binary_operand_help()` and the result-mismatch
+  help return whether the help carries the statement alternative as a third
+  flag, and the rewriter uses it. Output and diagnostics are unchanged.
+
 - The end-of-file outer-argument completion in `parser/argument_help.rs`
   now receives whether an inner step already names replacing the enclosing
   expression as a returned flag (`TrailingCommaMoves::names_replacement`
