@@ -492,6 +492,10 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `binary_operand_result_help()`'s branches moved into
+  `operand_cut_result_help()` and `result_operand_help()`, with
+  `operand_fix_phrase()` shared, in `sema/check/operator_diagnostic.rs` (pure
+  move, behavior unchanged).
 - `eof_trailing_comma_help()` splits into `trailing_comma_suffix()` and
   `trailing_comma_chain()`, and both it and `eof_help_with_outer()` share
   `innermost_call_step()` in `parser/argument_help.rs` (behavior unchanged).
