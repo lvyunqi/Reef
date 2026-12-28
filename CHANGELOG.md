@@ -1880,6 +1880,14 @@ states the new limits and the cleanup rule.
   with the current numbers and the command to regenerate them). Linked
   from the development index and the navigation map.
 
+### Fixed
+
+- `codegen.rs` declares `memcpy` after the string-literal and trap-message
+  data items again: the `generate()` split in #488 had moved `memcpy` ahead
+  of them, which can change the symbol order and so the object bytes. The
+  declaration order now matches the pre-split code (no behavior change
+  intended; object bytes are back to the original order).
+
 ### Changed
 
 - `docs/development/complexity.md`: refreshed the baseline to `a645a1d`
