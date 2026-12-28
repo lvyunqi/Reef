@@ -492,6 +492,10 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `CHANGELOG.md`'s `[Unreleased]` section was consolidated: one `Added`,
+  one `Fixed` and one `Changed` heading, with the complexity-baseline entry
+  and the `memcpy` declaration-order fix folded into the first sections (no
+  entry added or removed).
 - `codegen.rs` declares `memcpy` after the string-literal and trap-message
   data items again, restoring the declaration order the `generate()` split
   in #488 had changed (object bytes keep the original symbol order).
