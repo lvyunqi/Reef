@@ -484,120 +484,7 @@ pub(super) fn print_where_value_in(
         // The operand of an operator whose own result cannot satisfy the
         // surrounding position: name the operand's type, the statement step,
         // and how to make the position valid.
-        Context::OperandCut {
-            wanted,
-            peer,
-            peer_wrapped,
-            result,
-            own,
-            needed,
-            kind,
-            source,
-            produces,
-        } => {
-            let step = outer_need_step(kind, needed, result, source, produces);
-            let reason = match wanted {
-                Some(ty) => format!(
-                    "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
-                    ty.name()
-                ),
-                None => "`print` writes a line and produces no value, so it cannot be an operand."
-                    .to_string(),
-            };
-            // A comparison with a unit sibling must move both calls to
-            // statements and compare two values; with a known value sibling
-            // only this operand is replaced.
-            let (help, names_sibling) = match (wanted, peer) {
-                (Some(ty), Some(HType::Unit)) => {
-                    let unwrap = if peer_wrapped {
-                        "remove the parentheses around the `()` operand, "
-                    } else {
-                        ""
-                    };
-                    (
-                        join_step(
-                            &format!(
-                                "{statement}, then use {} as the operand, {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
-                                operand_article(ty),
-                                operand_article(ty)
-                            ),
-                            &step,
-                        ),
-                        true,
-                    )
-                }
-                (Some(ty), Some(other)) if other != HType::Unit && other != ty => (
-                    join_step(
-                        &format!(
-                            "{statement}, then use {} as the operand and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
-                            operand_article(ty),
-                            other.name(),
-                            operand_article(ty)
-                        ),
-                        &step,
-                    ),
-                    true,
-                ),
-                (Some(ty), _) => (
-                    join_step(
-                        &format!(
-                            "{statement}, then use {} as the operand instead",
-                            operand_article(ty)
-                        ),
-                        &step,
-                    ),
-                    false,
-                ),
-                (None, Some(HType::Unit)) => {
-                    let unwrap = if peer_wrapped {
-                        "remove the parentheses around the `()` operand, "
-                    } else {
-                        ""
-                    };
-                    (
-                        join_step(
-                            &format!(
-                                "{statement}, {unwrap}call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`"
-                            ),
-                            &step,
-                        ),
-                        false,
-                    )
-                }
-                // The repaired side's own type decides the sibling's type,
-                // not the comparison's `Bool` result.
-                (None, Some(ty)) => {
-                    let replacement = if own == HType::Unit { ty } else { own };
-                    (
-                        join_step(
-                            &format!(
-                                "{statement}, then use {} as the operand instead",
-                                operand_article(replacement)
-                            ),
-                            &step,
-                        ),
-                        false,
-                    )
-                }
-                (None, None) => (
-                    join_step(
-                        &format!(
-                            "{statement}, then use a comparable expression as the operand instead"
-                        ),
-                        &step,
-                    ),
-                    false,
-                ),
-            };
-            Diagnostic::new(
-                codes::E1111,
-                location,
-                "`print` cannot be used where a value is required",
-                reason,
-                help,
-            )
-            .with_sibling_operand(names_sibling)
-        }
+        Context::OperandCut { .. } => print_where_value_operand_cut(location, context, statement),
         Context::Init => Diagnostic::new(
             codes::E1111,
             location,
@@ -620,6 +507,132 @@ pub(super) fn print_where_value_in(
         ),
         _ => print_where_value(location),
     }
+}
+
+/// E1111 for a `print` in the operand of an operator whose own result
+/// cannot satisfy the surrounding position: the help names the operand type,
+/// the statement step, and how to make the position valid. A unit or value
+/// sibling is handled as in the other operand positions.
+fn print_where_value_operand_cut(
+    location: Location,
+    context: Context,
+    statement: &str,
+) -> Diagnostic {
+    let Context::OperandCut {
+        wanted,
+        peer,
+        peer_wrapped,
+        result,
+        own,
+        needed,
+        kind,
+        source,
+        produces,
+    } = context
+    else {
+        return print_where_value(location);
+    };
+    let step = outer_need_step(kind, needed, result, source, produces);
+    let reason = match wanted {
+        Some(ty) => format!(
+            "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
+            ty.name()
+        ),
+        None => {
+            "`print` writes a line and produces no value, so it cannot be an operand.".to_string()
+        }
+    };
+    // A comparison with a unit sibling must move both calls to
+    // statements and compare two values; with a known value sibling
+    // only this operand is replaced.
+    let (help, names_sibling) = match (wanted, peer) {
+        (Some(ty), Some(HType::Unit)) => {
+            let unwrap = if peer_wrapped {
+                "remove the parentheses around the `()` operand, "
+            } else {
+                ""
+            };
+            (
+                join_step(
+                    &format!(
+                        "{statement}, then use {} as the operand, {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                        operand_article(ty),
+                        operand_article(ty)
+                    ),
+                    &step,
+                ),
+                true,
+            )
+        }
+        (Some(ty), Some(other)) if other != HType::Unit && other != ty => (
+            join_step(
+                &format!(
+                    "{statement}, then use {} as the operand and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
+                    operand_article(ty),
+                    other.name(),
+                    operand_article(ty)
+                ),
+                &step,
+            ),
+            true,
+        ),
+        (Some(ty), _) => (
+            join_step(
+                &format!(
+                    "{statement}, then use {} as the operand instead",
+                    operand_article(ty)
+                ),
+                &step,
+            ),
+            false,
+        ),
+        (None, Some(HType::Unit)) => {
+            let unwrap = if peer_wrapped {
+                "remove the parentheses around the `()` operand, "
+            } else {
+                ""
+            };
+            (
+                join_step(
+                    &format!(
+                        "{statement}, {unwrap}call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`"
+                    ),
+                    &step,
+                ),
+                false,
+            )
+        }
+        // The repaired side's own type decides the sibling's type,
+        // not the comparison's `Bool` result.
+        (None, Some(ty)) => {
+            let replacement = if own == HType::Unit { ty } else { own };
+            (
+                join_step(
+                    &format!(
+                        "{statement}, then use {} as the operand instead",
+                        operand_article(replacement)
+                    ),
+                    &step,
+                ),
+                false,
+            )
+        }
+        (None, None) => (
+            join_step(
+                &format!("{statement}, then use a comparable expression as the operand instead"),
+                &step,
+            ),
+            false,
+        ),
+    };
+    Diagnostic::new(
+        codes::E1111,
+        location,
+        "`print` cannot be used where a value is required",
+        reason,
+        help,
+    )
+    .with_sibling_operand(names_sibling)
 }
 
 /// E1105 for a unit-valued unannotated `let` initializer. A parenthesised

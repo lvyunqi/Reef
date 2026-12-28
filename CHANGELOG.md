@@ -1874,6 +1874,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `print_where_value_in()`'s operator-operand arm (`Context::OperandCut`)
+  moved into `print_where_value_operand_cut()` in
+  `sema/check/diagnostic.rs`, so the match stays a list of position
+  branches and the operand-cut help lives in one named helper; behavior and
+  diagnostics are unchanged.
+
 - The trailing-comma end-of-file completion moved out of `arguments()`
   into `argument_help::eof_trailing_comma_help`, so `arguments.rs` keeps
   only argument-list parsing and `argument_help.rs` keeps the completion
