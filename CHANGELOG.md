@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `outer_need_step()` in `sema/check.rs` returns a `NeedStep` whose clause no
+  longer carries the sentence's `and ` connective: callers ask for
+  `clause()` or `and_clause()` from structure instead of stripping the
+  prefix off the rendered text with `strip_prefix("and ")` /
+  `trim_start_matches("and ")` (behavior and diagnostics unchanged).
+
 - `eof_completion()` in `parser/eof.rs` no longer builds the trailing
   closers and the append action inline: `eof_closing_parts()` renders the
   clauses and feeds the same closers to an `AppendRepair` accumulator, so the

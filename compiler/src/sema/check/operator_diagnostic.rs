@@ -49,10 +49,7 @@ pub(super) fn bad_unary_operand(
             ..
         } => {
             let step = outer_need_step(kind, needed, outer_result, source, produces);
-            Some((
-                step.strip_prefix("and ").unwrap_or(&step).to_string(),
-                enclosing_wanted,
-            ))
+            Some((step.clause().to_string(), enclosing_wanted))
         }
         _ => None,
     };
@@ -673,7 +670,7 @@ fn binary_operand_result_help(
             _ => binary_source(op),
         };
         let step = outer_need_step(kind, needed, outer_result, outer_source, outer_produces);
-        let step = step.strip_prefix("and ").unwrap_or(&step);
+        let step = step.clause();
         let replace = join_step(
             &format!(
                 "replace the `{symbol}` expression with {} instead, then",
@@ -703,7 +700,7 @@ fn binary_operand_result_help(
         let (_, kind) = outer_value_need(context).unwrap_or((needed, NeedKind::Tail));
         let (source, produces) = binary_source(op);
         let step = outer_need_step(kind, needed, result, source, produces);
-        let step = step.strip_prefix("and ").unwrap_or(&step);
+        let step = step.clause();
         let fix = match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
                 "make both operands `Int`"
@@ -885,14 +882,10 @@ pub(super) fn bad_binary_operands(operands: BinaryOperands, context: Context) ->
     {
         let (source, produces) = binary_source(op);
         let step = outer_need_step(kind, needed, result, source, produces);
-        let step = step
-            .strip_prefix("and ")
-            .unwrap_or(&step)
-            .trim_end_matches('.')
-            .to_string();
+        let step = step.clause();
         let base = help.trim_end_matches('.');
         let base = base.strip_suffix(" instead").unwrap_or(base);
-        help = join_step(&format!("{base}, then"), &step);
+        help = join_step(&format!("{base}, then"), step);
     }
     Diagnostic::new(
         codes::E1104,

@@ -492,6 +492,10 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `outer_need_step()` returns a `NeedStep` whose clause omits the `and `
+  connective; the operand, operator, name and diagnostic builders join it
+  through `clause()` / `and_clause()` instead of stripping the rendered
+  prefix from the sentence (behavior unchanged).
 - `eof_completion()`'s trailing-closers clause building and append-action
   recording moved into `eof_closing_parts()` behind an `AppendRepair`
   accumulator, keeping the completion entry point at 100 lines (behavior

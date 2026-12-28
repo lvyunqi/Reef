@@ -86,7 +86,7 @@ pub(super) fn undefined_variable(location: &Location, name: &str, context: Conte
                         "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type"
                     ),
                 };
-                let step = outer_need_step(kind, needed, result, source, produces);
+                let step = outer_need_step(kind, needed, result, source, produces).and_clause();
                 // The unit sibling is replaced with the type the repaired
                 // inner expression has, not the enclosing operator's own
                 // result: `g() == (missing + 2)` needs an `Int` sibling while
@@ -538,7 +538,7 @@ fn function_value_operand_cut(
     else {
         return (String::new(), false, false);
     };
-    let step = outer_need_step(kind, needed, result, source, produces);
+    let step = outer_need_step(kind, needed, result, source, produces).and_clause();
     let repaired = if own == HType::Unit { result } else { own };
     match wanted {
         Some(wanted) if function_type == wanted && peer == Some(HType::Unit) => {
@@ -764,7 +764,7 @@ fn variable_called_operand_cut(
         return (String::new(), false);
     };
     let mut names_sibling = false;
-    let step = outer_need_step(kind, needed, result, source, produces);
+    let step = outer_need_step(kind, needed, result, source, produces).and_clause();
     let help = match wanted {
         Some(wanted) if variable_type == wanted && peer == Some(HType::Unit) => {
             let unwrap = if peer_wrapped {
@@ -1081,7 +1081,7 @@ pub(super) fn unknown_callee(location: &Location, name: &str, context: Context) 
             produces,
             ..
         } => {
-            let step = outer_need_step(kind, needed, result, source, produces);
+            let step = outer_need_step(kind, needed, result, source, produces).and_clause();
             match wanted {
                 Some(wanted) => join_step(
                     &format!("{declare} `{}` and call it as `{name}(...)`", wanted.name()),
@@ -1169,7 +1169,7 @@ fn wrong_argument_operand_cut(
     };
     let mut names_sibling = false;
     let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-    let step = outer_need_step(kind, needed, result, source, produces);
+    let step = outer_need_step(kind, needed, result, source, produces).and_clause();
     // The comparison's repaired side takes this operator's own result
     // type, not the enclosing comparison's `Bool`.
     let repaired = if own == HType::Unit { result } else { own };

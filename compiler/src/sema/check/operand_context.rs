@@ -181,9 +181,8 @@ fn enclosing_operand_cut_step(context: Context, result: HType) -> Option<HelpCla
         }
         if needed != outer_result {
             let step = outer_need_step(kind, needed, outer_result, source, produces);
-            let step = step.trim_start_matches("and ");
-            if !step.is_empty() {
-                clauses.push(step.trim_end_matches('.').to_string());
+            if !step.clause().is_empty() {
+                clauses.push(step.clause().to_string());
             }
         }
         return Some(HelpClause {
@@ -201,7 +200,7 @@ fn enclosing_operand_cut_step(context: Context, result: HType) -> Option<HelpCla
         // so its step is kept then (REQ-072).
         let inner = enclosing_operand_step(Context::OperandSame(peer, peer_wrapped), result);
         let step = outer_need_step(kind, needed, outer_result, source, produces);
-        let step = step.trim_start_matches("and ");
+        let step = step.clause();
         return match inner {
             Some(inner) => {
                 let names_sibling = inner.names_sibling;
@@ -212,9 +211,7 @@ fn enclosing_operand_cut_step(context: Context, result: HType) -> Option<HelpCla
                     names_sibling,
                 })
             }
-            None if !step.is_empty() => {
-                Some(HelpClause::plain(step.trim_end_matches('.').to_string()))
-            }
+            None if !step.is_empty() => Some(HelpClause::plain(step.to_string())),
             None => None,
         };
     }
@@ -261,7 +258,7 @@ fn enclosing_operand_cut_step(context: Context, result: HType) -> Option<HelpCla
     }
     if needed != outer_result {
         let step = outer_need_step(kind, needed, outer_result, source, produces);
-        clauses.push(step.trim_start_matches("and ").to_string());
+        clauses.push(step.clause().to_string());
     }
     if clauses.is_empty() {
         None

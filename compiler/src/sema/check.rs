@@ -388,6 +388,31 @@ fn join_step(base: &str, step: &str) -> String {
     }
 }
 
+/// The clause an enclosing position still needs once a repaired expression
+/// produces `result` where `needed` is required, kept without the sentence's
+/// connective (`and ` or `, then `) so each caller joins it as its own
+/// sentence needs instead of re-parsing the text. The clause is empty when the
+/// result already fits.
+struct NeedStep {
+    clause: String,
+}
+
+impl NeedStep {
+    /// The clause as a `, then <clause>` step; empty when nothing is left.
+    fn clause(&self) -> &str {
+        &self.clause
+    }
+
+    /// The clause as an `, and <clause>` step, or empty when nothing is left.
+    fn and_clause(&self) -> String {
+        if self.clause.is_empty() {
+            String::new()
+        } else {
+            format!("and {}", self.clause)
+        }
+    }
+}
+
 /// The second half of a help for a name inside an operator operand whose
 /// result cannot satisfy the surrounding position: how to make the position
 /// valid as well as the operand.
@@ -397,63 +422,58 @@ fn outer_need_step(
     result: HType,
     source: &str,
     produces: &str,
-) -> String {
-    match (needed, result) {
+) -> NeedStep {
+    let clause = match (needed, result) {
         (HType::Bool, HType::Int) => match kind {
             NeedKind::Condition => {
-                "and compare the result because a condition needs a `Bool`".to_string()
+                "compare the result because a condition needs a `Bool`".to_string()
             }
-            NeedKind::Expected => {
-                "and compare the result because `Bool` is required here".to_string()
-            }
-            NeedKind::Return => {
-                "and return a value of type `Bool` by comparing the result".to_string()
-            }
+            NeedKind::Expected => "compare the result because `Bool` is required here".to_string(),
+            NeedKind::Return => "return a value of type `Bool` by comparing the result".to_string(),
             NeedKind::Tail => {
-                "and give the function a tail value of type `Bool` by comparing the result"
-                    .to_string()
+                "give the function a tail value of type `Bool` by comparing the result".to_string()
             }
             NeedKind::Operand => {
-                "and compare the result because the operator needs a `Bool` operand".to_string()
+                "compare the result because the operator needs a `Bool` operand".to_string()
             }
         },
         (HType::Int, HType::Bool) => match kind {
             NeedKind::Expected => {
-                format!("and write an `Int` expression instead of {source}, because {produces}")
+                format!("write an `Int` expression instead of {source}, because {produces}")
             }
             NeedKind::Return => {
-                format!("and return a value of type `Int` instead of {source}, because {produces}")
+                format!("return a value of type `Int` instead of {source}, because {produces}")
             }
             NeedKind::Tail => {
                 format!(
-                    "and give the function a tail value of type `Int` instead of {source}, because {produces}"
+                    "give the function a tail value of type `Int` instead of {source}, because {produces}"
                 )
             }
-            NeedKind::Condition => "and write a `Bool` expression instead".to_string(),
+            NeedKind::Condition => "write a `Bool` expression instead".to_string(),
             NeedKind::Operand => {
-                format!("and write an `Int` expression instead of {source}, because {produces}")
+                format!("write an `Int` expression instead of {source}, because {produces}")
             }
         },
         (HType::Unit, HType::Unit) if kind == NeedKind::Return => {
-            "and write `return;` without a value".to_string()
+            "write `return;` without a value".to_string()
         }
         (HType::Unit, _) if kind == NeedKind::Return => {
-            "and write `return;` without a value after printing the result".to_string()
+            "write `return;` without a value after printing the result".to_string()
         }
         (HType::Unit, HType::Unit) => {
-            "and leave the statement in place, because the block's value must be `()`".to_string()
+            "leave the statement in place, because the block's value must be `()`".to_string()
         }
         (HType::Unit, _) => {
-            "and print the result in a statement, because the block's value must be `()`"
-                .to_string()
+            "print the result in a statement, because the block's value must be `()`".to_string()
         }
         // The type already matches the position: nothing is left to change,
         // so no clause is appended instead of restating the same type.
         _ if needed == result => String::new(),
         _ => format!(
-            "and make the expression produce `{}` instead of `{}`",
+            "make the expression produce `{}` instead of `{}`",
             needed.name(),
             result.name()
         ),
-    }
+    };
+    NeedStep { clause }
 }
