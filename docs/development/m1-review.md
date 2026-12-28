@@ -377,6 +377,9 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `Checker::infer()`'s `ExprKind::Binary` arm moved into
+  `Checker::check_binary()` in `sema/check/checker.rs` (pure move, behavior
+  unchanged).
 - `wrong_argument_count()`'s three `Context::OperandSame` arms moved into
   `wrong_argument_operand_same()` in `sema/check/name_diagnostic.rs` (pure
   move, behavior unchanged).
