@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `enclosing_operand_cut_step()` in `sema/check/operand_context.rs`
+  delegates to `cut_wanted_step()`, `cut_same_type_step()`,
+  `cut_sibling_step()` and `cut_repaired()` behind a `CutInfo` struct, so
+  the entry function is a short dispatch (pure move, behavior and
+  diagnostics unchanged).
+
 - `bad_unary_operand()` in `sema/check/operator_diagnostic.rs` delegates
   its help sentence to `unary_operand_help()`, with the enclosing cut step in
   `unary_cut_step()` and its cut branch in `unary_cut_help()`; behavior and
