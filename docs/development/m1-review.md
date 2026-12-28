@@ -496,7 +496,11 @@ revision.
   `(` now records its closing `)` and the owed closers as an append action
   through `eof_help_with_outer_repair()` and
   `eof_help_for_accounted_repair()`; a call that still owes a parameter or a
-  position step stays prose-only (rendered help unchanged).
+  position step stays prose-only (rendered help unchanged). The action is
+  further gated on `append_completes_statement()`: the call must be the
+  statement-like expression itself with its result fitting the position around
+  it, so a unit call in a `let`, an operand, another call's argument or a
+  condition records no action.
 - `eof_help_with_outer_repair()`'s position-step selection and its two
   `format!` sentence builds moved into `enclosing_local_step()` and a
   sentence/paren-count choice in `parser/argument_help.rs` (pure move,

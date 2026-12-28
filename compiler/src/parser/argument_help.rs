@@ -1469,7 +1469,31 @@ impl Parser<'_> {
             &[],
             accounted_parens,
         );
-        (text, if steps_empty { repair } else { None })
+        let appends_to_a_statement = steps_empty && self.append_completes_statement();
+        (text, if appends_to_a_statement { repair } else { None })
+    }
+
+    /// Whether the completion's missing characters are the whole edit: the
+    /// innermost call is the statement-like expression itself (the closer
+    /// directly below its argument list is `Closer::Stmt`), its result fits
+    /// the position around it, and no enclosing call frame or condition is
+    /// open. Every other shape needs an edit beyond closing delimiters: a
+    /// unit-valued call initializing a `let`, feeding another call's
+    /// argument, standing in a condition, or sitting in a value-returning
+    /// function's tail is still rejected after the closers are appended.
+    fn append_completes_statement(&self) -> bool {
+        if self.condition_base().is_some() || self.calls.len() != 1 {
+            return false;
+        }
+        let frame = &self.calls[0];
+        if !matches!(CallStep::of(frame), CallStep::Fits) {
+            return false;
+        }
+        frame
+            .paren_index
+            .checked_sub(1)
+            .and_then(|below| self.open_closers.get(below))
+            == Some(&Closer::Stmt)
     }
 
     /// Adds the argument fixes a trailing comma's end-of-file completion
