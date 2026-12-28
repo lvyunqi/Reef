@@ -1304,6 +1304,91 @@ fn wrong_argument_operand_cut(
     (help, names_sibling)
 }
 
+/// The help for a wrong-argument-count call in an equality operand
+/// position: when the other operand is unit both sides must be fixed, and
+/// when the other operand is unknown or a different type the count fix and
+/// the comparison fix are named together. Returns the help and whether it
+/// already names replacing the sibling operand.
+fn wrong_argument_operand_same(
+    name: &str,
+    expected: usize,
+    plural: &str,
+    callee_return: HType,
+    other: Option<HType>,
+    peer_wrapped: bool,
+) -> (String, bool) {
+    let mut names_sibling = false;
+    let help = match other {
+        Some(ty) if ty != HType::Unit => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == ty {
+                format!("{call}.")
+            } else if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then compare {} value, because the function returns no value.",
+                    type_article(ty)
+                )
+            } else {
+                names_sibling = true;
+                format!(
+                    "{call}, then compare its `{}` result with another `{}` expression, because both operands must have the same type.",
+                    callee_return.name(),
+                    callee_return.name()
+                )
+            }
+        }
+        // The other operand of `==` or `!=` is unit: unit can never be an
+        // operand, so fixing the count alone still leaves the comparison
+        // rejected (E1104). The help names both steps, because following
+        // only the first one leaves the program rejected (REQ-072).
+        Some(HType::Unit) => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == HType::Unit {
+                if peer_wrapped {
+                    format!(
+                        "{call}, remove the parentheses around the `()` operand, call both it and the call as statements first, and compare two values of the same type, because unit cannot be an operand of `==` or `!=`."
+                    )
+                } else {
+                    format!(
+                        "{call}, call both it and the `()` operand as statements first, and compare two values of the same type, because unit cannot be an operand of `==` or `!=`."
+                    )
+                }
+            } else {
+                let value = if callee_return == HType::Int {
+                    "an `Int` value"
+                } else {
+                    "a `Bool` value"
+                };
+                format!(
+                    "{call} to produce {value}, and replace the `()` operand with {}, because unit cannot be an operand of `==` or `!=`.",
+                    operand_article(callee_return)
+                )
+            }
+        }
+        // Left side of `==` or `!=` before the other type is known: a unit
+        // callee still fails as an operand after the count is fixed, and so
+        // does a value callee when the other side has another type. The help
+        // names both steps, because following only the count leaves the
+        // comparison rejected (REQ-072).
+        None => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then compare two values of the same type, either `Int` or `Bool`, because the function returns no value and unit cannot be an operand of `==` or `!=`."
+                )
+            } else {
+                names_sibling = true;
+                format!(
+                    "{call}, then compare its `{}` result with another `{}` expression, because both operands must have the same type.",
+                    callee_return.name(),
+                    callee_return.name()
+                )
+            }
+        }
+    };
+    (help, names_sibling)
+}
+
 pub(super) fn wrong_argument_count(
     location: &Location,
     name: &str,
@@ -1422,51 +1507,11 @@ pub(super) fn wrong_argument_count(
                 )
             }
         }
-        Context::OperandSame(Some(ty), _) if ty != HType::Unit => {
-            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            if callee_return == ty {
-                format!("{call}.")
-            } else if callee_return == HType::Unit {
-                format!(
-                    "{call} and call it as a statement first, then compare {} value, because the function returns no value.",
-                    type_article(ty)
-                )
-            } else {
-                names_sibling = true;
-                format!(
-                    "{call}, then compare its `{}` result with another `{}` expression, because both operands must have the same type.",
-                    callee_return.name(),
-                    callee_return.name()
-                )
-            }
-        }
-        // The other operand of `==` or `!=` is unit: unit can never be an
-        // operand, so fixing the count alone still leaves the comparison
-        // rejected (E1104). The help names both steps, because following
-        // only the first one leaves the program rejected (REQ-072).
-        Context::OperandSame(Some(HType::Unit), peer_wrapped) => {
-            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            if callee_return == HType::Unit {
-                if peer_wrapped {
-                    format!(
-                        "{call}, remove the parentheses around the `()` operand, call both it and the call as statements first, and compare two values of the same type, because unit cannot be an operand of `==` or `!=`."
-                    )
-                } else {
-                    format!(
-                        "{call}, call both it and the `()` operand as statements first, and compare two values of the same type, because unit cannot be an operand of `==` or `!=`."
-                    )
-                }
-            } else {
-                let value = if callee_return == HType::Int {
-                    "an `Int` value"
-                } else {
-                    "a `Bool` value"
-                };
-                format!(
-                    "{call} to produce {value}, and replace the `()` operand with {}, because unit cannot be an operand of `==` or `!=`.",
-                    operand_article(callee_return)
-                )
-            }
+        Context::OperandSame(other, wrapped) => {
+            let (help, sibling) =
+                wrong_argument_operand_same(name, expected, plural, callee_return, other, wrapped);
+            names_sibling = sibling;
+            help
         }
         // An unconstrained value position (an unannotated `let` initializer
         // or a `print` argument) accepts any value type, but not unit: after
@@ -1479,26 +1524,6 @@ pub(super) fn wrong_argument_count(
                 )
             } else {
                 format!("{call}.")
-            }
-        }
-        // Left side of `==` or `!=` before the other type is known: a unit
-        // callee still fails as an operand after the count is fixed, and so
-        // does a value callee when the other side has another type. The help
-        // names both steps, because following only the count leaves the
-        // comparison rejected (REQ-072).
-        Context::OperandSame(None, _) => {
-            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            if callee_return == HType::Unit {
-                format!(
-                    "{call} and call it as a statement first, then compare two values of the same type, either `Int` or `Bool`, because the function returns no value and unit cannot be an operand of `==` or `!=`."
-                )
-            } else {
-                names_sibling = true;
-                format!(
-                    "{call}, then compare its `{}` result with another `{}` expression, because both operands must have the same type.",
-                    callee_return.name(),
-                    callee_return.name()
-                )
             }
         }
         // An operand of an operator whose own result cannot satisfy the
