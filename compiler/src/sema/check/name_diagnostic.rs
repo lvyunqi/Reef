@@ -1151,6 +1151,9 @@ fn variable_called_as_function_init(
     )
 }
 
+/// E1002: a call whose callee name is not a declared function, with the help
+/// for the surrounding position and whether it already names replacing the
+/// other operand of an enclosing comparison.
 pub(super) fn unknown_callee(location: &Location, name: &str, context: Context) -> Diagnostic {
     // Declaring the function or fixing the name is the first step; when the
     // position needs a particular type or the callee cannot satisfy it, the
@@ -1158,117 +1161,46 @@ pub(super) fn unknown_callee(location: &Location, name: &str, context: Context) 
     // condition, a statement form where a value is needed
     // without a type, and the bare `return;` in a unit function.
     let declare = "declare the function at the top level with a return type of";
-    // Set by an arm whose help names replacing the other operand or both
-    // operands of an enclosing comparison; later steps read the fact.
-    let mut names_sibling = false;
-    let help = match context {
-        Context::Return(HType::Unit) => {
-            // In a function that returns nothing, no user function's result
-            // can be returned directly: a unit callee is E1105 and a value
-            // callee is E1101, so declaring the function and dropping the
-            // return value are both needed.
+    let (help, names_sibling) = match context {
+        Context::Return(needed) => (unknown_callee_return(name, needed), false),
+        Context::Tail(expected) if expected != HType::Unit => {
+            (unknown_callee_tail(name, expected), false)
+        }
+        Context::Expected(expected) if expected != HType::Unit => {
+            (unknown_callee_expected(name, expected), false)
+        }
+        Context::Condition => (unknown_callee_condition(name), false),
+        Context::Operand(wanted) => (unknown_callee_operand(name, wanted), false),
+        Context::OperandSame(other, _) => unknown_callee_operand_same(name, other),
+        Context::OperandCut { .. } => unknown_callee_operand_cut(name, context),
+        Context::Value => (
             format!(
-                "declare the function at the top level and call it as a statement `{name}(...);` before a bare `return;`, or remove the unused call and write `return;`."
-            )
-        }
-        Context::Return(needed) => format!(
-            "{declare} `{}` and call it as `{name}(...);` after the return, or pass it as the value of `return`.",
-            needed.name()
+                "{declare} a value type and call it as `{name}(...)`, or call it as a statement `{name}(...);`."
+            ),
+            false,
         ),
-        Context::Tail(expected) if expected != HType::Unit => format!(
-            "{declare} `{}` and call it as `{name}(...)`, or call it as a statement and give a tail value of type `{}`.",
-            expected.name(),
-            expected.name()
-        ),
-        Context::Expected(expected) if expected != HType::Unit => format!(
-            "{declare} `{}` and call it as `{name}(...)`, or declare it to return nothing and use a value of type `{}` instead.",
-            expected.name(),
-            expected.name()
-        ),
-        Context::Condition => format!(
-            "{declare} `Bool` and call it as `{name}(...)`, or `Int` and compare the result as in `{name}(...) > 0`, because a condition needs a `Bool`."
-        ),
-        Context::Operand(wanted) => format!(
-            "{declare} `{}` and call it as `{name}(...)` to produce the operand, because the operator needs `{}`.",
-            wanted.name(),
-            wanted.name()
-        ),
-        Context::OperandSame(Some(ty), _) if ty != HType::Unit => {
-            names_sibling = true;
+        Context::Init => (
             format!(
-                "{declare} `{}` and call it as `{name}(...)`, because the other operand has type `{}` and both operands of `==` or `!=` must have the same type.",
-                ty.name(),
-                ty.name()
-            )
-        }
-        Context::OperandSame(Some(HType::Unit), _) => format!(
-            "{declare} `Int` or `Bool` and call it as `{name}(...)`, and replace the `()` operand, because unit cannot be an operand of `==` or `!=`."
+                "{declare} a value type and call it as `{name}(...)` to initialize the variable, or declare it to return nothing and call it as a statement `{name}(...);` first and then initialize the variable with a value such as `0`."
+            ),
+            false,
         ),
-        Context::OperandSame(None, _) => {
-            names_sibling = true;
+        Context::ExpectedInit(expected) => (
             format!(
-                "{declare} `Int` or `Bool` and call it as `{name}(...)` so both operands have the same type."
-            )
+                "{declare} `{}` and call it as `{name}(...)` to initialize the variable, or declare it to return nothing and call it as a statement `{name}(...);` first and then initialize the variable with a value of type `{}` such as `{}`.",
+                expected.name(),
+                expected.name(),
+                sample_value(expected)
+            ),
+            false,
+        ),
+        Context::Expected(HType::Unit) | Context::Tail(HType::Unit) => {
+            (unknown_callee_unit_position(name), false)
         }
-        Context::OperandCut {
-            wanted,
-            peer,
-            result,
-            needed,
-            kind,
-            source,
-            produces,
-            ..
-        } => {
-            let step = outer_need_step(kind, needed, result, source, produces).and_clause();
-            match wanted {
-                Some(wanted) => join_step(
-                    &format!("{declare} `{}` and call it as `{name}(...)`", wanted.name()),
-                    &step,
-                ),
-                None if peer == Some(HType::Unit) => join_step(
-                    &format!(
-                        "{declare} `Int` or `Bool` and call it as `{name}(...)`, and replace the `()` operand with a value of the same type"
-                    ),
-                    &step,
-                ),
-                None if let Some(ty) = peer => {
-                    names_sibling = true;
-                    join_step(
-                        &format!(
-                            "{declare} `{}` and call it as `{name}(...)`, or declare it to return the other operand's type",
-                            ty.name()
-                        ),
-                        &step,
-                    )
-                }
-                None => join_step(
-                    &format!("{declare} `Int` or `Bool` and call it as `{name}(...)`"),
-                    &step,
-                ),
-            }
-        }
-        Context::Value => format!(
-            "{declare} a value type and call it as `{name}(...)`, or call it as a statement `{name}(...);`."
+        Context::Expected(_) | Context::Tail(_) | Context::Discarded => (
+            "declare the function at the top level, or fix the spelling of the name.".to_string(),
+            false,
         ),
-        Context::Init => format!(
-            "{declare} a value type and call it as `{name}(...)` to initialize the variable, or declare it to return nothing and call it as a statement `{name}(...);` first and then initialize the variable with a value such as `0`."
-        ),
-        Context::ExpectedInit(expected) => format!(
-            "{declare} `{}` and call it as `{name}(...)` to initialize the variable, or declare it to return nothing and call it as a statement `{name}(...);` first and then initialize the variable with a value of type `{}` such as `{}`.",
-            expected.name(),
-            expected.name(),
-            sample_value(expected)
-        ),
-        Context::Expected(HType::Unit) | Context::Tail(HType::Unit) => format!(
-            "declare the function at the top level to return nothing and call it as a statement `{name}(...);`, or declare it to return a value type and print the result in a statement."
-        ),
-        Context::Expected(_)
-        | Context::Tail(_)
-        | Context::OperandSame(Some(_), _)
-        | Context::Discarded => {
-            "declare the function at the top level, or fix the spelling of the name.".to_string()
-        }
     };
     Diagnostic::new(
         codes::E1002,
@@ -1278,6 +1210,157 @@ pub(super) fn unknown_callee(location: &Location, name: &str, context: Context) 
         help,
     )
     .with_sibling_operand(names_sibling)
+}
+
+/// The E1002 help in a `return` value position: a unit function names the
+/// statement before a bare `return;`, a value function names the return type
+/// and either form of the call.
+fn unknown_callee_return(name: &str, needed: HType) -> String {
+    let declare = "declare the function at the top level with a return type of";
+    if needed == HType::Unit {
+        // In a function that returns nothing, no user function's result
+        // can be returned directly: a unit callee is E1105 and a value
+        // callee is E1101, so declaring the function and dropping the
+        // return value are both needed.
+        format!(
+            "declare the function at the top level and call it as a statement `{name}(...);` before a bare `return;`, or remove the unused call and write `return;`."
+        )
+    } else {
+        format!(
+            "{declare} `{}` and call it as `{name}(...);` after the return, or pass it as the value of `return`.",
+            needed.name()
+        )
+    }
+}
+
+/// The E1002 help in a function's tail value position.
+fn unknown_callee_tail(name: &str, expected: HType) -> String {
+    let declare = "declare the function at the top level with a return type of";
+    format!(
+        "{declare} `{}` and call it as `{name}(...)`, or call it as a statement and give a tail value of type `{}`.",
+        expected.name(),
+        expected.name()
+    )
+}
+
+/// The E1002 help in a position with an explicit expected value type.
+fn unknown_callee_expected(name: &str, expected: HType) -> String {
+    let declare = "declare the function at the top level with a return type of";
+    format!(
+        "{declare} `{}` and call it as `{name}(...)`, or declare it to return nothing and use a value of type `{}` instead.",
+        expected.name(),
+        expected.name()
+    )
+}
+
+/// The E1002 help in a condition position.
+fn unknown_callee_condition(name: &str) -> String {
+    let declare = "declare the function at the top level with a return type of";
+    format!(
+        "{declare} `Bool` and call it as `{name}(...)`, or `Int` and compare the result as in `{name}(...) > 0`, because a condition needs a `Bool`."
+    )
+}
+
+/// The E1002 help as an operand of an operator that requires `wanted`.
+fn unknown_callee_operand(name: &str, wanted: HType) -> String {
+    let declare = "declare the function at the top level with a return type of";
+    format!(
+        "{declare} `{}` and call it as `{name}(...)` to produce the operand, because the operator needs `{}`.",
+        wanted.name(),
+        wanted.name()
+    )
+}
+
+/// The E1002 help as an operand of `==` or `!=`, with whether it names
+/// replacing the other operand.
+fn unknown_callee_operand_same(name: &str, other: Option<HType>) -> (String, bool) {
+    let declare = "declare the function at the top level with a return type of";
+    match other {
+        Some(HType::Unit) => (
+            format!(
+                "{declare} `Int` or `Bool` and call it as `{name}(...)`, and replace the `()` operand, because unit cannot be an operand of `==` or `!=`."
+            ),
+            false,
+        ),
+        Some(ty) => (
+            format!(
+                "{declare} `{}` and call it as `{name}(...)`, because the other operand has type `{}` and both operands of `==` or `!=` must have the same type.",
+                ty.name(),
+                ty.name()
+            ),
+            true,
+        ),
+        None => (
+            format!(
+                "{declare} `Int` or `Bool` and call it as `{name}(...)` so both operands have the same type."
+            ),
+            true,
+        ),
+    }
+}
+
+/// The E1002 help in an operand cut where the operator's result cannot
+/// satisfy the surrounding position; returns the help and whether it names
+/// replacing the other operand.
+fn unknown_callee_operand_cut(name: &str, context: Context) -> (String, bool) {
+    let Context::OperandCut {
+        wanted,
+        peer,
+        result,
+        needed,
+        kind,
+        source,
+        produces,
+        ..
+    } = context
+    else {
+        return (String::new(), false);
+    };
+    let declare = "declare the function at the top level with a return type of";
+    let step = outer_need_step(kind, needed, result, source, produces).and_clause();
+    match wanted {
+        Some(wanted) => (
+            join_step(
+                &format!("{declare} `{}` and call it as `{name}(...)`", wanted.name()),
+                &step,
+            ),
+            false,
+        ),
+        None if peer == Some(HType::Unit) => (
+            join_step(
+                &format!(
+                    "{declare} `Int` or `Bool` and call it as `{name}(...)`, and replace the `()` operand with a value of the same type"
+                ),
+                &step,
+            ),
+            false,
+        ),
+        None if let Some(ty) = peer => (
+            join_step(
+                &format!(
+                    "{declare} `{}` and call it as `{name}(...)`, or declare it to return the other operand's type",
+                    ty.name()
+                ),
+                &step,
+            ),
+            true,
+        ),
+        None => (
+            join_step(
+                &format!("{declare} `Int` or `Bool` and call it as `{name}(...)`"),
+                &step,
+            ),
+            false,
+        ),
+    }
+}
+
+/// The E1002 help in a valued unit position: declare the function to return
+/// nothing and call it as a statement, or return a value and print it.
+fn unknown_callee_unit_position(name: &str) -> String {
+    format!(
+        "declare the function at the top level to return nothing and call it as a statement `{name}(...);`, or declare it to return a value type and print the result in a statement."
+    )
 }
 
 /// The help for a wrong-argument-count call in the operand of an operator

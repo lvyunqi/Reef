@@ -1882,6 +1882,15 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `unknown_callee()` in `sema/check/name_diagnostic.rs` delegates its
+  `Return`, `Tail`, `Expected`, `Condition`, `Operand`, `OperandSame`,
+  `OperandCut` and unit-position arms to `unknown_callee_return()`,
+  `unknown_callee_tail()`, `unknown_callee_expected()`,
+  `unknown_callee_condition()`, `unknown_callee_operand()`,
+  `unknown_callee_operand_same()`, `unknown_callee_operand_cut()` and
+  `unknown_callee_unit_position()` (pure move, behavior and diagnostics
+  unchanged).
+
 - `operand_diagnostic` builders in `sema/check/operator_diagnostic.rs`
   carry the statement-alternative clause as an `Alternative` enum on
   `OperandHelp` (the sentence body ends at the comma or semicolon), so

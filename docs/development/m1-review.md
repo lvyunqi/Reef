@@ -492,6 +492,13 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `unknown_callee()`'s `Return`, `Tail`, `Expected`, `Condition`, `Operand`,
+  `OperandSame`, `OperandCut` and unit-position arms moved into
+  `unknown_callee_return()`, `unknown_callee_tail()`,
+  `unknown_callee_expected()`, `unknown_callee_condition()`,
+  `unknown_callee_operand()`, `unknown_callee_operand_same()`,
+  `unknown_callee_operand_cut()` and `unknown_callee_unit_position()` in
+  `sema/check/name_diagnostic.rs` (pure move, behavior unchanged).
 - `binary_operand_help()` and `result_operand_help()` carry the
   statement-alternative clause as an `Alternative` enum on `OperandHelp` in
   `sema/check/operator_diagnostic.rs`, and `rewrite_statement_alternative()`
