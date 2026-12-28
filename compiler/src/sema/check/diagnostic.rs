@@ -834,119 +834,14 @@ pub(super) fn print_where_value(location: Location) -> Diagnostic {
 
 pub(super) fn string_outside_print(location: Location, context: Context) -> Diagnostic {
     let reason = "a string literal is not a value in Reef and may appear only directly as an argument of `print`.";
-    let unit_return = context == Context::Return(HType::Unit);
-    let print_text =
-        "a string is not a value; print the text with `print(\"...\");` as a statement,";
-    // Set by an arm whose help names replacing the other operand or both
-    // operands of an enclosing comparison; later steps read the fact.
-    let mut names_sibling = false;
-    let help = if unit_return {
-        "a unit function returns with `return;`; print the text in a statement `print(\"...\");` before returning."
-            .to_string()
+    let (help, names_sibling) = if context == Context::Return(HType::Unit) {
+        (
+            "a unit function returns with `return;`; print the text in a statement `print(\"...\");` before returning."
+                .to_string(),
+            false,
+        )
     } else {
-        match context {
-            Context::Expected(HType::Unit) => {
-                "remove the string from the end of the block, or print it with `print(\"...\");` as a statement."
-                    .to_string()
-            }
-            Context::Tail(expected) => format!(
-                "a string is not a value; print the text with `print(\"...\");` as a statement, then give the function a tail value of type `{}` or an explicit `return`.",
-                expected.name()
-            ),
-            Context::Condition => {
-                "a string is not a value; print the text in a separate statement first, then write a `Bool` condition such as `0 < 1`."
-                    .to_string()
-            }
-            Context::Init => {
-                "a string is not a value; print the text with `print(\"...\");` as a statement first, then initialize the variable with a value such as `0`."
-                    .to_string()
-            }
-            Context::ExpectedInit(expected) => format!(
-                "{print_text} then initialize the variable with a value of type `{}` such as `{}`.",
-                expected.name(),
-                sample_value(expected)
-            ),
-            Context::Operand(wanted) => format!(
-                "a string is not a value; use {} operand, or print the text with `print(...);` as a statement first, then use {} operand.",
-                type_article(wanted),
-                type_article(wanted)
-            ),
-            Context::OperandSame(Some(HType::Unit), wrapped) => {
-                if wrapped {
-                    "a string is not a value; print the text with `print(\"...\");` as a statement, remove the parentheses around the `()` operand, call the unit function as a statement, and compare two values of the same type, either `Int` or `Bool`.".to_string()
-                } else {
-                    "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement, and compare two values of the same type, either `Int` or `Bool`.".to_string()
-                }
-            }
-            Context::OperandSame(Some(ty), _) => format!(
-                "a string is not a value; use {} operand, or print the text with `print(...);` as a statement first and then use {} operand.",
-                type_article(ty),
-                type_article(ty)
-            ),
-            Context::OperandSame(None, _) => "a string is not a value; print the text with `print(\"...\");` as a statement, then compare two values of the same type, either `Int` or `Bool`.".to_string(),
-            Context::Expected(expected) => format!(
-                "{print_text} then supply a value of type `{}` here.",
-                expected.name()
-            ),
-            Context::Return(needed) if needed != HType::Unit => format!(
-                "{print_text} then return a value of type `{}`.",
-                needed.name()
-            ),
-            Context::OperandCut {
-                wanted,
-                peer,
-                peer_wrapped,
-                result,
-                own: _,
-                needed,
-                kind,
-                source,
-                produces,
-            } => {
-                // The operand's type alone cannot fix the surrounding
-                // position: the operator produces `result` while the
-                // position needs `needed`, so the help names both edits.
-                // A unit or value peer still needs its own replacement
-                // , and a grouped peer is unwrapped before
-                // it moves to a statement.
-                let step = outer_need_step(kind, needed, result, source, produces).and_clause();
-                match (wanted, peer) {
-                    (Some(ty), Some(peer_ty)) if peer_ty != HType::Unit && peer_ty != ty => {
-                        names_sibling = true;
-                        join_step(&format!(
-                            "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} here and change the other {} operand to {} so both operands of `==` or `!=` have the same type",
-                            operand_article(ty),
-                            peer_ty.name(),
-                            ty.name()
-                        ), &step)
-                    }
-                    (None, Some(HType::Unit)) if peer_wrapped => join_step(
-                        "a string is not a value; print the text with `print(\"...\");` as a statement, remove the parentheses around the `()` operand, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`",
-                        &step,
-                    ),
-                    (None, Some(HType::Unit)) => join_step(
-                        "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`",
-                        &step,
-                    ),
-                    (None, Some(ty)) => join_step(&format!(
-                        "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} instead and compare the two values",
-                        operand_article(ty)
-                    ), &step),
-                    (Some(ty), _) => join_step(&format!(
-                        "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} here",
-                        operand_article(ty)
-                    ), &step),
-                    (None, None) => join_step(
-                        "a string is not a value; print the text with `print(\"...\");` as a statement, then use an `Int` or `Bool` value here and compare the two values",
-                        &step,
-                    ),
-                }
-            }
-            _ => {
-                "move the string into a `print` argument, or use an `Int` or `Bool` value here."
-                    .to_string()
-            }
-        }
+        string_outside_print_help(context)
     };
     Diagnostic::new(
         codes::E1109,
@@ -956,6 +851,158 @@ pub(super) fn string_outside_print(location: Location, context: Context) -> Diag
         help,
     )
     .with_sibling_operand(names_sibling)
+}
+
+/// The E1109 help for a string in `context` outside a unit `return`, with
+/// whether it already names replacing the other operand of an enclosing
+/// comparison.
+fn string_outside_print_help(context: Context) -> (String, bool) {
+    let print_text =
+        "a string is not a value; print the text with `print(\"...\");` as a statement,";
+    // Set by an arm whose help names replacing the other operand or both
+    // operands of an enclosing comparison; later steps read the fact.
+    let mut names_sibling = false;
+    let help = match context {
+        Context::Expected(HType::Unit) => {
+            "remove the string from the end of the block, or print it with `print(\"...\");` as a statement."
+                .to_string()
+        }
+        Context::Tail(expected) => format!(
+            "a string is not a value; print the text with `print(\"...\");` as a statement, then give the function a tail value of type `{}` or an explicit `return`.",
+            expected.name()
+        ),
+        Context::Condition => {
+            "a string is not a value; print the text in a separate statement first, then write a `Bool` condition such as `0 < 1`."
+                .to_string()
+        }
+        Context::Init => {
+            "a string is not a value; print the text with `print(\"...\");` as a statement first, then initialize the variable with a value such as `0`."
+                .to_string()
+        }
+        Context::ExpectedInit(expected) => format!(
+            "{print_text} then initialize the variable with a value of type `{}` such as `{}`.",
+            expected.name(),
+            sample_value(expected)
+        ),
+        Context::Operand(wanted) => format!(
+            "a string is not a value; use {} operand, or print the text with `print(...);` as a statement first, then use {} operand.",
+            type_article(wanted),
+            type_article(wanted)
+        ),
+        Context::OperandSame(Some(HType::Unit), wrapped) => {
+            if wrapped {
+                "a string is not a value; print the text with `print(\"...\");` as a statement, remove the parentheses around the `()` operand, call the unit function as a statement, and compare two values of the same type, either `Int` or `Bool`.".to_string()
+            } else {
+                "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement, and compare two values of the same type, either `Int` or `Bool`.".to_string()
+            }
+        }
+        Context::OperandSame(Some(ty), _) => format!(
+            "a string is not a value; use {} operand, or print the text with `print(...);` as a statement first and then use {} operand.",
+            type_article(ty),
+            type_article(ty)
+        ),
+        Context::OperandSame(None, _) => "a string is not a value; print the text with `print(\"...\");` as a statement, then compare two values of the same type, either `Int` or `Bool`.".to_string(),
+        Context::Expected(expected) => format!(
+            "{print_text} then supply a value of type `{}` here.",
+            expected.name()
+        ),
+        Context::Return(needed) if needed != HType::Unit => format!(
+            "{print_text} then return a value of type `{}`.",
+            needed.name()
+        ),
+        Context::OperandCut { .. } => {
+            let (help, sibling) = string_outside_print_operand_cut(context);
+            names_sibling = sibling;
+            help
+        }
+        _ => {
+            "move the string into a `print` argument, or use an `Int` or `Bool` value here."
+                .to_string()
+        }
+    };
+    (help, names_sibling)
+}
+
+/// The E1109 help in an operand cut where the operator's result cannot
+/// satisfy the surrounding position; returns the help and whether it names
+/// replacing the other operand.
+fn string_outside_print_operand_cut(context: Context) -> (String, bool) {
+    let Context::OperandCut {
+        wanted,
+        peer,
+        peer_wrapped,
+        result,
+        own: _,
+        needed,
+        kind,
+        source,
+        produces,
+    } = context
+    else {
+        return (String::new(), false);
+    };
+    // The operand's type alone cannot fix the surrounding
+    // position: the operator produces `result` while the
+    // position needs `needed`, so the help names both edits.
+    // A unit or value peer still needs its own replacement
+    // , and a grouped peer is unwrapped before
+    // it moves to a statement.
+    let step = outer_need_step(kind, needed, result, source, produces).and_clause();
+    match (wanted, peer) {
+        (Some(ty), Some(peer_ty)) if peer_ty != HType::Unit && peer_ty != ty => (
+            join_step(
+                &format!(
+                    "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} here and change the other {} operand to {} so both operands of `==` or `!=` have the same type",
+                    operand_article(ty),
+                    peer_ty.name(),
+                    ty.name()
+                ),
+                &step,
+            ),
+            true,
+        ),
+        (None, Some(HType::Unit)) if peer_wrapped => (
+            join_step(
+                "a string is not a value; print the text with `print(\"...\");` as a statement, remove the parentheses around the `()` operand, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`",
+                &step,
+            ),
+            false,
+        ),
+        (None, Some(HType::Unit)) => (
+            join_step(
+                "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`",
+                &step,
+            ),
+            false,
+        ),
+        (None, Some(ty)) => (
+            join_step(
+                &format!(
+                    "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} instead and compare the two values",
+                    operand_article(ty)
+                ),
+                &step,
+            ),
+            false,
+        ),
+        (Some(ty), _) => (
+            join_step(
+                &format!(
+                    "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} here",
+                    operand_article(ty)
+                ),
+                &step,
+            ),
+            false,
+        ),
+        (None, None) => (
+            join_step(
+                "a string is not a value; print the text with `print(\"...\");` as a statement, then use an `Int` or `Bool` value here and compare the two values",
+                &step,
+            ),
+            false,
+        ),
+    }
 }
 
 pub(super) fn non_bool_condition(location: Location, keyword: &str, found: HType) -> Diagnostic {
