@@ -671,7 +671,7 @@ impl Checker<'_> {
         if sibling == wanted || sibling == HType::Unit {
             return;
         }
-        if diagnostic.help.contains("other operand") || diagnostic.help.contains("both operands") {
+        if diagnostic.sibling_operand {
             return;
         }
         let replacement = match wanted {
@@ -683,6 +683,7 @@ impl Checker<'_> {
         diagnostic.help = format!(
             "{help}, and replace the other operand of the enclosing operator with {replacement}."
         );
+        diagnostic.sibling_operand = true;
     }
 
     /// Appends the enclosing position's edit to a diagnostic raised inside
@@ -702,8 +703,17 @@ impl Checker<'_> {
                 | codes::E1109
                 | codes::E1111
         );
-        let clause = enclosing_operand_step(self.context, result)
-            .or_else(|| enclosing_position_step(self.context, result));
+        // A sibling clause from the enclosing comparison already names the
+        // other operand or both operands, so remember that fact for later
+        // help steps instead of reading the sentence.
+        let mut names_sibling = false;
+        let clause = match enclosing_operand_step(self.context, result) {
+            Some(clause) => {
+                names_sibling = clause.names_sibling;
+                Some(clause.text)
+            }
+            None => enclosing_position_step(self.context, result),
+        };
         let unit_position = matches!(
             self.context,
             Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
@@ -722,6 +732,9 @@ impl Checker<'_> {
         if let Some(clause) = clause {
             let help = diagnostic.help.trim_end_matches('.');
             diagnostic.help = format!("{help}, and {clause}.");
+        }
+        if names_sibling {
+            diagnostic.sibling_operand = true;
         }
         diagnostic
     }
@@ -793,9 +806,7 @@ impl Checker<'_> {
                     match self.expected(arg, *param_type) {
                         Ok(value) => checked.push(value),
                         Err(mut diagnostic) => {
-                            if diagnostic.code == codes::E1008
-                                && diagnostic.help.contains("returns no value")
-                            {
+                            if diagnostic.code == codes::E1008 && diagnostic.unit_function {
                                 let help = diagnostic.help.trim_end_matches('.');
                                 diagnostic.help = format!(
                                     "{help}, then pass a value of type `{}` such as `{}` to `{name}`.",
