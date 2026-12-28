@@ -190,6 +190,7 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
                     "{unwrap}call both operands as statements first and compare two values of the same type, because neither `()` operand can be compared."
                 ),
             )
+            .with_sibling_operand(true)
         }
         Context::OperandCut {
             wanted,
@@ -213,46 +214,58 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
                         .to_string()
                 }
             };
-            let help = match (wanted, peer) {
+            let (help, names_sibling) = match (wanted, peer) {
                 (Some(ty), Some(HType::Unit)) => {
                     let unwrap = if peer_wrapped {
                         "remove the parentheses around the `()` operand, "
                     } else {
                         ""
                     };
+                    (
+                        join_step(
+                            &format!(
+                                "call the function as a separate statement first, then use {} as the operand, {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                                operand_article(ty),
+                                operand_article(ty)
+                            ),
+                            &step,
+                        ),
+                        true,
+                    )
+                }
+                (Some(ty), Some(other)) if other != HType::Unit && other != ty => (
                     join_step(
                         &format!(
-                            "call the function as a separate statement first, then use {} as the operand, {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                            "call the function as a separate statement first, then use {} as the operand and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
                             operand_article(ty),
+                            other.name(),
                             operand_article(ty)
                         ),
                         &step,
-                    )
-                }
-                (Some(ty), Some(other)) if other != HType::Unit && other != ty => join_step(
-                    &format!(
-                        "call the function as a separate statement first, then use {} as the operand and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
-                        operand_article(ty),
-                        other.name(),
-                        operand_article(ty)
                     ),
-                    &step,
+                    true,
                 ),
-                (None, Some(other)) if other != HType::Unit && other != own => join_step(
-                    &format!(
-                        "call the function as a separate statement first, then use {} here and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
-                        operand_article(own),
-                        other.name(),
-                        operand_article(own)
+                (None, Some(other)) if other != HType::Unit && other != own => (
+                    join_step(
+                        &format!(
+                            "call the function as a separate statement first, then use {} here and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
+                            operand_article(own),
+                            other.name(),
+                            operand_article(own)
+                        ),
+                        &step,
                     ),
-                    &step,
+                    true,
                 ),
-                (Some(ty), _) => join_step(
-                    &format!(
-                        "call the function as a separate statement first, then use {} here",
-                        operand_article(ty)
+                (Some(ty), _) => (
+                    join_step(
+                        &format!(
+                            "call the function as a separate statement first, then use {} here",
+                            operand_article(ty)
+                        ),
+                        &step,
                     ),
-                    &step,
+                    false,
                 ),
                 (None, Some(HType::Unit)) => {
                     let unwrap = if peer_wrapped {
@@ -260,25 +273,34 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
                     } else {
                         ""
                     };
-                    join_step(
-                        &format!(
-                            "call the function as a separate statement first, {unwrap}call the `()` operand as a statement too, then compare two values of the same type, either `Int` or `Bool`"
+                    (
+                        join_step(
+                            &format!(
+                                "call the function as a separate statement first, {unwrap}call the `()` operand as a statement too, then compare two values of the same type, either `Int` or `Bool`"
+                            ),
+                            &step,
                         ),
-                        &step,
+                        false,
                     )
                 }
-                (None, Some(ty)) => join_step(
-                    &format!(
-                        "call the function as a separate statement first, then use {} here",
-                        operand_article(ty)
+                (None, Some(ty)) => (
+                    join_step(
+                        &format!(
+                            "call the function as a separate statement first, then use {} here",
+                            operand_article(ty)
+                        ),
+                        &step,
                     ),
-                    &step,
+                    false,
                 ),
-                (None, None) => join_step(
-                    &format!(
-                        "call the function as a separate statement first, then use a value here"
+                (None, None) => (
+                    join_step(
+                        &format!(
+                            "call the function as a separate statement first, then use a value here"
+                        ),
+                        &step,
                     ),
-                    &step,
+                    false,
                 ),
             };
             Diagnostic::new(
@@ -288,6 +310,7 @@ fn unit_where_value_in(location: Location, context: Context) -> Diagnostic {
                 reason,
                 help,
             )
+            .with_sibling_operand(names_sibling)
         }
         _ => unit_where_value(location),
     }
@@ -484,37 +507,46 @@ pub(super) fn print_where_value_in(
             // A comparison with a unit sibling must move both calls to
             // statements and compare two values; with a known value sibling
             // only this operand is replaced.
-            let help = match (wanted, peer) {
+            let (help, names_sibling) = match (wanted, peer) {
                 (Some(ty), Some(HType::Unit)) => {
                     let unwrap = if peer_wrapped {
                         "remove the parentheses around the `()` operand, "
                     } else {
                         ""
                     };
+                    (
+                        join_step(
+                            &format!(
+                                "{statement}, then use {} as the operand, {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                                operand_article(ty),
+                                operand_article(ty)
+                            ),
+                            &step,
+                        ),
+                        true,
+                    )
+                }
+                (Some(ty), Some(other)) if other != HType::Unit && other != ty => (
                     join_step(
                         &format!(
-                            "{statement}, then use {} as the operand, {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                            "{statement}, then use {} as the operand and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
                             operand_article(ty),
+                            other.name(),
                             operand_article(ty)
                         ),
                         &step,
-                    )
-                }
-                (Some(ty), Some(other)) if other != HType::Unit && other != ty => join_step(
-                    &format!(
-                        "{statement}, then use {} as the operand and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
-                        operand_article(ty),
-                        other.name(),
-                        operand_article(ty)
                     ),
-                    &step,
+                    true,
                 ),
-                (Some(ty), _) => join_step(
-                    &format!(
-                        "{statement}, then use {} as the operand instead",
-                        operand_article(ty)
+                (Some(ty), _) => (
+                    join_step(
+                        &format!(
+                            "{statement}, then use {} as the operand instead",
+                            operand_article(ty)
+                        ),
+                        &step,
                     ),
-                    &step,
+                    false,
                 ),
                 (None, Some(HType::Unit)) => {
                     let unwrap = if peer_wrapped {
@@ -522,30 +554,39 @@ pub(super) fn print_where_value_in(
                     } else {
                         ""
                     };
-                    join_step(
-                        &format!(
-                            "{statement}, {unwrap}call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`"
+                    (
+                        join_step(
+                            &format!(
+                                "{statement}, {unwrap}call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`"
+                            ),
+                            &step,
                         ),
-                        &step,
+                        false,
                     )
                 }
                 // The repaired side's own type decides the sibling's type,
                 // not the comparison's `Bool` result.
                 (None, Some(ty)) => {
                     let replacement = if own == HType::Unit { ty } else { own };
-                    join_step(
-                        &format!(
-                            "{statement}, then use {} as the operand instead",
-                            operand_article(replacement)
+                    (
+                        join_step(
+                            &format!(
+                                "{statement}, then use {} as the operand instead",
+                                operand_article(replacement)
+                            ),
+                            &step,
                         ),
-                        &step,
+                        false,
                     )
                 }
-                (None, None) => join_step(
-                    &format!(
-                        "{statement}, then use a comparable expression as the operand instead"
+                (None, None) => (
+                    join_step(
+                        &format!(
+                            "{statement}, then use a comparable expression as the operand instead"
+                        ),
+                        &step,
                     ),
-                    &step,
+                    false,
                 ),
             };
             Diagnostic::new(
@@ -555,6 +596,7 @@ pub(super) fn print_where_value_in(
                 reason,
                 help,
             )
+            .with_sibling_operand(names_sibling)
         }
         Context::Init => Diagnostic::new(
             codes::E1111,
@@ -746,6 +788,9 @@ pub(super) fn string_outside_print(location: Location, context: Context) -> Diag
     let unit_return = context == Context::Return(HType::Unit);
     let print_text =
         "a string is not a value; print the text with `print(\"...\");` as a statement,";
+    // Set by an arm whose help names replacing the other operand or both
+    // operands of an enclosing comparison; later steps read the fact.
+    let mut names_sibling = false;
     let help = if unit_return {
         "a unit function returns with `return;`; print the text in a statement `print(\"...\");` before returning."
             .to_string()
@@ -817,12 +862,15 @@ pub(super) fn string_outside_print(location: Location, context: Context) -> Diag
                 // it moves to a statement.
                 let step = outer_need_step(kind, needed, result, source, produces);
                 match (wanted, peer) {
-                    (Some(ty), Some(peer_ty)) if peer_ty != HType::Unit && peer_ty != ty => join_step(&format!(
-                        "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} here and change the other {} operand to {} so both operands of `==` or `!=` have the same type",
-                        operand_article(ty),
-                        peer_ty.name(),
-                        ty.name()
-                    ), &step),
+                    (Some(ty), Some(peer_ty)) if peer_ty != HType::Unit && peer_ty != ty => {
+                        names_sibling = true;
+                        join_step(&format!(
+                            "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} here and change the other {} operand to {} so both operands of `==` or `!=` have the same type",
+                            operand_article(ty),
+                            peer_ty.name(),
+                            ty.name()
+                        ), &step)
+                    }
                     (None, Some(HType::Unit)) if peer_wrapped => join_step(&format!(
                         "a string is not a value; print the text with `print(\"...\");` as a statement, remove the parentheses around the `()` operand, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`"
                     ), &step),
@@ -855,6 +903,7 @@ pub(super) fn string_outside_print(location: Location, context: Context) -> Diag
         reason,
         help,
     )
+    .with_sibling_operand(names_sibling)
 }
 
 pub(super) fn non_bool_condition(location: Location, keyword: &str, found: HType) -> Diagnostic {

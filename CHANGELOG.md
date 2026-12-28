@@ -1874,6 +1874,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- Later help steps no longer decide from the wording of an earlier help
+  sentence: `Diagnostic` carries internal `unit_function` and
+  `sibling_operand` facts set by the branch that writes the help, so
+  renaming a help phrase cannot change diagnostic composition. The rendered
+  text and JSON forms are unchanged; one sema test covers the facts.
+
 - Rust development and test builds default to no debug information.
   Cranelift and the Rust `codegen` module are built only for Linux x86-64.
   CI disables incremental compilation and reuses bounded dependency

@@ -103,12 +103,35 @@ fn call_result_step(context: Context, needed: HType, result: HType) -> String {
     }
 }
 
+/// A help clause and whether it already names replacing the other operand
+/// or both operands of the enclosing comparison.
+pub(super) struct HelpClause {
+    pub(super) text: String,
+    pub(super) names_sibling: bool,
+}
+
+impl HelpClause {
+    fn sibling(text: String) -> Self {
+        Self {
+            text,
+            names_sibling: true,
+        }
+    }
+
+    fn plain(text: String) -> Self {
+        Self {
+            text,
+            names_sibling: false,
+        }
+    }
+}
+
 /// The edit an enclosing position still needs after an expression whose
 /// result type is `result` is repaired: an equality sibling that is unit or
 /// has another type is named with its replacement, and an outer position
 /// step is appended when the enclosing operator's result still cannot
 /// satisfy it.
-pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<String> {
+pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<HelpClause> {
     match context {
         Context::OperandSame(Some(HType::Unit), claimed) => {
             let text = if result == HType::Unit {
@@ -124,42 +147,42 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
                     operand_article(result)
                 )
             };
-            Some(text)
+            Some(HelpClause::sibling(text))
         }
         Context::OperandSame(Some(ty), _) if ty != HType::Unit && result != ty => {
             if result == HType::Unit {
-                Some(format!(
+                Some(HelpClause::sibling(format!(
                     "call the function as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
                     operand_article(ty)
-                ))
+                )))
             } else {
-                Some(format!(
+                Some(HelpClause::sibling(format!(
                     "change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
                     ty.name(),
                     operand_article(result)
-                ))
+                )))
             }
         }
-        Context::OperandSame(None, _) if result == HType::Unit => Some(
+        Context::OperandSame(None, _) if result == HType::Unit => Some(HelpClause::plain(
             "call the function as a statement and compare two values of the same type, because unit cannot be an operand of `==` or `!=`"
                 .to_string(),
-        ),
+        )),
         Context::Operand(wanted) if result != wanted => {
             if result == HType::Unit {
-                Some(format!(
+                Some(HelpClause::plain(format!(
                     "call the function as a statement and replace it with {}, because the operator needs that operand type",
                     operand_article(wanted)
-                ))
+                )))
             } else if wanted == HType::Bool && result == HType::Int {
-                Some(
+                Some(HelpClause::plain(
                     "compare the call's result, as in `n(...) == 0`, so the operand is a `Bool`"
                         .to_string(),
-                )
+                ))
             } else if wanted == HType::Int && result == HType::Bool {
-                Some(
+                Some(HelpClause::plain(
                     "replace the call with an `Int` expression because the operator needs an `Int` operand"
                         .to_string(),
-                )
+                ))
             } else {
                 None
             }
@@ -197,6 +220,7 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
                     ty.name(),
                     operand_article(ty)
                 )];
+                let mut names_sibling = false;
                 if peer == Some(HType::Unit) && repaired != HType::Unit {
                     let unwrap = if peer_wrapped {
                         "remove the parentheses around the `()` operand, "
@@ -207,6 +231,7 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
                         "{unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
                         operand_article(repaired)
                     ));
+                    names_sibling = true;
                 }
                 if needed != outer_result {
                     let step = outer_need_step(kind, needed, outer_result, source, produces);
@@ -215,7 +240,10 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
                         clauses.push(step.trim_end_matches('.').to_string());
                     }
                 }
-                return Some(clauses.join(", then "));
+                return Some(HelpClause {
+                    text: clauses.join(", then "),
+                    names_sibling,
+                });
             }
             // The comparison itself has no operand requirement, so a
             // repaired side needs the same sibling and destination steps
@@ -231,11 +259,17 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
                 let step = step.trim_start_matches("and ");
                 return match inner {
                     Some(inner) => {
-                        let inner = inner.trim_end_matches('.');
+                        let names_sibling = inner.names_sibling;
+                        let inner = inner.text.trim_end_matches('.');
                         let joined = join_step(&inner, step);
-                        Some(joined.trim_end_matches('.').to_string())
+                        Some(HelpClause {
+                            text: joined.trim_end_matches('.').to_string(),
+                            names_sibling,
+                        })
                     }
-                    None if !step.is_empty() => Some(step.trim_end_matches('.').to_string()),
+                    None if !step.is_empty() => Some(HelpClause::plain(
+                        step.trim_end_matches('.').to_string(),
+                    )),
                     None => None,
                 };
             }
@@ -250,6 +284,7 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
                 outer_result
             };
             let mut clauses: Vec<String> = Vec::new();
+            let mut names_sibling = false;
             match peer {
                 Some(HType::Unit) => {
                     let unwrap = if peer_wrapped {
@@ -266,6 +301,7 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
                             "{unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
                             operand_article(repaired)
                         ));
+                        names_sibling = true;
                     }
                 }
                 Some(ty) if ty != HType::Unit && repaired != ty => {
@@ -274,6 +310,7 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
                         ty.name(),
                         operand_article(repaired)
                     ));
+                    names_sibling = true;
                 }
                 _ => {}
             }
@@ -284,7 +321,10 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
             if clauses.is_empty() {
                 None
             } else {
-                Some(clauses.join(", then "))
+                Some(HelpClause {
+                    text: clauses.join(", then "),
+                    names_sibling,
+                })
             }
         }
         _ => None,

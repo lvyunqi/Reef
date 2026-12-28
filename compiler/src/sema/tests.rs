@@ -5270,3 +5270,74 @@ fn nested_block_tail_recursive_use_keeps_the_return_type() {
         d.help
     );
 }
+
+// The help-composition facts are carried by the diagnostics themselves:
+// a unit function name used as a value marks the unit-function fact, and a
+// help that names the other operand (or both operands) marks the sibling
+// fact so a later step does not append it again. None of these decisions
+// reads the help sentence.
+#[test]
+fn help_composition_reads_structured_facts() {
+    // Unit function as a value: the fact is set, and a call argument appends
+    // the value clause from it.
+    let d = err("fn g() { }\nfn main() { let x = g; }");
+    assert_eq!(d.code, codes::E1008);
+    assert!(d.unit_function, "{:?}", d);
+    assert!(!d.sibling_operand, "{:?}", d);
+
+    // Value function as a value: the unit-function fact is not set.
+    let d = err("fn n() -> Int { 0 }\nfn main() { let x = n; }");
+    assert_eq!(d.code, codes::E1008);
+    assert!(!d.unit_function, "{:?}", d);
+
+    // Unit function in a call argument: the argument help is appended.
+    let d = err("fn g() { }\nfn n(x: Int) -> Int { x }\nfn main() { print(n(g)); }");
+    assert_eq!(d.code, codes::E1008);
+    assert!(d.unit_function, "{:?}", d);
+    assert!(
+        d.help
+            .contains("then pass a value of type `Int` such as `0` to `n`."),
+        "{}",
+        d.help
+    );
+
+    // A wrong-type sibling is appended once and marks the fact.
+    let d = err("fn g() { }\nfn main() { print(1 + g() + true); }");
+    assert_eq!(d.code, codes::E1104);
+    assert!(d.sibling_operand, "{:?}", d);
+    assert_eq!(
+        d.help.matches("replace the other operand").count(),
+        1,
+        "{}",
+        d.help
+    );
+
+    // A fitting sibling adds nothing and leaves the fact clear.
+    let d = err("fn g() { }\nfn main() { print(1 + g() + 2); }");
+    assert_eq!(d.code, codes::E1104);
+    assert!(!d.sibling_operand, "{:?}", d);
+    assert!(!d.help.contains("replace the other operand"), "{}", d.help);
+
+    // An inner help that already names the other operand marks the fact and
+    // is not extended a second time.
+    let d = err("fn g() { }\nfn main() { print(g() + true + 1); }");
+    assert_eq!(d.code, codes::E1104);
+    assert!(d.sibling_operand, "{:?}", d);
+    assert!(
+        d.help
+            .contains("and the other operand with an `Int` expression"),
+        "{}",
+        d.help
+    );
+    assert_eq!(
+        d.help.matches("replace the other operand").count(),
+        0,
+        "{}",
+        d.help
+    );
+
+    // An enclosing comparison step that names both operands marks the fact.
+    let d = err("fn g() { }\nfn main() { print(g() == g() + 1); }");
+    assert_eq!(d.code, codes::E1104);
+    assert!(d.sibling_operand, "{:?}", d);
+}

@@ -95,6 +95,12 @@ expression's own shape:
   compare step). Other nested forms and a second alternative that
   changes only one operand of a mixed-type operator are not guaranteed to
   name every remaining edit;
+- later help steps compose from the facts a diagnostic carries, not from the
+  wording of its help sentence: using a unit-returning function's name as a
+  value records that fact for a call argument's value step, and a help that
+  already names replacing the other operand (or both operands) records that
+  fact so the wrong-sibling step is skipped. The facts are internal and do
+  not change the rendered text or JSON output;
 - an annotated `let` initializer's mismatch help starts at the block that
   declares the binding and follows its real uses: the next initializer that
   shadows the name still reads the old binding, a condition, function

@@ -152,6 +152,17 @@ pub struct Diagnostic {
     pub reason: String,
     /// One sentence suggesting how to fix it, ending with a period.
     pub help: String,
+    /// Internal fact for later help composition: the diagnostic was raised
+    /// by using the name of a function that returns no value. Kept out of
+    /// the rendered text and JSON forms so later steps can decide from the
+    /// semantic fact instead of reading the sentence.
+    pub(crate) unit_function: bool,
+    /// Internal fact for later help composition: the diagnostic's help
+    /// already names replacing the other operand (or both operands) of an
+    /// enclosing operator. Kept out of the rendered text and JSON forms so
+    /// a later step can skip its own sibling clause from this fact instead
+    /// of reading the sentence.
+    pub(crate) sibling_operand: bool,
 }
 
 impl Diagnostic {
@@ -170,7 +181,30 @@ impl Diagnostic {
             message: message.into(),
             reason: reason.into(),
             help: help.into(),
+            unit_function: false,
+            sibling_operand: false,
         }
+    }
+
+    /// Records whether the diagnostic was raised by using a function name
+    /// that returns no value, so a later help step can append its clause
+    /// from this fact rather than reading the help sentence.
+    pub(crate) fn with_unit_function(mut self, returns_unit: bool) -> Self {
+        if returns_unit {
+            self.unit_function = true;
+        }
+        self
+    }
+
+    /// Records whether the diagnostic's help already names replacing the
+    /// other operand (or both operands) of an enclosing operator, so a
+    /// later help step can skip its own sibling clause from this fact
+    /// rather than reading the help sentence.
+    pub(crate) fn with_sibling_operand(mut self, names_sibling: bool) -> Self {
+        if names_sibling {
+            self.sibling_operand = true;
+        }
+        self
     }
 
     /// Renders the diagnostic in the default text format, with a final line
@@ -272,6 +306,25 @@ mod tests {
             d.render_json("hello.rf"),
             "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1101\",\"file\":\"hello.rf\",\"line\":3,\"column\":13,\"message\":\"type mismatch: expected `Int`, found `Bool`\",\"reason\":\"a value of type `Bool` is not an `Int`.\",\"help\":\"use an `Int` expression here.\"}]}\n"
         );
+    }
+
+    #[test]
+    fn composition_facts_stay_out_of_rendered_output() {
+        let plain = Diagnostic::new(
+            codes::E1101,
+            Location::new(3, 13),
+            "type mismatch: expected `Int`, found `Bool`",
+            "a value of type `Bool` is not an `Int`.",
+            "use an `Int` expression here.",
+        );
+        let marked = plain
+            .clone()
+            .with_unit_function(true)
+            .with_sibling_operand(true);
+        assert_eq!(plain.render_text("a.rf"), marked.render_text("a.rf"));
+        assert_eq!(plain.render_json("a.rf"), marked.render_json("a.rf"));
+        assert_eq!(plain.clone().with_unit_function(false), plain);
+        assert_eq!(plain.clone().with_sibling_operand(false), plain);
     }
 
     #[test]

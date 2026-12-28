@@ -338,6 +338,13 @@ revision.
   nested block ends with that block. `collect_param_uses` replaces the
   name-only `collect_used_names` scan. One repair row joined the table
   (97 rows in total) with one sema test.
+- Help composition reads structured facts instead of English phrases: the
+  checker's `unit_function` and `sibling_operand` decisions (formerly
+  `help.contains("returns no value")` and `help.contains("other
+  operand")`/`"both operands"`) now come from internal `Diagnostic`
+  flags set where each help branch is written, with `HelpClause` and
+  `RewrittenHelp` carrying the sibling fact through enclosing steps. Output
+  text and JSON are unchanged; one sema test covers the facts.
 
 ## What this review does not claim
 
