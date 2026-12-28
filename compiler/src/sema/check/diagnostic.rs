@@ -356,8 +356,39 @@ pub(super) fn print_where_value_in(
     } else {
         "keep the `print(...);` as a statement"
     };
+    if let Some(diagnostic) = print_value_required_in(location, context, statement, parenthesised) {
+        return diagnostic;
+    }
+    if let Some(diagnostic) = print_operand_required_in(location, context, statement) {
+        return diagnostic;
+    }
+    if let Context::OperandCut { .. } = context {
+        return print_where_value_operand_cut(location, context, statement);
+    }
+    if parenthesised {
+        Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            "`print` writes a line and produces no value, so it cannot be used where a value is required.",
+            "remove the parentheses around the `print` and run it as a statement, then supply a value such as `0` or `false` here.",
+        )
+    } else {
+        print_where_value(location)
+    }
+}
+
+/// Value-requiring positions for a print that has no value: the statement
+/// move plus the value the position needs. Operator operand positions are
+/// handled by print_operand_required_in().
+fn print_value_required_in(
+    location: Location,
+    context: Context,
+    statement: &str,
+    parenthesised: bool,
+) -> Option<Diagnostic> {
     match context {
-        Context::ExpectedInit(expected) if expected != HType::Unit => Diagnostic::new(
+        Context::ExpectedInit(expected) if expected != HType::Unit => Some(Diagnostic::new(
             codes::E1111,
             location,
             "`print` cannot be used where a value is required",
@@ -370,8 +401,8 @@ pub(super) fn print_where_value_in(
                 expected.name(),
                 sample_value(expected)
             ),
-        ),
-        Context::Tail(expected) if expected != HType::Unit => Diagnostic::new(
+        )),
+        Context::Tail(expected) if expected != HType::Unit => Some(Diagnostic::new(
             codes::E1111,
             location,
             "`print` cannot be used where a value is required",
@@ -383,8 +414,8 @@ pub(super) fn print_where_value_in(
                 "{statement}, then give the function a tail value of type `{}` or an explicit `return`.",
                 expected.name()
             ),
-        ),
-        Context::Expected(expected) if expected != HType::Unit => Diagnostic::new(
+        )),
+        Context::Expected(expected) if expected != HType::Unit => Some(Diagnostic::new(
             codes::E1111,
             location,
             "`print` cannot be used where a value is required",
@@ -396,8 +427,8 @@ pub(super) fn print_where_value_in(
                 "{statement}, then supply a value of type `{}` here.",
                 expected.name()
             ),
-        ),
-        Context::Return(needed) if needed != HType::Unit => Diagnostic::new(
+        )),
+        Context::Return(needed) if needed != HType::Unit => Some(Diagnostic::new(
             codes::E1111,
             location,
             "`print` cannot be used where a value is required",
@@ -409,15 +440,15 @@ pub(super) fn print_where_value_in(
                 "{statement}, then return a value of type `{}`.",
                 needed.name()
             ),
-        ),
-        Context::Return(_) => Diagnostic::new(
+        )),
+        Context::Return(_) => Some(Diagnostic::new(
             codes::E1111,
             location,
             "`print` cannot be used where a value is required",
             "`print` writes a line and produces no value, so it cannot be used as the operand of `return`.",
             format!("{statement}, then write `return;` without a value."),
-        ),
-        Context::Condition => Diagnostic::new(
+        )),
+        Context::Condition => Some(Diagnostic::new(
             codes::E1111,
             location,
             "`print` cannot be used where a value is required",
@@ -429,67 +460,12 @@ pub(super) fn print_where_value_in(
                 "move the `print(...);` to a statement first, then give the condition a `Bool` expression such as `true`."
                     .to_string()
             },
-        ),
+        )),
         // An operand of an operator: the operand type is known for `-`, `!`,
         // arithmetic, ordering and `&&`/`||`, and for the first side of
         // `==`/`!=` when the other side's type is known. Name that type (or
         // say which comparable type) and the comparison step for `==`/`!=`.
-        Context::Operand(wanted) => Diagnostic::new(
-            codes::E1111,
-            location,
-            "`print` cannot be used where a value is required",
-            format!(
-                "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
-                wanted.name()
-            ),
-            format!(
-                "{statement}, then use {} as the operand.",
-                operand_article(wanted)
-            ),
-        ),
-        Context::OperandSame(Some(ty), _) if ty != HType::Unit => Diagnostic::new(
-            codes::E1111,
-            location,
-            "`print` cannot be used where a value is required",
-            format!(
-                "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
-                ty.name()
-            ),
-            format!(
-                "{statement}, then use {} as the operand.",
-                operand_article(ty)
-            ),
-        ),
-        Context::OperandSame(Some(HType::Unit), wrapped) => {
-            let unwrap = if wrapped {
-                "remove the parentheses around the `()` operand, "
-            } else {
-                ""
-            };
-            Diagnostic::new(
-                codes::E1111,
-                location,
-                "`print` cannot be used where a value is required",
-                "`print` writes a line and produces no value, so it cannot be an operand.",
-                format!(
-                    "{statement}, {unwrap}call the unit function as a statement too, and compare two values of the same type, either `Int` or `Bool`."
-                ),
-            )
-        }
-        Context::OperandSame(None, _) => Diagnostic::new(
-            codes::E1111,
-            location,
-            "`print` cannot be used where a value is required",
-            "`print` writes a line and produces no value, so it cannot be an operand.",
-            format!(
-                "{statement}, then compare two values of the same type, either `Int` or `Bool`."
-            ),
-        ),
-        // The operand of an operator whose own result cannot satisfy the
-        // surrounding position: name the operand's type, the statement step,
-        // and how to make the position valid.
-        Context::OperandCut { .. } => print_where_value_operand_cut(location, context, statement),
-        Context::Init => Diagnostic::new(
+        Context::Init => Some(Diagnostic::new(
             codes::E1111,
             location,
             "`print` cannot be used where a value is required",
@@ -501,15 +477,71 @@ pub(super) fn print_where_value_in(
                 "run the `print(...);` as a statement first, then initialize the variable with a value such as `0`."
                     .to_string()
             },
-        ),
-        _ if parenthesised => Diagnostic::new(
+        )),
+        _ => None,
+    }
+}
+
+/// Operator operand positions for a print that has no value: the operand
+/// type and comparison step the help names.
+fn print_operand_required_in(
+    location: Location,
+    context: Context,
+    statement: &str,
+) -> Option<Diagnostic> {
+    match context {
+        Context::Operand(wanted) => Some(Diagnostic::new(
             codes::E1111,
             location,
             "`print` cannot be used where a value is required",
-            "`print` writes a line and produces no value, so it cannot be used where a value is required.",
-            "remove the parentheses around the `print` and run it as a statement, then supply a value such as `0` or `false` here.",
-        ),
-        _ => print_where_value(location),
+            format!(
+                "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
+                wanted.name()
+            ),
+            format!(
+                "{statement}, then use {} as the operand.",
+                operand_article(wanted)
+            ),
+        )),
+        Context::OperandSame(Some(ty), _) if ty != HType::Unit => Some(Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            format!(
+                "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
+                ty.name()
+            ),
+            format!(
+                "{statement}, then use {} as the operand.",
+                operand_article(ty)
+            ),
+        )),
+        Context::OperandSame(Some(HType::Unit), wrapped) => {
+            let unwrap = if wrapped {
+                "remove the parentheses around the `()` operand, "
+            } else {
+                ""
+            };
+            Some(Diagnostic::new(
+                codes::E1111,
+                location,
+                "`print` cannot be used where a value is required",
+                "`print` writes a line and produces no value, so it cannot be an operand.",
+                format!(
+                    "{statement}, {unwrap}call the unit function as a statement too, and compare two values of the same type, either `Int` or `Bool`."
+                ),
+            ))
+        }
+        Context::OperandSame(None, _) => Some(Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            "`print` writes a line and produces no value, so it cannot be an operand.",
+            format!(
+                "{statement}, then compare two values of the same type, either `Int` or `Bool`."
+            ),
+        )),
+        _ => None,
     }
 }
 

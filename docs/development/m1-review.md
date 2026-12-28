@@ -377,6 +377,10 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `print_where_value_in()`'s value-requiring arms moved into
+  `print_value_required_in()` and its operand arms into
+  `print_operand_required_in()` in `sema/check/diagnostic.rs` (pure move,
+  behavior unchanged).
 - `eof_argument_list_help()`'s three declared-callee arms moved into
   `unit_callee_argument_list_help()`, `overfull_argument_list_help()` and
   `declared_argument_list_help()` in `parser/argument_help.rs` (pure move,
