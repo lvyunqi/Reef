@@ -1108,7 +1108,7 @@ fn wrong_argument_operand_cut(
     // The comparison's repaired side takes this operator's own result
     // type, not the enclosing comparison's `Bool`.
     let repaired = if own == HType::Unit { result } else { own };
-    match wanted {
+    let help = match wanted {
         Some(wanted)
             if callee_return == wanted
                 && matches!(peer, Some(ty) if ty != HType::Unit && ty != repaired) =>
@@ -1241,7 +1241,7 @@ fn wrong_argument_operand_cut(
             }
             (_, _) => join_step(&format!("{call}"), &step),
         },
-    }
+    };
     (help, names_sibling)
 }
 
