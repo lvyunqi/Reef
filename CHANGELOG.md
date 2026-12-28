@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `build()` in `driver.rs` delegates `--help` output to `build_help()` and
+  the option forms (`-o VALUE`, `-oVALUE`, `--error-format=...` and bare
+  `--error-format`) to `build_option()`, leaving the entry the argument scan
+  loop and the final `compile()` call (pure move, behavior unchanged).
+
 - `eof_completion()` in `parser/eof.rs` delegates the owed-closer and
   tail-brace computation to `completion_owed()`, leaving the entry the named
   closer, the trust check, the clause join and the append action (pure move,

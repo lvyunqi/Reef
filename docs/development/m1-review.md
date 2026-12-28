@@ -492,6 +492,8 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `build()` in `driver.rs` delegates `--help` output to `build_help()` and
+  the option forms to `build_option()` (pure move, behavior unchanged).
 - `eof_completion()`'s owed-closer and tail-brace computation moved into
   `completion_owed()` in `parser/eof.rs` (pure move, behavior unchanged).
 - `primary()`'s `Print`, `Ident` and `LParen` arms moved into
