@@ -424,13 +424,11 @@ impl Parser<'_> {
     /// the parentheses fits before the group closes, so the replacement of
     /// a mismatched literal is named first.
     pub(super) fn eof_grouped_value_help(&self, inner: &Expr) -> String {
-        let tail = self.eof_grouped_value_tail(inner);
+        let (tail, names_replacement) = self.eof_grouped_value_tail(inner);
         // The tail already names the inner replacement when the literal or
         // unit call does not fit the declared return type, so the prefix is
         // only added when it does not.
-        if tail.contains("replace the value inside the parentheses")
-            || tail.contains("replace the unfinished parenthesised expression")
-        {
+        if names_replacement {
             return tail;
         }
         match self.group_inner_replacement(inner) {
@@ -447,15 +445,18 @@ impl Parser<'_> {
         }
     }
 
-    pub(super) fn eof_grouped_value_tail(&self, inner: &Expr) -> String {
+    pub(super) fn eof_grouped_value_tail(&self, inner: &Expr) -> (String, bool) {
         let (declared, sample) = self.declared_tail_names();
         let close = self.close_parens_phrase();
         let inner_type = self.static_type(inner);
         let inner_is_str = matches!(inner_kind(inner), ExprKind::Str(_));
         if self.function_main_has_parameters || self.function_main_has_return_type {
-            return format!(
-                "replace the unfinished parenthesised expression with `print(...);`, {}, and close the block with `}}`; `main` takes no parameters and declares no return type.",
-                self.illegal_main_phrase()
+            return (
+                format!(
+                    "replace the unfinished parenthesised expression with `print(...);`, {}, and close the block with `}}`; `main` takes no parameters and declares no return type.",
+                    self.illegal_main_phrase()
+                ),
+                true,
             );
         }
         // An enclosing operator decides the whole expression's type; closing
@@ -474,8 +475,11 @@ impl Parser<'_> {
                 } else {
                     "this function returns no value"
                 };
-                return format!(
-                    "{close}, print the expression with `print(...);` in a statement, and close the block with `}}`; {tail}."
+                return (
+                    format!(
+                        "{close}, print the expression with `print(...);` in a statement, and close the block with `}}`; {tail}."
+                    ),
+                    false,
                 );
             }
             let matches = match (overall, self.function_return_type) {
@@ -485,14 +489,23 @@ impl Parser<'_> {
                 _ => None,
             };
             return match matches {
-                Some(true) => format!(
-                    "{close} and close the block with `}}` to use the value as the function's tail."
+                Some(true) => (
+                    format!(
+                        "{close} and close the block with `}}` to use the value as the function's tail."
+                    ),
+                    false,
                 ),
-                Some(false) => format!(
-                    "{close} and replace the expression with a value of type `{declared}` (such as `{sample}`), then close the block with `}}`."
+                Some(false) => (
+                    format!(
+                        "{close} and replace the expression with a value of type `{declared}` (such as `{sample}`), then close the block with `}}`."
+                    ),
+                    false,
                 ),
-                None => format!(
-                    "{close} and close the block with `}}` only if the expression has type `{declared}`, or replace it with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                None => (
+                    format!(
+                        "{close} and close the block with `}}` only if the expression has type `{declared}`, or replace it with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                    ),
+                    false,
                 ),
             };
         }
@@ -503,25 +516,40 @@ impl Parser<'_> {
                 "this function returns no value"
             };
             if matches!(inner_type, Some(HType::Unit)) {
-                return format!("{close} and close the block with `}}`; {tail}.");
-            }
-            if inner_is_str {
-                return format!(
-                    "replace the unfinished parenthesised expression with `print(\"...\");` and close the block with `}}`; {tail}."
+                return (
+                    format!("{close} and close the block with `}}`; {tail}."),
+                    false,
                 );
             }
-            return format!(
-                "replace the unfinished parenthesised expression with `print(...);` and close the block with `}}`; {tail}."
+            if inner_is_str {
+                return (
+                    format!(
+                        "replace the unfinished parenthesised expression with `print(\"...\");` and close the block with `}}`; {tail}."
+                    ),
+                    true,
+                );
+            }
+            return (
+                format!(
+                    "replace the unfinished parenthesised expression with `print(...);` and close the block with `}}`; {tail}."
+                ),
+                true,
             );
         }
         if inner_is_str {
-            return format!(
-                "replace the unfinished parenthesised expression with `print(\"...\");`, then write a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+            return (
+                format!(
+                    "replace the unfinished parenthesised expression with `print(\"...\");`, then write a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                ),
+                true,
             );
         }
         if matches!(inner_type, Some(HType::Unit)) {
-            return format!(
-                "replace the unfinished parenthesised expression with `print(...);`, then write a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+            return (
+                format!(
+                    "replace the unfinished parenthesised expression with `print(...);`, then write a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                ),
+                true,
             );
         }
         let matches = match (inner_type, self.function_return_type) {
@@ -533,13 +561,19 @@ impl Parser<'_> {
             _ => None,
         };
         match matches {
-            Some(true) => format!(
-                "{close} and close the block with `}}` to use the value as the function's tail."
+            Some(true) => (
+                format!(
+                    "{close} and close the block with `}}` to use the value as the function's tail."
+                ),
+                false,
             ),
-            Some(false) => format!(
-                "replace the value inside the parentheses with an expression of type `{declared}` (such as `{sample}`), {close}, and close the block with `}}`."
+            Some(false) => (
+                format!(
+                    "replace the value inside the parentheses with an expression of type `{declared}` (such as `{sample}`), {close}, and close the block with `}}`."
+                ),
+                true,
             ),
-            None => format!("{close} and close the block with `}}`."),
+            None => (format!("{close} and close the block with `}}`."), false),
         }
     }
 
@@ -547,10 +581,8 @@ impl Parser<'_> {
     /// nested block; a mismatched inner
     /// value under an enclosing operator or call slot is replaced first.
     pub(super) fn eof_grouped_nested_help(&self, inner: &Expr) -> String {
-        let tail = self.eof_grouped_nested_tail(inner);
-        if tail.contains("replace the value inside the parentheses")
-            || tail.contains("replace the unfinished parenthesised expression")
-        {
+        let (tail, names_replacement) = self.eof_grouped_nested_tail(inner);
+        if names_replacement {
             return tail;
         }
         match self.group_inner_replacement(inner) {
@@ -567,7 +599,7 @@ impl Parser<'_> {
         }
     }
 
-    pub(super) fn eof_grouped_nested_tail(&self, inner: &Expr) -> String {
+    pub(super) fn eof_grouped_nested_tail(&self, inner: &Expr) -> (String, bool) {
         let (declared, sample) = self.declared_tail_names();
         let close = self.close_parens_phrase();
         let inner_blocks = self.function_block_depth.saturating_sub(1) as usize;
@@ -581,32 +613,47 @@ impl Parser<'_> {
         };
         let inner_is_str = matches!(inner_kind(inner), ExprKind::Str(_));
         if self.function_main_has_parameters || self.function_main_has_return_type {
-            return format!(
-                "{close}, {inner_text}, {}, and close the function body with `}}`; `main` takes no parameters and declares no return type.",
-                self.illegal_main_phrase()
+            return (
+                format!(
+                    "{close}, {inner_text}, {}, and close the function body with `}}`; `main` takes no parameters and declares no return type.",
+                    self.illegal_main_phrase()
+                ),
+                false,
             );
         }
         if self.function_returns_value {
             if inner_is_str {
-                return format!(
-                    "replace the unfinished parenthesised expression with `print(\"...\");`, then {inner_text}, then give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+                return (
+                    format!(
+                        "replace the unfinished parenthesised expression with `print(\"...\");`, then {inner_text}, then give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+                    ),
+                    true,
                 );
             }
-            return format!(
-                "{close}, then {inner_text}, then give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+            return (
+                format!(
+                    "{close}, then {inner_text}, then give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+                ),
+                false,
             );
         }
         if inner_is_str {
-            return format!(
-                "replace the unfinished parenthesised expression with `print(\"...\");`, then close the inner block{} and the function body with {}; the nested block discards its value.",
-                if inner_blocks > 1 { "s" } else { "" },
-                close_braces(inner_blocks + 1)
+            return (
+                format!(
+                    "replace the unfinished parenthesised expression with `print(\"...\");`, then close the inner block{} and the function body with {}; the nested block discards its value.",
+                    if inner_blocks > 1 { "s" } else { "" },
+                    close_braces(inner_blocks + 1)
+                ),
+                true,
             );
         }
-        format!(
-            "{close}, then close the inner block{} and the function body with {}; the nested block discards its value.",
-            if inner_blocks > 1 { "s" } else { "" },
-            close_braces(inner_blocks + 1)
+        (
+            format!(
+                "{close}, then close the inner block{} and the function body with {}; the nested block discards its value.",
+                if inner_blocks > 1 { "s" } else { "" },
+                close_braces(inner_blocks + 1)
+            ),
+            false,
         )
     }
 
