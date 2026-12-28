@@ -1874,6 +1874,10 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- The compiler CI job installs the Clippy component on the pinned toolchain and
+  runs `cargo clippy --locked --workspace --all-targets -- -D warnings`
+  after the test build, so lint regressions fail the PR check.
+
 - `main_call_shape()`'s nested shape walk moved to module-level
   `visit_main_uses()`, `walk_main_uses()` and `main_param_type()` in
   `sema/check/main_signature.rs`, so the shape entry point stays short and

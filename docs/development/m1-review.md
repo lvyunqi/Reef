@@ -369,6 +369,10 @@ revision.
   module-level `visit_main_uses()`, `walk_main_uses()` and
   `main_param_type()` in `sema/check/main_signature.rs` (pure move,
   behavior unchanged).
+- Clippy runs in the compiler CI job
+  (`cargo clippy --locked --workspace --all-targets -- -D warnings`) on the
+  pinned 1.97.0 toolchain, with the `clippy` component installed beside
+  `rustfmt`.
 
 ## What this review does not claim
 
