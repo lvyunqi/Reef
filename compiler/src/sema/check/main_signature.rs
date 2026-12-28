@@ -226,93 +226,95 @@ fn walk_main_uses(
     tail_consumed: bool,
     function_return: Option<HType>,
 ) {
-    // Bindings visible in this block: the enclosing scope plus each `let`
-    // as it is passed. A `let` initializer is visited before its own
-    // binding is added, so `let x = x;` reads the earlier binding.
-    let mut scope = scope_in.clone();
-    // A name no statement or tail in this block's subtree reads needs no
-    // binding-use walk at all: its uses are empty by construction. The
-    // set is collected once per block, on the first unannotated `main()`
-    // binding, so many such bindings do not each rescan the block.
-    let mut mentions: Option<std::collections::HashSet<String>> = None;
-    for statement in &block.statements {
+    let mut walk = MainWalk {
+        block,
+        scope: scope_in.clone(),
+        mentions: None,
+        functions,
+        program,
+        tail_consumed,
+        function_return,
+    };
+    walk.run(shape);
+}
+
+/// One walk over a function body for `main()` uses: the block, the bindings
+/// visible inside it, and the facts a statement or tail consults. The
+/// collected shape is passed to each step so the walk can read its own
+/// bindings while updating the shape.
+struct MainWalk<'a> {
+    block: &'a ast::Block,
+    scope: VisibleScope,
+    /// A name no statement or tail in this block's subtree reads needs no
+    /// binding-use walk at all: its uses are empty by construction. The
+    /// set is collected once per block, on the first unannotated `main()`
+    /// binding, so many such bindings do not each rescan the block.
+    mentions: Option<std::collections::HashSet<String>>,
+    functions: &'a HashMap<String, usize>,
+    program: &'a ast::Program,
+    tail_consumed: bool,
+    function_return: Option<HType>,
+}
+
+impl MainWalk<'_> {
+    /// Walks every statement of the block, then its tail value.
+    fn run(&mut self, shape: &mut MainCallShape) {
+        for statement in &self.block.statements {
+            self.statement(statement, shape);
+        }
+        self.tail(shape);
+    }
+
+    /// Walks one statement, passing each `main()` call the use the
+    /// statement's position requires.
+    fn statement(&mut self, statement: &ast::Stmt, shape: &mut MainCallShape) {
         match statement {
             Stmt::Let { name, init, ty, .. } => {
                 // An unannotated binding initialized by `main()` takes
                 // the type its uses in this block require, so
                 // `let x = main(); x == true` replaces the call with a
                 // `Bool` value rather than the former return type.
-                let required = ty.map(main_param_type).or_else(|| {
-                    if !is_main_call(init) {
-                        return None;
-                    }
-                    let mentioned = mentions.get_or_insert_with(|| {
-                        let mut set = std::collections::HashSet::new();
-                        mentioned_names(block, &mut set);
-                        set
-                    });
-                    if !mentioned.contains(name.as_str()) {
-                        #[cfg(test)]
-                        USE_SKIPS.with(|count| count.set(count.get() + 1));
-                        return None;
-                    }
-                    #[cfg(test)]
-                    USE_WALKS.with(|count| count.set(count.get() + 1));
-                    let uses = name_use_in(
-                        block,
-                        name,
-                        init,
-                        function_return.unwrap_or(HType::Unit),
-                        tail_consumed,
-                        &scope,
-                        UseLookup { functions, program },
-                    );
-                    let needs_bool = uses.bool_read || uses.bool_write;
-                    let needs_int = uses.int_read || uses.int_write;
-                    match (needs_bool, needs_int) {
-                        (true, false) => Some(HType::Bool),
-                        (false, true) => Some(HType::Int),
-                        _ => None,
-                    }
-                });
+                let required = ty
+                    .map(main_param_type)
+                    .or_else(|| self.inferred_let_type(name, init));
                 visit_main_uses(
                     init,
                     shape,
                     Some(MainUse::Let(required)),
-                    &scope,
-                    functions,
-                    program,
+                    &self.scope,
+                    self.functions,
+                    self.program,
                 );
-                let binding = required.or_else(|| syntactic_type(init, &scope, functions, program));
-                scope.push(name.clone(), binding);
+                let binding = required
+                    .or_else(|| syntactic_type(init, &self.scope, self.functions, self.program));
+                self.scope.push(name.clone(), binding);
             }
             Stmt::Assign { name, value, .. } => {
                 // The assigned value must fit the binding's type, so a
                 // `main()` assigned to a `Bool` local names `false`
                 // rather than the former return type.
-                let target_type = assignment_target_type(&scope, name);
+                let target_type = assignment_target_type(&self.scope, name);
                 visit_main_uses(
                     value,
                     shape,
                     Some(MainUse::Expr(target_type)),
-                    &scope,
-                    functions,
-                    program,
+                    &self.scope,
+                    self.functions,
+                    self.program,
                 );
             }
             Stmt::Expr { expr: inner } => {
                 // An expression statement discards the call's result.
-                visit_main_uses(inner, shape, None, &scope, functions, program)
+                visit_main_uses(
+                    inner,
+                    shape,
+                    None,
+                    &self.scope,
+                    self.functions,
+                    self.program,
+                );
             }
-            Stmt::Block(body) => walk_main_uses(
-                body,
-                shape,
-                &scope,
-                functions,
-                program,
-                false,
-                function_return,
-            ),
+            Stmt::Block(body) => self.nested(body, shape),
             Stmt::If {
                 branches,
                 else_block,
@@ -322,30 +324,14 @@ fn walk_main_uses(
                         cond,
                         shape,
                         Some(MainUse::Expr(Some(HType::Bool))),
-                        &scope,
-                        functions,
-                        program,
+                        &self.scope,
+                        self.functions,
+                        self.program,
                     );
-                    walk_main_uses(
-                        body,
-                        shape,
-                        &scope,
-                        functions,
-                        program,
-                        false,
-                        function_return,
-                    );
+                    self.nested(body, shape);
                 }
                 if let Some(body) = else_block {
-                    walk_main_uses(
-                        body,
-                        shape,
-                        &scope,
-                        functions,
-                        program,
-                        false,
-                        function_return,
-                    );
+                    self.nested(body, shape);
                 }
             }
             Stmt::While { cond, body } => {
@@ -353,58 +339,109 @@ fn walk_main_uses(
                     cond,
                     shape,
                     Some(MainUse::Expr(Some(HType::Bool))),
-                    &scope,
-                    functions,
-                    program,
+                    &self.scope,
+                    self.functions,
+                    self.program,
                 );
-                walk_main_uses(
-                    body,
-                    shape,
-                    &scope,
-                    functions,
-                    program,
-                    false,
-                    function_return,
-                );
+                self.nested(body, shape);
             }
-            Stmt::Loop { body } => walk_main_uses(
-                body,
-                shape,
-                &scope,
-                functions,
-                program,
-                false,
-                function_return,
-            ),
+            Stmt::Loop { body } => self.nested(body, shape),
             Stmt::Return {
                 value: Some(value), ..
             } => visit_main_uses(
                 value,
                 shape,
-                Some(MainUse::Expr(function_return)),
-                &scope,
-                functions,
-                program,
+                Some(MainUse::Expr(self.function_return)),
+                &self.scope,
+                self.functions,
+                self.program,
             ),
             _ => {}
         }
     }
-    if let Some(tail) = &block.tail {
+
+    /// Walks a nested block whose tail value is discarded.
+    fn nested(&mut self, body: &ast::Block, shape: &mut MainCallShape) {
+        walk_main_uses(
+            body,
+            shape,
+            &self.scope,
+            self.functions,
+            self.program,
+            false,
+            self.function_return,
+        );
+    }
+
+    /// The type an unannotated `let x = main();` binding takes from how
+    /// this block's subtree uses `x`, or `None` when the uses require no
+    /// single type (or the name is never mentioned, skipping the walk).
+    fn inferred_let_type(&mut self, name: &str, init: &ast::Expr) -> Option<HType> {
+        if !is_main_call(init) {
+            return None;
+        }
+        let block = self.block;
+        let mentioned = self.mentions.get_or_insert_with(|| {
+            let mut set = std::collections::HashSet::new();
+            mentioned_names(block, &mut set);
+            set
+        });
+        if !mentioned.contains(name) {
+            #[cfg(test)]
+            USE_SKIPS.with(|count| count.set(count.get() + 1));
+            return None;
+        }
+        #[cfg(test)]
+        USE_WALKS.with(|count| count.set(count.get() + 1));
+        let uses = name_use_in(
+            block,
+            name,
+            init,
+            self.function_return.unwrap_or(HType::Unit),
+            self.tail_consumed,
+            &self.scope,
+            UseLookup {
+                functions: self.functions,
+                program: self.program,
+            },
+        );
+        let needs_bool = uses.bool_read || uses.bool_write;
+        let needs_int = uses.int_read || uses.int_write;
+        match (needs_bool, needs_int) {
+            (true, false) => Some(HType::Bool),
+            (false, true) => Some(HType::Int),
+            _ => None,
+        }
+    }
+
+    /// Walks the block's tail value when it has one.
+    fn tail(&mut self, shape: &mut MainCallShape) {
+        let Some(tail) = &self.block.tail else {
+            return;
+        };
         // A tail call to `main` in a function that returns no value
         // becomes a unit call, which already fits the repaired unit
         // tail, whether that function is `main` itself or another
         // unit function; in a function with a return type the call's
-        // result is that function's value and must be replaced
+        // result is that function's value and must be replaced.
         // A nested
         // block's tail is discarded, so a `main()` call directly in
         // it needs no replacement, but an operator inside that tail
         // still consumes the call's result and is visited.
-        let tail_use = if !tail_consumed || (is_main_call(tail) && function_return.is_none()) {
-            None
-        } else {
-            Some(MainUse::Expr(function_return))
-        };
-        visit_main_uses(tail, shape, tail_use, &scope, functions, program);
+        let tail_use =
+            if !self.tail_consumed || (is_main_call(tail) && self.function_return.is_none()) {
+                None
+            } else {
+                Some(MainUse::Expr(self.function_return))
+            };
+        visit_main_uses(
+            tail,
+            shape,
+            tail_use,
+            &self.scope,
+            self.functions,
+            self.program,
+        );
     }
 }
 
