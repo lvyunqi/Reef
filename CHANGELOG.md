@@ -1882,6 +1882,13 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `variable_called_as_function()` in `sema/check/name_diagnostic.rs`
+  delegates its `Condition`, `Return`, `Expected`, `Operand`,
+  `OperandSame` and `Tail` arms to `variable_called_condition()`,
+  `variable_called_return()`, `variable_called_expected()`,
+  `variable_called_operand()`, `variable_called_operand_same()` and
+  `variable_called_tail()` (pure move, behavior and diagnostics unchanged).
+
 - `binary_operand_help()` and `result_operand_help()` in
   `sema/check/operator_diagnostic.rs` return an `OperandHelp` struct whose
   `ends_instead` flag records whether the sentence ends with `instead`, so
