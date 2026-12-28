@@ -1112,6 +1112,63 @@ impl Parser<'_> {
         )
     }
 
+    /// The end-of-file diagnostic for a parameter list cut off right after
+    /// its opening `(`: the empty list closes and the body follows.
+    pub(super) fn empty_parameter_list_eof(&self, function_name: &str) -> Diagnostic {
+        let help = if function_name == "main" {
+            "write `)` to close the parameter list at the end of the file, then `{}` for the body; `main` takes no parameters."
+                .to_string()
+        } else if function_name == "print" {
+            "rename the function away from the reserved builtin `print`, then write `)` to close the empty parameter list at the end of the file and `{}` for the body."
+                .to_string()
+        } else {
+            "write `)` to close the empty parameter list at the end of the file, then `{}` for the body."
+                .to_string()
+        };
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected a parameter name, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            help,
+        )
+    }
+
+    /// The end-of-file diagnostic for a missing parameter name in a
+    /// non-`main` list that still has room for another parameter.
+    pub(super) fn parameter_name_eof(&self, function_name: &str, params: &[Param]) -> Diagnostic {
+        let help = if function_name == "print" {
+            format!(
+                "rename the function away from the reserved builtin `print`, then write a parameter name with a type such as `{}`, `)` and `{{ }}` for the body at the end of the file.",
+                self.fresh_parameter_sample(params)
+            )
+        } else {
+            format!(
+                "write a parameter name with a type such as `{}`, then `)` and `{{ }}` for the body at the end of the file.",
+                self.fresh_parameter_sample(params)
+            )
+        };
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected a parameter name, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            help,
+        )
+    }
+
+    /// The end-of-file diagnostic for a parameter name whose `:` is missing.
+    pub(super) fn parameter_colon_eof(&self) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected `:` after the parameter name, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            "write `:` after the parameter name at the end of the file with a type such as `Int`, then `)` to close the parameter list and write `{ }` for the body."
+                .to_string(),
+        )
+    }
+
     /// The removal edit for an illegal `main` signature at end of file.
     pub(super) fn main_signature_removal(&self) -> &'static str {
         if self.function_main_has_parameters && self.function_main_has_return_type {
