@@ -8,6 +8,20 @@
 use super::*;
 use crate::diag::RepairAction;
 
+/// Moves a lowercase-cased sentence directly after a replacement prefix:
+/// the first character of `sentence` is lowercased and appended to
+/// `prefix`, keeping the rest as written. Used where a diagnostic's help
+/// leads with a replacement clause and the position sentence follows it.
+fn prefixed_sentence(prefix: &str, sentence: &str) -> String {
+    let mut chars = sentence.chars();
+    let first: String = chars
+        .by_ref()
+        .take(1)
+        .flat_map(|c| c.to_lowercase())
+        .collect();
+    format!("{prefix}{first}{}", chars.as_str())
+}
+
 /// Accumulates the literal closing characters one end-of-file completion
 /// asks for, in the order the help sentence lists them, so the same walk can
 /// produce both the sentence and an equal `RepairAction::Append`. Once a
@@ -588,15 +602,7 @@ impl Parser<'_> {
             return tail;
         }
         match self.group_inner_replacement(inner) {
-            Some(prefix) => {
-                let mut chars = tail.chars();
-                let first: String = chars
-                    .by_ref()
-                    .take(1)
-                    .flat_map(|c| c.to_lowercase())
-                    .collect();
-                format!("{prefix}{first}{}", chars.as_str())
-            }
+            Some(prefix) => prefixed_sentence(&prefix, &tail),
             None => tail,
         }
     }
@@ -771,15 +777,7 @@ impl Parser<'_> {
             return tail;
         }
         match self.group_inner_replacement(inner) {
-            Some(prefix) => {
-                let mut chars = tail.chars();
-                let first: String = chars
-                    .by_ref()
-                    .take(1)
-                    .flat_map(|c| c.to_lowercase())
-                    .collect();
-                format!("{prefix}{first}{}", chars.as_str())
-            }
+            Some(prefix) => prefixed_sentence(&prefix, &tail),
             None => tail,
         }
     }
@@ -963,13 +961,7 @@ impl Parser<'_> {
                     &[],
                 )
             });
-        let mut chars = base.chars();
-        let first: String = chars
-            .by_ref()
-            .take(1)
-            .flat_map(|c| c.to_lowercase())
-            .collect();
-        Some(format!("{prefix}{first}{}", chars.as_str()))
+        Some(prefixed_sentence(&prefix, &base))
     }
 
     /// The end-of-file diagnostic for a missing `{` that starts a block: an

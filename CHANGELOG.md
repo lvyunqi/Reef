@@ -1886,6 +1886,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `parser/eof.rs` no longer repeats the "lowercase the sentence's first letter
+  and put a replacement prefix before it" block three times: a shared
+  `prefixed_sentence()` helper is used by `eof_grouped_value_help()`,
+  `eof_grouped_nested_help()` and `group_replacement_help()` (pure move,
+  rendered help unchanged).
+
 - This file's `[Unreleased]` section now has one `Added`, one `Fixed`
   and one `Changed` heading: the `measure_complexity.py` baseline entry and
   the `memcpy` declaration-order fix were folded into the first `Added` and
