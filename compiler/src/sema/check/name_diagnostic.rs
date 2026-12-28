@@ -1076,6 +1076,175 @@ pub(super) fn unknown_callee(location: &Location, name: &str, context: Context) 
     .with_sibling_operand(names_sibling)
 }
 
+/// The help for a wrong-argument-count call in the operand of an operator
+/// whose own result cannot satisfy the surrounding position: the count
+/// fix, the operand or sibling edit, and the outer position step.
+/// Returns the help and whether it already names replacing the sibling
+/// operand.
+fn wrong_argument_operand_cut(
+    name: &str,
+    expected: usize,
+    plural: &str,
+    callee_return: HType,
+    context: Context,
+) -> (String, bool) {
+    let Context::OperandCut {
+        wanted,
+        peer,
+        peer_wrapped,
+        result,
+        own,
+        needed,
+        kind,
+        source,
+        produces,
+    } = context
+    else {
+        return (String::new(), false);
+    };
+    let mut names_sibling = false;
+    let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+    let step = outer_need_step(kind, needed, result, source, produces);
+    // The comparison's repaired side takes this operator's own result
+    // type, not the enclosing comparison's `Bool`.
+    let repaired = if own == HType::Unit { result } else { own };
+    match wanted {
+        Some(wanted)
+            if callee_return == wanted
+                && matches!(peer, Some(ty) if ty != HType::Unit && ty != repaired) =>
+        {
+            let ty = peer.unwrap();
+            names_sibling = true;
+            join_step(
+                &format!(
+                    "{call} to produce {} value, then change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
+                    type_article(wanted),
+                    ty.name(),
+                    operand_article(repaired)
+                ),
+                &step,
+            )
+        }
+        Some(wanted) if callee_return == wanted && peer == Some(HType::Unit) => {
+            let unwrap = if peer_wrapped {
+                "remove the parentheses around the `()` operand, "
+            } else {
+                ""
+            };
+            // The unit sibling matches this operator's own result
+            // type, which is `Bool` for a comparison and `Int` for
+            // arithmetic under one.
+            names_sibling = true;
+            join_step(
+                &format!(
+                    "{call} to produce {} value, then {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                    type_article(wanted),
+                    operand_article(repaired)
+                ),
+                &step,
+            )
+        }
+        Some(wanted) if callee_return == wanted => join_step(
+            &format!(
+                "{call} and use its `{}` result as the operand",
+                wanted.name()
+            ),
+            &step,
+        ),
+        Some(wanted) if callee_return == HType::Unit => join_step(
+            &format!(
+                "{call}, then call it as a statement first, because the function returns no value, and use {} instead",
+                operand_article(wanted)
+            ),
+            &step,
+        ),
+        Some(wanted) => join_step(
+            &format!(
+                "{call} and use {} operand instead, because `{name}(...)` returns `{}`",
+                type_article(wanted),
+                callee_return.name()
+            ),
+            &step,
+        ),
+        None => match (peer, callee_return) {
+            // A comparison cut whose sibling was already checked:
+            // naming only the count would leave the comparison
+            // rejected, so each arm also names the operand edit.
+            (Some(HType::Unit), HType::Unit) if peer_wrapped => join_step(
+                &format!(
+                    "{call}, remove the parentheses around the `()` operand, call both it and the call as statements first, and compare two values of the same type"
+                ),
+                &step,
+            ),
+            (Some(HType::Unit), HType::Unit) => join_step(
+                &format!(
+                    "{call}, call both it and the `()` operand as statements first, and compare two values of the same type"
+                ),
+                &step,
+            ),
+            (Some(HType::Unit), ret) if peer_wrapped => join_step(
+                &format!(
+                    "{call} to produce {}, remove the parentheses around the `()` operand and call it as a statement too, then compare the result with another `{}` expression",
+                    type_article(ret),
+                    ret.name()
+                ),
+                &step,
+            ),
+            (Some(HType::Unit), ret) => join_step(
+                &format!(
+                    "{call} to produce {}, call the `()` operand as a statement too, and compare the result with another `{}` expression",
+                    type_article(ret),
+                    ret.name()
+                ),
+                &step,
+            ),
+            (Some(ty), HType::Unit) => join_step(
+                &format!(
+                    "{call}, then call it as a statement first, because the function returns no value, and compare the `{}` operand with another `{}` expression",
+                    ty.name(),
+                    ty.name()
+                ),
+                &step,
+            ),
+            (Some(ty), ret) if ret != ty => {
+                names_sibling = true;
+                join_step(
+                    &format!(
+                        "{call} to produce {}, and replace the `{}` operand with {} so both operands have type `{}`",
+                        type_article(ret),
+                        ty.name(),
+                        operand_article(ret),
+                        ret.name()
+                    ),
+                    &step,
+                )
+            }
+            (None, HType::Unit) => {
+                names_sibling = true;
+                join_step(
+                    &format!(
+                        "{call}, then call it as a statement first, because the function returns no value, and compare two values of the same type, either `Int` or `Bool`, replacing the other operand if it is not a value"
+                    ),
+                    &step,
+                )
+            }
+            (None, ret) => {
+                names_sibling = true;
+                join_step(
+                    &format!(
+                        "{call}, then compare its `{}` result with another `{}` expression, replacing the other operand if it has another type, because both operands must have the same type",
+                        ret.name(),
+                        ret.name()
+                    ),
+                    &step,
+                )
+            }
+            (_, _) => join_step(&format!("{call}"), &step),
+        },
+    }
+    (help, names_sibling)
+}
+
 pub(super) fn wrong_argument_count(
     location: &Location,
     name: &str,
@@ -1277,156 +1446,11 @@ pub(super) fn wrong_argument_count(
         // surrounding position: an operand with the wrong type would still
         // fail the operator after the count is fixed, and the outer position
         // still needs its edit.
-        Context::OperandCut {
-            wanted,
-            peer,
-            peer_wrapped,
-            result,
-            own,
-            needed,
-            kind,
-            source,
-            produces,
-        } => {
-            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            let step = outer_need_step(kind, needed, result, source, produces);
-            // The comparison's repaired side takes this operator's own result
-            // type, not the enclosing comparison's `Bool`.
-            let repaired = if own == HType::Unit { result } else { own };
-            match wanted {
-                Some(wanted)
-                    if callee_return == wanted
-                        && matches!(peer, Some(ty) if ty != HType::Unit && ty != repaired) =>
-                {
-                    let ty = peer.unwrap();
-                    names_sibling = true;
-                    join_step(
-                        &format!(
-                            "{call} to produce {} value, then change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
-                            type_article(wanted),
-                            ty.name(),
-                            operand_article(repaired)
-                        ),
-                        &step,
-                    )
-                }
-                Some(wanted) if callee_return == wanted && peer == Some(HType::Unit) => {
-                    let unwrap = if peer_wrapped {
-                        "remove the parentheses around the `()` operand, "
-                    } else {
-                        ""
-                    };
-                    // The unit sibling matches this operator's own result
-                    // type, which is `Bool` for a comparison and `Int` for
-                    // arithmetic under one.
-                    names_sibling = true;
-                    join_step(
-                        &format!(
-                            "{call} to produce {} value, then {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
-                            type_article(wanted),
-                            operand_article(repaired)
-                        ),
-                        &step,
-                    )
-                }
-                Some(wanted) if callee_return == wanted => join_step(
-                    &format!(
-                        "{call} and use its `{}` result as the operand",
-                        wanted.name()
-                    ),
-                    &step,
-                ),
-                Some(wanted) if callee_return == HType::Unit => join_step(
-                    &format!(
-                        "{call}, then call it as a statement first, because the function returns no value, and use {} instead",
-                        operand_article(wanted)
-                    ),
-                    &step,
-                ),
-                Some(wanted) => join_step(
-                    &format!(
-                        "{call} and use {} operand instead, because `{name}(...)` returns `{}`",
-                        type_article(wanted),
-                        callee_return.name()
-                    ),
-                    &step,
-                ),
-                None => match (peer, callee_return) {
-                    // A comparison cut whose sibling was already checked:
-                    // naming only the count would leave the comparison
-                    // rejected, so each arm also names the operand edit.
-                    (Some(HType::Unit), HType::Unit) if peer_wrapped => join_step(
-                        &format!(
-                            "{call}, remove the parentheses around the `()` operand, call both it and the call as statements first, and compare two values of the same type"
-                        ),
-                        &step,
-                    ),
-                    (Some(HType::Unit), HType::Unit) => join_step(
-                        &format!(
-                            "{call}, call both it and the `()` operand as statements first, and compare two values of the same type"
-                        ),
-                        &step,
-                    ),
-                    (Some(HType::Unit), ret) if peer_wrapped => join_step(
-                        &format!(
-                            "{call} to produce {}, remove the parentheses around the `()` operand and call it as a statement too, then compare the result with another `{}` expression",
-                            type_article(ret),
-                            ret.name()
-                        ),
-                        &step,
-                    ),
-                    (Some(HType::Unit), ret) => join_step(
-                        &format!(
-                            "{call} to produce {}, call the `()` operand as a statement too, and compare the result with another `{}` expression",
-                            type_article(ret),
-                            ret.name()
-                        ),
-                        &step,
-                    ),
-                    (Some(ty), HType::Unit) => join_step(
-                        &format!(
-                            "{call}, then call it as a statement first, because the function returns no value, and compare the `{}` operand with another `{}` expression",
-                            ty.name(),
-                            ty.name()
-                        ),
-                        &step,
-                    ),
-                    (Some(ty), ret) if ret != ty => {
-                        names_sibling = true;
-                        join_step(
-                            &format!(
-                                "{call} to produce {}, and replace the `{}` operand with {} so both operands have type `{}`",
-                                type_article(ret),
-                                ty.name(),
-                                operand_article(ret),
-                                ret.name()
-                            ),
-                            &step,
-                        )
-                    }
-                    (None, HType::Unit) => {
-                        names_sibling = true;
-                        join_step(
-                            &format!(
-                                "{call}, then call it as a statement first, because the function returns no value, and compare two values of the same type, either `Int` or `Bool`, replacing the other operand if it is not a value"
-                            ),
-                            &step,
-                        )
-                    }
-                    (None, ret) => {
-                        names_sibling = true;
-                        join_step(
-                            &format!(
-                                "{call}, then compare its `{}` result with another `{}` expression, replacing the other operand if it has another type, because both operands must have the same type",
-                                ret.name(),
-                                ret.name()
-                            ),
-                            &step,
-                        )
-                    }
-                    (_, _) => join_step(&format!("{call}"), &step),
-                },
-            }
+        Context::OperandCut { .. } => {
+            let (help, sibling) =
+                wrong_argument_operand_cut(name, expected, plural, callee_return, context);
+            names_sibling = sibling;
+            help
         }
         // A unit position (a unit function tail or a `main` tail): a callee
         // that returns a value still cannot be a unit tail after the count is
