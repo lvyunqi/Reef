@@ -1882,6 +1882,13 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `print_where_value_operand_cut()` and `unit_where_value_operand_cut()`
+  in `sema/check/diagnostic.rs` delegate their operand-cut help to
+  `print_operand_cut_help()` and `unit_operand_cut_help()` behind
+  `PrintOperandCut` / `UnitOperandCut` structs, so the entry functions only
+  destructure the cut context and build the `Diagnostic` (pure move, behavior
+  and diagnostics unchanged).
+
 - `string_outside_print()` in `sema/check/diagnostic.rs` delegates its
   per-position help to `string_outside_print_help()` and its operand-cut
   arm to `string_outside_print_operand_cut()`, so the entry function only

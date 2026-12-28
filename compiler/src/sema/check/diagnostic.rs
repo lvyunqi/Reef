@@ -223,7 +223,46 @@ fn unit_where_value_operand_cut(location: Location, context: Context) -> Diagnos
         None => "the expression has type `()`, so it cannot be used where a value is required."
             .to_string(),
     };
-    let (help, names_sibling) = match (wanted, peer) {
+    let cut = UnitOperandCut {
+        step: &step,
+        own,
+        peer_wrapped,
+    };
+    let (help, names_sibling) = unit_operand_cut_help(&cut, wanted, peer);
+    Diagnostic::new(
+        codes::E1105,
+        location,
+        "expression produces no value",
+        reason,
+        help,
+    )
+    .with_sibling_operand(names_sibling)
+}
+
+/// The inputs of the unit expression's operand-cut branches: the enclosing
+/// position step, the operator's own result type and whether the sibling call
+/// is parenthesised.
+#[derive(Clone, Copy)]
+struct UnitOperandCut<'a> {
+    step: &'a str,
+    own: HType,
+    peer_wrapped: bool,
+}
+
+/// The unit expression's operand-cut help for the operator's required operand
+/// type and sibling operand; returns the help and whether it names replacing
+/// the sibling operand.
+fn unit_operand_cut_help(
+    cut: &UnitOperandCut<'_>,
+    wanted: Option<HType>,
+    peer: Option<HType>,
+) -> (String, bool) {
+    let UnitOperandCut {
+        step,
+        own,
+        peer_wrapped,
+    } = *cut;
+    match (wanted, peer) {
         (Some(ty), Some(HType::Unit)) => {
             let unwrap = if peer_wrapped {
                 "remove the parentheses around the `()` operand, "
@@ -237,7 +276,7 @@ fn unit_where_value_operand_cut(location: Location, context: Context) -> Diagnos
                         operand_article(ty),
                         operand_article(ty)
                     ),
-                    &step,
+                    step,
                 ),
                 true,
             )
@@ -250,7 +289,7 @@ fn unit_where_value_operand_cut(location: Location, context: Context) -> Diagnos
                     other.name(),
                     operand_article(ty)
                 ),
-                &step,
+                step,
             ),
             true,
         ),
@@ -262,7 +301,7 @@ fn unit_where_value_operand_cut(location: Location, context: Context) -> Diagnos
                     other.name(),
                     operand_article(own)
                 ),
-                &step,
+                step,
             ),
             true,
         ),
@@ -272,7 +311,7 @@ fn unit_where_value_operand_cut(location: Location, context: Context) -> Diagnos
                     "call the function as a separate statement first, then use {} here",
                     operand_article(ty)
                 ),
-                &step,
+                step,
             ),
             false,
         ),
@@ -287,7 +326,7 @@ fn unit_where_value_operand_cut(location: Location, context: Context) -> Diagnos
                     &format!(
                         "call the function as a separate statement first, {unwrap}call the `()` operand as a statement too, then compare two values of the same type, either `Int` or `Bool`"
                     ),
-                    &step,
+                    step,
                 ),
                 false,
             )
@@ -298,26 +337,18 @@ fn unit_where_value_operand_cut(location: Location, context: Context) -> Diagnos
                     "call the function as a separate statement first, then use {} here",
                     operand_article(ty)
                 ),
-                &step,
+                step,
             ),
             false,
         ),
         (None, None) => (
             join_step(
                 "call the function as a separate statement first, then use a value here",
-                &step,
+                step,
             ),
             false,
         ),
-    };
-    Diagnostic::new(
-        codes::E1105,
-        location,
-        "expression produces no value",
-        reason,
-        help,
-    )
-    .with_sibling_operand(names_sibling)
+    }
 }
 
 /// Returns "an `Int` expression" or "a `Bool` expression" for an operand
@@ -545,10 +576,17 @@ fn print_operand_required_in(
     }
 }
 
-/// E1111 for a `print` in the operand of an operator whose own result
-/// cannot satisfy the surrounding position: the help names the operand type,
-/// the statement step, and how to make the position valid. A unit or value
-/// sibling is handled as in the other operand positions.
+/// The inputs shared by the `print` operand-cut branches: the statement
+/// step, the enclosing position step, the repaired side's own type and
+/// whether the sibling call is parenthesised.
+#[derive(Clone, Copy)]
+struct PrintOperandCut<'a> {
+    statement: &'a str,
+    step: &'a str,
+    own: HType,
+    peer_wrapped: bool,
+}
+
 fn print_where_value_operand_cut(
     location: Location,
     context: Context,
@@ -578,10 +616,41 @@ fn print_where_value_operand_cut(
             "`print` writes a line and produces no value, so it cannot be an operand.".to_string()
         }
     };
+    let cut = PrintOperandCut {
+        statement,
+        step: &step,
+        own,
+        peer_wrapped,
+    };
+    let (help, names_sibling) = print_operand_cut_help(&cut, wanted, peer);
+    Diagnostic::new(
+        codes::E1111,
+        location,
+        "`print` cannot be used where a value is required",
+        reason,
+        help,
+    )
+    .with_sibling_operand(names_sibling)
+}
+
+/// The `print` operand-cut help for the operator's required operand type
+/// and sibling operand; returns the help and whether it names replacing
+/// the sibling operand.
+fn print_operand_cut_help(
+    cut: &PrintOperandCut<'_>,
+    wanted: Option<HType>,
+    peer: Option<HType>,
+) -> (String, bool) {
+    let PrintOperandCut {
+        statement,
+        step,
+        own,
+        peer_wrapped,
+    } = *cut;
     // A comparison with a unit sibling must move both calls to
     // statements and compare two values; with a known value sibling
     // only this operand is replaced.
-    let (help, names_sibling) = match (wanted, peer) {
+    match (wanted, peer) {
         (Some(ty), Some(HType::Unit)) => {
             let unwrap = if peer_wrapped {
                 "remove the parentheses around the `()` operand, "
@@ -595,7 +664,7 @@ fn print_where_value_operand_cut(
                         operand_article(ty),
                         operand_article(ty)
                     ),
-                    &step,
+                    step,
                 ),
                 true,
             )
@@ -608,7 +677,7 @@ fn print_where_value_operand_cut(
                     other.name(),
                     operand_article(ty)
                 ),
-                &step,
+                step,
             ),
             true,
         ),
@@ -618,7 +687,7 @@ fn print_where_value_operand_cut(
                     "{statement}, then use {} as the operand instead",
                     operand_article(ty)
                 ),
-                &step,
+                step,
             ),
             false,
         ),
@@ -633,7 +702,7 @@ fn print_where_value_operand_cut(
                     &format!(
                         "{statement}, {unwrap}call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`"
                     ),
-                    &step,
+                    step,
                 ),
                 false,
             )
@@ -648,7 +717,7 @@ fn print_where_value_operand_cut(
                         "{statement}, then use {} as the operand instead",
                         operand_article(replacement)
                     ),
-                    &step,
+                    step,
                 ),
                 false,
             )
@@ -656,19 +725,11 @@ fn print_where_value_operand_cut(
         (None, None) => (
             join_step(
                 &format!("{statement}, then use a comparable expression as the operand instead"),
-                &step,
+                step,
             ),
             false,
         ),
-    };
-    Diagnostic::new(
-        codes::E1111,
-        location,
-        "`print` cannot be used where a value is required",
-        reason,
-        help,
-    )
-    .with_sibling_operand(names_sibling)
+    }
 }
 
 /// E1105 for a unit-valued unannotated `let` initializer. A parenthesised
