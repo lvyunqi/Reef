@@ -1169,6 +1169,75 @@ impl Parser<'_> {
         )
     }
 
+    /// The end-of-file diagnostic for `print` cut off before its `(`.
+    pub(super) fn print_keyword_eof(&mut self) -> Diagnostic {
+        let help = self.eof_print_keyword_help();
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected `(` after `print`, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            help,
+        )
+    }
+
+    /// The end-of-file diagnostic for a parenthesised expression whose `)`
+    /// is missing, when the surrounding position names a completion; `None`
+    /// when the position has nothing to add and the ordinary request stands.
+    pub(super) fn group_close_eof(&self, inner: &Expr) -> Option<Diagnostic> {
+        let help = self.eof_group_end_help(inner);
+        if help.is_empty() {
+            return None;
+        }
+        Some(Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected `)` to close the parenthesised expression, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            help,
+        ))
+    }
+
+    /// The end-of-file diagnostic for a call cut off right after its opening
+    /// `(`, naming what the callee still needs.
+    pub(super) fn empty_argument_list_eof(&self, callee: &str) -> Diagnostic {
+        let help = self.eof_empty_argument_list_help(callee);
+        let location = self.peek().location;
+        Diagnostic::new(
+            codes::E0201,
+            location,
+            "expected an expression, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            help,
+        )
+    }
+
+    /// The end-of-file diagnostic for a trailing comma cut off at the end of
+    /// the file, naming the missing argument or the comma removal.
+    pub(super) fn trailing_comma_eof(&self, args_len: usize) -> Diagnostic {
+        let base = self.eof_trailing_comma_help(args_len);
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected an expression, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            base,
+        )
+    }
+
+    /// The end-of-file diagnostic for an argument list cut off after an
+    /// argument, naming the remaining parameters and closers.
+    pub(super) fn argument_list_eof(&self, args_len: usize) -> Diagnostic {
+        let help = self.eof_argument_list_help(args_len);
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected `,` or `)` after an argument, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            help,
+        )
+    }
+
     /// The removal edit for an illegal `main` signature at end of file.
     pub(super) fn main_signature_removal(&self) -> &'static str {
         if self.function_main_has_parameters && self.function_main_has_return_type {
