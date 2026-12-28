@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `parameter_list()` and `let_statement()` no longer build their end-of-file
+  `E0201` diagnostics inline: the parameter-limit, `main`-parameter and
+  missing-`=` cases ask `parameter_limit_at_eof()`, `main_parameter_at_eof()`,
+  `let_equals_eof()` and `let_equals_expected_at()` in `parser/eof.rs`
+  (pure move, behavior and diagnostics unchanged).
+
 - The semantic checker gathers the facts it reads about a function body in
   one walk: `BodySummary` in `sema/check/flow.rs` records normal
   completion, whether a tail exists, the number of value returns, whether a

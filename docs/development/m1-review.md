@@ -492,6 +492,10 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `parameter_list()` and `let_statement()`'s remaining end-of-file `E0201`
+  diagnostics moved to `parameter_limit_at_eof()`, `main_parameter_at_eof()`,
+  `let_equals_eof()` and `let_equals_expected_at()` in `parser/eof.rs` (pure
+  move, behavior unchanged).
 - `flow.rs`'s separate body scans (`block_completes`, `block_has_value_return`,
   `block_has_bare_return`, `body_calls_own_name`, `count_value_returns`) are
   now one `body_summary()` walk returning `BodySummary` (completion, tail,

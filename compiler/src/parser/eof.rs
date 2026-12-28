@@ -1245,6 +1245,97 @@ impl Parser<'_> {
         )
     }
 
+    /// The end-of-file diagnostic for a non-`main` parameter list that
+    /// already reached the limit of REQ-042: adding another parameter would
+    /// fail `E0205`, so the help names the removal that leaves a legal
+    /// declaration.
+    ///
+    /// `extra_started` is whether the next parameter has begun (its name or
+    /// `: type` is already written); removing only the comma would then leave
+    /// that parameter in the list. `given` is how many parameters are already
+    /// complete, so an already-oversized list names removing the excess ones.
+    pub(super) fn parameter_limit_at_eof(
+        &self,
+        function_name: &str,
+        given: usize,
+        extra_started: bool,
+        what: &str,
+    ) -> Diagnostic {
+        let rename = if function_name == "print" {
+            "rename the function away from the reserved builtin `print`, and "
+        } else {
+            ""
+        };
+        let removal = if given > MAX_FUNCTION_PARAMETERS as usize {
+            format!("remove the extra parameters past the limit of {MAX_FUNCTION_PARAMETERS}")
+        } else if extra_started {
+            format!(
+                "remove the `,` and the extra parameter past the limit of {MAX_FUNCTION_PARAMETERS}"
+            )
+        } else {
+            "remove the `,` after the last parameter".to_string()
+        };
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            format!("expected {what}, found end of file"),
+            "the grammar of Reef does not allow this token here.",
+            format!(
+                "{rename}{removal}, then write `)` to close the parameter list and `{{ }}` for the body at the end of the file; a function declaration may have at most {MAX_FUNCTION_PARAMETERS} parameters."
+            ),
+        )
+    }
+
+    /// The end-of-file diagnostic for an error inside a `main` parameter
+    /// list once a parameter has started.
+    ///
+    /// Completing `fn main(x` into `fn main(x: Int) { }` leaves a program
+    /// the checker rejects with `E1006`, so the help names the removal
+    /// instead (REQ-072).
+    pub(super) fn main_parameter_at_eof(&self, what: &str) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            format!("expected {what}, found {}", describe(&self.peek().kind)),
+            "the grammar of Reef does not allow this token here.",
+            "remove the parameter list at the end of the file and write `fn main() { }`; `main` takes no parameters."
+                .to_string(),
+        )
+    }
+
+    /// The end-of-file diagnostic for a `let` whose name (and optional type)
+    /// is followed by end of file before `=`: the initializer and `;` are
+    /// still owed, and every open block closer follows them.
+    pub(super) fn let_equals_eof(&self) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected `=` after the variable name, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            self.eof_help(
+                Expected::plain(""),
+                "write `=` and an initializer, then `;` for this `let`",
+                &[],
+            ),
+        )
+    }
+
+    /// The non-end-of-file diagnostic for a `let` whose name is followed by
+    /// a token other than `=`.
+    pub(super) fn let_equals_expected_at(&self, token: &Token) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0201,
+            token.location,
+            format!(
+                "expected `=` after the variable name, found {}",
+                describe(&token.kind)
+            ),
+            "the grammar of Reef does not allow this token here.",
+            "write `=` and an initializer here; a `let` binding must have a value, or remove the declaration."
+                .to_string(),
+        )
+    }
+
     /// The end-of-file diagnostic for `print` cut off before its `(`.
     pub(super) fn print_keyword_eof(&mut self) -> Diagnostic {
         let help = self.eof_print_keyword_help();
