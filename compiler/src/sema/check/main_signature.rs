@@ -252,7 +252,7 @@ fn walk_main_uses(
                 // the type its uses in this block require, so
                 // `let x = main(); x == true` replaces the call with a
                 // `Bool` value rather than the former return type.
-                let required = ty.map(param_type).or_else(|| {
+                let required = ty.map(main_param_type).or_else(|| {
                     if !is_main_call(init) {
                         return None;
                     }
