@@ -1319,24 +1319,6 @@ fn wrong_argument_operand_same(
 ) -> (String, bool) {
     let mut names_sibling = false;
     let help = match other {
-        Some(ty) if ty != HType::Unit => {
-            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            if callee_return == ty {
-                format!("{call}.")
-            } else if callee_return == HType::Unit {
-                format!(
-                    "{call} and call it as a statement first, then compare {} value, because the function returns no value.",
-                    type_article(ty)
-                )
-            } else {
-                names_sibling = true;
-                format!(
-                    "{call}, then compare its `{}` result with another `{}` expression, because both operands must have the same type.",
-                    callee_return.name(),
-                    callee_return.name()
-                )
-            }
-        }
         // The other operand of `==` or `!=` is unit: unit can never be an
         // operand, so fixing the count alone still leaves the comparison
         // rejected (E1104). The help names both steps, because following
@@ -1362,6 +1344,24 @@ fn wrong_argument_operand_same(
                 format!(
                     "{call} to produce {value}, and replace the `()` operand with {}, because unit cannot be an operand of `==` or `!=`.",
                     operand_article(callee_return)
+                )
+            }
+        }
+        Some(ty) => {
+            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+            if callee_return == ty {
+                format!("{call}.")
+            } else if callee_return == HType::Unit {
+                format!(
+                    "{call} and call it as a statement first, then compare {} value, because the function returns no value.",
+                    type_article(ty)
+                )
+            } else {
+                names_sibling = true;
+                format!(
+                    "{call}, then compare its `{}` result with another `{}` expression, because both operands must have the same type.",
+                    callee_return.name(),
+                    callee_return.name()
                 )
             }
         }
