@@ -377,6 +377,9 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `block_inner()`'s value-tail and `return_type_name()`'s `->` end-of-file
+  diagnostics moved to `value_tail_eof()` and `return_type_eof()` in
+  `parser/eof.rs` (pure move, behavior unchanged).
 - `expression_at()` and `arguments()`'s end-of-file diagnostics moved to
   `print_keyword_eof()`, `group_close_eof()`, `empty_argument_list_eof()`,
   `trailing_comma_eof()` and `argument_list_eof()` in `parser/eof.rs`

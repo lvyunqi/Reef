@@ -106,22 +106,7 @@ impl Parser<'_> {
                         self.bump();
                         break;
                     } else if self.peek().kind == TokenKind::Eof {
-                        // The block is a function body ending at EOF. A value
-                        // tail is legal only in a function that declares a
-                        // return type; otherwise appending `}` leaves a
-                        // value in a unit function (E1101) and appending `;`
-                        // to a call is only valid for a call. The help is a complete edit that
-                        // passes the
-                        // checker and never repeats a closer.
-                        let what = "`;` after the statement or `}` to close the block";
-                        let help = self.eof_value_tail_help(&expr);
-                        return Err(Diagnostic::new(
-                            codes::E0201,
-                            self.peek().location,
-                            format!("expected {what}, found end of file"),
-                            "the grammar of Reef does not allow this token here.",
-                            help,
-                        ));
+                        return Err(self.value_tail_eof(&expr));
                     } else {
                         return Err(self.unexpected(Expected::alternative(
                             "`;` after the statement or `}` to close the block",
@@ -261,14 +246,7 @@ impl Parser<'_> {
                 self.bump();
                 Ok(Type::Bool)
             }
-            TokenKind::Eof if !self.function_is_main => Err(Diagnostic::new(
-                codes::E0201,
-                self.peek().location,
-                "expected a type, `Int` or `Bool`, found end of file",
-                "the grammar of Reef does not allow this token here.",
-                "write `Int { 0 }` or `Bool { true }` after `->` at the end of the file to name the declared return type with a matching body, or remove the whole `->` return type and write `{ }` for the body."
-                    .to_string(),
-            )),
+            TokenKind::Eof if !self.function_is_main => Err(self.return_type_eof()),
             _ => {
                 let token = self.peek().clone();
                 Err(Diagnostic::new(

@@ -1874,6 +1874,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `block_inner()` and `return_type_name()` in `parser/statements.rs` no
+  longer build their end-of-file `E0201` diagnostics inline: a value tail
+  cut off at end of file asks `value_tail_eof()` and a return type cut off
+  after `->` asks `return_type_eof()` in `parser/eof.rs`. Behavior and
+  diagnostics are unchanged.
+
 - `expression_at()` in `parser/expressions.rs` and `arguments()` in
   `parser/arguments.rs` no longer build their end-of-file `E0201`
   diagnostics inline: `print` cut off before `(`, a parenthesised group

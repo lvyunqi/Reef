@@ -1238,6 +1238,34 @@ impl Parser<'_> {
         )
     }
 
+    /// The end-of-file diagnostic for a block statement or tail expression:
+    /// the completion says whether to close the block or terminate the
+    /// statement, and a value tail names the function's return value.
+    pub(super) fn value_tail_eof(&self, expr: &Expr) -> Diagnostic {
+        let what = "`;` after the statement or `}` to close the block";
+        let help = self.eof_value_tail_help(expr);
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            format!("expected {what}, found end of file"),
+            "the grammar of Reef does not allow this token here.",
+            help,
+        )
+    }
+
+    /// The end-of-file diagnostic for a function return type cut off right
+    /// after `->`.
+    pub(super) fn return_type_eof(&self) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected a type, `Int` or `Bool`, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            "write `Int { 0 }` or `Bool { true }` after `->` at the end of the file to name the declared return type with a matching body, or remove the whole `->` return type and write `{ }` for the body."
+                .to_string(),
+        )
+    }
+
     /// The removal edit for an illegal `main` signature at end of file.
     pub(super) fn main_signature_removal(&self) -> &'static str {
         if self.function_main_has_parameters && self.function_main_has_return_type {
