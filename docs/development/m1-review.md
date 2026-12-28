@@ -349,6 +349,10 @@ revision.
   130: its trailing-comma end-of-file completion moved to
   `argument_help::eof_trailing_comma_help` (pure move, behavior
   unchanged).
+- `print_where_value_in()`'s `Context::OperandCut` arm moved into
+  `print_where_value_operand_cut()` in `sema/check/diagnostic.rs`; the match
+  arms stay position branches and the operand-cut help is one named
+  helper. Behavior and diagnostics are unchanged.
 
 ## What this review does not claim
 
