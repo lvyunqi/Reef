@@ -601,127 +601,165 @@ fn function_value_operand_cut(
     };
     let step = outer_need_step(kind, needed, result, source, produces).and_clause();
     let repaired = if own == HType::Unit { result } else { own };
-    match wanted {
-        Some(wanted) if function_type == wanted && peer == Some(HType::Unit) => {
-            let unwrap = if peer_wrapped {
-                "remove the parentheses around the `()` operand, "
-            } else {
-                ""
-            };
-            (
-                join_step(
-                    &format!(
-                        "call the function as `{name}(...)` to produce the `{}` operand, then {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
-                        wanted.name(),
-                        operand_article(wanted)
-                    ),
-                    &step,
+    if let Some(wanted) = wanted
+        && function_type == wanted
+    {
+        return function_value_wanted_match(name, wanted, peer, peer_wrapped, &step);
+    }
+    if function_type == HType::Unit {
+        return function_value_unit_cut(name, wanted, peer, peer_wrapped, needed, repaired, &step);
+    }
+    if let Some(wanted) = wanted {
+        return function_value_wanted_other(name, function_type, wanted, &step);
+    }
+    function_value_same_operand_cut(name, function_type, peer, &step)
+}
+
+/// The cut help when the function's own result type matches the operator's
+/// required operand type.
+fn function_value_wanted_match(
+    name: &str,
+    wanted: HType,
+    peer: Option<HType>,
+    peer_wrapped: bool,
+    step: &str,
+) -> (String, bool, bool) {
+    if peer == Some(HType::Unit) {
+        let unwrap = if peer_wrapped {
+            "remove the parentheses around the `()` operand, "
+        } else {
+            ""
+        };
+        (
+            join_step(
+                &format!(
+                    "call the function as `{name}(...)` to produce the `{}` operand, then {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                    wanted.name(),
+                    operand_article(wanted)
                 ),
-                true,
-                false,
-            )
-        }
-        Some(wanted) if function_type == wanted => (
+                step,
+            ),
+            true,
+            false,
+        )
+    } else {
+        (
             join_step(
                 &format!(
                     "call the function as `{name}(...)` to produce the `{}` operand",
                     wanted.name()
                 ),
-                &step,
+                step,
             ),
             false,
             false,
-        ),
-        _ if function_type == HType::Unit && peer == Some(HType::Unit) => {
-            let unwrap = if peer_wrapped {
-                "remove the parentheses around the `()` operand, "
-            } else {
-                ""
-            };
-            (
-                join_step(
-                    &format!(
-                        "call the function as a statement `{name}(...);`; it returns no value; {unwrap}call the `()` operand as a statement too and replace both operands with values of the same type"
-                    ),
-                    &step,
+        )
+    }
+}
+
+/// The cut help for a function that returns no value, in any operand slot.
+fn function_value_unit_cut(
+    name: &str,
+    wanted: Option<HType>,
+    peer: Option<HType>,
+    peer_wrapped: bool,
+    needed: HType,
+    repaired: HType,
+    step: &str,
+) -> (String, bool, bool) {
+    if peer == Some(HType::Unit) {
+        let unwrap = if peer_wrapped {
+            "remove the parentheses around the `()` operand, "
+        } else {
+            ""
+        };
+        (
+            join_step(
+                &format!(
+                    "call the function as a statement `{name}(...);`; it returns no value; {unwrap}call the `()` operand as a statement too and replace both operands with values of the same type"
                 ),
-                true,
-                true,
-            )
-        }
-        _ if function_type == HType::Unit
-            && wanted.is_none()
-            && peer.is_none()
-            && needed == HType::Unit =>
-        {
-            (
-                format!(
-                    "call the function as a statement `{name}(...);`; it returns no value, then print the other operand in a statement, because the block's value must be `()`."
+                step,
+            ),
+            true,
+            true,
+        )
+    } else if wanted.is_none() && peer.is_none() && needed == HType::Unit {
+        (
+            format!(
+                "call the function as a statement `{name}(...);`; it returns no value, then print the other operand in a statement, because the block's value must be `()`."
+            ),
+            true,
+            true,
+        )
+    } else if peer.is_some() {
+        (
+            join_step(
+                &format!(
+                    "call the function as a statement `{name}(...);`, replace this operand with {} so both operands of `==` or `!=` have the same type",
+                    operand_article(repaired)
                 ),
-                true,
-                true,
-            )
-        }
-        _ if function_type == HType::Unit && peer.is_some() => {
-            // The sibling takes the repaired side's own type, not the
-            // comparison's `Bool` result.
-            (
-                join_step(
-                    &format!(
-                        "call the function as a statement `{name}(...);`, replace this operand with {} so both operands of `==` or `!=` have the same type",
-                        operand_article(repaired)
-                    ),
-                    &step,
-                ),
-                true,
-                false,
-            )
-        }
-        _ if function_type == HType::Unit => (
+                step,
+            ),
+            true,
+            false,
+        )
+    } else {
+        (
             join_step(
                 &format!("call the function as a statement `{name}(...);`; it returns no value"),
-                &step,
+                step,
             ),
             false,
             true,
-        ),
-        Some(wanted) => (
-            join_step(
-                &format!(
-                    "the operator needs an operand of type `{}` and `{name}(...)` returns `{}`, so use an expression of type `{}` instead",
-                    wanted.name(),
-                    function_type.name(),
-                    wanted.name()
-                ),
-                &step,
+        )
+    }
+}
+
+/// The cut help when the operator's required operand type differs from the
+/// function's own result type.
+fn function_value_wanted_other(
+    name: &str,
+    function_type: HType,
+    wanted: HType,
+    step: &str,
+) -> (String, bool, bool) {
+    (
+        join_step(
+            &format!(
+                "the operator needs an operand of type `{}` and `{name}(...)` returns `{}`, so use an expression of type `{}` instead",
+                wanted.name(),
+                function_type.name(),
+                wanted.name()
             ),
-            false,
-            false,
+            step,
         ),
-        None if peer == Some(HType::Unit) => (
+        false,
+        false,
+    )
+}
+
+/// The cut help for an equality operand with no required operand type of
+/// its own: the sibling's type decides the replacement.
+fn function_value_same_operand_cut(
+    name: &str,
+    function_type: HType,
+    peer: Option<HType>,
+    step: &str,
+) -> (String, bool, bool) {
+    match peer {
+        Some(HType::Unit) => (
             join_step(
                 &format!(
                     "call the function as `{name}(...)` to produce {}, then call the `()` operand as a statement and replace the `()` operand with a value of the same type, namely {}",
                     type_article(function_type),
                     operand_article(function_type)
                 ),
-                &step,
+                step,
             ),
             false,
             false,
         ),
-        None if matches!(peer, Some(ty) if ty == function_type) => (
-            join_step(
-                &format!(
-                    "call the function as `{name}(...)` to use its `{}` result",
-                    function_type.name()
-                ),
-                &step,
-            ),
-            false,
-            false,
-        ),
-        None if let Some(ty) = peer => (
+        Some(ty) if ty != function_type => (
             join_step(
                 &format!(
                     "call the function as `{name}(...)` to use its `{}` result, and change the `{}` operand to `{}` so both operands of `==` or `!=` have the same type",
@@ -729,18 +767,18 @@ fn function_value_operand_cut(
                     ty.name(),
                     function_type.name()
                 ),
-                &step,
+                step,
             ),
             true,
             false,
         ),
-        None => (
+        _ => (
             join_step(
                 &format!(
                     "call the function as `{name}(...)` to use its `{}` result",
                     function_type.name()
                 ),
-                &step,
+                step,
             ),
             false,
             false,
