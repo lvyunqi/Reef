@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `expected_let_init()` in `sema/check/checker.rs` delegates its
+  binding-use mismatch branch to `let_init_use_mismatch()` (which walks the
+  binding uses) and `let_init_value_use()` / `let_init_mismatch_help()`
+  (which choose the help from reads and writes), leaving the entry a short
+  dispatch (pure move, behavior and diagnostics unchanged).
+
 - `arguments()` in `parser/arguments.rs` delegates one argument's slot
   constraint and frame marking to `parse_argument()` and its separator
   handling (`,`, `)`, bad token, end of file) to `argument_separator()`, so
