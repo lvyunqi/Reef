@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `emit_function()`'s reference declarations moved into
+  `declare_function_refs()` behind `FunctionRefs` in `codegen.rs` (pure
+  move, emitted bytes unchanged).
 - `emit_write_all()`'s loop IR moved into `emit_write_all_ir()` and
   `emit_write_all_poll()` behind `WriteAllBlocks` in `codegen.rs` (pure move,
   emitted bytes unchanged).

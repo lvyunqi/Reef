@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `emit_function()` in `codegen.rs` delegates its reference declarations
+  to `declare_function_refs()` behind a `FunctionRefs` struct, leaving the
+  entry the function setup, the slot seeding and the body emission (pure
+  move, emitted object bytes unchanged).
+
 - `emit_write_all()` in `codegen.rs` delegates its loop IR to
   `emit_write_all_ir()` and its `poll` wait to `emit_write_all_poll()`
   behind a `WriteAllBlocks` struct, keeping the block creation order (pure

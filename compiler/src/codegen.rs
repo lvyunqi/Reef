@@ -1123,45 +1123,13 @@ fn emit_function(
     function: &hir::Function,
     context: &ModuleContext<'_>,
 ) -> Result<(), String> {
-    let func_ids = context.func_ids;
-    let write_all_id = context.write_all_id;
-    let exit_id = context.exit_id;
-    let file = context.file;
-    let literal_ids = context.literal_ids;
-    let literals = context.literals;
-    let memcpy_id = context.memcpy_id;
-    let message_ids = context.message_ids;
-    let messages = context.messages;
-    let id = func_ids[index];
+    let id = context.func_ids[index];
     let mut ctx = module.make_context();
     ctx.func = Function::with_name_signature(
         UserFuncName::user(0, id.as_u32()),
         function_signature(function),
     );
-    let mut func_refs: HashMap<usize, FuncRef> = HashMap::new();
-    for caller in called_functions(function) {
-        func_refs.insert(
-            caller,
-            module.declare_func_in_func(func_ids[caller], &mut ctx.func),
-        );
-    }
-    let write_ref = module.declare_func_in_func(write_all_id, &mut ctx.func);
-    let exit_ref = module.declare_func_in_func(exit_id, &mut ctx.func);
-    let memcpy_ref = module.declare_func_in_func(memcpy_id, &mut ctx.func);
-    let mut literal_refs: HashMap<usize, GlobalValue> = HashMap::new();
-    for literal in function_literals(function, literals) {
-        literal_refs.insert(
-            literal,
-            module.declare_data_in_func(literal_ids[literal], &mut ctx.func),
-        );
-    }
-    let mut trap_refs: HashMap<usize, GlobalValue> = HashMap::new();
-    for trap in function_traps(function, file, messages) {
-        trap_refs.insert(
-            trap,
-            module.declare_data_in_func(message_ids[trap], &mut ctx.func),
-        );
-    }
+    let refs = declare_function_refs(module, function, context, &mut ctx.func);
     let config = module.target_config();
     let mut fbctx = FunctionBuilderContext::new();
     {
@@ -1197,10 +1165,10 @@ fn emit_function(
         };
         let mut generator = FunctionGen {
             b,
-            file,
-            func_refs,
-            write_ref,
-            exit_ref,
+            file: context.file,
+            func_refs: refs.func_refs,
+            write_ref: refs.write_ref,
+            exit_ref: refs.exit_ref,
             slots,
             temps,
             loops: Vec::new(),
@@ -1211,11 +1179,11 @@ fn emit_function(
             int_scratch: None,
             print_staging: None,
             print_staging_size: widest_print_staging(function),
-            literal_refs,
-            memcpy_ref,
-            literals,
-            trap_refs,
-            trap_messages: messages,
+            literal_refs: refs.literal_refs,
+            memcpy_ref: refs.memcpy_ref,
+            literals: context.literals,
+            trap_refs: refs.trap_refs,
+            trap_messages: context.messages,
         };
         generator.compile_body(function);
         generator.b.seal_all_blocks();
@@ -1225,6 +1193,59 @@ fn emit_function(
         .define_function(id, &mut ctx)
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// The function and data references one Reef function's emission needs,
+/// declared in the function context in a fixed order.
+struct FunctionRefs {
+    func_refs: HashMap<usize, FuncRef>,
+    write_ref: FuncRef,
+    exit_ref: FuncRef,
+    memcpy_ref: FuncRef,
+    literal_refs: HashMap<usize, GlobalValue>,
+    trap_refs: HashMap<usize, GlobalValue>,
+}
+
+/// Declares the called-function, builtin, literal and trap-message references
+/// of `function` in `func`, in the same order every time.
+fn declare_function_refs(
+    module: &mut ObjectModule,
+    function: &hir::Function,
+    context: &ModuleContext<'_>,
+    func: &mut Function,
+) -> FunctionRefs {
+    let mut func_refs: HashMap<usize, FuncRef> = HashMap::new();
+    for caller in called_functions(function) {
+        func_refs.insert(
+            caller,
+            module.declare_func_in_func(context.func_ids[caller], func),
+        );
+    }
+    let write_ref = module.declare_func_in_func(context.write_all_id, func);
+    let exit_ref = module.declare_func_in_func(context.exit_id, func);
+    let memcpy_ref = module.declare_func_in_func(context.memcpy_id, func);
+    let mut literal_refs: HashMap<usize, GlobalValue> = HashMap::new();
+    for literal in function_literals(function, context.literals) {
+        literal_refs.insert(
+            literal,
+            module.declare_data_in_func(context.literal_ids[literal], func),
+        );
+    }
+    let mut trap_refs: HashMap<usize, GlobalValue> = HashMap::new();
+    for trap in function_traps(function, context.file, context.messages) {
+        trap_refs.insert(
+            trap,
+            module.declare_data_in_func(context.message_ids[trap], func),
+        );
+    }
+    FunctionRefs {
+        func_refs,
+        write_ref,
+        exit_ref,
+        memcpy_ref,
+        literal_refs,
+        trap_refs,
+    }
 }
 
 /// Loop targets for `break` and `continue`.
