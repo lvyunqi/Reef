@@ -1067,7 +1067,7 @@ impl Parser<'_> {
 
     /// Completion for a declared callee past its parameter count: drop the extra
     /// argument and add the move step when the call sits in a value position.
-    fn overfull_argument_list_help(&self, sig: &FunctionSig, given: usize) -> String {
+    fn overfull_argument_list_help(&self, sig: &FunctionSig) -> String {
         let mut base =
             "remove the extra argument and add `)` to close the argument list".to_string();
         // A unit callee in a value position still needs the move
@@ -1191,9 +1191,7 @@ impl Parser<'_> {
                 {
                     self.unit_callee_argument_list_help(&sig, given)
                 }
-                Some(sig) if given > sig.params.len() => {
-                    self.overfull_argument_list_help(&sig, given)
-                }
+                Some(sig) if given > sig.params.len() => self.overfull_argument_list_help(&sig),
                 Some(sig) => self.declared_argument_list_help(&sig, given),
                 None => self.eof_help_with_outer(
                     Expected::naming("`)`", NamedCloser::Paren),
