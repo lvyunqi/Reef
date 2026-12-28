@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `check_linked()` in `link.rs` delegates opening to `open_linked_output()`, the
+  ELF header to `check_elf_header()` behind an `ElfLayout` struct, each
+  program header to `check_program_header()`, `check_loadable_segment()` and
+  `check_interpreter_segment()` behind a `SegmentSeen` struct (pure move,
+  behavior unchanged).
+
 - `emit_function()` in `codegen.rs` delegates its reference declarations
   to `declare_function_refs()` behind a `FunctionRefs` struct, leaving the
   entry the function setup, the slot seeding and the body emission (pure

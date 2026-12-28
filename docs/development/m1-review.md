@@ -492,6 +492,10 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `check_linked()`'s stages moved into `open_linked_output()`,
+  `check_elf_header()`, `check_program_header()`, `check_loadable_segment()`
+  and `check_interpreter_segment()` behind `ElfLayout` / `SegmentSeen` in
+  `link.rs` (pure move, behavior unchanged).
 - `emit_function()`'s reference declarations moved into
   `declare_function_refs()` behind `FunctionRefs` in `codegen.rs` (pure
   move, emitted bytes unchanged).
