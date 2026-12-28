@@ -204,6 +204,16 @@ fn unary_cut_help(cut: UnaryCut) -> String {
     continue_step(&format!("change the operand to `{wanted}`"), &step)
 }
 
+/// The moved-call clause a statement alternative starts with: a singular
+/// call, or plural when the operator has two unit operands to move.
+fn moved_call(plural: bool) -> &'static str {
+    if plural {
+        "call the functions as separate statements first"
+    } else {
+        "call the function as a separate statement first"
+    }
+}
+
 /// The statement-alternative clause a binary-operand help ends with when
 /// the operator has no working operand edit: a call to move to its own
 /// statement, singular or plural to match the number of calls.
@@ -222,15 +232,9 @@ impl Alternative {
         }
     }
 
-    /// The moved-call wording a replacement uses for this number of calls.
-    fn in_replacement(self, replacement: &str) -> String {
-        match self {
-            Self::Singular => replacement.to_string(),
-            Self::Plural => replacement.replace(
-                "call the function as a separate statement first",
-                "call the functions as separate statements first",
-            ),
-        }
+    /// Whether the alternative moves two or more calls rather than one.
+    fn is_plural(self) -> bool {
+        self == Self::Plural
     }
 }
 
@@ -351,11 +355,12 @@ fn rewrite_statement_alternative(
     } else {
         ""
     };
+    let plural = clause.is_some_and(Alternative::is_plural);
     let (replacement, handled_step, replacement_names_sibling) =
-        statement_alternative(context, result, operand_type, unwrap);
+        statement_alternative(context, result, operand_type, unwrap, plural);
     match clause {
-        Some(clause) if !replacement.is_empty() => RewrittenHelp {
-            help: format!("{text} {}", clause.in_replacement(&replacement)),
+        Some(_) if !replacement.is_empty() => RewrittenHelp {
+            help: format!("{text} {replacement}"),
             handled_step,
             names_sibling: base_names_sibling || replacement_names_sibling,
             ends_instead: false,
@@ -380,25 +385,26 @@ fn rewrite_statement_alternative(
 /// sentence already contains the position's final step (`handled_step`), and
 /// whether it names replacing a sibling operand (`replacement_names_sibling`).
 /// `unwrap` is the shared "remove the parentheses around the `()` operand, "
-/// prefix. An empty replacement means the context has no alternative to
-/// offer.
+/// prefix; `plural` selects "call the functions as separate statements
+/// first" for an operator with two unit operands. An empty replacement means
+/// the context has no alternative to offer.
 fn statement_alternative(
     context: Context,
     result: HType,
     operand_type: Option<HType>,
     unwrap: &str,
+    plural: bool,
 ) -> (String, bool, bool) {
+    let call = moved_call(plural);
     match context {
         Context::Condition => (
-            format!(
-                "or {unwrap}call the function as a separate statement first, then write a `Bool` condition such as `0 < 1`."
-            ),
+            format!("or {unwrap}{call}, then write a `Bool` condition such as `0 < 1`."),
             true,
             false,
         ),
         Context::Init => (
             format!(
-                "or {unwrap}call the function as a separate statement first, then initialize the variable with a value of type `{}` such as `{}`.",
+                "or {unwrap}{call}, then initialize the variable with a value of type `{}` such as `{}`.",
                 result.name(),
                 sample_value(result)
             ),
@@ -407,7 +413,7 @@ fn statement_alternative(
         ),
         Context::ExpectedInit(ty) if ty != HType::Unit => (
             format!(
-                "or {unwrap}call the function as a separate statement first, then initialize the variable with a value of type `{}` such as `{}`.",
+                "or {unwrap}{call}, then initialize the variable with a value of type `{}` such as `{}`.",
                 ty.name(),
                 sample_value(ty)
             ),
@@ -423,7 +429,7 @@ fn statement_alternative(
             };
             (
                 format!(
-                    "or {unwrap}call the function as a separate statement first, then print {value} in a statement, because the block's value must be `()`."
+                    "or {unwrap}{call}, then print {value} in a statement, because the block's value must be `()`."
                 ),
                 true,
                 false,
@@ -438,7 +444,7 @@ fn statement_alternative(
         {
             (
                 format!(
-                    "or {unwrap}call the function as a separate statement first, then supply a value of type `{}` here.",
+                    "or {unwrap}{call}, then supply a value of type `{}` here.",
                     ty.name()
                 ),
                 true,
@@ -457,7 +463,7 @@ fn statement_alternative(
             };
             (
                 format!(
-                    "or {unwrap}call the function as a separate statement first, then supply a value of type `{}` here, and {unwrap_peer}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type.",
+                    "or {unwrap}{call}, then supply a value of type `{}` here, and {unwrap_peer}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type.",
                     result.name(),
                     operand_article(result)
                 ),
@@ -466,15 +472,13 @@ fn statement_alternative(
             )
         }
         Context::OperandSame(None, _) => (
-            format!(
-                "or {unwrap}call the function as a separate statement first, then compare two values of the same type."
-            ),
+            format!("or {unwrap}{call}, then compare two values of the same type."),
             true,
             false,
         ),
         // An unconstrained value position (a `print` argument or an untyped
         // operand): the moved call still needs a replacement for the operand.
-        Context::Value => value_alternative(operand_type, unwrap),
+        Context::Value => value_alternative(operand_type, unwrap, plural),
         _ => (String::new(), false, false),
     }
 }
@@ -482,12 +486,18 @@ fn statement_alternative(
 /// The statement alternative for an unconstrained value position (`Value`):
 /// with a known non-unit operand type the moved call leaves that type to
 /// supply on both sides; otherwise the comparison only needs two values of
-/// the same type.
-fn value_alternative(operand_type: Option<HType>, unwrap: &str) -> (String, bool, bool) {
+/// the same type. `plural` selects the moved-call wording as in
+/// `statement_alternative()`.
+fn value_alternative(
+    operand_type: Option<HType>,
+    unwrap: &str,
+    plural: bool,
+) -> (String, bool, bool) {
+    let call = moved_call(plural);
     match operand_type {
         Some(ty) if ty != HType::Unit => (
             format!(
-                "or {unwrap}call the function as a separate statement first, then use {} as the operand and make both operands `{}`.",
+                "or {unwrap}{call}, then use {} as the operand and make both operands `{}`.",
                 operand_article(ty),
                 ty.name()
             ),
@@ -495,9 +505,7 @@ fn value_alternative(operand_type: Option<HType>, unwrap: &str) -> (String, bool
             true,
         ),
         _ => (
-            format!(
-                "or {unwrap}call the function as a separate statement first, then compare two values of the same type."
-            ),
+            format!("or {unwrap}{call}, then compare two values of the same type."),
             true,
             false,
         ),
