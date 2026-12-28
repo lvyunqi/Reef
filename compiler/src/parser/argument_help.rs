@@ -1000,6 +1000,160 @@ impl Parser<'_> {
         }
     }
 
+    /// Completion for a unit callee feeding another call argument list: the call
+    /// moves to a statement before the enclosing call and the slot takes its value.
+    fn unit_callee_argument_list_help(&self, sig: &FunctionSig, given: usize) -> String {
+        // A unit call feeding another call's argument cannot
+        // stay a value: it moves to a statement before the
+        // enclosing call, which then takes a value of its
+        // parameter type. Extra or wrongly typed arguments are
+        // corrected first, as the trailing-comma path names them.
+        let mut parts: Vec<String> = Vec::new();
+        let replaces =
+            self.replaces_enclosing_expression() || self.replaced_enclosing_call().is_some();
+        if given > sig.params.len() {
+            let extra = given - sig.params.len();
+            if extra == 1 {
+                parts.push("remove the extra argument".to_string());
+            } else {
+                parts.push(format!("remove the {extra} extra arguments"));
+            }
+        }
+        if !replaces {
+            if let Some((index, expected)) = self.mismatched_argument(given) {
+                let (name, sample) = match expected {
+                    HType::Bool => ("Bool", "false"),
+                    _ => ("Int", "0"),
+                };
+                parts.push(format!(
+                    "replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                    index + 1
+                ));
+            } else if let Some((index, required)) = self.operand_mismatch_in_argument() {
+                let required = self.argument_replacement_type(index, required);
+                let (name, sample) = match required {
+                    HType::Bool => ("Bool", "false"),
+                    _ => ("Int", "0"),
+                };
+                parts.push(format!(
+                    "replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                    index + 1
+                ));
+            }
+        }
+        let mut missing = Vec::new();
+        for ty in sig.params.iter().skip(given) {
+            missing.push(match ty {
+                Type::Int => "0",
+                Type::Bool => "false",
+            });
+        }
+        let close = if missing.is_empty() {
+            "add `)`".to_string()
+        } else {
+            format!(
+                "add `, {}` for the remaining parameter{} and `)`",
+                missing.join(", "),
+                if missing.len() > 1 { "s" } else { "" }
+            )
+        };
+        parts.push(format!(
+            "{close} to close the call, write `;` after it, move the call before the enclosing call, and {}",
+            self.enclosing_slot_value()
+        ));
+        let suffix = parts.join(", then ");
+        self.eof_help_with_outer(Expected::naming("`)`", NamedCloser::Paren), &suffix, false)
+    }
+
+    /// Completion for a declared callee past its parameter count: drop the extra
+    /// argument and add the move step when the call sits in a value position.
+    fn overfull_argument_list_help(&self, sig: &FunctionSig, given: usize) -> String {
+        let mut base =
+            "remove the extra argument and add `)` to close the argument list".to_string();
+        // A unit callee in a value position still needs the move
+        // to a statement and the value that position owes, as the
+        // trailing-comma path names it.
+        let mut base_names_replacement = false;
+        if sig.returns.is_none() && self.calls.len() == 1 && self.condition_base().is_none() {
+            let step = self.unit_call_value_step(false).or_else(|| {
+                if self.in_return_value()
+                    && (!self.function_returns_value || self.function_is_main)
+                {
+                    Some((
+                        "add `)` to close the call, write `;` after it, move the call before the `return`, and write `return;` without a value"
+                            .to_string(),
+                        false,
+                    ))
+                } else {
+                    None
+                }
+            });
+            if let Some((step, replacement)) = step
+                && let Some((_, rest)) = step.split_once(", ")
+            {
+                base.push_str(", ");
+                base.push_str(rest);
+                base_names_replacement = replacement;
+            }
+        }
+        self.eof_help_with_outer(
+            Expected::naming("`)`", NamedCloser::Paren),
+            &base,
+            base_names_replacement,
+        )
+    }
+
+    /// Completion for a declared callee with a missing or wrong argument: argument
+    /// fixes, remaining parameters and the move step when the call sits in a value
+    /// position.
+    fn declared_argument_list_help(&self, sig: &FunctionSig, given: usize) -> String {
+        let mut parts = Vec::new();
+        // A whole-expression replacement makes an argument
+        // replacement moot, so it is skipped then.
+        let replaces =
+            self.replaces_enclosing_expression() || self.replaced_enclosing_call().is_some();
+        if replaces {
+            // no argument-level step
+        } else if let Some((index, expected)) = self.mismatched_argument(given) {
+            let (name, sample) = match expected {
+                HType::Bool => ("Bool", "false"),
+                _ => ("Int", "0"),
+            };
+            parts.push(format!(
+                "replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                index + 1
+            ));
+        } else if let Some((index, required)) = self.operand_mismatch_in_argument() {
+            let required = self.argument_replacement_type(index, required);
+            let (name, sample) = match required {
+                HType::Bool => ("Bool", "false"),
+                _ => ("Int", "0"),
+            };
+            parts.push(format!(
+                "replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                index + 1
+            ));
+        }
+        if given < sig.params.len() {
+            let mut missing = Vec::new();
+            for ty in &sig.params[given..] {
+                missing.push(match ty {
+                    Type::Int => "0",
+                    Type::Bool => "false",
+                });
+            }
+            parts.push(format!(
+                "add `, {}` for the remaining parameter{} and `)` to close the argument list",
+                missing.join(", "),
+                if missing.len() > 1 { "s" } else { "" }
+            ));
+        } else {
+            parts.push("add `)` to close the argument list".to_string());
+        }
+        let base = parts.join(", then ");
+        self.eof_help_with_outer(Expected::naming("`)`", NamedCloser::Paren), &base, false)
+    }
+
     /// The end-of-file help for an argument list cut off after an argument:
     /// arity-aware for a declared callee, condition-aware for `print` inside
     /// a condition, and a single sentence.
@@ -1035,162 +1189,12 @@ impl Parser<'_> {
                         && self.calls.len() >= 2
                         && self.condition_base().is_none() =>
                 {
-                    // A unit call feeding another call's argument cannot
-                    // stay a value: it moves to a statement before the
-                    // enclosing call, which then takes a value of its
-                    // parameter type. Extra or wrongly typed arguments are
-                    // corrected first, as the trailing-comma path names them.
-                    let mut parts: Vec<String> = Vec::new();
-                    let replaces = self.replaces_enclosing_expression()
-                        || self.replaced_enclosing_call().is_some();
-                    if given > sig.params.len() {
-                        let extra = given - sig.params.len();
-                        if extra == 1 {
-                            parts.push("remove the extra argument".to_string());
-                        } else {
-                            parts.push(format!("remove the {extra} extra arguments"));
-                        }
-                    }
-                    if !replaces {
-                        if let Some((index, expected)) = self.mismatched_argument(given) {
-                            let (name, sample) = match expected {
-                                HType::Bool => ("Bool", "false"),
-                                _ => ("Int", "0"),
-                            };
-                            parts.push(format!(
-                                "replace argument {} with a value of type `{name}` (such as `{sample}`)",
-                                index + 1
-                            ));
-                        } else if let Some((index, required)) = self.operand_mismatch_in_argument()
-                        {
-                            let required = self.argument_replacement_type(index, required);
-                            let (name, sample) = match required {
-                                HType::Bool => ("Bool", "false"),
-                                _ => ("Int", "0"),
-                            };
-                            parts.push(format!(
-                                "replace argument {} with a value of type `{name}` (such as `{sample}`)",
-                                index + 1
-                            ));
-                        }
-                    }
-                    let mut missing = Vec::new();
-                    for ty in sig.params.iter().skip(given) {
-                        missing.push(match ty {
-                            Type::Int => "0",
-                            Type::Bool => "false",
-                        });
-                    }
-                    let close = if missing.is_empty() {
-                        "add `)`".to_string()
-                    } else {
-                        format!(
-                            "add `, {}` for the remaining parameter{} and `)`",
-                            missing.join(", "),
-                            if missing.len() > 1 { "s" } else { "" }
-                        )
-                    };
-                    parts.push(format!(
-                        "{close} to close the call, write `;` after it, move the call before the enclosing call, and {}",
-                        self.enclosing_slot_value()
-                    ));
-                    let suffix = parts.join(", then ");
-                    self.eof_help_with_outer(
-                        Expected::naming("`)`", NamedCloser::Paren),
-                        &suffix,
-                        false,
-                    )
+                    self.unit_callee_argument_list_help(&sig, given)
                 }
                 Some(sig) if given > sig.params.len() => {
-                    let mut base =
-                        "remove the extra argument and add `)` to close the argument list"
-                            .to_string();
-                    // A unit callee in a value position still needs the move
-                    // to a statement and the value that position owes, as the
-                    // trailing-comma path names it.
-                    let mut base_names_replacement = false;
-                    if sig.returns.is_none()
-                        && self.calls.len() == 1
-                        && self.condition_base().is_none()
-                    {
-                        let step = self.unit_call_value_step(false).or_else(|| {
-                            if self.in_return_value()
-                                && (!self.function_returns_value || self.function_is_main)
-                            {
-                                Some((
-                                    "add `)` to close the call, write `;` after it, move the call before the `return`, and write `return;` without a value"
-                                        .to_string(),
-                                    false,
-                                ))
-                            } else {
-                                None
-                            }
-                        });
-                        if let Some((step, replacement)) = step
-                            && let Some((_, rest)) = step.split_once(", ")
-                        {
-                            base.push_str(", ");
-                            base.push_str(rest);
-                            base_names_replacement = replacement;
-                        }
-                    }
-                    self.eof_help_with_outer(
-                        Expected::naming("`)`", NamedCloser::Paren),
-                        &base,
-                        base_names_replacement,
-                    )
+                    self.overfull_argument_list_help(&sig, given)
                 }
-                Some(sig) => {
-                    let mut parts = Vec::new();
-                    // A whole-expression replacement makes an argument
-                    // replacement moot, so it is skipped then.
-                    let replaces = self.replaces_enclosing_expression()
-                        || self.replaced_enclosing_call().is_some();
-                    if replaces {
-                        // no argument-level step
-                    } else if let Some((index, expected)) = self.mismatched_argument(given) {
-                        let (name, sample) = match expected {
-                            HType::Bool => ("Bool", "false"),
-                            _ => ("Int", "0"),
-                        };
-                        parts.push(format!(
-                            "replace argument {} with a value of type `{name}` (such as `{sample}`)",
-                            index + 1
-                        ));
-                    } else if let Some((index, required)) = self.operand_mismatch_in_argument() {
-                        let required = self.argument_replacement_type(index, required);
-                        let (name, sample) = match required {
-                            HType::Bool => ("Bool", "false"),
-                            _ => ("Int", "0"),
-                        };
-                        parts.push(format!(
-                            "replace argument {} with a value of type `{name}` (such as `{sample}`)",
-                            index + 1
-                        ));
-                    }
-                    if given < sig.params.len() {
-                        let mut missing = Vec::new();
-                        for ty in &sig.params[given..] {
-                            missing.push(match ty {
-                                Type::Int => "0",
-                                Type::Bool => "false",
-                            });
-                        }
-                        parts.push(format!(
-                            "add `, {}` for the remaining parameter{} and `)` to close the argument list",
-                            missing.join(", "),
-                            if missing.len() > 1 { "s" } else { "" }
-                        ));
-                    } else {
-                        parts.push("add `)` to close the argument list".to_string());
-                    }
-                    let base = parts.join(", then ");
-                    self.eof_help_with_outer(
-                        Expected::naming("`)`", NamedCloser::Paren),
-                        &base,
-                        false,
-                    )
-                }
+                Some(sig) => self.declared_argument_list_help(&sig, given),
                 None => self.eof_help_with_outer(
                     Expected::naming("`)`", NamedCloser::Paren),
                     "add `)` to close the argument list",

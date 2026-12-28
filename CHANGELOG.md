@@ -1874,6 +1874,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `eof_argument_list_help()` in `parser/argument_help.rs` delegates its
+  three declared-callee arms to `unit_callee_argument_list_help()`,
+  `overfull_argument_list_help()` and `declared_argument_list_help()`, so
+  the dispatcher reads each arity position as one call; behavior and
+  diagnostics are unchanged.
+
 - `binary_operand_help()` in `sema/check/operator_diagnostic.rs` delegates
   each operator category to its own helper (`arithmetic_operand_help()`,
   `ordering_operand_help()`, `logical_operand_help()`,

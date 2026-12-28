@@ -377,6 +377,10 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `eof_argument_list_help()`'s three declared-callee arms moved into
+  `unit_callee_argument_list_help()`, `overfull_argument_list_help()` and
+  `declared_argument_list_help()` in `parser/argument_help.rs` (pure move,
+  behavior unchanged).
 - `binary_operand_help()`'s four operator-category arms moved into
   `arithmetic_operand_help()`, `ordering_operand_help()`,
   `logical_operand_help()` and `equality_operand_help()` in
