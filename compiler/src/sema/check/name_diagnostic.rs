@@ -297,6 +297,51 @@ fn function_value_expected(
     }
 }
 
+/// The help for a function name used as a function tail expression: the
+/// declared return type and the function result decide whether the call
+/// moves to a statement, is compared, or supplies the tail value. Returns
+/// the help and the two structured facts.
+fn function_value_tail(name: &str, function_type: HType, expected: HType) -> (String, bool, bool) {
+    if function_type == HType::Unit {
+        (
+            format!(
+                "call the function `{name}(...);` as a statement first and then give the function a tail value of type `{}` or an explicit `return`, because it returns no value.",
+                expected.name()
+            ),
+            false,
+            true,
+        )
+    } else if expected == HType::Unit {
+        (
+            format!(
+                "call the function as `{name}(...)`; its `{}` result cannot be a unit tail, so print it in a statement instead.",
+                function_type.name()
+            ),
+            false,
+            false,
+        )
+    } else if function_type == expected {
+        (
+            format!(
+                "call the function as `{name}(...)` to produce the `{}` tail value.",
+                expected.name()
+            ),
+            false,
+            false,
+        )
+    } else {
+        (
+            format!(
+                "call the function as `{name}(...)` in a statement, and give the function {} tail value, because its result `{}` does not match the declared return type.",
+                type_article(expected),
+                function_type.name()
+            ),
+            false,
+            false,
+        )
+    }
+}
+
 pub(super) fn function_used_as_value(
     location: &Location,
     name: &str,
@@ -415,46 +460,7 @@ pub(super) fn function_used_as_value(
             }
         }
         Context::OperandSame(other, _) => function_value_operand_same(name, function_type, other),
-        Context::Tail(expected) => {
-            if function_type == HType::Unit {
-                (
-                    format!(
-                        "call the function `{name}(...);` as a statement first and then give the function a tail value of type `{}` or an explicit `return`, because it returns no value.",
-                        expected.name()
-                    ),
-                    false,
-                    true,
-                )
-            } else if expected == HType::Unit {
-                (
-                    format!(
-                        "call the function as `{name}(...)`; its `{}` result cannot be a unit tail, so print it in a statement instead.",
-                        function_type.name()
-                    ),
-                    false,
-                    false,
-                )
-            } else if function_type == expected {
-                (
-                    format!(
-                        "call the function as `{name}(...)` to produce the `{}` tail value.",
-                        expected.name()
-                    ),
-                    false,
-                    false,
-                )
-            } else {
-                (
-                    format!(
-                        "call the function as `{name}(...)` in a statement, and give the function {} tail value, because its result `{}` does not match the declared return type.",
-                        type_article(expected),
-                        function_type.name()
-                    ),
-                    false,
-                    false,
-                )
-            }
-        }
+        Context::Tail(expected) => function_value_tail(name, function_type, expected),
         Context::Value => {
             if function_type == HType::Unit {
                 (

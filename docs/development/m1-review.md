@@ -377,6 +377,9 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `function_used_as_value()`'s `Context::Tail` arm moved into
+  `function_value_tail()` in `sema/check/name_diagnostic.rs` (pure move,
+  behavior unchanged).
 - `eof_trailing_comma_help()`'s move-steps block moved into
   `eof_trailing_comma_moves()` in `parser/argument_help.rs` (pure move,
   behavior unchanged).
