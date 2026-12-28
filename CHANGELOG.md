@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `bad_main_signature()` in `sema/check/main_signature.rs` delegates its
+  help clauses to `main_binding_help()`, `main_return_help()` and
+  `main_call_help()`, leaving the entry the shape collection and the
+  `Diagnostic` construction (pure move, behavior and diagnostics unchanged).
+
 - `visit_main_uses()` in `sema/check/main_signature.rs` delegates its
   recursion to a `MainUseWalk` (`visit()`, `call_uses()`, `print_uses()`,
   `unary_uses()`, `binary_uses()`), leaving the free function a constructor
