@@ -144,7 +144,12 @@ impl Parser<'_> {
             None
         };
         if self.peek().kind != TokenKind::Eq {
-            return Err(self.let_equals_expected());
+            let token = self.peek().clone();
+            return Err(if token.kind == TokenKind::Eof {
+                self.let_equals_eof()
+            } else {
+                self.let_equals_expected_at(&token)
+            });
         }
         self.bump();
         // While the initializer is parsed, its closing `;` is owed, so an
@@ -196,42 +201,6 @@ impl Parser<'_> {
             ty,
             init,
         })
-    }
-
-    /// E0201 for a `let` whose name (and optional type) is followed by
-    /// something other than `=`: M1 requires an initializer, so adding only
-    /// `=` would leave an empty initializer. At the end of the
-    /// file the help also names the `;` and every still-open block closer
-    /// (REQ-072).
-    fn let_equals_expected(&mut self) -> Diagnostic {
-        let token = self.peek().clone();
-        let help = if token.kind == TokenKind::Eof {
-            // At the end of the file the missing `=` is not the only thing the
-            // reader has to add: the initializer and its `;` are still owed,
-            // and every block opened before this `let` still needs its `}`.
-            // Leaving those out sends the reader back for another E0201
-            // (REQ-072).
-            // The `;` is asked for in the sentence itself, so the owed list
-            // carries only the blocks still open around this `let`.
-            self.eof_help(
-                Expected::plain(""),
-                "write `=` and an initializer, then `;` for this `let`",
-                &[],
-            )
-        } else {
-            "write `=` and an initializer here; a `let` binding must have a value, or remove the declaration."
-                .to_string()
-        };
-        Diagnostic::new(
-            codes::E0201,
-            token.location,
-            format!(
-                "expected `=` after the variable name, found {}",
-                describe(&token.kind)
-            ),
-            "the grammar of Reef does not allow this token here.",
-            help,
-        )
     }
 
     /// Parses the return type after `->`, reporting an invalid type with a

@@ -770,64 +770,6 @@ impl Parser<'_> {
         Ok(params)
     }
 
-    /// Reports an end-of-file completion inside a non-`main` parameter list
-    /// that already reached the limit of REQ-042: adding another parameter
-    /// would fail `E0205`, so the help names the removal that leaves a legal
-    /// declaration.
-    ///
-    /// `extra_started` is whether the next parameter has begun (its name or
-    /// `: type` is already written); removing only the comma would then leave
-    /// that parameter in the list. `given` is how many parameters are already
-    /// complete, so an already-oversized list names removing the excess ones.
-    fn parameter_limit_at_eof(
-        &self,
-        function_name: &str,
-        given: usize,
-        extra_started: bool,
-        what: &str,
-    ) -> Diagnostic {
-        let rename = if function_name == "print" {
-            "rename the function away from the reserved builtin `print`, and "
-        } else {
-            ""
-        };
-        let removal = if given > MAX_FUNCTION_PARAMETERS as usize {
-            format!("remove the extra parameters past the limit of {MAX_FUNCTION_PARAMETERS}")
-        } else if extra_started {
-            format!(
-                "remove the `,` and the extra parameter past the limit of {MAX_FUNCTION_PARAMETERS}"
-            )
-        } else {
-            "remove the `,` after the last parameter".to_string()
-        };
-        Diagnostic::new(
-            codes::E0201,
-            self.peek().location,
-            format!("expected {what}, found end of file"),
-            "the grammar of Reef does not allow this token here.",
-            format!(
-                "{rename}{removal}, then write `)` to close the parameter list and `{{ }}` for the body at the end of the file; a function declaration may have at most {MAX_FUNCTION_PARAMETERS} parameters."
-            ),
-        )
-    }
-
-    /// Reports an end-of-file error inside a `main` parameter list once a
-    /// parameter has started.
-    ///
-    /// Completing `fn main(x` into `fn main(x: Int) { }` leaves a program
-    /// the checker rejects with `E1006`, so the help names the removal
-    /// instead (REQ-072).
-    fn main_parameter_at_eof(&self, what: &str) -> Diagnostic {
-        Diagnostic::new(
-            codes::E0201,
-            self.peek().location,
-            format!("expected {what}, found {}", describe(&self.peek().kind)),
-            "the grammar of Reef does not allow this token here.",
-            "remove the parameter list at the end of the file and write `fn main() { }`; `main` takes no parameters."
-                .to_string(),
-        )
-    }
-
     fn type_name(&mut self) -> Result<Type, Diagnostic> {
         match self.peek().kind {
             TokenKind::IntType => {
