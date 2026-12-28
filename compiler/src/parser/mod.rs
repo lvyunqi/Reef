@@ -672,24 +672,7 @@ impl Parser<'_> {
         let is_main = function_name == "main";
         let mut params = Vec::new();
         if self.peek().kind == TokenKind::Eof {
-            let location = self.peek().location;
-            let help = if is_main {
-                "write `)` to close the parameter list at the end of the file, then `{}` for the body; `main` takes no parameters."
-                    .to_string()
-            } else if function_name == "print" {
-                "rename the function away from the reserved builtin `print`, then write `)` to close the empty parameter list at the end of the file and `{}` for the body."
-                    .to_string()
-            } else {
-                "write `)` to close the empty parameter list at the end of the file, then `{}` for the body."
-                    .to_string()
-            };
-            return Err(Diagnostic::new(
-                codes::E0201,
-                location,
-                "expected a parameter name, found end of file",
-                "the grammar of Reef does not allow this token here.",
-                help,
-            ));
+            return Err(self.empty_parameter_list_eof(function_name));
         }
         if self.peek().kind != TokenKind::RParen {
             loop {
@@ -705,24 +688,7 @@ impl Parser<'_> {
                             "a parameter name",
                         ));
                     }
-                    let help = if function_name == "print" {
-                        format!(
-                            "rename the function away from the reserved builtin `print`, then write a parameter name with a type such as `{}`, `)` and `{{ }}` for the body at the end of the file.",
-                            self.fresh_parameter_sample(&params)
-                        )
-                    } else {
-                        format!(
-                            "write a parameter name with a type such as `{}`, then `)` and `{{ }}` for the body at the end of the file.",
-                            self.fresh_parameter_sample(&params)
-                        )
-                    };
-                    return Err(Diagnostic::new(
-                        codes::E0201,
-                        self.peek().location,
-                        "expected a parameter name, found end of file",
-                        "the grammar of Reef does not allow this token here.",
-                        help,
-                    ));
+                    return Err(self.parameter_name_eof(function_name, &params));
                 }
                 let (param_name, param_loc) =
                     self.identifier(Expected::plain("a parameter name"))?;
@@ -743,14 +709,7 @@ impl Parser<'_> {
                             "`:` after the parameter name",
                         ));
                     }
-                    return Err(Diagnostic::new(
-                        codes::E0201,
-                        self.peek().location,
-                        "expected `:` after the parameter name, found end of file",
-                        "the grammar of Reef does not allow this token here.",
-                        "write `:` after the parameter name at the end of the file with a type such as `Int`, then `)` to close the parameter list and write `{ }` for the body."
-                            .to_string(),
-                    ));
+                    return Err(self.parameter_colon_eof());
                 }
                 self.expect(
                     &TokenKind::Colon,

@@ -1874,6 +1874,13 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `parameter_list()` in `parser/mod.rs` no longer builds its end-of-file
+  `E0201` diagnostics inline: an empty parameter list cut off at
+  end of file and a missing parameter name or `:` ask
+  `empty_parameter_list_eof()`, `parameter_name_eof()` and
+  `parameter_colon_eof()` in `parser/eof.rs`. Behavior and diagnostics
+  are unchanged.
+
 - `function()` in `parser/mod.rs` no longer builds its end-of-file
   `E0201` diagnostics inline: the missing function name, missing `(`,
   `main` return type and `main` body cases ask `function_name_eof()`,
