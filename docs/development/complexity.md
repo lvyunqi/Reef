@@ -30,41 +30,41 @@ below describe the current tree exactly.
 
 ## Baseline
 
-Recorded at commit `c98b7ec` (`main`), 2026-12-29, with the script above:
+Recorded at commit `a645a1d` (`main`), 2026-12-29, with the script above:
 
 | Metric | Value |
 | --- | ---: |
 | Files | 27 |
-| Lines | 20,919 |
-| Functions | 600 |
-| Functions at or over 100 lines | 25 |
+| Lines | 21,549 |
+| Functions | 665 |
+| Functions at or over 100 lines | 3 |
 
 ### Files by size
 
 | File | Lines | Functions | Longest function | Long functions |
 | --- | ---: | ---: | ---: | ---: |
-| `link.rs` | 2,486 | 66 | 207 | 5 |
-| `codegen.rs` | 2,338 | 86 | 181 | 3 |
+| `link.rs` | 2,609 | 77 | 181 | 3 |
+| `codegen.rs` | 2,492 | 95 | 95 | 0 |
 | `sema/check/name_diagnostic.rs` | 1,914 | 48 | 93 | 0 |
-| `parser/eof.rs` | 1,863 | 64 | 131 | 3 |
+| `parser/eof.rs` | 1,891 | 71 | 82 | 0 |
 | `parser/argument_help.rs` | 1,732 | 44 | 95 | 0 |
 | `sema/check/operator_diagnostic.rs` | 1,241 | 30 | 94 | 0 |
-| `sema/check/diagnostic.rs` | 1,087 | 25 | 125 | 4 |
-| `sema/check/checker.rs` | 1,003 | 24 | 138 | 3 |
-| `parser/mod.rs` | 993 | 35 | 102 | 1 |
+| `sema/check/diagnostic.rs` | 1,211 | 30 | 98 | 0 |
+| `sema/check/checker.rs` | 1,125 | 36 | 88 | 0 |
+| `parser/mod.rs` | 1,005 | 39 | 95 | 0 |
 | `lexer.rs` | 808 | 26 | 83 | 0 |
-| `sema/check/main_signature.rs` | 806 | 19 | 114 | 2 |
+| `sema/check/main_signature.rs` | 799 | 27 | 92 | 0 |
 | `sema/check/operand_context.rs` | 645 | 17 | 73 | 0 |
-| `driver.rs` | 514 | 19 | 101 | 1 |
+| `driver.rs` | 543 | 21 | 58 | 0 |
 | `sema/check.rs` | 487 | 12 | 77 | 0 |
 | `diag.rs` | 484 | 21 | 28 | 0 |
-| `sema/check/binding_use.rs` | 437 | 10 | 109 | 1 |
+| `sema/check/binding_use.rs` | 450 | 12 | 77 | 0 |
+| `parser/expressions.rs` | 435 | 12 | 82 | 0 |
 | `parser/statements.rs` | 425 | 13 | 80 | 0 |
-| `parser/expressions.rs` | 419 | 9 | 129 | 1 |
 | `sema/check/flow.rs` | 377 | 10 | 87 | 0 |
 | `ast.rs` | 280 | 2 | 17 | 0 |
 | `hir.rs` | 235 | 5 | 17 | 0 |
-| `parser/arguments.rs` | 133 | 1 | 118 | 1 |
+| `parser/arguments.rs` | 149 | 3 | 69 | 0 |
 | `sema/check/declaration_diagnostic.rs` | 66 | 5 | 13 | 0 |
 | `sema/check/scope.rs` | 64 | 6 | 7 | 0 |
 | `main.rs` | 42 | 3 | 13 | 0 |
@@ -73,35 +73,13 @@ Recorded at commit `c98b7ec` (`main`), 2026-12-29, with the script above:
 
 ### Functions at or over 100 lines
 
-The 25 functions, longest first:
+The 3 functions, longest first:
 
 | File | Function | Line | Lines |
 | --- | --- | ---: | ---: |
-| `link.rs` | `link` | 406 | 207 |
-| `link.rs` | `check_linked` | 809 | 192 |
-| `codegen.rs` | `generate` | 89 | 181 |
-| `link.rs` | `check_linked_rejects_a_truncated_or_invalid_elf_header` | 1339 | 181 |
-| `sema/check/checker.rs` | `expected_let_init` | 352 | 138 |
-| `parser/eof.rs` | `eof_grouped_value_tail` | 590 | 131 |
-| `parser/expressions.rs` | `primary` | 290 | 129 |
-| `parser/eof.rs` | `eof_group_end_help_for_position` | 819 | 127 |
-| `sema/check/diagnostic.rs` | `string_outside_print` | 835 | 125 |
-| `sema/check/checker.rs` | `statement` | 47 | 124 |
-| `sema/check/diagnostic.rs` | `print_where_value_operand_cut` | 552 | 121 |
-| `codegen.rs` | `emit_write_all` | 851 | 120 |
-| `sema/check/diagnostic.rs` | `unit_where_value_operand_cut` | 202 | 120 |
-| `parser/arguments.rs` | `arguments` | 15 | 118 |
-| `sema/check/main_signature.rs` | `visit_main_uses` | 100 | 114 |
-| `sema/check/main_signature.rs` | `bad_main_signature` | 630 | 114 |
-| `link.rs` | `check_linked_requires_a_nul_terminated_interpreter_path` | 1811 | 110 |
-| `codegen.rs` | `emit_function` | 987 | 109 |
-| `sema/check/binding_use.rs` | `statement` | 133 | 109 |
-| `sema/check/checker.rs` | `infer` | 896 | 107 |
-| `parser/mod.rs` | `scan_function_signatures` | 187 | 102 |
-| `driver.rs` | `build` | 97 | 101 |
-| `link.rs` | `check_linked_rejects_an_entry_point_outside_an_executable_segment` | 1706 | 101 |
-| `parser/eof.rs` | `eof_completion` | 137 | 100 |
-| `sema/check/diagnostic.rs` | `print_value_required_in` | 384 | 100 |
+| `link.rs` | `check_linked_rejects_a_truncated_or_invalid_elf_header` | 1462 | 181 |
+| `link.rs` | `check_linked_requires_a_nul_terminated_interpreter_path` | 1934 | 110 |
+| `link.rs` | `check_linked_rejects_an_entry_point_outside_an_executable_segment` | 1829 | 101 |
 
 ## Reading the numbers
 
@@ -113,6 +91,10 @@ The 25 functions, longest first:
   code-quality review (`arguments`, `main_call_shape`, `name_use_in`,
   `wrong_argument_count`, `bad_binary_operands`,
   `eof_argument_list_help`, `print_where_value_in`) were split during the
-  P1 pass; their entry points and helpers are below 100 lines.
+  P1 pass; their entry points and helpers are below 100 lines. Later
+  passes split the remaining diagnostic, checker, parser, codegen, driver
+  and link functions, so at this revision the only functions at or over
+  100 lines are `#[test]` functions in `link.rs`'s test module; no
+  production function is at or over the threshold.
 - Build-time and runtime measurements are separate: see
   [the AOT build measurement](builds.md) for the CI job and its methods.
