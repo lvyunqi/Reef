@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `undefined_variable()` in `sema/check/name_diagnostic.rs` delegates its
+  `Context::OperandCut` branch to `undefined_variable_operand_cut()`, so the
+  entry function no longer mixes the declaration sentence with the operand
+  step and unit-sibling replacement (pure move, behavior and diagnostics
+  unchanged).
+
 - `binary_operand_result_help()` in `sema/check/operator_diagnostic.rs`
   delegates its conflicting-enclosing-operand branch to
   `operand_cut_result_help()` and its result-type branches to

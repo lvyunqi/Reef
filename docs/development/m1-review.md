@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `undefined_variable()`'s `Context::OperandCut` branch moved into
+  `undefined_variable_operand_cut()` in `sema/check/name_diagnostic.rs` (pure
+  move, behavior unchanged).
 - `binary_operand_result_help()`'s branches moved into
   `operand_cut_result_help()` and `result_operand_help()`, with
   `operand_fix_phrase()` shared, in `sema/check/operator_diagnostic.rs` (pure

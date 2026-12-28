@@ -7,6 +7,79 @@
 
 use super::*;
 
+/// The fields of a `Context::OperandCut` the undefined-name help reads.
+struct UndefinedOperandCut<'a> {
+    name: &'a str,
+    wanted: Option<HType>,
+    peer: Option<HType>,
+    result: HType,
+    own: HType,
+    needed: HType,
+    kind: NeedKind,
+    source: &'a str,
+    produces: &'a str,
+}
+
+/// The help for an undefined name inside an operator whose own result cannot
+/// satisfy the surrounding position: the declaration (typed by the operand
+/// when it is known) plus the enclosing position's step and any unit-sibling
+/// replacement. Returns the help and whether it names replacing the sibling
+/// operand.
+fn undefined_variable_operand_cut(cut: UndefinedOperandCut<'_>) -> (String, bool) {
+    let UndefinedOperandCut {
+        name,
+        wanted,
+        peer,
+        result,
+        own,
+        needed,
+        kind,
+        source,
+        produces,
+    } = cut;
+    let mut names_sibling = false;
+    let declared = match wanted {
+        Some(ty) => format!(
+            "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling",
+            ty.name()
+        ),
+        None if peer == Some(HType::Unit) => format!(
+            "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, and replace the `()` operand with a value of the same type"
+        ),
+        // The sibling's type is known: only a declaration of that type makes
+        // the comparison check.
+        None if let Some(ty) = peer => format!(
+            "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling",
+            ty.name()
+        ),
+        None => format!(
+            "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type"
+        ),
+    };
+    let step = outer_need_step(kind, needed, result, source, produces).and_clause();
+    // The unit sibling is replaced with the type the repaired inner expression
+    // has, not the enclosing operator's own result: `g() == (missing + 2)`
+    // needs an `Int` sibling while `g() == (missing < 2)` needs a `Bool` one.
+    let replacement = if own == HType::Unit { result } else { own };
+    if wanted.is_none() && peer.is_none() {
+        names_sibling = true;
+    }
+    let peer_clause = match (peer, wanted) {
+        (Some(HType::Unit), Some(_)) if replacement != HType::Unit => {
+            names_sibling = true;
+            format!(
+                " and replace the `()` operand with {} so both operands of `==` or `!=` have the same type",
+                operand_article(replacement)
+            )
+        }
+        _ => String::new(),
+    };
+    (
+        join_step(&format!("{declared}{peer_clause}"), &step),
+        names_sibling,
+    )
+}
+
 pub(super) fn undefined_variable(location: &Location, name: &str, context: Context) -> Diagnostic {
     let reason =
         "no visible `let` binding or parameter has this name at this point in the program.";
@@ -63,49 +136,19 @@ pub(super) fn undefined_variable(location: &Location, name: &str, context: Conte
                 produces,
                 ..
             } => {
-                // The operand's type alone cannot make the surrounding
-                // expression valid: the operator produces `result`, but the
-                // position needs `needed`, so the help names both steps
-                // A unit peer also needs its own
-                // replacement.
-                let declared = match wanted {
-                    Some(ty) => format!(
-                        "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling",
-                        ty.name()
-                    ),
-                    None if peer == Some(HType::Unit) => format!(
-                        "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, and replace the `()` operand with a value of the same type"
-                    ),
-                    // The sibling's type is known: only a declaration of
-                    // that type makes the comparison check.
-                    None if let Some(ty) = peer => format!(
-                        "declare the variable with `let {name}: {} = ...;` before this use, or fix the spelling",
-                        ty.name()
-                    ),
-                    None => format!(
-                        "declare the variable with `let {name}: Int = ...;` or `let {name}: Bool = ...;` before this use, or fix the spelling, so both operands of `==` or `!=` have the same type"
-                    ),
-                };
-                let step = outer_need_step(kind, needed, result, source, produces).and_clause();
-                // The unit sibling is replaced with the type the repaired
-                // inner expression has, not the enclosing operator's own
-                // result: `g() == (missing + 2)` needs an `Int` sibling while
-                // `g() == (missing < 2)` needs a `Bool` one.
-                let replacement = if own == HType::Unit { result } else { own };
-                if wanted.is_none() && peer.is_none() {
-                    names_sibling = true;
-                }
-                let peer_clause = match (peer, wanted) {
-                    (Some(HType::Unit), Some(_)) if replacement != HType::Unit => {
-                        names_sibling = true;
-                        format!(
-                            " and replace the `()` operand with {} so both operands of `==` or `!=` have the same type",
-                            operand_article(replacement)
-                        )
-                    }
-                    _ => String::new(),
-                };
-                join_step(&format!("{declared}{peer_clause}"), &step)
+                let (help, sibling) = undefined_variable_operand_cut(UndefinedOperandCut {
+                    name,
+                    wanted,
+                    peer,
+                    result,
+                    own,
+                    needed,
+                    kind,
+                    source,
+                    produces,
+                });
+                names_sibling = sibling;
+                help
             }
             _ => format!(
                 "declare the variable with `let {name} = ...;` before this use, or fix the spelling."
