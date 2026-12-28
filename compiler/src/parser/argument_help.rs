@@ -1349,15 +1349,15 @@ impl Parser<'_> {
 
     /// Adds the argument fixes a trailing comma's end-of-file completion
     /// names (a mismatched or operator-mismatched argument and extra
-    /// arguments) to `suffix`, and returns the argument index already named
-    /// by the operator-mismatch step so a second replacement is not added.
+    /// arguments) to `suffix`; the operator-mismatch step records the argument
+    /// it already named so a second replacement is not added.
     fn eof_trailing_comma_argument_steps(
         &self,
         is_print: bool,
         sig: &Option<FunctionSig>,
         args_len: usize,
         suffix: &mut String,
-    ) -> Option<usize> {
+    ) {
         // An operator operand inside the last argument that
         // differs from the operator's operand type still needs
         // its replacement before the list closes. A whole
@@ -1409,7 +1409,6 @@ impl Parser<'_> {
                 index + 1
             ));
         }
-        named_argument
     }
 
     /// The completion help for a trailing comma cut off at end of file:
@@ -1437,8 +1436,7 @@ impl Parser<'_> {
         } else {
             "remove the `,` after the last argument".to_string()
         };
-        let named_argument =
-            self.eof_trailing_comma_argument_steps(is_print, &sig, args_len, &mut suffix);
+        self.eof_trailing_comma_argument_steps(is_print, &sig, args_len, &mut suffix);
         // A `print` inside another call's argument list cannot
         // stay a nested value: closing it needs the move to a
         // statement and a value of the enclosing parameter
