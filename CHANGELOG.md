@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `scan_function_signatures()` in `parser/mod.rs` delegates one
+  declaration to `scan_signature()`, its parameter list to
+  `scan_parameters()`, its return type to `scan_return_type()` and its body
+  skip to `skip_block_body()`, leaving the entry the top-level scan loop
+  (pure move, behavior unchanged).
+
 - `eof_group_end_help_for_position()` in `parser/eof.rs` delegates its
   condition, `return`, replacement and inner-literal branches to
   `eof_group_end_in_condition()`, `eof_group_end_in_return()`,

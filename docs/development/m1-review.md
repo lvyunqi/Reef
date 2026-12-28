@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `scan_function_signatures()` in `parser/mod.rs` delegates one declaration
+  to `scan_signature()`, `scan_parameters()`, `scan_return_type()` and
+  `skip_block_body()` (pure move, behavior unchanged).
 - `eof_group_end_help_for_position()`'s condition, `return`, replacement and
   inner-literal branches moved into `eof_group_end_in_condition()`,
   `eof_group_end_in_return()`, `eof_group_end_replacement()` and
