@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `eof_completion()` in `parser/eof.rs` delegates the owed-closer and
+  tail-brace computation to `completion_owed()`, leaving the entry the named
+  closer, the trust check, the clause join and the append action (pure move,
+  behavior unchanged).
+
 - `primary()` in `parser/expressions.rs` delegates its `Print`, `Ident`
   and `LParen` arms to `primary_print()`, `primary_ident()` and
   `primary_group()`, leaving the entry the literals and the unknown-token

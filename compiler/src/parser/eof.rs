@@ -160,51 +160,7 @@ impl Parser<'_> {
             }
         }
         let illegal_main = self.function_main_has_parameters || self.function_main_has_return_type;
-        let has_return = open.contains(&Closer::ReturnValue);
-        // A block-level tail expression at the function body's own level
-        // supplies the function's value; one in a nested block is discarded
-        // with that block, and a `return` inside a conditional branch does
-        // not end every path.
-        let top_level = self.function_block_depth <= 1;
-        let has_tail_expr = top_level && open.contains(&Closer::TailExpr);
-        let has_return = has_return && top_level;
-        let mut accounted: Vec<usize> = Vec::new();
-        let mut remaining = accounted_parens;
-        for (index, closer) in open.iter().enumerate().rev() {
-            if remaining == 0 {
-                break;
-            }
-            if matches!(closer, Closer::Paren | Closer::GroupParen) && Some(index) != named {
-                accounted.push(index);
-                remaining -= 1;
-            }
-        }
-        let mut owed: Vec<Closer> = extra_owed.to_vec();
-        owed.extend(
-            open.iter()
-                .enumerate()
-                .filter(|(index, _)| Some(*index) != named && !accounted.contains(index))
-                .map(|(_, closer)| *closer)
-                .rev(),
-        );
-        // Inside a value-returning function body the last owed brace is the
-        // function body's own `}`: a completion that ends a statement still
-        // needs a tail value before it, so that brace is supplied by the
-        // tail clause instead. A `return` expression and a block-level tail
-        // expression already supply the function's value and keep the plain
-        // closer.
-        let mut tail = false;
-        if self.function_returns_value
-            && self.function_block_depth >= 1
-            && !illegal_main
-            && !has_return
-            && !has_tail_expr
-            && owed.last() == Some(&Closer::Brace)
-            && open.first() == Some(&Closer::Brace)
-        {
-            owed.pop();
-            tail = true;
-        }
+        let (owed, tail) = self.completion_owed(open, named, extra_owed, accounted_parens);
         // The append action mirrors the literal closer characters the help
         // sentence names: the message names one closer that the suffix writes
         // itself, and that closer is either absent from the open stack or the
@@ -233,6 +189,64 @@ impl Parser<'_> {
         }
         help.push('.');
         (help, repair.finish())
+    }
+
+    /// The closers still owed after the named closer and the accounted
+    /// parentheses are removed, and whether the last owed brace was replaced
+    /// by a tail value clause.
+    fn completion_owed(
+        &self,
+        open: &[Closer],
+        named: Option<usize>,
+        extra_owed: &[Closer],
+        accounted_parens: usize,
+    ) -> (Vec<Closer>, bool) {
+        let illegal_main = self.function_main_has_parameters || self.function_main_has_return_type;
+        // A block-level tail expression at the function body's own level
+        // supplies the function's value; one in a nested block is discarded
+        // with that block, and a `return` inside a conditional branch does
+        // not end every path.
+        let top_level = self.function_block_depth <= 1;
+        let has_tail_expr = top_level && open.contains(&Closer::TailExpr);
+        let has_return = top_level && open.contains(&Closer::ReturnValue);
+        // Inside a value-returning function body the last owed brace is the
+        // function body's own `}`: a completion that ends a statement still
+        // needs a tail value before it, so that brace is supplied by the tail
+        // clause instead. A `return` expression and a block-level tail
+        // expression already supply the function's value and keep the plain
+        // closer.
+        let mut accounted: Vec<usize> = Vec::new();
+        let mut remaining = accounted_parens;
+        for (index, closer) in open.iter().enumerate().rev() {
+            if remaining == 0 {
+                break;
+            }
+            if matches!(closer, Closer::Paren | Closer::GroupParen) && Some(index) != named {
+                accounted.push(index);
+                remaining -= 1;
+            }
+        }
+        let mut owed: Vec<Closer> = extra_owed.to_vec();
+        owed.extend(
+            open.iter()
+                .enumerate()
+                .filter(|(index, _)| Some(*index) != named && !accounted.contains(index))
+                .map(|(_, closer)| *closer)
+                .rev(),
+        );
+        let mut tail = false;
+        if self.function_returns_value
+            && self.function_block_depth >= 1
+            && !illegal_main
+            && !has_return
+            && !has_tail_expr
+            && owed.last() == Some(&Closer::Brace)
+            && open.first() == Some(&Closer::Brace)
+        {
+            owed.pop();
+            tail = true;
+        }
+        (owed, tail)
     }
 
     /// Builds the trailing clauses of an end-of-file completion from its owed
