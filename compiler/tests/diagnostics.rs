@@ -3244,13 +3244,12 @@ fn is_test_reference(token: &str) -> bool {
     if let Some((module, name)) = token.split_once("::tests::") {
         return lower(module) && identifier(name);
     }
-    if let Some((file, name)) = token.split_once("::") {
-        if let Some(stem) = file
+    if let Some((file, name)) = token.split_once("::")
+        && let Some(stem) = file
             .strip_prefix("tests/")
             .and_then(|rest| rest.strip_suffix(".rs"))
-        {
-            return lower(stem) && identifier(name);
-        }
+    {
+        return lower(stem) && identifier(name);
     }
     false
 }
@@ -3282,14 +3281,15 @@ fn module_test_source(root: &Path, module: &str, name: &str) -> bool {
 /// before this is reached.
 fn test_reference<'a>(root: &Path, token: &'a str) -> TestReference<'a> {
     let name = token.rsplit("::").next().unwrap_or_default();
-    if let Some((file, _)) = token.split_once("::") {
-        if file.starts_with("tests/") && file.ends_with(".rs") {
-            let mut path = root.join("compiler");
-            for part in file.split('/') {
-                path = path.join(part);
-            }
-            return TestReference { file: path, name };
+    if let Some((file, _)) = token.split_once("::")
+        && file.starts_with("tests/")
+        && file.ends_with(".rs")
+    {
+        let mut path = root.join("compiler");
+        for part in file.split('/') {
+            path = path.join(part);
         }
+        return TestReference { file: path, name };
     }
     if let Some((module, _)) = token.split_once("::tests::") {
         let base = root.join("compiler/src");
@@ -3550,9 +3550,10 @@ fn checked_record(
 /// crate, Unicode 18.0.0). The Python scanner in `scripts/check_repo.py`
 /// reads the same file, so both scanners agree on identifier characters
 /// regardless of the toolchain's own Unicode version.
-fn xid_ranges() -> &'static (Vec<(u32, u32)>, Vec<(u32, u32)>) {
-    static RANGES: std::sync::OnceLock<(Vec<(u32, u32)>, Vec<(u32, u32)>)> =
-        std::sync::OnceLock::new();
+type XidRanges = (Vec<(u32, u32)>, Vec<(u32, u32)>);
+
+fn xid_ranges() -> &'static XidRanges {
+    static RANGES: std::sync::OnceLock<XidRanges> = std::sync::OnceLock::new();
     RANGES.get_or_init(|| {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -3906,30 +3907,30 @@ fn declares_test_in(tokens: &[RustToken], start: usize, end: usize, name: &str) 
         if tokens[i] == RustToken::Punct('#')
             && tokens.get(i + 1) == Some(&RustToken::Punct('!'))
             && tokens.get(i + 2) == Some(&RustToken::Punct('['))
+            && let Some(close) = attribute_end(tokens, i + 1)
         {
-            if let Some(close) = attribute_end(tokens, i + 1) {
-                // An inner `#![cfg(...)]` applies to the enclosing module:
-                // a cfg that is always false disables the whole scope.
-                let attr = &tokens[i + 3..close];
-                if cfg_definitely_false(attr) {
-                    return false;
-                }
-                i = close + 1;
-                continue;
+            // An inner `#![cfg(...)]` applies to the enclosing module:
+            // a cfg that is always false disables the whole scope.
+            let attr = &tokens[i + 3..close];
+            if cfg_definitely_false(attr) {
+                return false;
             }
+            i = close + 1;
+            continue;
         }
-        if tokens[i] == RustToken::Punct('#') && tokens.get(i + 1) == Some(&RustToken::Punct('[')) {
-            if let Some(close) = attribute_end(tokens, i) {
-                let attr = &tokens[i + 2..close];
-                if attr == [RustToken::Ident("test".to_string())] {
-                    pending_test = true;
-                }
-                if cfg_definitely_false(attr) {
-                    disabled = true;
-                }
-                i = close + 1;
-                continue;
+        if tokens[i] == RustToken::Punct('#')
+            && tokens.get(i + 1) == Some(&RustToken::Punct('['))
+            && let Some(close) = attribute_end(tokens, i)
+        {
+            let attr = &tokens[i + 2..close];
+            if attr == [RustToken::Ident("test".to_string())] {
+                pending_test = true;
             }
+            if cfg_definitely_false(attr) {
+                disabled = true;
+            }
+            i = close + 1;
+            continue;
         }
         // Visibility and function qualifiers sit between an attribute and
         // the `fn`, and must not clear a pending `#[cfg]` that disables the
@@ -3982,40 +3983,38 @@ fn declares_test_in(tokens: &[RustToken], start: usize, end: usize, name: &str) 
             i += 1;
             continue;
         }
-        if tokens[i] == RustToken::Ident("mod".to_string()) {
-            if let Some(RustToken::Ident(_) | RustToken::RawIdent(_)) = tokens.get(i + 1)
-                && tokens.get(i + 2) == Some(&RustToken::Punct('{'))
-                && let Some(after) = group_end(tokens, i + 2)
-            {
-                if !disabled && declares_test_in(tokens, i + 3, after - 1, name) {
-                    return true;
-                }
-                pending_test = false;
-                disabled = false;
-                i = after;
-                continue;
+        if tokens[i] == RustToken::Ident("mod".to_string())
+            && let Some(RustToken::Ident(_) | RustToken::RawIdent(_)) = tokens.get(i + 1)
+            && tokens.get(i + 2) == Some(&RustToken::Punct('{'))
+            && let Some(after) = group_end(tokens, i + 2)
+        {
+            if !disabled && declares_test_in(tokens, i + 3, after - 1, name) {
+                return true;
             }
+            pending_test = false;
+            disabled = false;
+            i = after;
+            continue;
         }
-        if let RustToken::Ident(_) | RustToken::RawIdent(_) = &tokens[i] {
-            if let Some(after) = macro_token_tree_end(tokens, i) {
-                pending_test = false;
-                disabled = false;
-                i = after;
-                continue;
-            }
+        if let RustToken::Ident(_) | RustToken::RawIdent(_) = &tokens[i]
+            && let Some(after) = macro_token_tree_end(tokens, i)
+        {
+            pending_test = false;
+            disabled = false;
+            i = after;
+            continue;
         }
         if matches!(
             tokens[i],
             RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{')
-        ) {
-            if let Some(after) = group_end(tokens, i) {
-                // An item body or another group between attributes and a
-                // `fn` means the attributes did not belong to that `fn`.
-                pending_test = false;
-                disabled = false;
-                i = after;
-                continue;
-            }
+        ) && let Some(after) = group_end(tokens, i)
+        {
+            // An item body or another group between attributes and a
+            // `fn` means the attributes did not belong to that `fn`.
+            pending_test = false;
+            disabled = false;
+            i = after;
+            continue;
         }
         pending_test = false;
         disabled = false;
@@ -4756,28 +4755,28 @@ fn collect_fixture_owners(
         if tokens[i] == RustToken::Punct('#')
             && tokens.get(i + 1) == Some(&RustToken::Punct('!'))
             && tokens.get(i + 2) == Some(&RustToken::Punct('['))
+            && let Some(close) = attribute_end(tokens, i + 1)
         {
-            if let Some(close) = attribute_end(tokens, i + 1) {
-                // An inner `#![cfg(...)]` that is always false disables the
-                // whole scope, so no item in it contributes.
-                if cfg_definitely_false(&tokens[i + 3..close]) {
-                    return;
-                }
-                i = close + 1;
-                continue;
+            // An inner `#![cfg(...)]` that is always false disables the
+            // whole scope, so no item in it contributes.
+            if cfg_definitely_false(&tokens[i + 3..close]) {
+                return;
             }
+            i = close + 1;
+            continue;
         }
-        if tokens[i] == RustToken::Punct('#') && tokens.get(i + 1) == Some(&RustToken::Punct('[')) {
-            if let Some(close) = attribute_end(tokens, i) {
-                // An item under a cfg that is always false does not compile,
-                // so it must neither add a record nor overwrite an enabled
-                // item's record.
-                if cfg_definitely_false(&tokens[i + 2..close]) {
-                    disabled = true;
-                }
-                i = close + 1;
-                continue;
+        if tokens[i] == RustToken::Punct('#')
+            && tokens.get(i + 1) == Some(&RustToken::Punct('['))
+            && let Some(close) = attribute_end(tokens, i)
+        {
+            // An item under a cfg that is always false does not compile,
+            // so it must neither add a record nor overwrite an enabled
+            // item's record.
+            if cfg_definitely_false(&tokens[i + 2..close]) {
+                disabled = true;
             }
+            i = close + 1;
+            continue;
         }
         if let RustToken::Ident(word) = &tokens[i] {
             if word == "pub" {
@@ -4847,22 +4846,21 @@ fn collect_fixture_owners(
             i += 1;
             continue;
         }
-        if let RustToken::Ident(_) | RustToken::RawIdent(_) = &tokens[i] {
-            if let Some(after) = macro_token_tree_end(tokens, i) {
-                disabled = false;
-                i = after;
-                continue;
-            }
+        if let RustToken::Ident(_) | RustToken::RawIdent(_) = &tokens[i]
+            && let Some(after) = macro_token_tree_end(tokens, i)
+        {
+            disabled = false;
+            i = after;
+            continue;
         }
         if matches!(
             tokens[i],
             RustToken::Punct('(') | RustToken::Punct('[') | RustToken::Punct('{')
-        ) {
-            if let Some(after) = group_end(tokens, i) {
-                disabled = false;
-                i = after;
-                continue;
-            }
+        ) && let Some(after) = group_end(tokens, i)
+        {
+            disabled = false;
+            i = after;
+            continue;
         }
         if tokens[i] != RustToken::Punct(';') {
             disabled = false;
@@ -5308,11 +5306,11 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Fixt
                 }
             }
         }
-        if tokens[k] == RustToken::Punct('#') {
-            if let Some(after) = disabled_statement_end(tokens, k) {
-                k = after;
-                continue;
-            }
+        if tokens[k] == RustToken::Punct('#')
+            && let Some(after) = disabled_statement_end(tokens, k)
+        {
+            k = after;
+            continue;
         }
         if let RustToken::Ident(_) | RustToken::RawIdent(_) = &tokens[k] {
             // Any macro token tree is text passed to the macro and never
@@ -5327,11 +5325,11 @@ fn body_fixture_mentions(tokens: &[RustToken], start: usize, end: usize) -> Fixt
                 continue;
             }
         }
-        if tokens[k] == RustToken::Punct('|') {
-            if let Some(after) = closure_end(tokens, k) {
-                k = after;
-                continue;
-            }
+        if tokens[k] == RustToken::Punct('|')
+            && let Some(after) = closure_end(tokens, k)
+        {
+            k = after;
+            continue;
         }
         if let RustToken::Ident(callee) | RustToken::RawIdent(callee) = &tokens[k] {
             let slot = match callee.as_str() {
@@ -5810,7 +5808,7 @@ fn fixture_ownership_reads_item_boundaries_and_argument_slots() {
     );
     let phantom_only = "#[test]\nfn owner() {}\nconst _: &str = stringify!(#[test] fn phantom() {\n    build_and_run_fixture(\"arith.rf\");\n});\n";
     assert!(
-        fixture_mentions(phantom_only).get("phantom").is_none(),
+        !fixture_mentions(phantom_only).contains_key("phantom"),
         "a declaration inside a macro tree is not a function"
     );
     assert!(
@@ -5990,10 +5988,11 @@ fn shows_unsubstituted_placeholder(text: &str) -> bool {
                 while end < chars.len() && is_identifier_continue(chars[end]) {
                     end += 1;
                 }
-                if end < chars.len() && chars[end] == '}' {
-                    if !in_backticks || is_span_start(chars.as_slice(), index) {
-                        return true;
-                    }
+                if end < chars.len()
+                    && chars[end] == '}'
+                    && (!in_backticks || is_span_start(chars.as_slice(), index))
+                {
+                    return true;
                 }
             }
         }
