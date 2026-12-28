@@ -65,6 +65,43 @@ struct TrailingCommaMoves {
     names_replacement: bool,
 }
 
+/// A unit call's move-to-statement step: the closing clause that names the
+/// missing `)` without its verb, the rest of the sentence, and whether the
+/// step names replacing the enclosing expression with a value. A caller
+/// whose prefix already wrote `add ` shares that verb instead of editing
+/// the rendered sentence.
+struct UnitCallStep {
+    close: String,
+    rest: String,
+    names_replacement: bool,
+}
+
+impl UnitCallStep {
+    fn new(close: String, rest: String, names_replacement: bool) -> Self {
+        Self {
+            close,
+            rest,
+            names_replacement,
+        }
+    }
+
+    /// The whole step; `add` puts `add ` before the closing clause, and a
+    /// caller whose prefix already wrote it passes `false`.
+    fn sentence(&self, add: bool) -> String {
+        if add {
+            format!("add {}, {}", self.close, self.rest)
+        } else {
+            format!("{}, {}", self.close, self.rest)
+        }
+    }
+
+    /// The step after the closing clause, for a caller that already names
+    /// closing the call.
+    fn remainder(&self) -> &str {
+        &self.rest
+    }
+}
+
 /// The text and accounting an enclosing call chain produces.
 struct ChainTail {
     /// The joined completion steps, innermost frame first.
@@ -620,14 +657,11 @@ impl Parser<'_> {
         }
     }
 
-    /// The move-to-statement step for a `print` that sits as the whole value
-    /// of a `let` initializer, `return` value or assignment value (not a
-    /// condition and not a call argument), with no enclosing call.
-    /// The move-to-statement step for a call that produces no value in a
-    /// `let` initializer, `return` value or assignment value (not a
-    /// condition and not a call argument), with no enclosing call. `is_print`
-    /// only changes the wording: a `print` statement versus a call.
-    pub(super) fn unit_call_value_step(&self, is_print: bool) -> Option<(String, bool)> {
+    /// The move-to-statement step for a `print` or unit call that sits as the
+    /// whole value of a `let` initializer, `return` value or assignment value
+    /// (not a condition and not a call argument), with no enclosing call.
+    /// `is_print` only changes the wording: a `print` statement versus a call.
+    fn unit_call_value_step(&self, is_print: bool) -> Option<UnitCallStep> {
         let constraint = self.enclosing_constraint()?;
         let (declared, sample) = match constraint.required {
             Some(HType::Int) => ("Int", "0"),
@@ -639,28 +673,32 @@ impl Parser<'_> {
         } else {
             ("call", "call", "call")
         };
+        let close = format!("`)` to close the {noun}");
         match constraint.origin {
-            ConstraintOrigin::LetInit => Some((
+            ConstraintOrigin::LetInit => Some(UnitCallStep::new(
+                close,
                 if declared.is_empty() {
                     format!(
-                        "add `)` to close the {noun}, write `;` after it, move the {before} before the `let`, and initialize the variable with a value such as `0`"
+                        "write `;` after it, move the {before} before the `let`, and initialize the variable with a value such as `0`"
                     )
                 } else {
                     format!(
-                        "add `)` to close the {noun}, write `;` after it, move the {before} before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
+                        "write `;` after it, move the {before} before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
                     )
                 },
                 false,
             )),
-            ConstraintOrigin::ReturnValue if !declared.is_empty() => Some((
+            ConstraintOrigin::ReturnValue if !declared.is_empty() => Some(UnitCallStep::new(
+                close,
                 format!(
-                    "add `)` to close the {noun}, write `;` after it, move the {call} before the `return`, and return a value of type `{declared}` (such as `{sample}`)"
+                    "write `;` after it, move the {call} before the `return`, and return a value of type `{declared}` (such as `{sample}`)"
                 ),
                 false,
             )),
-            ConstraintOrigin::Assignment if !declared.is_empty() => Some((
+            ConstraintOrigin::Assignment if !declared.is_empty() => Some(UnitCallStep::new(
+                close,
                 format!(
-                    "add `)` to close the {noun}, write `;` after it, move the {call} before the assignment, and assign a value of type `{declared}` (such as `{sample}`)"
+                    "write `;` after it, move the {call} before the assignment, and assign a value of type `{declared}` (such as `{sample}`)"
                 ),
                 false,
             )),
@@ -673,22 +711,54 @@ impl Parser<'_> {
                         HType::Bool => ("Bool", "true"),
                         _ => ("Int", "0"),
                     };
-                    return Some((
+                    return Some(UnitCallStep::new(
+                        close,
                         format!(
-                            "add `)` to close the {noun}, write `;` after it, move the {call} before the statement, and replace the expression with a value of type `{name}` (such as `{sample}`)"
+                            "write `;` after it, move the {call} before the statement, and replace the expression with a value of type `{name}` (such as `{sample}`)"
                         ),
                         true,
                     ));
                 }
-                Some((
+                Some(UnitCallStep::new(
+                    close,
                     format!(
-                        "add `)` to close the {noun}, write `;` after it, move the {call} before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
+                        "write `;` after it, move the {call} before the statement, and write an expression of type `{declared}` (such as `{sample}`) instead"
                     ),
                     false,
                 ))
             }
             _ => None,
         }
+    }
+
+    /// The move-to-statement step for a unit call or `print` in a `return`
+    /// value inside a function that returns no value: close the call, move it
+    /// before the `return`, and write `return;`.
+    fn unit_call_return_step(&self, is_print: bool) -> Option<UnitCallStep> {
+        if self.in_return_value() && (!self.function_returns_value || self.function_is_main) {
+            let (noun, before) = if is_print {
+                ("`print` call", "`print`")
+            } else {
+                ("call", "call")
+            };
+            Some(UnitCallStep::new(
+                format!("`)` to close the {noun}"),
+                format!(
+                    "write `;` after it, move the {before} before the `return`, and write `return;` without a value"
+                ),
+                false,
+            ))
+        } else {
+            None
+        }
+    }
+
+    /// The statement move a unit callee needs in a value position: the
+    /// enclosing constraint's step when it has one, else the return-value
+    /// step of a function that returns no value.
+    fn unit_call_step(&self, is_print: bool) -> Option<UnitCallStep> {
+        self.unit_call_value_step(is_print)
+            .or_else(|| self.unit_call_return_step(is_print))
     }
 
     /// The first argument already given whose literal type differs from the
@@ -919,26 +989,10 @@ impl Parser<'_> {
         } else {
             format!("{} then ", parts.join(", then "))
         };
-        let unit_step = self.unit_call_value_step(false).or_else(|| {
-            if self.in_return_value()
-                && (!self.function_returns_value || self.function_is_main)
-            {
-                Some((
-                    "add `)` to close the call, write `;` after it, move the call before the `return`, and write `return;` without a value".to_string(),
-                    false,
-                ))
-            } else {
-                None
-            }
-        });
-        match unit_step {
-            Some((step, _)) => {
+        match self.unit_call_step(false) {
+            Some(step) => {
+                let step = step.sentence(args.is_empty());
                 let suffix = format!("{mismatch}{args}{step}");
-                let suffix = if args.is_empty() {
-                    suffix
-                } else {
-                    suffix.replacen("add `)` to close the call", "`)` to close the call", 1)
-                };
                 self.eof_help(Expected::naming("`)`", NamedCloser::Paren), &suffix, &[])
             }
             None => self.eof_help(
@@ -1023,27 +1077,14 @@ impl Parser<'_> {
         // to a statement and the value that position owes, as the
         // trailing-comma path names it.
         let mut base_names_replacement = false;
-        if sig.returns.is_none() && self.calls.len() == 1 && self.condition_base().is_none() {
-            let step = self.unit_call_value_step(false).or_else(|| {
-                if self.in_return_value()
-                    && (!self.function_returns_value || self.function_is_main)
-                {
-                    Some((
-                        "add `)` to close the call, write `;` after it, move the call before the `return`, and write `return;` without a value"
-                            .to_string(),
-                        false,
-                    ))
-                } else {
-                    None
-                }
-            });
-            if let Some((step, replacement)) = step
-                && let Some((_, rest)) = step.split_once(", ")
-            {
-                base.push_str(", ");
-                base.push_str(rest);
-                base_names_replacement = replacement;
-            }
+        if sig.returns.is_none()
+            && self.calls.len() == 1
+            && self.condition_base().is_none()
+            && let Some(step) = self.unit_call_step(false)
+        {
+            base.push_str(", ");
+            base.push_str(step.remainder());
+            base_names_replacement = step.names_replacement;
         }
         self.eof_help_with_outer(
             Expected::naming("`)`", NamedCloser::Paren),
@@ -1501,32 +1542,14 @@ impl Parser<'_> {
             && self.condition_base().is_none()
             && self.calls.len() == 1
         {
-            self.unit_call_value_step(is_print).or_else(|| {
-            if self.in_return_value()
-                && (!self.function_returns_value || self.function_is_main)
-            {
-                let (noun, before) = if is_print {
-                    ("`print` call", "`print`")
-                } else {
-                    ("call", "call")
-                };
-                Some((
-                    format!(
-                        "add `)` to close the {noun}, write `;` after it, move the {before} before the `return`, and write `return;` without a value"
-                    ),
-                    false,
-                ))
-            } else {
-                None
-            }
-        })
+            self.unit_call_step(is_print)
         } else {
             None
         };
         let mut names_replacement = false;
-        if let Some((step, replacement)) = &value_print_step {
-            suffix.push_str(&format!(", {step}"));
-            names_replacement = *replacement;
+        if let Some(step) = &value_print_step {
+            suffix.push_str(&format!(", {}", step.sentence(true)));
+            names_replacement = step.names_replacement;
         }
         // A unit call feeding another call's argument cannot
         // stay a value: it closes, moves to a statement before
