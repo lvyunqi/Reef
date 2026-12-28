@@ -192,99 +192,111 @@ fn scan_function_signatures(tokens: &[Token]) -> std::collections::HashMap<Strin
             i += 1;
             continue;
         }
-        let name = match &tokens.get(i + 1).map(|token| &token.kind) {
-            Some(TokenKind::Ident(name)) => Some(name.clone()),
-            Some(TokenKind::Print) => Some("print".to_string()),
-            _ => None,
-        };
-        let mut j = i + 2;
-        let mut params = Vec::new();
-        let mut ok = name.is_some() && tokens.get(j).map(|t| &t.kind) == Some(&TokenKind::LParen);
-        if ok {
-            j += 1;
-            if tokens.get(j).map(|t| &t.kind) == Some(&TokenKind::RParen) {
-                j += 1;
-            } else {
-                loop {
-                    if !matches!(tokens.get(j).map(|t| &t.kind), Some(TokenKind::Ident(_)))
-                        || tokens.get(j + 1).map(|t| &t.kind) != Some(&TokenKind::Colon)
-                    {
-                        ok = false;
-                        break;
-                    }
-                    let ty = match tokens.get(j + 2).map(|t| &t.kind) {
-                        Some(TokenKind::IntType) => Some(Type::Int),
-                        Some(TokenKind::BoolType) => Some(Type::Bool),
-                        _ => None,
-                    };
-                    match ty {
-                        Some(ty) => params.push(ty),
-                        None => {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    j += 3;
-                    match tokens.get(j).map(|t| &t.kind) {
-                        Some(TokenKind::Comma) => j += 1,
-                        Some(TokenKind::RParen) => {
-                            j += 1;
-                            break;
-                        }
-                        _ => {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-            }
-        }
-        let mut returns = None;
-        if ok && tokens.get(j).map(|t| &t.kind) == Some(&TokenKind::Arrow) {
-            returns = match tokens.get(j + 1).map(|t| &t.kind) {
-                Some(TokenKind::IntType) => Some(Some(Type::Int)),
-                Some(TokenKind::BoolType) => Some(Some(Type::Bool)),
-                _ => None,
-            };
-            if returns.is_none() {
-                ok = false;
-            } else {
-                j += 2;
-            }
-        }
-        if ok && tokens.get(j).map(|t| &t.kind) == Some(&TokenKind::LBrace) {
-            if let Some(name) = name {
-                map.insert(
-                    name,
-                    FunctionSig {
-                        params,
-                        returns: returns.flatten(),
-                    },
-                );
-            }
+        if let Some((name, sig, next)) = scan_signature(tokens, i) {
+            map.insert(name, sig);
             // Skip the body so a `fn` inside it is never read as top level.
-            let mut depth = 0usize;
-            while j < tokens.len() {
-                match tokens[j].kind {
-                    TokenKind::LBrace => depth += 1,
-                    TokenKind::RBrace => {
-                        depth = depth.saturating_sub(1);
-                        if depth == 0 {
-                            j += 1;
-                            break;
-                        }
-                    }
-                    TokenKind::Eof => break,
-                    _ => {}
-                }
-                j += 1;
-            }
-            i = j;
+            i = next;
             continue;
         }
         i += 1;
     }
     map
+}
+
+/// Reads one `fn` declaration starting at the `fn` token at `start`:
+/// returns its name, signature and the token index after its body when the
+/// whole shape matches the grammar.
+fn scan_signature(tokens: &[Token], start: usize) -> Option<(String, FunctionSig, usize)> {
+    let name = match &tokens.get(start + 1).map(|token| &token.kind) {
+        Some(TokenKind::Ident(name)) => Some(name.clone()),
+        Some(TokenKind::Print) => Some("print".to_string()),
+        _ => None,
+    }?;
+    let mut j = start + 2;
+    if tokens.get(j).map(|t| &t.kind) != Some(&TokenKind::LParen) {
+        return None;
+    }
+    j += 1;
+    let params = scan_parameters(tokens, &mut j)?;
+    let returns = scan_return_type(tokens, &mut j)?;
+    if tokens.get(j).map(|t| &t.kind) != Some(&TokenKind::LBrace) {
+        return None;
+    }
+    let next = skip_block_body(tokens, j);
+    Some((name, FunctionSig { params, returns }, next))
+}
+
+/// Reads the parameter list after its opening `(` into the parameter types,
+/// leaving `j` after the closing `)`; `None` when a parameter does not fit.
+fn scan_parameters(tokens: &[Token], j: &mut usize) -> Option<Vec<Type>> {
+    let mut params = Vec::new();
+    if tokens.get(*j).map(|t| &t.kind) == Some(&TokenKind::RParen) {
+        *j += 1;
+        return Some(params);
+    }
+    loop {
+        if !matches!(tokens.get(*j).map(|t| &t.kind), Some(TokenKind::Ident(_)))
+            || tokens.get(*j + 1).map(|t| &t.kind) != Some(&TokenKind::Colon)
+        {
+            return None;
+        }
+        let ty = match tokens.get(*j + 2).map(|t| &t.kind) {
+            Some(TokenKind::IntType) => Type::Int,
+            Some(TokenKind::BoolType) => Type::Bool,
+            _ => return None,
+        };
+        params.push(ty);
+        *j += 3;
+        match tokens.get(*j).map(|t| &t.kind) {
+            Some(TokenKind::Comma) => *j += 1,
+            Some(TokenKind::RParen) => {
+                *j += 1;
+                break;
+            }
+            _ => return None,
+        }
+    }
+    Some(params)
+}
+
+/// Reads an optional `-> type` return type, leaving `j` after it. The outer
+/// `Option` is `None` when an arrow is not followed by a type name (the
+/// declaration is not trusted), `Some(None)` when no arrow follows and
+/// `Some(Some(ty))` when one does.
+fn scan_return_type(tokens: &[Token], j: &mut usize) -> Option<Option<Type>> {
+    if tokens.get(*j).map(|t| &t.kind) != Some(&TokenKind::Arrow) {
+        return Some(None);
+    }
+    let returns = match tokens.get(*j + 1).map(|t| &t.kind) {
+        Some(TokenKind::IntType) => Type::Int,
+        Some(TokenKind::BoolType) => Type::Bool,
+        _ => return None,
+    };
+    *j += 2;
+    Some(Some(returns))
+}
+
+/// Skips a function body starting at its opening `{` at `open`, returning
+/// the index after the matching `}` (or at the end-of-file token).
+fn skip_block_body(tokens: &[Token], open: usize) -> usize {
+    let mut j = open;
+    let mut depth = 0usize;
+    while j < tokens.len() {
+        match tokens[j].kind {
+            TokenKind::LBrace => depth += 1,
+            TokenKind::RBrace => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    j += 1;
+                    break;
+                }
+            }
+            TokenKind::Eof => break,
+            _ => {}
+        }
+        j += 1;
+    }
+    j
 }
 
 /// Joins a list of closer texts as "`}`, `)` and `;`".
