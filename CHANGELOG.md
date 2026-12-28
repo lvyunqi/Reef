@@ -1874,6 +1874,13 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `function()` in `parser/mod.rs` no longer builds its end-of-file
+  `E0201` diagnostics inline: the missing function name, missing `(`,
+  `main` return type and `main` body cases ask `function_name_eof()`,
+  `function_signature_open_eof()`, `main_return_type_eof()` and
+  `main_body_open_eof()` in `parser/eof.rs`. Behavior and diagnostics are
+  unchanged.
+
 - `return_statement()` in `parser/statements.rs` no longer builds its
   end-of-file `E0201` diagnostics inline: a bare `return` cut off at end
   of file asks `return_keyword_eof()` and a value still owing `;` asks

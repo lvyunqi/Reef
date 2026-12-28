@@ -377,6 +377,9 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `function()`'s end-of-file diagnostics moved to `function_name_eof()`,
+  `function_signature_open_eof()`, `main_return_type_eof()` and
+  `main_body_open_eof()` in `parser/eof.rs` (pure move, behavior unchanged).
 - `return_statement()`'s end-of-file diagnostics moved to
   `return_keyword_eof()` and `return_semicolon_eof()` in `parser/eof.rs`
   (pure move, behavior unchanged).
