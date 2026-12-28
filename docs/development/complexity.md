@@ -30,13 +30,13 @@ below describe the current tree exactly.
 
 ## Baseline
 
-Recorded at commit `80fc9aa` (`main`), 2026-12-29, with the script above:
+Recorded at commit `d3dbe7e` (`main`), 2026-12-29, with the script above:
 
 | Metric | Value |
 | --- | ---: |
 | Files | 27 |
-| Lines | 21,611 |
-| Functions | 670 |
+| Lines | 21,769 |
+| Functions | 677 |
 | Functions at or over 100 lines | 3 |
 
 ### Files by size
@@ -47,7 +47,7 @@ Recorded at commit `80fc9aa` (`main`), 2026-12-29, with the script above:
 | `codegen.rs` | 2,496 | 96 | 95 | 0 |
 | `sema/check/name_diagnostic.rs` | 1,914 | 48 | 93 | 0 |
 | `parser/eof.rs` | 1,906 | 73 | 82 | 0 |
-| `parser/argument_help.rs` | 1,775 | 46 | 92 | 0 |
+| `parser/argument_help.rs` | 1,830 | 50 | 93 | 0 |
 | `sema/check/operator_diagnostic.rs` | 1,241 | 30 | 94 | 0 |
 | `sema/check/diagnostic.rs` | 1,211 | 30 | 98 | 0 |
 | `sema/check/checker.rs` | 1,125 | 36 | 88 | 0 |
@@ -55,9 +55,9 @@ Recorded at commit `80fc9aa` (`main`), 2026-12-29, with the script above:
 | `lexer.rs` | 808 | 26 | 83 | 0 |
 | `sema/check/main_signature.rs` | 799 | 27 | 92 | 0 |
 | `sema/check/operand_context.rs` | 645 | 17 | 73 | 0 |
+| `diag.rs` | 587 | 24 | 35 | 0 |
 | `driver.rs` | 543 | 21 | 58 | 0 |
 | `sema/check.rs` | 487 | 12 | 77 | 0 |
-| `diag.rs` | 484 | 21 | 28 | 0 |
 | `sema/check/binding_use.rs` | 450 | 12 | 77 | 0 |
 | `parser/expressions.rs` | 435 | 12 | 82 | 0 |
 | `parser/statements.rs` | 425 | 13 | 80 | 0 |
