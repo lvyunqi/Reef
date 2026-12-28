@@ -123,11 +123,44 @@ struct FrameStep {
     closes_steps: bool,
 }
 
+/// One step clause a completion adds: the sentence it renders and whether it
+/// is the move-to-statement step. A moving clause discards the enclosing
+/// frames and replaces the condition, so the callers read the flag instead of
+/// matching the rendered sentence.
+#[derive(Clone, Copy)]
+struct StepClause {
+    text: &'static str,
+    moves_call: bool,
+}
+
+impl StepClause {
+    /// A step that compares or replaces the call's result.
+    fn plain(text: &'static str) -> Self {
+        Self {
+            text,
+            moves_call: false,
+        }
+    }
+
+    /// The step that moves the call to a statement before the condition.
+    fn move_call() -> Self {
+        Self {
+            text: MOVE_CALL_STEP,
+            moves_call: true,
+        }
+    }
+}
+
+/// Whether a step clause is the move-to-statement step.
+fn moves_call(step: Option<StepClause>) -> bool {
+    step.is_some_and(|step| step.moves_call)
+}
+
 /// The chain steps one trailing-comma completion reads after its argument
 /// and move fixes.
 struct TrailingChain {
-    local_step: Option<&'static str>,
-    condition_step: Option<&'static str>,
+    local_step: Option<StepClause>,
+    condition_step: Option<StepClause>,
     tail: String,
     outer_named: usize,
     tail_terminal: bool,
@@ -1225,7 +1258,7 @@ impl Parser<'_> {
     /// operand) and a unit call moves to a statement. A call that already
     /// fits its position adds nothing, and an `Int` condition result is
     /// compared while a `Bool` one is already the condition's value.
-    pub(super) fn condition_steps(&self) -> (Option<&'static str>, Option<&'static str>) {
+    fn condition_steps(&self) -> (Option<StepClause>, Option<StepClause>) {
         let Some(block) = self.condition_base() else {
             return (None, None);
         };
@@ -1247,8 +1280,8 @@ impl Parser<'_> {
                     .and_then(|frame| self.call_result_type(&frame.callee)),
             };
             let condition = match condition_result {
-                Some(HType::Int) => Some(COMPARE_CONDITION_STEP),
-                Some(HType::Unit) => Some(MOVE_CALL_STEP),
+                Some(HType::Int) => Some(StepClause::plain(COMPARE_CONDITION_STEP)),
+                Some(HType::Unit) => Some(StepClause::move_call()),
                 _ => None,
             };
             return (None, condition);
@@ -1257,14 +1290,14 @@ impl Parser<'_> {
         if let Some(frame) = self.calls.last() {
             match CallStep::of(frame) {
                 CallStep::Compare(operand) => {
-                    local = Some(if operand {
+                    local = Some(StepClause::plain(if operand {
                         COMPARE_OPERAND_STEP
                     } else {
                         COMPARE_CALL_STEP
-                    });
+                    }));
                 }
-                CallStep::Replace(text) => local = Some(text),
-                CallStep::MoveCall => return (Some(MOVE_CALL_STEP), None),
+                CallStep::Replace(text) => local = Some(StepClause::plain(text)),
+                CallStep::MoveCall => return (Some(StepClause::move_call()), None),
                 CallStep::Fits => {}
                 CallStep::Unfixable => return (None, None),
             }
@@ -1289,11 +1322,11 @@ impl Parser<'_> {
             ),
         };
         let condition = match condition_result {
-            Some(HType::Int) => Some(compare),
+            Some(HType::Int) => Some(StepClause::plain(compare)),
             Some(HType::Unit) if self.calls.first().is_some_and(|f| f.callee == "print") => {
-                Some(MOVE_PRINT_STEP)
+                Some(StepClause::plain(MOVE_PRINT_STEP))
             }
-            Some(HType::Unit) => Some(MOVE_CALL_STEP),
+            Some(HType::Unit) => Some(StepClause::move_call()),
             _ => None,
         };
         (local, condition)
@@ -1332,16 +1365,16 @@ impl Parser<'_> {
     /// result in a `Bool` slot is compared, a `Bool` result in an `Int`
     /// slot is replaced. `None` when the call already fits or produces no
     /// step this completion names.
-    fn innermost_call_step(&self) -> Option<&'static str> {
+    fn innermost_call_step(&self) -> Option<StepClause> {
         self.calls
             .last()
             .and_then(|frame| match CallStep::of(frame) {
-                CallStep::Compare(operand) => Some(if operand {
+                CallStep::Compare(operand) => Some(StepClause::plain(if operand {
                     COMPARE_OPERAND_STEP
                 } else {
                     COMPARE_CALL_STEP
-                }),
-                CallStep::Replace(text) => Some(text),
+                })),
+                CallStep::Replace(text) => Some(StepClause::plain(text)),
                 _ => None,
             })
     }
@@ -1366,7 +1399,7 @@ impl Parser<'_> {
     /// result in an `Int` slot is replaced). `None` when an enclosing call
     /// frame is replaced as a whole, because that replacement discards the
     /// expression the inner step would repair.
-    fn enclosing_local_step(&self, condition_local: Option<&'static str>) -> Option<&'static str> {
+    fn enclosing_local_step(&self, condition_local: Option<StepClause>) -> Option<StepClause> {
         if self.replaced_enclosing_call().is_some() {
             return None;
         }
@@ -1387,7 +1420,7 @@ impl Parser<'_> {
     ) -> (String, Option<RepairAction>) {
         let (local_step, condition_step) = self.condition_steps();
         let local_step = self.enclosing_local_step(local_step);
-        let local_moves = local_step == Some(MOVE_CALL_STEP);
+        let local_moves = moves_call(local_step);
         let (tail, named_parens, tail_terminal, tail_names_replacement) =
             self.enclosing_argument_tail();
         let tail = if local_moves { String::new() } else { tail };
@@ -1410,7 +1443,7 @@ impl Parser<'_> {
             String::new()
         } else {
             local_step
-                .map(|step| format!(", {step}"))
+                .map(|step| format!(", {}", step.text))
                 .unwrap_or_default()
         };
         let operator = operator_replacement
@@ -1446,7 +1479,7 @@ impl Parser<'_> {
             String::new()
         } else {
             condition_step
-                .map(|step| format!(", {step}"))
+                .map(|step| format!(", {}", step.text))
                 .unwrap_or_default()
         };
         let steps_empty =
@@ -1729,7 +1762,7 @@ impl Parser<'_> {
         let chain = self.trailing_comma_chain(&moves);
         let local_step = chain.local_step;
         let local = local_step
-            .map(|step| format!(", {step}"))
+            .map(|step| format!(", {}", step.text))
             .unwrap_or_default();
         let operator = chain
             .operator_replacement
@@ -1741,15 +1774,15 @@ impl Parser<'_> {
             .as_ref()
             .map(|(_, parens)| *parens)
             .unwrap_or(0);
-        let condition = if local_step == Some(MOVE_CALL_STEP) || chain.tail_terminal {
+        let condition = if moves_call(local_step) || chain.tail_terminal {
             String::new()
         } else {
             chain
                 .condition_step
-                .map(|step| format!(", {step}"))
+                .map(|step| format!(", {}", step.text))
                 .unwrap_or_default()
         };
-        let tail = if local_step == Some(MOVE_CALL_STEP) {
+        let tail = if moves_call(local_step) {
             // The moved innermost call is part of the condition that gets
             // replaced, so the frames further out are discarded with it:
             // name nothing of theirs (the terminal branch below also leaves
@@ -1773,9 +1806,7 @@ impl Parser<'_> {
             0
         };
         let suffix = format!("{suffix}{local}{tail}{operator}{condition}");
-        if (local_step == Some(MOVE_CALL_STEP) || chain.tail_terminal)
-            && self.condition_base().is_some()
-        {
+        if (moves_call(local_step) || chain.tail_terminal) && self.condition_base().is_some() {
             // The moved call replaces the condition, so the frames further
             // out are discarded with it: only the closers outside the
             // condition (and the condition block) stay owed.

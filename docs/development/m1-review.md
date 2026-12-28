@@ -492,6 +492,11 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- The move-to-statement completion step carries a `moves_call` flag in
+  `parser/argument_help.rs`'s `StepClause`, so the four places that tested
+  the rendered step text against `MOVE_CALL_STEP` read the flag instead
+  (`eof_help_with_outer_repair()` and `eof_trailing_comma_help()`); rendered
+  help is unchanged.
 - The end-of-file completion for a zero-parameter call cut off right after
   `(` now records its closing `)` and the owed closers as an append action
   through `eof_help_with_outer_repair()` and
