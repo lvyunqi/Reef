@@ -4,6 +4,7 @@
 //! assigned in a position that forces a type, including positions inside
 //! other functions through nested calls.
 
+use super::scope::VisibleScope;
 use super::*;
 
 /// One binding-use walk: tracks the tracked name's aliases and shadows as
@@ -13,7 +14,7 @@ struct Walk<'a> {
     uses: NameUses,
     return_type: HType,
     tail_position: Position,
-    scope: Vec<(String, Option<HType>)>,
+    scope: VisibleScope,
     /// Other visible bindings currently holding the tracked binding's
     /// value (`let y = x` or `y = x`), innermost last so a shadowing
     /// binding of an alias name stops the transfer.
@@ -51,7 +52,7 @@ impl Walk<'_> {
                     // use fixes it; a self-comparison `x == x` then
                     // imposes no requirement and an outer parameter's
                     // type does not leak into it.
-                    self.scope.push((bound.clone(), None));
+                    self.scope.push(bound.clone(), None);
                 }
                 continue;
             }
@@ -151,7 +152,7 @@ impl Walk<'_> {
                         self.lookup.program,
                     )
                 });
-                self.scope.push((bound.clone(), binding));
+                self.scope.push(bound.clone(), binding);
                 // A binding initialized from the tracked binding (or an
                 // alias) reads the same value, so uses of the alias
                 // count for the tracked binding too (`let x = main();
@@ -413,7 +414,7 @@ pub(super) fn name_use_in(
     binding_init: &ast::Expr,
     return_type: HType,
     tail_is_return: bool,
-    scope: &[(String, Option<HType>)],
+    scope: &VisibleScope,
     lookup: UseLookup<'_>,
 ) -> NameUses {
     let mut walk = Walk {
@@ -421,7 +422,7 @@ pub(super) fn name_use_in(
         uses: NameUses::default(),
         return_type,
         tail_position: Position::Free,
-        scope: scope.to_vec(),
+        scope: scope.clone(),
         aliases: Vec::new(),
         shadowed: false,
         lookup,

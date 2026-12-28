@@ -1874,6 +1874,15 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- The syntactic scans now share one `VisibleScope` type in
+  `sema/check/scope.rs` (innermost binding decides, an unknown type hides
+  the outer name, `truncate` restores it) instead of each carrying its own
+  `Vec<(String, Option<HType>)>` or `Vec<String>`: the `main` shape walk
+  (`syntactic_type`, `assignment_target_type`, `visit_main_uses`,
+  `walk_main_uses`), the binding-use walk (`name_use_in`) and the parameter
+  shadow scan (`collect_param_uses`) all use it. Behavior and diagnostics
+  are unchanged.
+
 - `wrong_argument_count()` in `sema/check/name_diagnostic.rs` delegates
   its position wording to `wrong_argument_count_control_help()` (return,
   tail, condition) and `wrong_argument_count_value_help()` (expected,

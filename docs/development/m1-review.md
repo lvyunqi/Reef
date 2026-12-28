@@ -377,6 +377,11 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- The syntactic scans share one `VisibleScope` type in
+  `sema/check/scope.rs`: `syntactic_type()`, `assignment_target_type()`,
+  the `main` shape walk, `name_use_in()` and `collect_param_uses()` resolve
+  and shadow bindings through it instead of separate vectors (behavior
+  unchanged).
 - `wrong_argument_count()`'s non-equality arms moved into
   `wrong_argument_count_control_help()` and
   `wrong_argument_count_value_help()` behind `wrong_argument_count_help()`

@@ -6,6 +6,7 @@
 //! describe a repair. All of it is purely syntactic: there is no constant
 //! folding.
 
+use super::scope::VisibleScope;
 use super::*;
 
 /// What one statement or block tells the flow analysis.
@@ -113,7 +114,9 @@ pub(super) struct ParamUses {
 /// initializer; references to the shadow are not uses of the parameter.
 pub(super) fn collect_param_uses(block: &ast::Block, params: &[String]) -> ParamUses {
     let mut uses = ParamUses::default();
-    let mut shadowed: Vec<String> = Vec::new();
+    // Bindings that currently hide a parameter. A `let` of the parameter's
+    // name pushes a binding with no type, hiding it until the block ends.
+    let mut shadowed = VisibleScope::default();
     param_block(block, params, &mut shadowed, &mut uses);
     uses
 }
@@ -121,7 +124,7 @@ pub(super) fn collect_param_uses(block: &ast::Block, params: &[String]) -> Param
 fn param_block(
     block: &ast::Block,
     params: &[String],
-    shadowed: &mut Vec<String>,
+    shadowed: &mut VisibleScope,
     uses: &mut ParamUses,
 ) {
     let saved = shadowed.len();
@@ -132,12 +135,12 @@ fn param_block(
                 // still reads an outer parameter of the same name (REQ-023).
                 param_expr(init, params, shadowed, uses);
                 if params.iter().any(|param| param == name) {
-                    shadowed.push(name.clone());
+                    shadowed.push(name.clone(), None);
                 }
             }
             Stmt::Assign { name, value, .. } => {
                 param_expr(value, params, shadowed, uses);
-                if params.iter().any(|param| param == name) && !shadowed.contains(name) {
+                if params.iter().any(|param| param == name) && !shadowed.is_bound(name) {
                     uses.written.insert(name.clone());
                 }
             }
@@ -173,10 +176,10 @@ fn param_block(
     shadowed.truncate(saved);
 }
 
-fn param_expr(expr: &ast::Expr, params: &[String], shadowed: &[String], uses: &mut ParamUses) {
+fn param_expr(expr: &ast::Expr, params: &[String], shadowed: &VisibleScope, uses: &mut ParamUses) {
     match &expr.kind {
         ExprKind::Var { name, .. } => {
-            if params.iter().any(|param| param == name) && !shadowed.contains(name) {
+            if params.iter().any(|param| param == name) && !shadowed.is_bound(name) {
                 uses.read.insert(name.clone());
             }
         }
