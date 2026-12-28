@@ -377,6 +377,9 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `scripts/measure_complexity.py` reports source size and function
+  length from the checked-out tree, with the current numbers recorded in
+  `docs/development/complexity.md` (observational, not a gate).
 - `bare_return_in_value_function()` computes `block_completes()` once and
   reuses the result instead of rescanning the body for each branch
   (behavior unchanged).
