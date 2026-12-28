@@ -727,6 +727,104 @@ pub(super) fn function_as_assignment_target(location: &Location, name: &str) -> 
     )
 }
 
+/// The help for a variable name called as a function in the operand of an
+/// operator whose own result cannot satisfy the surrounding position: the
+/// argument-list removal, operand or sibling edit, and the outer position
+/// step. Returns the help and whether it already names the sibling operand.
+fn variable_called_operand_cut(
+    name: &str,
+    variable_type: HType,
+    context: Context,
+) -> (String, bool) {
+    let Context::OperandCut {
+        wanted,
+        peer,
+        peer_wrapped,
+        result,
+        own: _,
+        needed,
+        kind,
+        source,
+        produces,
+    } = context
+    else {
+        return (String::new(), false);
+    };
+    let mut names_sibling = false;
+    let step = outer_need_step(kind, needed, result, source, produces);
+    let help = match wanted {
+        Some(wanted) if variable_type == wanted && peer == Some(HType::Unit) => {
+            let unwrap = if peer_wrapped {
+                "remove the parentheses around the `()` operand, "
+            } else {
+                ""
+            };
+            names_sibling = true;
+            join_step(
+                &format!(
+                    "remove the argument list after `{name}` to use its `{}` value as the operand, then {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                    wanted.name(),
+                    operand_article(wanted)
+                ),
+                &step,
+            )
+        }
+        Some(wanted) if variable_type == wanted => join_step(
+            &format!(
+                "remove the argument list after `{name}` to use its `{}` value as the operand",
+                wanted.name()
+            ),
+            &step,
+        ),
+        Some(wanted) => join_step(
+            &format!(
+                "the operator needs an operand of type `{}` and `{name}` has type `{}`, so use an expression of type `{}` instead",
+                wanted.name(),
+                variable_type.name(),
+                wanted.name()
+            ),
+            &step,
+        ),
+        None if peer == Some(HType::Unit) => {
+            names_sibling = true;
+            join_step(
+                &format!(
+                    "remove the argument list after `{name}` to use its `{}` value, call the `()` operand as a statement, and replace the `()` operand with a value of the same type, namely {}, so both operands of `==` or `!=` have the same type",
+                    variable_type.name(),
+                    operand_article(variable_type)
+                ),
+                &step,
+            )
+        }
+        None if matches!(peer, Some(ty) if ty == variable_type) => join_step(
+            &format!(
+                "remove the argument list after `{name}` to use its `{}` value",
+                variable_type.name()
+            ),
+            &step,
+        ),
+        None if let Some(ty) = peer => {
+            names_sibling = true;
+            join_step(
+                &format!(
+                    "remove the argument list after `{name}` to use its `{}` value, and change the `{}` operand to `{}` so both operands of `==` or `!=` have the same type",
+                    variable_type.name(),
+                    ty.name(),
+                    variable_type.name()
+                ),
+                &step,
+            )
+        }
+        None => join_step(
+            &format!(
+                "remove the argument list after `{name}`, or rename the call to the function you meant"
+            ),
+            &step,
+        ),
+    };
+    (help, names_sibling)
+}
+
 pub(super) fn variable_called_as_function(
     location: &Location,
     name: &str,
@@ -855,68 +953,11 @@ pub(super) fn variable_called_as_function(
         Context::Value | Context::Init => format!(
             "remove the argument list after `{name}`, or rename the call to the function you meant."
         ),
-        Context::OperandCut {
-            wanted,
-            peer,
-            peer_wrapped,
-            result,
-            own: _,
-            needed,
-            kind,
-            source,
-            produces,
-        } => {
-            let step = outer_need_step(kind, needed, result, source, produces);
-            match wanted {
-                Some(wanted) if variable_type == wanted && peer == Some(HType::Unit) => {
-                    let unwrap = if peer_wrapped {
-                        "remove the parentheses around the `()` operand, "
-                    } else {
-                        ""
-                    };
-                    names_sibling = true;
-                    join_step(&format!(
-                        "remove the argument list after `{name}` to use its `{}` value as the operand, then {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
-                        wanted.name(),
-                        operand_article(wanted)
-                    ), &step)
-                }
-                Some(wanted) if variable_type == wanted => join_step(&format!(
-                    "remove the argument list after `{name}` to use its `{}` value as the operand",
-                    wanted.name()
-                ), &step),
-                Some(wanted) => join_step(&format!(
-                    "the operator needs an operand of type `{}` and `{name}` has type `{}`, so use an expression of type `{}` instead",
-                    wanted.name(),
-                    variable_type.name(),
-                    wanted.name()
-                ), &step),
-                None if peer == Some(HType::Unit) => {
-                    names_sibling = true;
-                    join_step(&format!(
-                        "remove the argument list after `{name}` to use its `{}` value, call the `()` operand as a statement, and replace the `()` operand with a value of the same type, namely {}, so both operands of `==` or `!=` have the same type",
-                        variable_type.name(),
-                        operand_article(variable_type)
-                    ), &step)
-                }
-                None if matches!(peer, Some(ty) if ty == variable_type) => join_step(&format!(
-                    "remove the argument list after `{name}` to use its `{}` value",
-                    variable_type.name()
-                ), &step),
-                None if let Some(ty) = peer => {
-                    names_sibling = true;
-                    join_step(&format!(
-                        "remove the argument list after `{name}` to use its `{}` value, and change the `{}` operand to `{}` so both operands of `==` or `!=` have the same type",
-                        variable_type.name(),
-                        ty.name(),
-                        variable_type.name()
-                    ), &step)
-                }
-                None => join_step(&format!(
-                    "remove the argument list after `{name}`, or rename the call to the function you meant"
-                ), &step),
-            }
-        },
+        Context::OperandCut { .. } => {
+            let (help, sibling) = variable_called_operand_cut(name, variable_type, context);
+            names_sibling = sibling;
+            help
+        }
     };
     Diagnostic::new(
         codes::E1007,
