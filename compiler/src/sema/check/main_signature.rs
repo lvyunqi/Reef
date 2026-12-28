@@ -5,7 +5,7 @@
 //! rest of the checker because the help walks every other function body
 //! to name the calls that the signature edit also changes.
 
-use super::flow::collect_param_uses;
+use super::flow::{body_summary, collect_param_uses};
 use super::scope::VisibleScope;
 use super::*;
 
@@ -648,8 +648,9 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
         help.push_str(&bindings.join(", "));
     }
     if function.return_type.is_some() {
-        let has_tail = function.body.tail.is_some() && block_completes(&function.body);
-        if has_tail || block_has_value_return(&function.body) {
+        let body = body_summary(&function.body, &function.name);
+        let has_tail = body.has_tail && body.completes;
+        if has_tail || body.value_returns > 0 {
             help.push_str(
                 ", and print or remove the returned value in the body because `main` returns no value",
             );

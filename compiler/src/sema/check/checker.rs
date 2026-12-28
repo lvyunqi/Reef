@@ -15,6 +15,14 @@ impl Checker<'_> {
         self.scopes.pop();
     }
 
+    /// The facts about the checked body, gathered in one walk and cached for
+    /// the rest of this function's checking.
+    pub(super) fn body_facts(&self) -> BodySummary {
+        *self
+            .body
+            .get_or_init(|| body_summary(self.function_body, self.function_name))
+    }
+
     fn allocate_slot(&mut self) -> u32 {
         let slot = self.next_slot;
         self.next_slot += 1;
@@ -137,9 +145,8 @@ impl Checker<'_> {
                     if self.return_type != HType::Unit {
                         return Err(bare_return_in_value_function(
                             kw_loc,
-                            self.function_name,
                             self.return_type,
-                            self.function_body,
+                            self.body_facts(),
                         ));
                     }
                     Ok(hir::Stmt::Return { value: None })
@@ -332,7 +339,7 @@ impl Checker<'_> {
         if self.is_main && expected == HType::Unit {
             return Err(type_mismatch_in_main(checked.location, found));
         }
-        if expected == HType::Unit && block_has_bare_return(self.function_body) {
+        if expected == HType::Unit && self.body_facts().bare_return {
             return Err(type_mismatch_in_unit_tail_with_bare_return(
                 checked.location,
                 found,
@@ -530,12 +537,13 @@ impl Checker<'_> {
                 Context::Tail(expected),
             ));
         }
+        let facts = self.body_facts();
         Err(type_mismatch_in_tail(
             checked.location,
             expected,
             found,
-            block_has_value_return(self.function_body),
-            body_calls_own_name(self.function_body, self.function_name),
+            facts.value_returns > 0,
+            facts.recursive,
         ))
     }
 
@@ -584,8 +592,7 @@ impl Checker<'_> {
             checked.location,
             self.return_type,
             checked.ty,
-            self.function_body,
-            body_calls_own_name(self.function_body, self.function_name),
+            self.body_facts(),
         ))
     }
 

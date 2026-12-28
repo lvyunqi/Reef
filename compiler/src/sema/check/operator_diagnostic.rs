@@ -4,7 +4,6 @@
 //! type does not fit, and the tail or return type mismatch of an operator
 //! expression at the surrounding position.
 
-use super::flow::count_value_returns;
 use super::*;
 
 /// Lowercases the first character of `text`, for a sentence embedded after
@@ -1009,13 +1008,13 @@ pub(super) fn type_mismatch_in_return(
     location: Location,
     expected: HType,
     found: HType,
-    body: &ast::Block,
-    recursive: bool,
+    body: BodySummary,
 ) -> Diagnostic {
-    let has_tail = body.tail.is_some() && block_completes(body);
+    let recursive = body.recursive;
+    let has_tail = body.has_tail && body.completes;
     // The current `return` is itself a value return; only another one or a
     // reachable tail needs a second edit when the return type changes.
-    let has_other_returns = count_value_returns(body) > 1;
+    let has_other_returns = body.value_returns > 1;
     let help = if recursive {
         format!(
             "change the expression to produce `{}`; changing the return type would invalidate the recursive call in this function.",

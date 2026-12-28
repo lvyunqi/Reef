@@ -492,6 +492,12 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `flow.rs`'s separate body scans (`block_completes`, `block_has_value_return`,
+  `block_has_bare_return`, `body_calls_own_name`, `count_value_returns`) are
+  now one `body_summary()` walk returning `BodySummary` (completion, tail,
+  value returns, bare return, self-call). `Checker` caches it in a `OnceCell`
+  and the `return`/tail/`main` diagnostic builders take it as a value, so a
+  single diagnostic walks the body once instead of up to four times.
 - Structured repair actions (design 0003, still a draft) started with an
   internal slice: `Diagnostic` can carry a crate-internal
   `RepairAction::Append`, and the parser's generic end-of-file completion

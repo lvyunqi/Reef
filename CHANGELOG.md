@@ -1882,6 +1882,15 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- The semantic checker gathers the facts it reads about a function body in
+  one walk: `BodySummary` in `sema/check/flow.rs` records normal
+  completion, whether a tail exists, the number of value returns, whether a
+  bare `return;` exists and whether the body consumes a call to itself.
+  `Checker` caches the summary in a `OnceCell`, so a diagnostic that needs
+  several facts (the tail or return type mismatch, the bare-return help and
+  the `main` signature help) walks the body once instead of up to four
+  times. Behavior and diagnostics are unchanged.
+
 - Structured repair actions (design 0003) have a first internal slice: a
   `Diagnostic` can carry a crate-internal `RepairAction::Append`, and the
   parser's generic end-of-file completion records the closing delimiters it

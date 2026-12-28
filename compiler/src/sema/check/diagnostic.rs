@@ -995,18 +995,16 @@ pub(super) fn assign_to_immutable(location: &Location, name: &str, parameter: bo
 
 pub(super) fn bare_return_in_value_function(
     location: &Location,
-    name: &str,
     return_type: HType,
-    body: &ast::Block,
+    body: BodySummary,
 ) -> Diagnostic {
     // Removing the return type is a local edit only when no reachable tail,
     // other value return or recursive use would break in a unit function.
-    // One flow pass per body: every branch below asks whether the block can
-    // reach its closing brace, so the answer is computed once.
-    let completes = block_completes(body);
-    let tail_is_reachable = body.tail.is_some() && completes;
-    let other_value_returns = block_has_value_return(body);
-    let recursive = body_calls_own_name(body, name);
+    // The caller's summary already gathered every fact in one walk.
+    let completes = body.completes;
+    let tail_is_reachable = body.has_tail && completes;
+    let other_value_returns = body.value_returns > 0;
+    let recursive = body.recursive;
     let help = if tail_is_reachable || other_value_returns {
         if completes && !tail_is_reachable {
             // Fixing this bare return alone leaves the body able to reach its

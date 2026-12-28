@@ -43,7 +43,7 @@ use name_diagnostic::{
 
 mod checker;
 mod flow;
-use flow::{block_completes, block_has_bare_return, block_has_value_return, body_calls_own_name};
+use flow::{BodySummary, body_summary};
 
 mod declaration_diagnostic;
 use declaration_diagnostic::{
@@ -227,6 +227,9 @@ struct Checker<'a> {
     /// one pair of parentheses, so an E1103 help that moves a call to a
     /// statement can also say to drop the parentheses.
     parenthesised: bool,
+    /// Facts about the whole body, computed on first use and reused by every
+    /// diagnostic that needs them, so a single error walks the body once.
+    body: std::cell::OnceCell<BodySummary>,
 }
 
 fn check_function<'a>(
@@ -271,6 +274,7 @@ fn check_function<'a>(
         is_main: function.name == "main",
         context: Context::Value,
         parenthesised: false,
+        body: std::cell::OnceCell::new(),
     };
 
     // The function body's own block scope.
@@ -279,7 +283,7 @@ fn check_function<'a>(
     for statement in &function.body.statements {
         statements.push(checker.statement(statement)?);
     }
-    let completes_normally = block_completes(&function.body);
+    let completes_normally = checker.body_facts().completes;
     let tail = match &function.body.tail {
         Some(tail) if completes_normally => Some(checker.expected_tail(tail, return_type)?),
         Some(tail) => Some(checker.discarded(tail)?),
