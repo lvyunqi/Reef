@@ -1872,6 +1872,14 @@ states the new limits and the cleanup rule.
   interrupted run is skipped instead of being reused with stale contents.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
+### Added
+
+- `scripts/measure_complexity.py` and `docs/development/complexity.md`:
+  a reproducible, observational baseline for source size and function
+  length (files, lines, functions and the functions at or over 100 lines,
+  with the current numbers and the command to regenerate them). Linked
+  from the development index and the navigation map.
+
 ### Changed
 
 - `bare_return_in_value_function()` in `sema/check/diagnostic.rs` runs the

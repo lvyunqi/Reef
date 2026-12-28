@@ -19,7 +19,7 @@ index from a task to the files and tests that own it.
 | Code generation | [codegen.rs](../../compiler/src/codegen.rs) | HIR → Cranelift IR → object file | `hir::Program` → object bytes | Linux x86-64 only; evaluation order, short circuiting, checked arithmetic |
 | Linking | [link.rs](../../compiler/src/link.rs) | Scratch directory, system linker, validation, atomic replace | object + scratch → executable | Never replace on failure; restore owner access before removal; remove temp files |
 | Repository checks | [scripts/check_repo.py](../../scripts/check_repo.py) | Documentation, guide-table, evidence-scanner and workflow embedded-script checks | repository text → exit status | Reads source patterns and compiles embedded Python; does not execute it; see `docs/guide.md` and `docs/development/m1-review.md` |
-| Measurement | [scripts/measure_reef_build.py](../../scripts/measure_reef_build.py) | AOT build timing and disk measurement | compiler + workloads → JSON/Markdown records | Observational only; see `docs/development/builds.md` |
+| Measurement | [scripts/measure_reef_build.py](../../scripts/measure_reef_build.py), [scripts/measure_complexity.py](../../scripts/measure_complexity.py) | AOT build timing and disk measurement; source size and function-length baseline | compiler + workloads → JSON/Markdown records; sources → size report | Observational only; see `docs/development/builds.md` and `docs/development/complexity.md` |
 
 ## Change this → read these
 
