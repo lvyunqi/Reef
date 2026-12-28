@@ -377,6 +377,10 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `block()` and `block_inner()`'s end-of-file diagnostics moved to
+  `block_start_eof()` and `block_close_eof()` in `parser/eof.rs`, so the
+  statement parser's token branches call named eof-help builders instead of
+  constructing `E0201` inline (pure move, behavior unchanged).
 - The syntactic scans share one `VisibleScope` type in
   `sema/check/scope.rs`: `syntactic_type()`, `assignment_target_type()`,
   the `main` shape walk, `name_use_in()` and `collect_param_uses()` resolve

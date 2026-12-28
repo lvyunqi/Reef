@@ -1874,6 +1874,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `block()` and `block_inner()` in `parser/statements.rs` no longer build
+  their end-of-file `E0201` diagnostics inline: the token branch asks
+  `block_start_eof()` / `block_close_eof()` in `parser/eof.rs`, which own
+  the message, reason and completion wording for a `{` and a `}` cut off
+  at end of file. Behavior and diagnostics are unchanged.
+
 - The syntactic scans now share one `VisibleScope` type in
   `sema/check/scope.rs` (innermost binding decides, an unknown type hides
   the outer name, `truncate` restores it) instead of each carrying its own
