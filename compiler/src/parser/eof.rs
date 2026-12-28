@@ -1170,7 +1170,7 @@ impl Parser<'_> {
     }
 
     /// The end-of-file diagnostic for `print` cut off before its `(`.
-    pub(super) fn print_keyword_eof(&self) -> Diagnostic {
+    pub(super) fn print_keyword_eof(&mut self) -> Diagnostic {
         let help = self.eof_print_keyword_help();
         Diagnostic::new(
             codes::E0201,
