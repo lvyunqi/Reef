@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `docs/development/complexity.md`: refreshed the baseline table to
+  `c98b7ec` (27 files, 20,919 lines, 600 functions, 25 at or over 100 lines,
+  down from 41 at `f036f11`); the diagnostic modules now have no function at
+  or over 100 lines.
+
 - `statement_alternative()` and `value_alternative()` in
   `sema/check/operator_diagnostic.rs` take whether the moved-call clause is
   plural and render `call the function as a separate statement first` /

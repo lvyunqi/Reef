@@ -30,14 +30,14 @@ below describe the current tree exactly.
 
 ## Baseline
 
-Recorded at commit `f036f11` (`main`), 2026-12-28, with the script above:
+Recorded at commit `c98b7ec` (`main`), 2026-12-29, with the script above:
 
 | Metric | Value |
 | --- | ---: |
 | Files | 27 |
-| Lines | 20,015 |
-| Functions | 515 |
-| Functions at or over 100 lines | 41 |
+| Lines | 20,919 |
+| Functions | 600 |
+| Functions at or over 100 lines | 25 |
 
 ### Files by size
 
@@ -45,23 +45,23 @@ Recorded at commit `f036f11` (`main`), 2026-12-28, with the script above:
 | --- | ---: | ---: | ---: | ---: |
 | `link.rs` | 2,486 | 66 | 207 | 5 |
 | `codegen.rs` | 2,338 | 86 | 181 | 3 |
-| `parser/argument_help.rs` | 1,754 | 33 | 151 | 4 |
-| `sema/check/name_diagnostic.rs` | 1,617 | 20 | 171 | 6 |
-| `parser/eof.rs` | 1,612 | 50 | 152 | 4 |
-| `sema/check/diagnostic.rs` | 1,089 | 25 | 125 | 4 |
-| `sema/check/operator_diagnostic.rs` | 1,072 | 15 | 177 | 3 |
-| `parser/mod.rs` | 1,044 | 37 | 102 | 1 |
-| `sema/check/checker.rs` | 1,001 | 23 | 138 | 3 |
+| `sema/check/name_diagnostic.rs` | 1,914 | 48 | 93 | 0 |
+| `parser/eof.rs` | 1,863 | 64 | 131 | 3 |
+| `parser/argument_help.rs` | 1,732 | 44 | 95 | 0 |
+| `sema/check/operator_diagnostic.rs` | 1,241 | 30 | 94 | 0 |
+| `sema/check/diagnostic.rs` | 1,087 | 25 | 125 | 4 |
+| `sema/check/checker.rs` | 1,003 | 24 | 138 | 3 |
+| `parser/mod.rs` | 993 | 35 | 102 | 1 |
 | `lexer.rs` | 808 | 26 | 83 | 0 |
-| `sema/check/main_signature.rs` | 768 | 14 | 190 | 3 |
-| `sema/check/operand_context.rs` | 583 | 13 | 143 | 1 |
+| `sema/check/main_signature.rs` | 806 | 19 | 114 | 2 |
+| `sema/check/operand_context.rs` | 645 | 17 | 73 | 0 |
 | `driver.rs` | 514 | 19 | 101 | 1 |
-| `parser/statements.rs` | 456 | 14 | 80 | 0 |
-| `sema/check.rs` | 455 | 9 | 76 | 0 |
+| `sema/check.rs` | 487 | 12 | 77 | 0 |
+| `diag.rs` | 484 | 21 | 28 | 0 |
 | `sema/check/binding_use.rs` | 437 | 10 | 109 | 1 |
+| `parser/statements.rs` | 425 | 13 | 80 | 0 |
 | `parser/expressions.rs` | 419 | 9 | 129 | 1 |
-| `diag.rs` | 369 | 14 | 28 | 0 |
-| `sema/check/flow.rs` | 333 | 10 | 72 | 0 |
+| `sema/check/flow.rs` | 377 | 10 | 87 | 0 |
 | `ast.rs` | 280 | 2 | 17 | 0 |
 | `hir.rs` | 235 | 5 | 17 | 0 |
 | `parser/arguments.rs` | 133 | 1 | 118 | 1 |
@@ -73,50 +73,34 @@ Recorded at commit `f036f11` (`main`), 2026-12-28, with the script above:
 
 ### Functions at or over 100 lines
 
-The 41 functions, longest first:
+The 25 functions, longest first:
 
 | File | Function | Line | Lines |
 | --- | --- | ---: | ---: |
 | `link.rs` | `link` | 406 | 207 |
 | `link.rs` | `check_linked` | 809 | 192 |
-| `sema/check/main_signature.rs` | `walk_main_uses` | 220 | 190 |
 | `codegen.rs` | `generate` | 89 | 181 |
 | `link.rs` | `check_linked_rejects_a_truncated_or_invalid_elf_header` | 1339 | 181 |
-| `sema/check/operator_diagnostic.rs` | `binary_operand_result_help` | 639 | 177 |
-| `sema/check/name_diagnostic.rs` | `function_used_as_value` | 345 | 171 |
-| `sema/check/name_diagnostic.rs` | `function_value_operand_cut` | 522 | 167 |
-| `sema/check/name_diagnostic.rs` | `wrong_argument_operand_cut` | 1149 | 163 |
-| `sema/check/operator_diagnostic.rs` | `rewrite_statement_alternative` | 192 | 154 |
-| `parser/eof.rs` | `eof_value_tail_help` | 1460 | 152 |
-| `parser/argument_help.rs` | `enclosing_argument_tail` | 132 | 151 |
-| `parser/argument_help.rs` | `enclosing_group_tail` | 454 | 151 |
-| `parser/eof.rs` | `eof_help_for_accounted` | 53 | 151 |
-| `parser/argument_help.rs` | `eof_trailing_comma_help` | 1608 | 146 |
-| `sema/check/name_diagnostic.rs` | `variable_called_as_function` | 841 | 143 |
-| `sema/check/operand_context.rs` | `enclosing_operand_cut_step` | 132 | 143 |
-| `sema/check/checker.rs` | `expected_let_init` | 347 | 138 |
-| `sema/check/operator_diagnostic.rs` | `bad_unary_operand` | 20 | 136 |
-| `parser/eof.rs` | `eof_grouped_value_tail` | 474 | 131 |
+| `sema/check/checker.rs` | `expected_let_init` | 352 | 138 |
+| `parser/eof.rs` | `eof_grouped_value_tail` | 590 | 131 |
 | `parser/expressions.rs` | `primary` | 290 | 129 |
-| `sema/check/name_diagnostic.rs` | `unknown_callee` | 1015 | 128 |
-| `parser/eof.rs` | `eof_group_end_help_for_position` | 703 | 127 |
-| `sema/check/checker.rs` | `statement` | 39 | 125 |
+| `parser/eof.rs` | `eof_group_end_help_for_position` | 819 | 127 |
 | `sema/check/diagnostic.rs` | `string_outside_print` | 835 | 125 |
+| `sema/check/checker.rs` | `statement` | 47 | 124 |
 | `sema/check/diagnostic.rs` | `print_where_value_operand_cut` | 552 | 121 |
 | `codegen.rs` | `emit_write_all` | 851 | 120 |
 | `sema/check/diagnostic.rs` | `unit_where_value_operand_cut` | 202 | 120 |
 | `parser/arguments.rs` | `arguments` | 15 | 118 |
 | `sema/check/main_signature.rs` | `visit_main_uses` | 100 | 114 |
-| `sema/check/name_diagnostic.rs` | `undefined_variable` | 10 | 114 |
-| `sema/check/main_signature.rs` | `bad_main_signature` | 593 | 113 |
+| `sema/check/main_signature.rs` | `bad_main_signature` | 630 | 114 |
 | `link.rs` | `check_linked_requires_a_nul_terminated_interpreter_path` | 1811 | 110 |
 | `codegen.rs` | `emit_function` | 987 | 109 |
 | `sema/check/binding_use.rs` | `statement` | 133 | 109 |
-| `parser/argument_help.rs` | `eof_help_with_outer` | 1328 | 107 |
-| `sema/check/checker.rs` | `infer` | 894 | 107 |
+| `sema/check/checker.rs` | `infer` | 896 | 107 |
 | `parser/mod.rs` | `scan_function_signatures` | 187 | 102 |
 | `driver.rs` | `build` | 97 | 101 |
 | `link.rs` | `check_linked_rejects_an_entry_point_outside_an_executable_segment` | 1706 | 101 |
+| `parser/eof.rs` | `eof_completion` | 137 | 100 |
 | `sema/check/diagnostic.rs` | `print_value_required_in` | 384 | 100 |
 
 ## Reading the numbers

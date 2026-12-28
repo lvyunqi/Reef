@@ -492,6 +492,10 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- The [complexity baseline](complexity.md) was refreshed to `c98b7ec`: 25
+  functions at or over 100 lines (down from 41 at `f036f11`), with none left
+  in `sema/check/name_diagnostic.rs`, `operator_diagnostic.rs` or
+  `operand_context.rs`.
 - `statement_alternative()` and `value_alternative()` in
   `sema/check/operator_diagnostic.rs` build the moved-call clause from a
   plural flag passed by `rewrite_statement_alternative()` (read from the
