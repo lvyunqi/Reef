@@ -377,6 +377,9 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `function_used_as_value()`'s `Context::OperandSame` arm moved into
+  `function_value_operand_same()` in `sema/check/name_diagnostic.rs` (pure
+  move, behavior unchanged).
 - `syntactic_type()` and `assignment_target_type()` share one
   `visible_local_type()` scan over the visible scope list in
   `sema/check/main_signature.rs`.

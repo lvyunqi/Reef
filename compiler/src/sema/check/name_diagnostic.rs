@@ -146,6 +146,101 @@ pub(super) fn function_return_type(function: &ast::Function) -> HType {
     }
 }
 
+/// The help for a function name used as an operand of `==` or `!=`: the
+/// sibling's type decides the fix, and a unit function is moved to a
+/// statement. Returns the help and both structured facts.
+fn function_value_operand_same(
+    name: &str,
+    function_type: HType,
+    other: Option<HType>,
+) -> (String, bool, bool) {
+    match other {
+        Some(HType::Unit) => {
+            // The other operand is unit: both sides need a real value
+            // type, because matching `()` would only produce E1104
+            // A function name here must become a value or
+            // a call too.
+            if function_type == HType::Unit {
+                (
+                    format!(
+                        "call the function as a statement `{name}(...);` and replace the `()` operand with a value of type `Int` or `Bool`, then compare two values of the same type, because neither `()` operand can be compared."
+                    ),
+                    false,
+                    false,
+                )
+            } else {
+                (
+                    format!(
+                        "call `{name}(...)` to produce {} value and replace the `()` operand with {}, because unit cannot be an operand of `==` or `!=`.",
+                        type_article(function_type),
+                        operand_article(function_type)
+                    ),
+                    false,
+                    false,
+                )
+            }
+        }
+        Some(ty) => {
+            if function_type == ty {
+                (
+                    format!(
+                        "call the function as `{name}(...)` to produce {} operand.",
+                        type_article(ty)
+                    ),
+                    false,
+                    false,
+                )
+            } else if function_type == HType::Unit {
+                (
+                    format!(
+                        "call the function as a statement `{name}(...);` and replace this operand with {}, because the function returns no value and cannot be an operand of `==` or `!=`.",
+                        operand_article(ty)
+                    ),
+                    false,
+                    true,
+                )
+            } else {
+                (
+                    format!(
+                        "call `{name}(...)` to produce {}, then change the `{}` operand to {} so both operands of `==` or `!=` have the same type, or replace this operand with {}.",
+                        type_article(function_type),
+                        ty.name(),
+                        operand_article(function_type),
+                        operand_article(ty)
+                    ),
+                    true,
+                    false,
+                )
+            }
+        }
+        None => {
+            // Left side of `==` / `!=`: the other operand's type is not
+            // known yet, so the help names an edit that does check: call
+            // the function and make the other operand its type, or
+            // replace the name with a value of the other operand's type.
+            // A unit function can never be an operand.
+            if function_type == HType::Unit {
+                (
+                    format!(
+                        "call the function as a statement `{name}(...);`, compare the other operand with a value of the same type (replace it with an `Int` or `Bool` expression if it is not a value), because the function returns no value and neither side may be `()`."
+                    ),
+                    true,
+                    true,
+                )
+            } else {
+                (
+                    format!(
+                        "call the function as `{name}(...)` and compare it with {} operand, replacing the other operand if it has another type, because both operands of `==` and `!=` must have the same type, either `Int` or `Bool`.",
+                        type_article(function_type)
+                    ),
+                    true,
+                    false,
+                )
+            }
+        }
+    }
+}
+
 pub(super) fn function_used_as_value(
     location: &Location,
     name: &str,
@@ -312,91 +407,7 @@ pub(super) fn function_used_as_value(
                 )
             }
         }
-        Context::OperandSame(other, _) => match other {
-            Some(HType::Unit) => {
-                // The other operand is unit: both sides need a real value
-                // type, because matching `()` would only produce E1104
-                // A function name here must become a value or
-                // a call too.
-                if function_type == HType::Unit {
-                    (
-                        format!(
-                            "call the function as a statement `{name}(...);` and replace the `()` operand with a value of type `Int` or `Bool`, then compare two values of the same type, because neither `()` operand can be compared."
-                        ),
-                        false,
-                        false,
-                    )
-                } else {
-                    (
-                        format!(
-                            "call `{name}(...)` to produce {} value and replace the `()` operand with {}, because unit cannot be an operand of `==` or `!=`.",
-                            type_article(function_type),
-                            operand_article(function_type)
-                        ),
-                        false,
-                        false,
-                    )
-                }
-            }
-            Some(ty) => {
-                if function_type == ty {
-                    (
-                        format!(
-                            "call the function as `{name}(...)` to produce {} operand.",
-                            type_article(ty)
-                        ),
-                        false,
-                        false,
-                    )
-                } else if function_type == HType::Unit {
-                    (
-                        format!(
-                            "call the function as a statement `{name}(...);` and replace this operand with {}, because the function returns no value and cannot be an operand of `==` or `!=`.",
-                            operand_article(ty)
-                        ),
-                        false,
-                        true,
-                    )
-                } else {
-                    (
-                        format!(
-                            "call `{name}(...)` to produce {}, then change the `{}` operand to {} so both operands of `==` or `!=` have the same type, or replace this operand with {}.",
-                            type_article(function_type),
-                            ty.name(),
-                            operand_article(function_type),
-                            operand_article(ty)
-                        ),
-                        true,
-                        false,
-                    )
-                }
-            }
-            None => {
-                // Left side of `==` / `!=`: the other operand's type is not
-                // known yet, so the help names an edit that does check: call
-                // the function and make the other operand its type, or
-                // replace the name with a value of the other operand's type.
-                // A unit function can never be an operand.
-                if function_type == HType::Unit {
-                    (
-                        format!(
-                            "call the function as a statement `{name}(...);`, compare the other operand with a value of the same type (replace it with an `Int` or `Bool` expression if it is not a value), because the function returns no value and neither side may be `()`."
-                        ),
-                        true,
-                        true,
-                    )
-                } else {
-                    (
-                        format!(
-                            "call the function as `{name}(...)` and compare it with {} operand, replacing the other operand if it has another type, because both operands of `==` and `!=` must have the same type, either `Int` or `Bool`.",
-                            type_article(function_type)
-                        ),
-                        true,
-                        false,
-                    )
-                }
-            }
-        },
+        Context::OperandSame(other, _) => function_value_operand_same(name, function_type, other),
         Context::Tail(expected) => {
             if function_type == HType::Unit {
                 (
