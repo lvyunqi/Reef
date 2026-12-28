@@ -104,6 +104,7 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
     let literal_ids = define_literals(&mut module, &literals)?;
     let messages = trap_messages(program, file);
     let message_ids = define_messages(&mut module, &messages)?;
+    let memcpy_id = declare_memcpy(&mut module)?;
     let write_all_id = declare_write_all(&mut module)?;
 
     let context = ModuleContext {
@@ -113,7 +114,7 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
         file,
         literal_ids: &literal_ids,
         literals: &literals,
-        memcpy_id: imports.memcpy,
+        memcpy_id,
         message_ids: &message_ids,
         messages: &messages,
     };
@@ -161,7 +162,6 @@ struct Imports {
     signal: FuncId,
     wrapper: FuncId,
     wrapper_sig: Signature,
-    memcpy: FuncId,
 }
 
 /// Declares the imported libc functions (`write`, `exit`, `__errno_location`,
@@ -220,15 +220,6 @@ fn declare_imports(module: &mut ObjectModule) -> Result<Imports, String> {
         .declare_function("main", Linkage::Export, &wrapper_sig)
         .map_err(|e| e.to_string())?;
 
-    let mut memcpy_sig = Signature::new(CallConv::SystemV);
-    memcpy_sig.params.push(AbiParam::new(types::I64));
-    memcpy_sig.params.push(AbiParam::new(types::I64));
-    memcpy_sig.params.push(AbiParam::new(types::I64));
-    memcpy_sig.returns.push(AbiParam::new(types::I64));
-    let memcpy = module
-        .declare_function("memcpy", Linkage::Import, &memcpy_sig)
-        .map_err(|e| e.to_string())?;
-
     Ok(Imports {
         write,
         exit,
@@ -237,8 +228,21 @@ fn declare_imports(module: &mut ObjectModule) -> Result<Imports, String> {
         signal,
         wrapper,
         wrapper_sig,
-        memcpy,
     })
+}
+
+/// Declares the imported `memcpy` the generated code calls to copy literal
+/// bytes. It is declared after the data items, in the same order the object
+/// writer has always seen its declarations.
+fn declare_memcpy(module: &mut ObjectModule) -> Result<FuncId, String> {
+    let mut memcpy_sig = Signature::new(CallConv::SystemV);
+    memcpy_sig.params.push(AbiParam::new(types::I64));
+    memcpy_sig.params.push(AbiParam::new(types::I64));
+    memcpy_sig.params.push(AbiParam::new(types::I64));
+    memcpy_sig.returns.push(AbiParam::new(types::I64));
+    module
+        .declare_function("memcpy", Linkage::Import, &memcpy_sig)
+        .map_err(|e| e.to_string())
 }
 
 /// Declares and defines one local data item per string literal, returning its

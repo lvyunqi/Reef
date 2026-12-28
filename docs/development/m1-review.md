@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `codegen.rs` declares `memcpy` after the string-literal and trap-message
+  data items again, restoring the declaration order the `generate()` split
+  in #488 had changed (object bytes keep the original symbol order).
 - The [complexity baseline](complexity.md) was refreshed to `a645a1d`: 3
   functions at or over 100 lines, all `#[test]` functions in `link.rs`; no
   production function remains at or over the threshold.
