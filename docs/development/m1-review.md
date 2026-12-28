@@ -377,6 +377,11 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- Expected-token messages in the parser pass an `Expected` value (phrase,
+  named `NamedCloser`, alternative flag) instead of a bare `&str`, so
+  `eof_help_for_accounted()` picks the owed closer from structure rather
+  than searching the text for `" or "` and the closer's text; `Closer::text`
+  is replaced by `Closer::named` (behavior unchanged).
 - `eof_help_for_accounted()` in `parser/eof.rs` carries whether a help
   part is the trailing-closers clause as a tuple flag, so joining the parts
   no longer tests the text with `starts_with` (behavior unchanged).

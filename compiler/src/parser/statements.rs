@@ -66,9 +66,11 @@ impl Parser<'_> {
                     ),
                 ));
             }
-            return Err(self.unexpected_with("`{` to start a block", &[Closer::Brace]));
+            return Err(
+                self.unexpected_with(Expected::plain("`{` to start a block"), &[Closer::Brace])
+            );
         } else {
-            return Err(self.unexpected("`{` to start a block"));
+            return Err(self.unexpected(Expected::plain("`{` to start a block")));
         };
         if self.depth >= MAX_NESTING_DEPTH {
             // The blocks already open fill the bound, so the help counts
@@ -147,7 +149,10 @@ impl Parser<'_> {
                             ),
                         ));
                     }
-                    return Err(self.unexpected("`}` to close the block"));
+                    return Err(self.unexpected(Expected::naming(
+                        "`}` to close the block",
+                        NamedCloser::Brace,
+                    )));
                 }
                 TokenKind::Fn => {
                     let token = self.peek();
@@ -221,9 +226,9 @@ impl Parser<'_> {
                             help,
                         ));
                     } else {
-                        return Err(
-                            self.unexpected("`;` after the statement or `}` to close the block")
-                        );
+                        return Err(self.unexpected(Expected::alternative(
+                            "`;` after the statement or `}` to close the block",
+                        )));
                     }
                 }
             }
@@ -236,7 +241,7 @@ impl Parser<'_> {
     }
 
     fn let_statement(&mut self) -> Result<Stmt, Diagnostic> {
-        let location = self.expect(&TokenKind::Let, "`let`")?;
+        let location = self.expect(&TokenKind::Let, Expected::plain("`let`"))?;
         let mutable = if self.peek().kind == TokenKind::Mut {
             self.bump();
             true
@@ -250,13 +255,13 @@ impl Parser<'_> {
                 "expected a variable name after `let`, found end of file",
                 "the grammar of Reef does not allow this token here.",
                 self.eof_help(
-                    "",
+                    Expected::plain(""),
                     "write a variable name, `=`, an initializer and `;` for this `let`",
                     &[],
                 ),
             ));
         }
-        let (name, name_loc) = self.identifier("a variable name after `let`")?;
+        let (name, name_loc) = self.identifier(Expected::plain("a variable name after `let`"))?;
         let ty = if self.peek().kind == TokenKind::Colon {
             self.bump();
             if self.peek().kind == TokenKind::Eof {
@@ -266,7 +271,7 @@ impl Parser<'_> {
                     "expected a type, `Int` or `Bool`, found end of file",
                     "the grammar of Reef does not allow this token here.",
                     self.eof_help(
-                        "",
+                        Expected::plain(""),
                         "write a type, `=`, an initializer and `;` for this `let`",
                         &[],
                     ),
@@ -320,8 +325,7 @@ impl Parser<'_> {
                         self.peek().location,
                         "expected `;` after the `let` initializer, found end of file",
                         "the grammar of Reef does not allow this token here.",
-                        self.eof_help(
-                            "",
+                        self.eof_help(Expected::plain(""),
                             &format!(
                                 "replace the initializer with a value of type `{declared}` (such as `{sample}`) and write `;` after the `let` initializer"
                             ),
@@ -355,11 +359,14 @@ impl Parser<'_> {
                     self.peek().location,
                     "expected `;` after the `let` initializer, found end of file",
                     "the grammar of Reef does not allow this token here.",
-                    self.eof_help("", &suffix, &[]),
+                    self.eof_help(Expected::plain(""), &suffix, &[]),
                 ));
             }
         }
-        self.expect(&TokenKind::Semicolon, "`;` after the `let` initializer")?;
+        self.expect(
+            &TokenKind::Semicolon,
+            Expected::naming("`;` after the `let` initializer", NamedCloser::Semicolon),
+        )?;
         // The initializer is parsed before the new name exists (REQ-023), so
         // register the binding now; the enclosing block restores the
         // previous scope when it ends.
@@ -398,7 +405,7 @@ impl Parser<'_> {
             // The `;` is asked for in the sentence itself, so the owed list
             // carries only the blocks still open around this `let`.
             self.eof_help(
-                "",
+                Expected::plain(""),
                 "write `=` and an initializer, then `;` for this `let`",
                 &[],
             )
@@ -455,8 +462,11 @@ impl Parser<'_> {
     }
 
     fn assignment_statement(&mut self) -> Result<Stmt, Diagnostic> {
-        let (name, name_loc) = self.identifier("an assignment target")?;
-        self.expect(&TokenKind::Eq, "`=` after the assignment target")?;
+        let (name, name_loc) = self.identifier(Expected::plain("an assignment target"))?;
+        self.expect(
+            &TokenKind::Eq,
+            Expected::plain("`=` after the assignment target"),
+        )?;
         // While the value expression is parsed, its closing `;` is owed, so
         // an end-of-file error inside it lists `;` before the enclosing `}`
         // (`x = (1` needs `);}`).
@@ -477,7 +487,10 @@ impl Parser<'_> {
         }
         self.open_closers.pop();
         let value = value?;
-        self.expect(&TokenKind::Semicolon, "`;` after the assignment")?;
+        self.expect(
+            &TokenKind::Semicolon,
+            Expected::naming("`;` after the assignment", NamedCloser::Semicolon),
+        )?;
         Ok(Stmt::Assign {
             name,
             name_loc,
@@ -496,7 +509,7 @@ impl Parser<'_> {
     }
 
     fn if_statement(&mut self) -> Result<Stmt, Diagnostic> {
-        self.expect(&TokenKind::If, "`if`")?;
+        self.expect(&TokenKind::If, Expected::plain("`if`"))?;
         let mut branches = Vec::new();
         let cond = self.condition_expression()?;
         if self.peek().kind == TokenKind::Eof
@@ -534,7 +547,7 @@ impl Parser<'_> {
     }
 
     fn while_statement(&mut self) -> Result<Stmt, Diagnostic> {
-        self.expect(&TokenKind::While, "`while`")?;
+        self.expect(&TokenKind::While, Expected::plain("`while`"))?;
         let cond = self.condition_expression()?;
         if self.peek().kind == TokenKind::Eof
             && let Some(diagnostic) = self.eof_condition_help(&cond)
@@ -546,13 +559,13 @@ impl Parser<'_> {
     }
 
     fn loop_statement(&mut self) -> Result<Stmt, Diagnostic> {
-        self.expect(&TokenKind::Loop, "`loop`")?;
+        self.expect(&TokenKind::Loop, Expected::plain("`loop`"))?;
         let body = self.block()?;
         Ok(Stmt::Loop { body })
     }
 
     fn return_statement(&mut self) -> Result<Stmt, Diagnostic> {
-        let kw_loc = self.expect(&TokenKind::Return, "`return`")?;
+        let kw_loc = self.expect(&TokenKind::Return, Expected::plain("`return`"))?;
         if self.peek().kind == TokenKind::Semicolon {
             self.bump();
             return Ok(Stmt::Return {
@@ -581,7 +594,7 @@ impl Parser<'_> {
             } else {
                 "write `;` after `return` for a bare return, or a value followed by `;` only in a function that declares a return type"
             };
-            let help = self.eof_help("", ordinary, &[]);
+            let help = self.eof_help(Expected::plain(""), ordinary, &[]);
             self.open_closers.pop();
             return Err(Diagnostic::new(
                 codes::E0201,
@@ -636,13 +649,13 @@ impl Parser<'_> {
     }
 
     fn break_statement(&mut self) -> Result<Stmt, Diagnostic> {
-        let kw_loc = self.expect(&TokenKind::Break, "`break`")?;
+        let kw_loc = self.expect(&TokenKind::Break, Expected::plain("`break`"))?;
         self.end_simple_statement()?;
         Ok(Stmt::Break { kw_loc })
     }
 
     fn continue_statement(&mut self) -> Result<Stmt, Diagnostic> {
-        let kw_loc = self.expect(&TokenKind::Continue, "`continue`")?;
+        let kw_loc = self.expect(&TokenKind::Continue, Expected::plain("`continue`"))?;
         self.end_simple_statement()?;
         Ok(Stmt::Continue { kw_loc })
     }
@@ -656,7 +669,7 @@ impl Parser<'_> {
                 Ok(())
             }
             TokenKind::RBrace => Ok(()),
-            _ => Err(self.unexpected("`;`")),
+            _ => Err(self.unexpected(Expected::naming("`;`", NamedCloser::Semicolon))),
         }
     }
 }

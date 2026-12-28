@@ -106,13 +106,66 @@ enum Closer {
 }
 
 impl Closer {
-    /// The text a `what` message must contain to name this closer itself.
-    fn text(self) -> Option<&'static str> {
+    /// The closer kind this open delimiter names in an expected-token
+    /// message, so a completion knows which owed closer the message itself
+    /// already supplies.
+    fn named(self) -> Option<NamedCloser> {
         match self {
-            Closer::Brace => Some("`}`"),
-            Closer::Paren | Closer::GroupParen => Some("`)`"),
-            Closer::Semicolon | Closer::Stmt => Some("`;`"),
+            Closer::Brace => Some(NamedCloser::Brace),
+            Closer::Paren | Closer::GroupParen => Some(NamedCloser::Paren),
+            Closer::Semicolon | Closer::Stmt => Some(NamedCloser::Semicolon),
             Closer::Block | Closer::Body | Closer::ReturnValue | Closer::TailExpr => None,
+        }
+    }
+}
+
+/// The kind of closer an expected-token message names itself, so the
+/// end-of-file help drops exactly that owed closer from its list.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NamedCloser {
+    Brace,
+    Paren,
+    Semicolon,
+}
+
+/// What the parser expected at the current token: the phrase printed in the
+/// message and the facts the completion reads, so the end-of-file help does
+/// not have to scan the sentence.
+#[derive(Clone, Copy)]
+struct Expected {
+    phrase: &'static str,
+    /// The closer the message names itself, if any.
+    names: Option<NamedCloser>,
+    /// Whether the message offers two alternatives ("`;` after the statement
+    /// or `}` to close the block"), which does not say which one completes.
+    alternative: bool,
+}
+
+impl Expected {
+    /// A message that names no closer and offers one alternative.
+    fn plain(phrase: &'static str) -> Self {
+        Self {
+            phrase,
+            names: None,
+            alternative: false,
+        }
+    }
+
+    /// A message that names no closer but offers two alternatives.
+    fn alternative(phrase: &'static str) -> Self {
+        Self {
+            phrase,
+            names: None,
+            alternative: true,
+        }
+    }
+
+    /// A message that names the given closer itself.
+    fn naming(phrase: &'static str, names: NamedCloser) -> Self {
+        Self {
+            phrase,
+            names: Some(names),
+            alternative: false,
         }
     }
 }
@@ -467,22 +520,23 @@ impl Parser<'_> {
     /// appending text, such as a started `main` parameter list, where it
     /// names the removal instead. A real token gets the
     /// ordinary write-or-remove help.
-    fn unexpected(&self, what: &str) -> Diagnostic {
+    fn unexpected(&self, what: Expected) -> Diagnostic {
         self.unexpected_with(what, &[])
     }
 
     /// `unexpected` with closers that the missing text itself would open.
-    fn unexpected_with(&self, what: &str, extra_owed: &[Closer]) -> Diagnostic {
+    fn unexpected_with(&self, what: Expected, extra_owed: &[Closer]) -> Diagnostic {
         let token = self.peek();
+        let phrase = what.phrase;
         let help = if token.kind == TokenKind::Eof {
-            self.eof_help(what, &format!("write {what}"), extra_owed)
+            self.eof_help(what, &format!("write {phrase}"), extra_owed)
         } else {
-            format!("write {what} at this position, or remove the unexpected token.")
+            format!("write {phrase} at this position, or remove the unexpected token.")
         };
         Diagnostic::new(
             codes::E0201,
             token.location,
-            format!("expected {what}, found {}", describe(&token.kind)),
+            format!("expected {phrase}, found {}", describe(&token.kind)),
             "the grammar of Reef does not allow this token here.",
             help,
         )
@@ -490,7 +544,7 @@ impl Parser<'_> {
 
     /// Consumes a token of `kind`, or reports `expected <what>` at the current
     /// token.
-    fn expect(&mut self, kind: &TokenKind, what: &str) -> Result<Location, Diagnostic> {
+    fn expect(&mut self, kind: &TokenKind, what: Expected) -> Result<Location, Diagnostic> {
         if &self.peek().kind == kind {
             let location = self.peek().location;
             self.bump();
@@ -504,7 +558,9 @@ impl Parser<'_> {
         let mut functions = Vec::new();
         while self.peek().kind != TokenKind::Eof {
             if self.peek().kind != TokenKind::Fn {
-                return Err(self.unexpected("a function definition starting with `fn`"));
+                return Err(
+                    self.unexpected(Expected::plain("a function definition starting with `fn`"))
+                );
             }
             functions.push(self.function()?);
         }
@@ -512,7 +568,7 @@ impl Parser<'_> {
     }
 
     fn function(&mut self) -> Result<Function, Diagnostic> {
-        self.expect(&TokenKind::Fn, "`fn`")?;
+        self.expect(&TokenKind::Fn, Expected::plain("`fn`"))?;
         // `print` is a keyword, but declaring `fn print` is a semantic error
         // (E1003 at the name), not a syntax error, so accept it here.
         if self.peek().kind == TokenKind::Eof {
@@ -527,7 +583,7 @@ impl Parser<'_> {
                 ),
             ));
         }
-        let (name, name_loc) = match self.identifier("a function name") {
+        let (name, name_loc) = match self.identifier(Expected::plain("a function name")) {
             Ok(named) => named,
             Err(_) if self.peek().kind == TokenKind::Print => {
                 let location = self.peek().location;
@@ -552,7 +608,10 @@ impl Parser<'_> {
                 },
             ));
         }
-        self.expect(&TokenKind::LParen, "`(` after the function name")?;
+        self.expect(
+            &TokenKind::LParen,
+            Expected::plain("`(` after the function name"),
+        )?;
         // The parameter list's closing parenthesis is owed from here until
         // the matching `)` is consumed, so an end-of-file error inside the
         // list (for example `fn main(x` missing its `:`) still names the
@@ -715,7 +774,8 @@ impl Parser<'_> {
                         help,
                     ));
                 }
-                let (param_name, param_loc) = self.identifier("a parameter name")?;
+                let (param_name, param_loc) =
+                    self.identifier(Expected::plain("a parameter name"))?;
                 // `main` takes no parameters, so a list that has already
                 // started a parameter cannot be completed into a legal
                 // program: at end of file the help names the removal, which
@@ -742,7 +802,10 @@ impl Parser<'_> {
                             .to_string(),
                     ));
                 }
-                self.expect(&TokenKind::Colon, "`:` after the parameter name")?;
+                self.expect(
+                    &TokenKind::Colon,
+                    Expected::plain("`:` after the parameter name"),
+                )?;
                 if is_main && self.peek().kind == TokenKind::Eof {
                     return Err(self.main_parameter_at_eof("a type, `Int` or `Bool`"));
                 }
@@ -784,7 +847,10 @@ impl Parser<'_> {
                 break;
             }
         }
-        self.expect(&TokenKind::RParen, "`)` after the parameter list")?;
+        self.expect(
+            &TokenKind::RParen,
+            Expected::naming("`)` after the parameter list", NamedCloser::Paren),
+        )?;
         Ok(params)
     }
 
@@ -856,11 +922,11 @@ impl Parser<'_> {
                 self.bump();
                 Ok(Type::Bool)
             }
-            _ => Err(self.unexpected("a type, `Int` or `Bool`")),
+            _ => Err(self.unexpected(Expected::alternative("a type, `Int` or `Bool`"))),
         }
     }
 
-    fn identifier(&mut self, what: &str) -> Result<(String, Location), Diagnostic> {
+    fn identifier(&mut self, what: Expected) -> Result<(String, Location), Diagnostic> {
         match &self.peek().kind {
             TokenKind::Ident(name) => {
                 let name = name.clone();

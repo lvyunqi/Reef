@@ -643,14 +643,20 @@ impl Parser<'_> {
             let block = self.condition_base()?;
             return Some(self.eof_help_for(
                 &self.open_closers[..block],
-                "`)` to close the parenthesised expression",
+                Expected::naming(
+                    "`)` to close the parenthesised expression",
+                    NamedCloser::Paren,
+                ),
                 &suffix,
                 &[Closer::Block],
             ));
         }
         Some(self.eof_help_for_accounted(
             &self.open_closers,
-            "`)` to close the parenthesised expression",
+            Expected::naming(
+                "`)` to close the parenthesised expression",
+                NamedCloser::Paren,
+            ),
             &suffix,
             &[],
             named_parens,
@@ -801,14 +807,13 @@ impl Parser<'_> {
         if self.calls.is_empty() {
             if let Some(block) = self.condition_base() {
                 return self.eof_help_for(
-                    &self.open_closers[..block],
-                    "`{` to start a block",
+                    &self.open_closers[..block],Expected::plain("`{` to start a block"),
                     "write `()` after `print`, write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
                     &[Closer::Block],
                 );
             }
             return self.print_list_help(
-                "(` after `print`",
+                Expected::plain("(` after `print`"),
                 "write `()` after `print`",
                 "write `()` after `print` to give an empty argument list",
             );
@@ -834,7 +839,7 @@ impl Parser<'_> {
             arg_operand_mismatch: None,
         });
         let help = self.print_list_help(
-            "(` after `print`",
+            Expected::plain("(` after `print`"),
             "write `()` after `print`",
             "write `()` after `print` to give an empty argument list",
         );
@@ -850,7 +855,7 @@ impl Parser<'_> {
     /// statement (E1111) and the enclosing slot takes a value of its parameter
     /// type; in a value position the move to a statement and the value the
     /// position needs are named from the constraint's origin.
-    pub(super) fn print_list_help(&self, what: &str, opener: &str, plain: &str) -> String {
+    pub(super) fn print_list_help(&self, what: Expected, opener: &str, plain: &str) -> String {
         if self.calls.len() >= 2 {
             let destination = if self.condition_base().is_some() {
                 "condition"
@@ -882,11 +887,15 @@ impl Parser<'_> {
             return self.eof_argument_list_help(0);
         }
         let Some(sig) = self.declared.get(callee) else {
-            return self.eof_help("`)`", "write an expression", &[]);
+            return self.eof_help(
+                Expected::naming("`)`", NamedCloser::Paren),
+                "write an expression",
+                &[],
+            );
         };
         if sig.params.is_empty() {
             return self.eof_help_with_outer(
-                "`)`",
+                Expected::naming("`)`", NamedCloser::Paren),
                 "add `)` to close the argument list, because the call takes no arguments",
                 false,
             );
@@ -905,7 +914,7 @@ impl Parser<'_> {
             missing.join(", "),
             if missing.len() > 1 { "s" } else { "" }
         );
-        self.eof_help_with_outer("`)`", &base, false)
+        self.eof_help_with_outer(Expected::naming("`)`", NamedCloser::Paren), &base, false)
     }
 
     /// The end-of-file help for a unit callee's argument list cut off
@@ -981,10 +990,10 @@ impl Parser<'_> {
                 } else {
                     suffix.replacen("add `)` to close the call", "`)` to close the call", 1)
                 };
-                self.eof_help("`)`", &suffix, &[])
+                self.eof_help(Expected::naming("`)`", NamedCloser::Paren), &suffix, &[])
             }
             None => self.eof_help(
-                "`)`",
+                Expected::naming("`)`", NamedCloser::Paren),
                 &format!("{mismatch}{args}add `)` to close the argument list"),
                 &[],
             ),
@@ -1001,15 +1010,14 @@ impl Parser<'_> {
             && self.calls.len() == 1
         {
             return self.eof_help_for(
-                &self.open_closers[..block],
-                "`{` to start a block",
+                &self.open_closers[..block],Expected::plain("`{` to start a block"),
                 "add `)` to close the argument list, write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
                 &[Closer::Block],
             );
         }
         match callee {
             Some("print") => self.print_list_help(
-                "`)`",
+                Expected::naming("`)`", NamedCloser::Paren),
                 "add `)` to close the `print` call",
                 "add `)` to close the argument list",
             ),
@@ -1087,7 +1095,11 @@ impl Parser<'_> {
                         self.enclosing_slot_value()
                     ));
                     let suffix = parts.join(", then ");
-                    self.eof_help_with_outer("`)`", &suffix, false)
+                    self.eof_help_with_outer(
+                        Expected::naming("`)`", NamedCloser::Paren),
+                        &suffix,
+                        false,
+                    )
                 }
                 Some(sig) if given > sig.params.len() => {
                     let mut base =
@@ -1122,7 +1134,11 @@ impl Parser<'_> {
                             base_names_replacement = replacement;
                         }
                     }
-                    self.eof_help_with_outer("`)`", &base, base_names_replacement)
+                    self.eof_help_with_outer(
+                        Expected::naming("`)`", NamedCloser::Paren),
+                        &base,
+                        base_names_replacement,
+                    )
                 }
                 Some(sig) => {
                     let mut parts = Vec::new();
@@ -1169,13 +1185,23 @@ impl Parser<'_> {
                         parts.push("add `)` to close the argument list".to_string());
                     }
                     let base = parts.join(", then ");
-                    self.eof_help_with_outer("`)`", &base, false)
+                    self.eof_help_with_outer(
+                        Expected::naming("`)`", NamedCloser::Paren),
+                        &base,
+                        false,
+                    )
                 }
-                None => {
-                    self.eof_help_with_outer("`)`", "add `)` to close the argument list", false)
-                }
+                None => self.eof_help_with_outer(
+                    Expected::naming("`)`", NamedCloser::Paren),
+                    "add `)` to close the argument list",
+                    false,
+                ),
             },
-            None => self.eof_help_with_outer("`)`", "add `)` to close the argument list", false),
+            None => self.eof_help_with_outer(
+                Expected::naming("`)`", NamedCloser::Paren),
+                "add `)` to close the argument list",
+                false,
+            ),
         }
     }
 
@@ -1299,7 +1325,7 @@ impl Parser<'_> {
     /// the owed list.
     pub(super) fn eof_help_with_outer(
         &self,
-        what: &str,
+        what: Expected,
         suffix: &str,
         suffix_names_replacement: bool,
     ) -> String {
@@ -1709,14 +1735,14 @@ impl Parser<'_> {
             let block = self.condition_base().unwrap();
             self.eof_help_for(
                 &self.open_closers[..block],
-                "an expression",
+                Expected::plain("an expression"),
                 &suffix,
                 &[Closer::Block],
             )
         } else {
             self.eof_help_for_accounted(
                 &self.open_closers,
-                "an expression",
+                Expected::plain("an expression"),
                 &suffix,
                 &[],
                 outer_named + current_named + operator_parens,
