@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `print_value_required_in()` in `sema/check/diagnostic.rs` delegates its
+  typed value positions (`ExpectedInit`, `Tail`, `Expected`, `Return`) to
+  `print_typed_value_required()`, staying below 100 lines with the
+  non-typed positions and the `parenthesised` wording inline (pure move,
+  behavior and diagnostics unchanged).
+
 - `print_where_value_operand_cut()` and `unit_where_value_operand_cut()`
   in `sema/check/diagnostic.rs` delegate their operand-cut help to
   `print_operand_cut_help()` and `unit_operand_cut_help()` behind
