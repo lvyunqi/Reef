@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- A diagnostic's help sentence gains structured append helpers in
+  `diag.rs` (`append_help()`, `append_then_help()` and in-place
+  `push_help()`), so the checker no longer trims the period off the sentence
+  and re-formats it by hand when it adds the enclosing position's edit; the
+  rendered help is unchanged.
+
 - `undefined_variable()` in `sema/check/name_diagnostic.rs` delegates its
   `Context::OperandCut` branch to `undefined_variable_operand_cut()`, so the
   entry function no longer mixes the declaration sentence with the operand
