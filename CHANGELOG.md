@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `generate()` in `codegen.rs` delegates its module setup to
+  `declare_functions()`, `declare_imports()`, `define_literals()`,
+  `define_messages()`, `declare_write_all()` and `define_main_wrapper()`,
+  leaving the entry the ISA setup and the emission loop (pure move, behavior
+  unchanged).
+
 - `build()` in `driver.rs` delegates `--help` output to `build_help()` and
   the option forms (`-o VALUE`, `-oVALUE`, `--error-format=...` and bare
   `--error-format`) to `build_option()`, leaving the entry the argument scan

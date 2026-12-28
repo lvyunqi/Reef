@@ -98,6 +98,47 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
         .map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(object_builder);
 
+    let func_ids = declare_functions(&mut module, program)?;
+    let imports = declare_imports(&mut module)?;
+    let literals = string_literals(program);
+    let literal_ids = define_literals(&mut module, &literals)?;
+    let messages = trap_messages(program, file);
+    let message_ids = define_messages(&mut module, &messages)?;
+    let write_all_id = declare_write_all(&mut module)?;
+
+    let context = ModuleContext {
+        func_ids: &func_ids,
+        write_all_id,
+        exit_id: imports.exit,
+        file,
+        literal_ids: &literal_ids,
+        literals: &literals,
+        memcpy_id: imports.memcpy,
+        message_ids: &message_ids,
+        messages: &messages,
+    };
+    for (index, function) in program.functions.iter().enumerate() {
+        emit_function(&mut module, index, function, &context)?;
+    }
+    emit_write_all(
+        &mut module,
+        write_all_id,
+        imports.write,
+        imports.errno,
+        imports.poll,
+    )?;
+
+    define_main_wrapper(&mut module, program, &func_ids, &imports)?;
+    let bytes = module.finish().emit().map_err(|e| e.to_string())?;
+    Ok(bytes)
+}
+
+/// Declares every Reef function as a local function in `module`, in program
+/// order, and returns its function ids.
+fn declare_functions(
+    module: &mut ObjectModule,
+    program: &hir::Program,
+) -> Result<Vec<FuncId>, String> {
     let mut func_ids = Vec::with_capacity(program.functions.len());
     for function in &program.functions {
         let signature = function_signature(function);
@@ -107,25 +148,52 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
             .map_err(|e| e.to_string())?;
         func_ids.push(id);
     }
+    Ok(func_ids)
+}
 
+/// The imported libc functions the generated code calls, and the exported
+/// `main` wrapper the linker starts at.
+struct Imports {
+    write: FuncId,
+    exit: FuncId,
+    errno: FuncId,
+    poll: FuncId,
+    signal: FuncId,
+    wrapper: FuncId,
+    wrapper_sig: Signature,
+    memcpy: FuncId,
+}
+
+/// Declares the imported libc functions (`write`, `exit`, `__errno_location`,
+/// `poll`, `signal`, `memcpy`) and the exported `main` wrapper.
+///
+/// The generated program writes with `write` and handles its errors, but a
+/// write to a pipe whose reader has closed raises SIGPIPE first, and a write
+/// to a regular file past RLIMIT_FSIZE raises SIGXFSZ first; either default
+/// action would kill the process before the error path runs. Ignoring SIGPIPE
+/// (13) and SIGXFSZ (25 on Linux x86-64) makes `write` return EPIPE or EFBIG
+/// so the program follows REQ-064 (the write attempt ends, the program
+/// continues) and REQ-056 (a trap still exits 70 even when its message cannot
+/// be written).
+fn declare_imports(module: &mut ObjectModule) -> Result<Imports, String> {
     let mut write_sig = Signature::new(CallConv::SystemV);
     write_sig.params.push(AbiParam::new(types::I32));
     write_sig.params.push(AbiParam::new(types::I64));
     write_sig.params.push(AbiParam::new(types::I64));
     write_sig.returns.push(AbiParam::new(types::I64));
-    let write_id = module
+    let write = module
         .declare_function("write", Linkage::Import, &write_sig)
         .map_err(|e| e.to_string())?;
 
     let mut exit_sig = Signature::new(CallConv::SystemV);
     exit_sig.params.push(AbiParam::new(types::I32));
-    let exit_id = module
+    let exit = module
         .declare_function("exit", Linkage::Import, &exit_sig)
         .map_err(|e| e.to_string())?;
 
     let mut errno_sig = Signature::new(CallConv::SystemV);
     errno_sig.returns.push(AbiParam::new(types::I64));
-    let errno_id = module
+    let errno = module
         .declare_function("__errno_location", Linkage::Import, &errno_sig)
         .map_err(|e| e.to_string())?;
 
@@ -134,33 +202,48 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
     poll_sig.params.push(AbiParam::new(types::I64));
     poll_sig.params.push(AbiParam::new(types::I32));
     poll_sig.returns.push(AbiParam::new(types::I32));
-    let poll_id = module
+    let poll = module
         .declare_function("poll", Linkage::Import, &poll_sig)
         .map_err(|e| e.to_string())?;
 
-    // The generated program writes with `write` and handles its errors, but
-    // a write to a pipe whose reader has closed raises SIGPIPE first, and a
-    // write to a regular file past RLIMIT_FSIZE raises SIGXFSZ first; either
-    // default action would kill the process before the error path runs.
-    // Ignore SIGPIPE (13) and SIGXFSZ (25 on Linux x86-64) so `write`
-    // returns EPIPE or EFBIG and the program follows REQ-064 (the write
-    // attempt ends, the program continues) and REQ-056 (a trap still exits
-    // 70 even when its message cannot be written).
     let mut signal_sig = Signature::new(CallConv::SystemV);
     signal_sig.params.push(AbiParam::new(types::I32));
     signal_sig.params.push(AbiParam::new(types::I64));
     signal_sig.returns.push(AbiParam::new(types::I64));
-    let signal_id = module
+    let signal = module
         .declare_function("signal", Linkage::Import, &signal_sig)
         .map_err(|e| e.to_string())?;
 
     let mut wrapper_sig = Signature::new(CallConv::SystemV);
     wrapper_sig.returns.push(AbiParam::new(types::I32));
-    let wrapper_id = module
+    let wrapper = module
         .declare_function("main", Linkage::Export, &wrapper_sig)
         .map_err(|e| e.to_string())?;
 
-    let literals = string_literals(program);
+    let mut memcpy_sig = Signature::new(CallConv::SystemV);
+    memcpy_sig.params.push(AbiParam::new(types::I64));
+    memcpy_sig.params.push(AbiParam::new(types::I64));
+    memcpy_sig.params.push(AbiParam::new(types::I64));
+    memcpy_sig.returns.push(AbiParam::new(types::I64));
+    let memcpy = module
+        .declare_function("memcpy", Linkage::Import, &memcpy_sig)
+        .map_err(|e| e.to_string())?;
+
+    Ok(Imports {
+        write,
+        exit,
+        errno,
+        poll,
+        signal,
+        wrapper,
+        wrapper_sig,
+        memcpy,
+    })
+}
+
+/// Declares and defines one local data item per string literal, returning its
+/// data ids in the same order as `literals`.
+fn define_literals(module: &mut ObjectModule, literals: &[Vec<u8>]) -> Result<Vec<DataId>, String> {
     let mut literal_ids: Vec<DataId> = Vec::with_capacity(literals.len());
     for (index, bytes) in literals.iter().enumerate() {
         let id = module
@@ -174,8 +257,12 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
             .map_err(|e| e.to_string())?;
         literal_ids.push(id);
     }
+    Ok(literal_ids)
+}
 
-    let messages = trap_messages(program, file);
+/// Declares and defines one local data item per trap message, returning its
+/// data ids in the same order as `messages`.
+fn define_messages(module: &mut ObjectModule, messages: &[String]) -> Result<Vec<DataId>, String> {
     let mut message_ids: Vec<DataId> = Vec::with_capacity(messages.len());
     for (index, message) in messages.iter().enumerate() {
         let id = module
@@ -189,42 +276,29 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
             .map_err(|e| e.to_string())?;
         message_ids.push(id);
     }
+    Ok(message_ids)
+}
 
-    let mut memcpy_sig = Signature::new(CallConv::SystemV);
-    memcpy_sig.params.push(AbiParam::new(types::I64));
-    memcpy_sig.params.push(AbiParam::new(types::I64));
-    memcpy_sig.params.push(AbiParam::new(types::I64));
-    memcpy_sig.returns.push(AbiParam::new(types::I64));
-    let memcpy_id = module
-        .declare_function("memcpy", Linkage::Import, &memcpy_sig)
-        .map_err(|e| e.to_string())?;
-
-    // One write helper per object file: every print and trap site calls it
-    // instead of inlining a retry loop with its own blocks.
+/// Declares the shared write helper one object file carries: every print and
+/// trap site calls it instead of inlining a retry loop with its own blocks.
+fn declare_write_all(module: &mut ObjectModule) -> Result<FuncId, String> {
     let mut write_all_sig = Signature::new(CallConv::SystemV);
     write_all_sig.params.push(AbiParam::new(types::I32));
     write_all_sig.params.push(AbiParam::new(types::I64));
     write_all_sig.params.push(AbiParam::new(types::I64));
-    let write_all_id = module
+    module
         .declare_function("reef.write_all", Linkage::Local, &write_all_sig)
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
 
-    let context = ModuleContext {
-        func_ids: &func_ids,
-        write_all_id,
-        exit_id,
-        file,
-        literal_ids: &literal_ids,
-        literals: &literals,
-        memcpy_id,
-        message_ids: &message_ids,
-        messages: &messages,
-    };
-    for (index, function) in program.functions.iter().enumerate() {
-        emit_function(&mut module, index, function, &context)?;
-    }
-    emit_write_all(&mut module, write_all_id, write_id, errno_id, poll_id)?;
-
+/// Emits the exported `main` wrapper: it ignores SIGPIPE and SIGXFSZ, calls
+/// the Reef `main` function and returns 0.
+fn define_main_wrapper(
+    module: &mut ObjectModule,
+    program: &hir::Program,
+    func_ids: &[FuncId],
+    imports: &Imports,
+) -> Result<(), String> {
     let main_index = program
         .functions
         .iter()
@@ -233,10 +307,12 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
     let user_main = func_ids[main_index];
 
     let mut ctx = module.make_context();
-    ctx.func =
-        Function::with_name_signature(UserFuncName::user(0, wrapper_id.as_u32()), wrapper_sig);
+    ctx.func = Function::with_name_signature(
+        UserFuncName::user(0, imports.wrapper.as_u32()),
+        imports.wrapper_sig.clone(),
+    );
     let main_ref = module.declare_func_in_func(user_main, &mut ctx.func);
-    let signal_ref = module.declare_func_in_func(signal_id, &mut ctx.func);
+    let signal_ref = module.declare_func_in_func(imports.signal, &mut ctx.func);
     let mut fbctx = FunctionBuilderContext::new();
     {
         let mut builder = FunctionBuilder::new(&mut ctx.func, &mut fbctx);
@@ -261,11 +337,8 @@ pub fn generate(program: &hir::Program, file: &str) -> Result<Vec<u8>, String> {
         builder.finalize(config);
     }
     module
-        .define_function(wrapper_id, &mut ctx)
-        .map_err(|e| e.to_string())?;
-
-    let bytes = module.finish().emit().map_err(|e| e.to_string())?;
-    Ok(bytes)
+        .define_function(imports.wrapper, &mut ctx)
+        .map_err(|e| e.to_string())
 }
 
 /// Builds the machine signature of a Reef function.
