@@ -810,7 +810,7 @@ impl Checker<'_> {
         &mut self,
         location: Location,
         op: BinOp,
-        op_loc: &Location,
+        op_loc: Location,
         lhs: &ast::Expr,
         rhs: &ast::Expr,
     ) -> Result<hir::Expr, Diagnostic> {
@@ -990,7 +990,7 @@ impl Checker<'_> {
                 op_loc,
                 lhs,
                 rhs,
-            } => self.check_binary(location, *op, op_loc, lhs, rhs),
+            } => self.check_binary(location, *op, *op_loc, lhs, rhs),
             ExprKind::Paren(inner) => {
                 let was_parenthesised = self.parenthesised;
                 self.parenthesised = true;
