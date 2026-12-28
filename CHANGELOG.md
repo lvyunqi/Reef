@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `statement()` in `sema/check/checker.rs` delegates `Let`, `Assign`, `If`,
+  `While` and `Return` to `let_statement()`, `assign_statement()`,
+  `if_statement()`, `while_statement()` and `return_statement()`, leaving the
+  entry a dispatch over the statement kinds (pure move, behavior and
+  diagnostics unchanged).
+
 - `expected_let_init()` in `sema/check/checker.rs` delegates its
   binding-use mismatch branch to `let_init_use_mismatch()` (which walks the
   binding uses) and `let_init_value_use()` / `let_init_mismatch_help()`

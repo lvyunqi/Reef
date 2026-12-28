@@ -52,106 +52,24 @@ impl Checker<'_> {
                 ty,
                 init,
                 ..
-            } => {
-                let (init, binding_type) = match ty {
-                    Some(annotation) => {
-                        let annotation = ast_type(*annotation);
-                        // `expected_let_init` keeps the annotated context
-                        // through the unit, print and undefined-name helpers,
-                        // so their help names the binding's value.
-                        let init = self.expected_let_init(name, init, annotation)?;
-                        (init, annotation)
-                    }
-                    None => {
-                        let checked = self.value_in(init, Context::Init)?;
-                        if checked.ty == HType::Unit {
-                            return Err(unit_where_value_for_init(checked.location, init));
-                        }
-                        let ty = checked.ty;
-                        (checked, ty)
-                    }
-                };
-                let slot = self.allocate_slot();
-                self.bind(
-                    name.clone(),
-                    Binding {
-                        ty: binding_type,
-                        slot,
-                        mutable: *mutable,
-                        parameter: false,
-                    },
-                );
-                Ok(hir::Stmt::Let { slot, init })
-            }
+            } => self.let_statement(name, *mutable, *ty, init),
             Stmt::Assign {
                 name,
                 name_loc,
                 value,
-            } => {
-                let Some(binding) = self.lookup(name) else {
-                    return Err(if self.names.contains_key(name) {
-                        function_as_assignment_target(name_loc, name)
-                    } else {
-                        undefined_assignment_target(name_loc, name)
-                    });
-                };
-                if !binding.mutable {
-                    return Err(assign_to_immutable(name_loc, name, binding.parameter));
-                }
-                let value = self.expected(value, binding.ty)?;
-                Ok(hir::Stmt::Assign {
-                    slot: binding.slot,
-                    value,
-                })
-            }
+            } => self.assign_statement(name, name_loc, value),
             Stmt::If {
                 branches,
                 else_block,
-            } => {
-                let mut checked = Vec::with_capacity(branches.len());
-                for (cond, body) in branches {
-                    let cond = self.condition(cond, "if")?;
-                    let body = self.discard_block(body)?;
-                    checked.push((cond, body));
-                }
-                let else_block = match else_block {
-                    Some(block) => Some(self.discard_block(block)?),
-                    None => None,
-                };
-                Ok(hir::Stmt::If {
-                    branches: checked,
-                    else_block,
-                })
-            }
-            Stmt::While { cond, body } => {
-                let cond = self.condition(cond, "while")?;
-                self.loop_depth += 1;
-                let body = self.discard_block(body)?;
-                self.loop_depth -= 1;
-                Ok(hir::Stmt::While { cond, body })
-            }
+            } => self.if_statement(branches, else_block.as_ref()),
+            Stmt::While { cond, body } => self.while_statement(cond, body),
             Stmt::Loop { body } => {
                 self.loop_depth += 1;
                 let body = self.discard_block(body)?;
                 self.loop_depth -= 1;
                 Ok(hir::Stmt::Loop { body })
             }
-            Stmt::Return { kw_loc, value } => match value {
-                Some(value) => {
-                    let value = self.return_value(value)?;
-                    Ok(hir::Stmt::Return { value: Some(value) })
-                }
-                None => {
-                    if self.return_type != HType::Unit {
-                        return Err(bare_return_in_value_function(
-                            kw_loc,
-                            self.return_type,
-                            self.body_facts(),
-                        ));
-                    }
-                    Ok(hir::Stmt::Return { value: None })
-                }
-            },
+            Stmt::Return { kw_loc, value } => self.return_statement(kw_loc, value.as_ref()),
             Stmt::Break { kw_loc } => {
                 if self.loop_depth == 0 {
                     return Err(loop_control_outside_loop(kw_loc, "break"));
@@ -166,6 +84,134 @@ impl Checker<'_> {
             }
             Stmt::Expr { expr } => Ok(hir::Stmt::Expr(self.discarded(expr)?)),
             Stmt::Block(block) => Ok(hir::Stmt::Block(self.discard_block(block)?)),
+        }
+    }
+
+    /// Checks a `let` statement: the annotated initializer runs through
+    /// `expected_let_init`, the unannotated one through `value_in` with the
+    /// `Init` context, and the binding is recorded after the initializer.
+    fn let_statement(
+        &mut self,
+        name: &str,
+        mutable: bool,
+        ty: Option<Type>,
+        init: &ast::Expr,
+    ) -> Result<hir::Stmt, Diagnostic> {
+        let (init, binding_type) = match ty {
+            Some(annotation) => {
+                let annotation = ast_type(annotation);
+                // `expected_let_init` keeps the annotated context
+                // through the unit, print and undefined-name helpers,
+                // so their help names the binding's value.
+                let init = self.expected_let_init(name, init, annotation)?;
+                (init, annotation)
+            }
+            None => {
+                let checked = self.value_in(init, Context::Init)?;
+                if checked.ty == HType::Unit {
+                    return Err(unit_where_value_for_init(checked.location, init));
+                }
+                let ty = checked.ty;
+                (checked, ty)
+            }
+        };
+        let slot = self.allocate_slot();
+        self.bind(
+            name.to_string(),
+            Binding {
+                ty: binding_type,
+                slot,
+                mutable,
+                parameter: false,
+            },
+        );
+        Ok(hir::Stmt::Let { slot, init })
+    }
+
+    /// Checks an assignment statement: the target must be a mutable binding
+    /// and the value must have its type.
+    fn assign_statement(
+        &mut self,
+        name: &str,
+        name_loc: &Location,
+        value: &ast::Expr,
+    ) -> Result<hir::Stmt, Diagnostic> {
+        let Some(binding) = self.lookup(name) else {
+            return Err(if self.names.contains_key(name) {
+                function_as_assignment_target(name_loc, name)
+            } else {
+                undefined_assignment_target(name_loc, name)
+            });
+        };
+        if !binding.mutable {
+            return Err(assign_to_immutable(name_loc, name, binding.parameter));
+        }
+        let value = self.expected(value, binding.ty)?;
+        Ok(hir::Stmt::Assign {
+            slot: binding.slot,
+            value,
+        })
+    }
+
+    /// Checks an `if` statement: every condition is `Bool` and every branch
+    /// body is discarded.
+    fn if_statement(
+        &mut self,
+        branches: &[(ast::Expr, ast::Block)],
+        else_block: Option<&ast::Block>,
+    ) -> Result<hir::Stmt, Diagnostic> {
+        let mut checked = Vec::with_capacity(branches.len());
+        for (cond, body) in branches {
+            let cond = self.condition(cond, "if")?;
+            let body = self.discard_block(body)?;
+            checked.push((cond, body));
+        }
+        let else_block = match else_block {
+            Some(block) => Some(self.discard_block(block)?),
+            None => None,
+        };
+        Ok(hir::Stmt::If {
+            branches: checked,
+            else_block,
+        })
+    }
+
+    /// Checks a `while` statement: the condition is `Bool` and the body is
+    /// discarded with one more loop in scope.
+    fn while_statement(
+        &mut self,
+        cond: &ast::Expr,
+        body: &ast::Block,
+    ) -> Result<hir::Stmt, Diagnostic> {
+        let cond = self.condition(cond, "while")?;
+        self.loop_depth += 1;
+        let body = self.discard_block(body)?;
+        self.loop_depth -= 1;
+        Ok(hir::Stmt::While { cond, body })
+    }
+
+    /// Checks a `return` statement: a value is checked against the function's
+    /// return type, and a bare `return` is valid only in a unit function.
+    fn return_statement(
+        &mut self,
+        kw_loc: &Location,
+        value: Option<&ast::Expr>,
+    ) -> Result<hir::Stmt, Diagnostic> {
+        match value {
+            Some(value) => {
+                let value = self.return_value(value)?;
+                Ok(hir::Stmt::Return { value: Some(value) })
+            }
+            None => {
+                if self.return_type != HType::Unit {
+                    return Err(bare_return_in_value_function(
+                        kw_loc,
+                        self.return_type,
+                        self.body_facts(),
+                    ));
+                }
+                Ok(hir::Stmt::Return { value: None })
+            }
         }
     }
 
