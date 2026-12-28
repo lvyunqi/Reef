@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `enclosing_argument_tail()` and `enclosing_group_tail()` in
+  `parser/argument_help.rs` no longer duplicate the enclosing-call walk:
+  both call `enclosing_chain_tail()`, which uses `frame_closers()` for the
+  per-frame group closers and remaining parameters and `frame_step()` for
+  the position step (behavior and diagnostics unchanged).
+
 - `eof_value_tail_help()` in `parser/eof.rs` delegates to four helpers by
   position: `value_tail_nested_help()` (nested block), `value_tail_main_help()`
   (`main`), `value_tail_return_help()` (function with a return type) and

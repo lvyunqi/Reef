@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `enclosing_argument_tail()` and `enclosing_group_tail()` share one
+  `enclosing_chain_tail()` walk (with `frame_closers()` and `frame_step()`)
+  in `parser/argument_help.rs` (behavior unchanged).
 - `eof_value_tail_help()`'s per-position branches moved into
   `value_tail_nested_help()`, `value_tail_main_help()`,
   `value_tail_return_help()` and `value_tail_unit_help()` in
