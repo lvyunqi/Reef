@@ -649,6 +649,170 @@ pub(super) struct BinaryOperands {
     pub(super) rhs_wrapped: bool,
 }
 
+/// The replacement help for an operator inside a conflicting enclosing
+/// operand: the whole operator expression is replaced with the enclosing
+/// operand type, plus whatever step the enclosing position still needs.
+fn operand_cut_result_help(
+    operands: &BinaryOperands,
+    context: Context,
+    needed: HType,
+    reason: &str,
+    enclosing_wanted: HType,
+) -> Diagnostic {
+    let BinaryOperands {
+        location,
+        op,
+        lhs,
+        rhs,
+        ..
+    } = *operands;
+    let symbol = op.symbol();
+    let result = HType::binary_result(op);
+    // The enclosing operator needs another operand type for this expression;
+    // fixing this operator's operands alone leaves it wrong. The replacement
+    // type is that operand type, not the enclosing operator's result.
+    let (_, kind) = outer_value_need(context).unwrap_or((needed, NeedKind::Tail));
+    let (outer_source, outer_produces) = match context {
+        Context::OperandCut {
+            source, produces, ..
+        } => (source, produces),
+        _ => binary_source(op),
+    };
+    let step = outer_need_step(kind, needed, result, outer_source, outer_produces);
+    let step = step.clause();
+    let replace = continue_step(
+        &format!(
+            "replace the `{symbol}` expression with {} instead",
+            operand_article(enclosing_wanted)
+        ),
+        step,
+    );
+    Diagnostic::new(
+        codes::E1104,
+        location,
+        format!(
+            "operator `{symbol}` cannot be applied to `{}` and `{}`",
+            lhs.name(),
+            rhs.name()
+        ),
+        reason,
+        replace,
+    )
+}
+
+/// The operand help of a binary operator whose result type cannot satisfy the
+/// surrounding position: the operand edit plus the position step, whether the
+/// help already names replacing the sibling operand, and whether it carries a
+/// statement alternative to rewrite.
+fn result_operand_help(
+    op: BinOp,
+    lhs: HType,
+    rhs: HType,
+    context: Context,
+    needed: HType,
+) -> (String, bool, bool) {
+    let symbol = op.symbol();
+    let unit_operand = lhs == HType::Unit || rhs == HType::Unit;
+    let both_unit = lhs == HType::Unit && rhs == HType::Unit;
+    let both_bool = lhs == HType::Bool && rhs == HType::Bool;
+    let result = HType::binary_result(op);
+    // Whether the help already names replacing the other operand or both
+    // operands is decided by the branch that writes it, so a later step reads
+    // the fact instead of the sentence.
+    if needed == HType::Unit {
+        // The operator's result cannot be a unit value: fix the operands and
+        // then perform the position's step (print the result in a statement,
+        // or write `return;` after printing).
+        let (_, kind) = outer_value_need(context).unwrap_or((needed, NeedKind::Tail));
+        let (source, produces) = binary_source(op);
+        let step = outer_need_step(kind, needed, result, source, produces);
+        let step = step.clause();
+        let fix = operand_fix_phrase(op);
+        return (continue_step(fix, step), true, false);
+    }
+    if result == HType::Bool {
+        return (
+            format!(
+                "`{symbol}` produces a `Bool`, but an `Int` value is required here, so write an `Int` expression instead."
+            ),
+            false,
+            false,
+        );
+    }
+    if result == HType::Int
+        && matches!(
+            context,
+            Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
+        )
+    {
+        // An arithmetic operator in a unit tail produces an Int, not a unit
+        // value: fix the operands, then print the result in a statement.
+        let fix = operand_fix_phrase(op);
+        return (
+            format!(
+                "{fix}, then print the result in a statement, because the block's value must be `()`."
+            ),
+            true,
+            false,
+        );
+    }
+    if both_bool {
+        return (
+            "write `==` or `!=` to compare the two `Bool` values, or replace both operands with `Int` values and compare the result, as in `1 + 0 > 0`."
+                .to_string(),
+            true,
+            false,
+        );
+    }
+    if both_unit {
+        return (
+            "replace both `()` operands with `Int` expressions and compare the result, as in `1 + 0 > 0`, or call the functions as separate statements instead."
+                .to_string(),
+            false,
+            true,
+        );
+    }
+    if unit_operand
+        && (lhs != HType::Unit && lhs != HType::Int || rhs != HType::Unit && rhs != HType::Int)
+    {
+        return (
+            "replace the `()` operand with an `Int` expression and the other operand with an `Int` expression, then compare the result, as in `1 + 0 > 0`, or call the function as a separate statement instead."
+                .to_string(),
+            true,
+            true,
+        );
+    }
+    if unit_operand {
+        return (
+            "replace the `()` operand with an `Int` expression and compare the result, as in `1 + 0 > 0`, or call the function as a separate statement instead."
+                .to_string(),
+            false,
+            true,
+        );
+    }
+    (
+        format!(
+            "make both operands `Int` and compare the result, as in `1 + 0 > 0`; `{symbol}` produces an `Int`, so compare it to get a `Bool`."
+        ),
+        true,
+        false,
+    )
+}
+
+/// The phrase that makes both operands of `op` acceptable.
+fn operand_fix_phrase(op: BinOp) -> &'static str {
+    match op {
+        BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+            "make both operands `Int`"
+        }
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            "replace both operands with `Int` expressions"
+        }
+        BinOp::And | BinOp::Or => "make both operands `Bool`",
+        BinOp::Eq | BinOp::Ne => "make both operands the same type, either `Int` or `Bool`",
+    }
+}
+
 /// The diagnostic for a binary operator whose own result type cannot
 /// satisfy the surrounding position (`needed != result`): the help names
 /// the operand fix plus the position step, and a replacement for the
@@ -668,144 +832,16 @@ fn binary_operand_result_help(
         rhs_wrapped,
     } = *operands;
     let symbol = op.symbol();
-    let unit_operand = lhs == HType::Unit || rhs == HType::Unit;
-    let both_unit = lhs == HType::Unit && rhs == HType::Unit;
-    let both_bool = lhs == HType::Bool && rhs == HType::Bool;
     let result = HType::binary_result(op);
     if let Context::OperandCut {
         wanted: Some(enclosing_wanted),
-        result: outer_result,
         ..
     } = context
         && enclosing_wanted != result
     {
-        // The enclosing operator needs another operand type for
-        // this expression; fixing this operator's operands alone
-        // leaves it wrong. The replacement type is
-        // that operand type, not the enclosing operator's result.
-        let (_, kind) = outer_value_need(context).unwrap_or((needed, NeedKind::Tail));
-        let (outer_source, outer_produces) = match context {
-            Context::OperandCut {
-                source, produces, ..
-            } => (source, produces),
-            _ => binary_source(op),
-        };
-        let step = outer_need_step(kind, needed, outer_result, outer_source, outer_produces);
-        let step = step.clause();
-        let replace = continue_step(
-            &format!(
-                "replace the `{symbol}` expression with {} instead",
-                operand_article(enclosing_wanted)
-            ),
-            step,
-        );
-        return Diagnostic::new(
-            codes::E1104,
-            location,
-            format!(
-                "operator `{symbol}` cannot be applied to `{}` and `{}`",
-                lhs.name(),
-                rhs.name()
-            ),
-            reason,
-            replace,
-        );
+        return operand_cut_result_help(operands, context, needed, reason, enclosing_wanted);
     }
-    // Whether the help already names replacing the other operand or
-    // both operands is decided by the branch that writes it, so a
-    // later step reads the fact instead of the sentence.
-    let (help, names_sibling, has_alternative) = if needed == HType::Unit {
-        // The operator's result cannot be a unit value: fix the
-        // operands and then perform the position's step (print the
-        // result in a statement, or write `return;` after printing).
-        let (_, kind) = outer_value_need(context).unwrap_or((needed, NeedKind::Tail));
-        let (source, produces) = binary_source(op);
-        let step = outer_need_step(kind, needed, result, source, produces);
-        let step = step.clause();
-        let fix = match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                "make both operands `Int`"
-            }
-            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                "replace both operands with `Int` expressions"
-            }
-            BinOp::And | BinOp::Or => "make both operands `Bool`",
-            BinOp::Eq | BinOp::Ne => "make both operands the same type, either `Int` or `Bool`",
-        };
-        (continue_step(fix, step), true, false)
-    } else if result == HType::Bool {
-        (
-            format!(
-                "`{symbol}` produces a `Bool`, but an `Int` value is required here, so write an `Int` expression instead."
-            ),
-            false,
-            false,
-        )
-    } else if result == HType::Int
-        && matches!(
-            context,
-            Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
-        )
-    {
-        // An arithmetic operator in a unit tail produces an Int, not
-        // a unit value: fix the operands, then print the result in a
-        // statement.
-        let fix = match op {
-            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                "make both operands `Int`"
-            }
-            BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                "replace both operands with `Int` expressions"
-            }
-            BinOp::And | BinOp::Or => "make both operands `Bool`",
-            BinOp::Eq | BinOp::Ne => "make both operands the same type, either `Int` or `Bool`",
-        };
-        (
-            format!(
-                "{fix}, then print the result in a statement, because the block's value must be `()`."
-            ),
-            true,
-            false,
-        )
-    } else if both_bool {
-        (
-            "write `==` or `!=` to compare the two `Bool` values, or replace both operands with `Int` values and compare the result, as in `1 + 0 > 0`."
-                .to_string(),
-            true,
-            false,
-        )
-    } else if both_unit {
-        (
-            "replace both `()` operands with `Int` expressions and compare the result, as in `1 + 0 > 0`, or call the functions as separate statements instead."
-                .to_string(),
-            false,
-            true,
-        )
-    } else if unit_operand
-        && (lhs != HType::Unit && lhs != HType::Int || rhs != HType::Unit && rhs != HType::Int)
-    {
-        (
-            "replace the `()` operand with an `Int` expression and the other operand with an `Int` expression, then compare the result, as in `1 + 0 > 0`, or call the function as a separate statement instead."
-                .to_string(),
-            true,
-            true,
-        )
-    } else if unit_operand {
-        (
-            "replace the `()` operand with an `Int` expression and compare the result, as in `1 + 0 > 0`, or call the function as a separate statement instead."
-                .to_string(),
-            false,
-            true,
-        )
-    } else {
-        (
-            format!(
-                "make both operands `Int` and compare the result, as in `1 + 0 > 0`; `{symbol}` produces an `Int`, so compare it to get a `Bool`."
-            ),
-            true,
-            false,
-        )
-    };
+    let (help, names_sibling, has_alternative) = result_operand_help(op, lhs, rhs, context, needed);
     let operand_type = statement_operand_type(op, lhs, rhs);
     let rewritten = rewrite_statement_alternative(StatementAlternative {
         help: &help,

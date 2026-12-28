@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `binary_operand_result_help()` in `sema/check/operator_diagnostic.rs`
+  delegates its conflicting-enclosing-operand branch to
+  `operand_cut_result_help()` and its result-type branches to
+  `result_operand_help()`, with `operand_fix_phrase()` shared by the two
+  operand-fix sentences (pure move, behavior and diagnostics unchanged).
+
 - `eof_trailing_comma_help()` in `parser/argument_help.rs` delegates its
   suffix and move facts to `trailing_comma_suffix()` and its chain steps to
   `trailing_comma_chain()`; `eof_help_with_outer()` and the trailing-comma
