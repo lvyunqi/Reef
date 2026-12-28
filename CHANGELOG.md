@@ -1874,6 +1874,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `binary_operand_help()` in `sema/check/operator_diagnostic.rs` delegates
+  each operator category to its own helper (`arithmetic_operand_help()`,
+  `ordering_operand_help()`, `logical_operand_help()`,
+  `equality_operand_help()`), so the dispatcher reads as one arm per
+  operator family; behavior and diagnostics are unchanged.
+
 - The parser's expected-token messages now pass an `Expected` value (the
   phrase plus the `NamedCloser` the message names and whether it offers
   two alternatives) into `expect()`, `unexpected()`, `eof_help()` and the

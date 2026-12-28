@@ -377,6 +377,10 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `binary_operand_help()`'s four operator-category arms moved into
+  `arithmetic_operand_help()`, `ordering_operand_help()`,
+  `logical_operand_help()` and `equality_operand_help()` in
+  `sema/check/operator_diagnostic.rs` (pure move, behavior unchanged).
 - Expected-token messages in the parser pass an `Expected` value (phrase,
   named `NamedCloser`, alternative flag) instead of a bare `&str`, so
   `eof_help_for_accounted()` picks the owed closer from structure rather
