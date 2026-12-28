@@ -340,6 +340,152 @@ fn function_value_expected(
     }
 }
 
+/// The help for a function name used where a condition must be `Bool`.
+fn function_value_condition(name: &str, function_type: HType) -> (String, bool, bool) {
+    match function_type {
+        HType::Bool => (
+            format!("call the function as `{name}(...)` to use its `Bool` result."),
+            false,
+            false,
+        ),
+        HType::Int => (
+            format!(
+                "call the function as `{name}(...)` and compare the result, as in `{name}(...) > 0`."
+            ),
+            false,
+            false,
+        ),
+        HType::Unit => (
+            format!(
+                "call the function as a statement `{name}(...);` before the condition, then write a `Bool` condition such as `true`; it returns no value."
+            ),
+            false,
+            true,
+        ),
+    }
+}
+
+/// The help for a function name used as the value of `return`.
+fn function_value_return(
+    name: &str,
+    function_type: HType,
+    enclosing_return: HType,
+) -> (String, bool, bool) {
+    if enclosing_return == HType::Unit {
+        (
+            format!(
+                "write `return;` without a value, or call the function as a statement `{name}(...);` before returning."
+            ),
+            false,
+            false,
+        )
+    } else if function_type == enclosing_return {
+        (
+            format!(
+                "call the function as `{name}(...)` to return its `{}` value.",
+                function_type.name()
+            ),
+            false,
+            false,
+        )
+    } else if function_type == HType::Unit {
+        (
+            format!(
+                "call the function as a statement `{name}(...);` before returning a value of type `{}`; it returns no value.",
+                enclosing_return.name()
+            ),
+            false,
+            true,
+        )
+    } else {
+        (
+            format!(
+                "call the function as `{name}(...)` where its `{}` result is used, or return a value of type `{}`.",
+                function_type.name(),
+                enclosing_return.name()
+            ),
+            false,
+            false,
+        )
+    }
+}
+
+/// The help for a function name used as an operator operand.
+fn function_value_operand(name: &str, function_type: HType, wanted: HType) -> (String, bool, bool) {
+    if function_type == wanted {
+        (
+            format!(
+                "call the function as `{name}(...)` to produce the `{}` operand.",
+                wanted.name()
+            ),
+            false,
+            false,
+        )
+    } else if function_type == HType::Unit {
+        (
+            format!(
+                "call the function as a statement `{name}(...);`; it returns no value and cannot supply {} operand.",
+                type_article(wanted)
+            ),
+            false,
+            true,
+        )
+    } else {
+        (
+            format!(
+                "the operator needs an operand of type `{}` and `{name}(...)` returns `{}`, so use an expression of type `{}` instead.",
+                wanted.name(),
+                function_type.name(),
+                wanted.name()
+            ),
+            false,
+            false,
+        )
+    }
+}
+
+/// The help for a function name used in an unconstrained value position.
+fn function_value_value(name: &str, function_type: HType) -> (String, bool, bool) {
+    if function_type == HType::Unit {
+        (
+            format!("call the function as a statement `{name}(...);`; it returns no value."),
+            false,
+            true,
+        )
+    } else {
+        (
+            format!(
+                "call the function as `{name}(...)` to use its `{}` result.",
+                function_type.name()
+            ),
+            false,
+            false,
+        )
+    }
+}
+
+/// The help for a function name used to initialize a `let` binding.
+fn function_value_init(name: &str, function_type: HType) -> (String, bool, bool) {
+    if function_type == HType::Unit {
+        (
+            format!(
+                "call the function as a statement `{name}(...);`, then initialize the variable with a value such as `0`; it returns no value."
+            ),
+            false,
+            true,
+        )
+    } else {
+        (
+            format!(
+                "call the function as `{name}(...)` to initialize the variable with its `{}` result.",
+                function_type.name()
+            ),
+            false,
+            false,
+        )
+    }
+}
+
 /// The help for a function name used as a function tail expression: the
 /// declared return type and the function result decide whether the call
 /// moves to a statement, is compared, or supplies the tail value. Returns
@@ -405,145 +551,17 @@ pub(super) fn function_used_as_value(
             false,
             false,
         ),
-        Context::Condition => match function_type {
-            HType::Bool => (
-                format!("call the function as `{name}(...)` to use its `Bool` result."),
-                false,
-                false,
-            ),
-            HType::Int => (
-                format!(
-                    "call the function as `{name}(...)` and compare the result, as in `{name}(...) > 0`."
-                ),
-                false,
-                false,
-            ),
-            HType::Unit => (
-                format!(
-                    "call the function as a statement `{name}(...);` before the condition, then write a `Bool` condition such as `true`; it returns no value."
-                ),
-                false,
-                true,
-            ),
-        },
-        Context::Return(needed) => {
-            let enclosing_return = needed;
-            if enclosing_return == HType::Unit {
-                (
-                    format!(
-                        "write `return;` without a value, or call the function as a statement `{name}(...);` before returning."
-                    ),
-                    false,
-                    false,
-                )
-            } else if function_type == enclosing_return {
-                (
-                    format!(
-                        "call the function as `{name}(...)` to return its `{}` value.",
-                        function_type.name()
-                    ),
-                    false,
-                    false,
-                )
-            } else if function_type == HType::Unit {
-                (
-                    format!(
-                        "call the function as a statement `{name}(...);` before returning a value of type `{}`; it returns no value.",
-                        enclosing_return.name()
-                    ),
-                    false,
-                    true,
-                )
-            } else {
-                (
-                    format!(
-                        "call the function as `{name}(...)` where its `{}` result is used, or return a value of type `{}`.",
-                        function_type.name(),
-                        enclosing_return.name()
-                    ),
-                    false,
-                    false,
-                )
-            }
-        }
+        Context::Condition => function_value_condition(name, function_type),
+        Context::Return(needed) => function_value_return(name, function_type, needed),
         Context::ExpectedInit(expected) => {
             return function_used_as_value_init(location, name, function_type, expected);
         }
         Context::Expected(expected) => function_value_expected(name, function_type, expected),
-        Context::Operand(wanted) => {
-            if function_type == wanted {
-                (
-                    format!(
-                        "call the function as `{name}(...)` to produce the `{}` operand.",
-                        wanted.name()
-                    ),
-                    false,
-                    false,
-                )
-            } else if function_type == HType::Unit {
-                (
-                    format!(
-                        "call the function as a statement `{name}(...);`; it returns no value and cannot supply {} operand.",
-                        type_article(wanted)
-                    ),
-                    false,
-                    true,
-                )
-            } else {
-                (
-                    format!(
-                        "the operator needs an operand of type `{}` and `{name}(...)` returns `{}`, so use an expression of type `{}` instead.",
-                        wanted.name(),
-                        function_type.name(),
-                        wanted.name()
-                    ),
-                    false,
-                    false,
-                )
-            }
-        }
+        Context::Operand(wanted) => function_value_operand(name, function_type, wanted),
         Context::OperandSame(other, _) => function_value_operand_same(name, function_type, other),
         Context::Tail(expected) => function_value_tail(name, function_type, expected),
-        Context::Value => {
-            if function_type == HType::Unit {
-                (
-                    format!(
-                        "call the function as a statement `{name}(...);`; it returns no value."
-                    ),
-                    false,
-                    true,
-                )
-            } else {
-                (
-                    format!(
-                        "call the function as `{name}(...)` to use its `{}` result.",
-                        function_type.name()
-                    ),
-                    false,
-                    false,
-                )
-            }
-        }
-        Context::Init => {
-            if function_type == HType::Unit {
-                (
-                    format!(
-                        "call the function as a statement `{name}(...);`, then initialize the variable with a value such as `0`; it returns no value."
-                    ),
-                    false,
-                    true,
-                )
-            } else {
-                (
-                    format!(
-                        "call the function as `{name}(...)` to initialize the variable with its `{}` result.",
-                        function_type.name()
-                    ),
-                    false,
-                    false,
-                )
-            }
-        }
+        Context::Value => function_value_value(name, function_type),
+        Context::Init => function_value_init(name, function_type),
         Context::OperandCut { .. } => function_value_operand_cut(name, function_type, context),
     };
     Diagnostic::new(

@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `function_used_as_value()` in `sema/check/name_diagnostic.rs` delegates
+  its `Condition`, `Return`, `Operand`, `Value` and `Init` arms to
+  `function_value_condition()`, `function_value_return()`,
+  `function_value_operand()`, `function_value_value()` and
+  `function_value_init()` (pure move, behavior and diagnostics unchanged).
+
 - `enclosing_operand_cut_step()` in `sema/check/operand_context.rs`
   delegates to `cut_wanted_step()`, `cut_same_type_step()`,
   `cut_sibling_step()` and `cut_repaired()` behind a `CutInfo` struct, so
