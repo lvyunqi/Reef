@@ -377,6 +377,9 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
+  moved to module level in `sema/check/binding_use.rs`, leaving the entry
+  point a 27-line setup and call (pure move, behavior unchanged).
 
 ## What this review does not claim
 

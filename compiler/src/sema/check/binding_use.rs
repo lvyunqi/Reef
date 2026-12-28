@@ -6,6 +6,384 @@
 
 use super::*;
 
+/// One binding-use walk: tracks the tracked name's aliases and shadows as
+/// it walks statements and expressions in their positions.
+struct Walk<'a> {
+    name: &'a str,
+    uses: NameUses,
+    return_type: HType,
+    tail_position: Position,
+    scope: Vec<(String, Option<HType>)>,
+    /// Other visible bindings currently holding the tracked binding's
+    /// value (`let y = x` or `y = x`), innermost last so a shadowing
+    /// binding of an alias name stops the transfer.
+    aliases: Vec<(String, Option<HType>)>,
+    /// Whether a later binding of the tracked name hides it in the
+    /// current block; the aliases created before it stay visible.
+    shadowed: bool,
+    lookup: UseLookup<'a>,
+}
+
+impl Walk<'_> {
+    /// Walks a block that declares the binding. `own_block` is true for
+    /// the declaring block, where the binding's initializer sits; every
+    /// preceding statement there runs before the binding exists, so the
+    /// walk starts at the `let` itself.
+    fn declaring_block(&mut self, block: &ast::Block, binding_init: &ast::Expr) {
+        let mut active = false;
+        // A binding name the block declares later shadows the tracked
+        // name: reads of it no longer refer to the tracked binding, but
+        // aliases created earlier keep holding its value and stay
+        // tracked. The shadowed names live on the scope stack so a
+        // nested block restores the outer name when it ends.
+        for statement in &block.statements {
+            if !active {
+                if let Stmt::Let {
+                    name: bound, init, ..
+                } = statement
+                    && bound == self.name
+                    && std::ptr::eq(init, binding_init)
+                {
+                    active = true;
+                    // The new binding hides any outer binding of the
+                    // same name. Its own type is what this walk is
+                    // inferring, so the tracked name is masked until a
+                    // use fixes it; a self-comparison `x == x` then
+                    // imposes no requirement and an outer parameter's
+                    // type does not leak into it.
+                    self.scope.push((bound.clone(), None));
+                }
+                continue;
+            }
+            if let Stmt::Let { name: bound, .. } = statement
+                && bound == self.name
+            {
+                // The shadowing initializer is checked in the scope before
+                // the new binding, so it still reads this one (REQ-023).
+                self.statement(statement);
+                // The new binding hides the tracked name from later uses
+                // without hiding the aliases that already hold its value.
+                self.shadowed = true;
+                continue;
+            }
+            self.statement(statement);
+        }
+        if active && let Some(tail) = &block.tail {
+            // A function body's tail is the returned value; a nested
+            // block's tail is discarded.
+            self.expr(tail, self.tail_position);
+        }
+    }
+
+    fn block(&mut self, block: &ast::Block) {
+        let saved = self.scope.len();
+        // Alias updates in the block are scoped to it: a shadowing `let`
+        // or assignment may remove an outer alias with `retain`, which
+        // `truncate` alone could not undo. Keep the outer alias list and
+        // restore it when the block ends.
+        let saved_aliases = self.aliases.clone();
+        let saved_shadowed = self.shadowed;
+        for statement in &block.statements {
+            if let Stmt::Let { name: bound, .. } = statement
+                && bound == self.name
+            {
+                // The shadowing initializer still reads this binding; a
+                // later `self` reference is hidden while aliases stay.
+                self.statement(statement);
+                self.shadowed = true;
+                continue;
+            }
+            self.statement(statement);
+        }
+        if let Some(tail) = &block.tail {
+            self.expr(tail, Position::Free);
+        }
+        self.scope.truncate(saved);
+        self.aliases = saved_aliases;
+        self.shadowed = saved_shadowed;
+    }
+
+    /// Whether the name refers to the tracked binding itself, as opposed
+    /// to one of its aliases; a later binding of the same name hides it
+    /// for the rest of the block.
+    fn reads_name(&self, name: &str) -> bool {
+        name == self.name && !self.shadowed
+    }
+
+    /// Whether `expr` reads the tracked binding or one of its current
+    /// aliases, so a binding initialized or assigned from it holds the
+    /// same value.
+    fn reads_tracked(&self, expr: &ast::Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Paren(inner) => self.reads_tracked(inner),
+            ExprKind::Var { name, .. } => {
+                self.reads_name(name) || self.aliases.iter().rev().any(|(alias, _)| alias == name)
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether `name` is the tracked binding itself or a current alias,
+    /// for counting the use of a binding in a position.
+    fn reads_value(&self, name: &str) -> bool {
+        self.reads_name(name) || self.aliases.iter().any(|(alias, _)| alias == name)
+    }
+
+    fn statement(&mut self, statement: &Stmt) {
+        match statement {
+            Stmt::Let {
+                name: bound,
+                init,
+                ty,
+                ..
+            } => {
+                let position = match ty {
+                    Some(Type::Int) => Position::Int,
+                    Some(Type::Bool) => Position::Bool,
+                    None => Position::Free,
+                };
+                self.expr(init, position);
+                let binding = ty.map(ast_type).or_else(|| {
+                    syntactic_type(
+                        init,
+                        &self.scope,
+                        self.lookup.functions,
+                        self.lookup.program,
+                    )
+                });
+                self.scope.push((bound.clone(), binding));
+                // A binding initialized from the tracked binding (or an
+                // alias) reads the same value, so uses of the alias
+                // count for the tracked binding too (`let x = main();
+                // let y = x; y == true`), until a type fixes the alias
+                // or a later binding shadows the name.
+                if self.reads_tracked(init) {
+                    self.aliases.retain(|(alias, _)| alias != bound);
+                    self.aliases.push((bound.clone(), ty.map(ast_type)));
+                } else {
+                    self.aliases.retain(|(alias, _)| alias != bound);
+                }
+            }
+            Stmt::Assign { name, value, .. } => {
+                if self.reads_name(name) {
+                    // The assigned value must have the binding's type, so
+                    // the value's own type fixes the binding's type when
+                    // it is known.
+                    match syntactic_type(
+                        value,
+                        &self.scope,
+                        self.lookup.functions,
+                        self.lookup.program,
+                    ) {
+                        Some(HType::Int) => self.uses.int_write = true,
+                        Some(HType::Bool) => self.uses.bool_write = true,
+                        _ => {}
+                    }
+                    self.expr(value, Position::Free);
+                } else {
+                    // Assigning to another binding requires the value to
+                    // fit that target's type, so `b = x` reads `x` in
+                    // `b`'s type even while `x` is being inferred.
+                    let target = assignment_target_type(&self.scope, name);
+                    self.expr(value, position_for(target));
+                    // Assigning a tracked value to another binding makes
+                    // that binding an alias; any other assigned value
+                    // stops it being one.
+                    let from_tracked = self.reads_tracked(value);
+                    let was_alias = self.aliases.iter().any(|(alias, _)| alias == name);
+                    if was_alias {
+                        // An alias was initialized from the tracked value,
+                        // so its declared type is the tracked binding's
+                        // type: assigning a value to the alias requires
+                        // that value to fit it.
+                        match syntactic_type(
+                            value,
+                            &self.scope,
+                            self.lookup.functions,
+                            self.lookup.program,
+                        ) {
+                            Some(HType::Int) => self.uses.int_write = true,
+                            Some(HType::Bool) => self.uses.bool_write = true,
+                            _ => {}
+                        }
+                    }
+                    self.aliases.retain(|(alias, _)| alias != name);
+                    if from_tracked {
+                        self.aliases.push((name.clone(), target));
+                    }
+                }
+            }
+            Stmt::Expr { expr } => self.expr(expr, Position::Free),
+            Stmt::Block(body) => self.block(body),
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, body) in branches {
+                    self.expr(cond, Position::Condition);
+                    self.block(body);
+                }
+                if let Some(body) = else_block {
+                    self.block(body);
+                }
+            }
+            Stmt::While { cond, body } => {
+                self.expr(cond, Position::Condition);
+                self.block(body);
+            }
+            Stmt::Loop { body } => self.block(body),
+            Stmt::Return {
+                value: Some(value), ..
+            } => self.expr(value, Position::Return),
+            _ => {}
+        }
+    }
+
+    fn expr(&mut self, expr: &ast::Expr, position: Position) {
+        match &expr.kind {
+            ExprKind::Var { name, .. } if self.reads_value(name) => match position {
+                Position::Bool | Position::Condition => self.uses.bool_read = true,
+                Position::Int => self.uses.int_read = true,
+                Position::Return => match self.return_type {
+                    HType::Bool => self.uses.bool_read = true,
+                    HType::Int => self.uses.int_read = true,
+                    HType::Unit => {}
+                },
+                Position::Free => {}
+            },
+            ExprKind::Paren(inner) => self.expr(inner, position),
+            ExprKind::Unary { op, operand, .. } => {
+                // The operand requirement comes from the shared `HType`
+                // rule, so the walk carries no private operator table.
+                self.expr(operand, position_for(Some(HType::unary_result(*op))));
+            }
+            ExprKind::Binary { op, lhs, rhs, .. } => {
+                if matches!(op, BinOp::Eq | BinOp::Ne) {
+                    // A comparison operand takes the sibling's type when
+                    // it is known from syntax and the visible scope, so
+                    // `x == b` with a `Bool` parameter reads `x` as Bool.
+                    let rhs_type = syntactic_type(
+                        rhs,
+                        &self.scope,
+                        self.lookup.functions,
+                        self.lookup.program,
+                    );
+                    let lhs_type = syntactic_type(
+                        lhs,
+                        &self.scope,
+                        self.lookup.functions,
+                        self.lookup.program,
+                    );
+                    self.expr(lhs, position_for(rhs_type));
+                    self.expr(rhs, position_for(lhs_type));
+                } else {
+                    let operand = position_for(Some(HType::binary_operand(*op)));
+                    self.expr(lhs, operand);
+                    self.expr(rhs, operand);
+                }
+            }
+            ExprKind::Call {
+                name: callee, args, ..
+            } => {
+                let params: Option<Vec<HType>> =
+                    self.lookup.functions.get(callee.as_str()).map(|&index| {
+                        self.lookup.program.functions[index]
+                            .params
+                            .iter()
+                            .map(|p| match p.ty {
+                                Type::Int => HType::Int,
+                                Type::Bool => HType::Bool,
+                            })
+                            .collect()
+                    });
+                for (i, arg) in args.iter().enumerate() {
+                    let pos = params.as_ref().and_then(|v| v.get(i).copied()).map_or(
+                        Position::Free,
+                        |ty| match ty {
+                            HType::Int => Position::Int,
+                            HType::Bool => Position::Bool,
+                            HType::Unit => Position::Free,
+                        },
+                    );
+                    self.expr(arg, pos);
+                }
+            }
+            ExprKind::Print { args, .. } => {
+                for arg in args {
+                    self.expr(arg, Position::Free);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The position a read of the tracked binding sits in, which fixes the
+/// type the use demands.
+#[derive(Clone, Copy)]
+enum Position {
+    Bool,
+    Int,
+    Condition,
+    Return,
+    Free,
+}
+
+/// The position a value of `ty` forces on an operand: `Int` or `Bool`
+/// when known, and no requirement otherwise.
+fn position_for(ty: Option<HType>) -> Position {
+    match ty {
+        Some(HType::Int) => Position::Int,
+        Some(HType::Bool) => Position::Bool,
+        _ => Position::Free,
+    }
+}
+
+/// Finds the outermost block that directly contains the `let` with this
+/// initializer.
+fn find_declaring<'a>(
+    block: &'a ast::Block,
+    name: &str,
+    binding_init: &ast::Expr,
+) -> Option<&'a ast::Block> {
+    for statement in &block.statements {
+        match statement {
+            Stmt::Let {
+                name: bound, init, ..
+            } if bound == name && std::ptr::eq(init, binding_init) => {
+                return Some(block);
+            }
+            Stmt::Block(body) => {
+                if let Some(found) = find_declaring(body, name, binding_init) {
+                    return Some(found);
+                }
+            }
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                for (_, body) in branches {
+                    if let Some(found) = find_declaring(body, name, binding_init) {
+                        return Some(found);
+                    }
+                }
+                if let Some(body) = else_block
+                    && let Some(found) = find_declaring(body, name, binding_init)
+                {
+                    return Some(found);
+                }
+            }
+            Stmt::While { body, .. } | Stmt::Loop { body } => {
+                if let Some(found) = find_declaring(body, name, binding_init) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// How the binding named `name` is used where the checker can prove it:
 /// positions that force a type on a read or on an assigned value. A read
 /// fixes the binding's type; an assignment's value can be changed with it.
@@ -38,336 +416,6 @@ pub(super) fn name_use_in(
     scope: &[(String, Option<HType>)],
     lookup: UseLookup<'_>,
 ) -> NameUses {
-    struct Walk<'a> {
-        name: &'a str,
-        uses: NameUses,
-        return_type: HType,
-        tail_position: Position,
-        scope: Vec<(String, Option<HType>)>,
-        /// Other visible bindings currently holding the tracked binding's
-        /// value (`let y = x` or `y = x`), innermost last so a shadowing
-        /// binding of an alias name stops the transfer.
-        aliases: Vec<(String, Option<HType>)>,
-        /// Whether a later binding of the tracked name hides it in the
-        /// current block; the aliases created before it stay visible.
-        shadowed: bool,
-        lookup: UseLookup<'a>,
-    }
-
-    impl Walk<'_> {
-        /// Walks a block that declares the binding. `own_block` is true for
-        /// the declaring block, where the binding's initializer sits; every
-        /// preceding statement there runs before the binding exists, so the
-        /// walk starts at the `let` itself.
-        fn declaring_block(&mut self, block: &ast::Block, binding_init: &ast::Expr) {
-            let mut active = false;
-            // A binding name the block declares later shadows the tracked
-            // name: reads of it no longer refer to the tracked binding, but
-            // aliases created earlier keep holding its value and stay
-            // tracked. The shadowed names live on the scope stack so a
-            // nested block restores the outer name when it ends.
-            for statement in &block.statements {
-                if !active {
-                    if let Stmt::Let {
-                        name: bound, init, ..
-                    } = statement
-                        && bound == self.name
-                        && std::ptr::eq(init, binding_init)
-                    {
-                        active = true;
-                        // The new binding hides any outer binding of the
-                        // same name. Its own type is what this walk is
-                        // inferring, so the tracked name is masked until a
-                        // use fixes it; a self-comparison `x == x` then
-                        // imposes no requirement and an outer parameter's
-                        // type does not leak into it.
-                        self.scope.push((bound.clone(), None));
-                    }
-                    continue;
-                }
-                if let Stmt::Let { name: bound, .. } = statement
-                    && bound == self.name
-                {
-                    // The shadowing initializer is checked in the scope before
-                    // the new binding, so it still reads this one (REQ-023).
-                    self.statement(statement);
-                    // The new binding hides the tracked name from later uses
-                    // without hiding the aliases that already hold its value.
-                    self.shadowed = true;
-                    continue;
-                }
-                self.statement(statement);
-            }
-            if active && let Some(tail) = &block.tail {
-                // A function body's tail is the returned value; a nested
-                // block's tail is discarded.
-                self.expr(tail, self.tail_position);
-            }
-        }
-
-        fn block(&mut self, block: &ast::Block) {
-            let saved = self.scope.len();
-            // Alias updates in the block are scoped to it: a shadowing `let`
-            // or assignment may remove an outer alias with `retain`, which
-            // `truncate` alone could not undo. Keep the outer alias list and
-            // restore it when the block ends.
-            let saved_aliases = self.aliases.clone();
-            let saved_shadowed = self.shadowed;
-            for statement in &block.statements {
-                if let Stmt::Let { name: bound, .. } = statement
-                    && bound == self.name
-                {
-                    // The shadowing initializer still reads this binding; a
-                    // later `self` reference is hidden while aliases stay.
-                    self.statement(statement);
-                    self.shadowed = true;
-                    continue;
-                }
-                self.statement(statement);
-            }
-            if let Some(tail) = &block.tail {
-                self.expr(tail, Position::Free);
-            }
-            self.scope.truncate(saved);
-            self.aliases = saved_aliases;
-            self.shadowed = saved_shadowed;
-        }
-
-        /// Whether the name refers to the tracked binding itself, as opposed
-        /// to one of its aliases; a later binding of the same name hides it
-        /// for the rest of the block.
-        fn reads_name(&self, name: &str) -> bool {
-            name == self.name && !self.shadowed
-        }
-
-        /// Whether `expr` reads the tracked binding or one of its current
-        /// aliases, so a binding initialized or assigned from it holds the
-        /// same value.
-        fn reads_tracked(&self, expr: &ast::Expr) -> bool {
-            match &expr.kind {
-                ExprKind::Paren(inner) => self.reads_tracked(inner),
-                ExprKind::Var { name, .. } => {
-                    self.reads_name(name)
-                        || self.aliases.iter().rev().any(|(alias, _)| alias == name)
-                }
-                _ => false,
-            }
-        }
-
-        /// Whether `name` is the tracked binding itself or a current alias,
-        /// for counting the use of a binding in a position.
-        fn reads_value(&self, name: &str) -> bool {
-            self.reads_name(name) || self.aliases.iter().any(|(alias, _)| alias == name)
-        }
-
-        fn statement(&mut self, statement: &Stmt) {
-            match statement {
-                Stmt::Let {
-                    name: bound,
-                    init,
-                    ty,
-                    ..
-                } => {
-                    let position = match ty {
-                        Some(Type::Int) => Position::Int,
-                        Some(Type::Bool) => Position::Bool,
-                        None => Position::Free,
-                    };
-                    self.expr(init, position);
-                    let binding = ty.map(ast_type).or_else(|| {
-                        syntactic_type(
-                            init,
-                            &self.scope,
-                            self.lookup.functions,
-                            self.lookup.program,
-                        )
-                    });
-                    self.scope.push((bound.clone(), binding));
-                    // A binding initialized from the tracked binding (or an
-                    // alias) reads the same value, so uses of the alias
-                    // count for the tracked binding too (`let x = main();
-                    // let y = x; y == true`), until a type fixes the alias
-                    // or a later binding shadows the name.
-                    if self.reads_tracked(init) {
-                        self.aliases.retain(|(alias, _)| alias != bound);
-                        self.aliases.push((bound.clone(), ty.map(ast_type)));
-                    } else {
-                        self.aliases.retain(|(alias, _)| alias != bound);
-                    }
-                }
-                Stmt::Assign { name, value, .. } => {
-                    if self.reads_name(name) {
-                        // The assigned value must have the binding's type, so
-                        // the value's own type fixes the binding's type when
-                        // it is known.
-                        match syntactic_type(
-                            value,
-                            &self.scope,
-                            self.lookup.functions,
-                            self.lookup.program,
-                        ) {
-                            Some(HType::Int) => self.uses.int_write = true,
-                            Some(HType::Bool) => self.uses.bool_write = true,
-                            _ => {}
-                        }
-                        self.expr(value, Position::Free);
-                    } else {
-                        // Assigning to another binding requires the value to
-                        // fit that target's type, so `b = x` reads `x` in
-                        // `b`'s type even while `x` is being inferred.
-                        let target = assignment_target_type(&self.scope, name);
-                        self.expr(value, position_for(target));
-                        // Assigning a tracked value to another binding makes
-                        // that binding an alias; any other assigned value
-                        // stops it being one.
-                        let from_tracked = self.reads_tracked(value);
-                        let was_alias = self.aliases.iter().any(|(alias, _)| alias == name);
-                        if was_alias {
-                            // An alias was initialized from the tracked value,
-                            // so its declared type is the tracked binding's
-                            // type: assigning a value to the alias requires
-                            // that value to fit it.
-                            match syntactic_type(
-                                value,
-                                &self.scope,
-                                self.lookup.functions,
-                                self.lookup.program,
-                            ) {
-                                Some(HType::Int) => self.uses.int_write = true,
-                                Some(HType::Bool) => self.uses.bool_write = true,
-                                _ => {}
-                            }
-                        }
-                        self.aliases.retain(|(alias, _)| alias != name);
-                        if from_tracked {
-                            self.aliases.push((name.clone(), target));
-                        }
-                    }
-                }
-                Stmt::Expr { expr } => self.expr(expr, Position::Free),
-                Stmt::Block(body) => self.block(body),
-                Stmt::If {
-                    branches,
-                    else_block,
-                } => {
-                    for (cond, body) in branches {
-                        self.expr(cond, Position::Condition);
-                        self.block(body);
-                    }
-                    if let Some(body) = else_block {
-                        self.block(body);
-                    }
-                }
-                Stmt::While { cond, body } => {
-                    self.expr(cond, Position::Condition);
-                    self.block(body);
-                }
-                Stmt::Loop { body } => self.block(body),
-                Stmt::Return {
-                    value: Some(value), ..
-                } => self.expr(value, Position::Return),
-                _ => {}
-            }
-        }
-
-        fn expr(&mut self, expr: &ast::Expr, position: Position) {
-            match &expr.kind {
-                ExprKind::Var { name, .. } if self.reads_value(name) => match position {
-                    Position::Bool | Position::Condition => self.uses.bool_read = true,
-                    Position::Int => self.uses.int_read = true,
-                    Position::Return => match self.return_type {
-                        HType::Bool => self.uses.bool_read = true,
-                        HType::Int => self.uses.int_read = true,
-                        HType::Unit => {}
-                    },
-                    Position::Free => {}
-                },
-                ExprKind::Paren(inner) => self.expr(inner, position),
-                ExprKind::Unary { op, operand, .. } => {
-                    // The operand requirement comes from the shared `HType`
-                    // rule, so the walk carries no private operator table.
-                    self.expr(operand, position_for(Some(HType::unary_result(*op))));
-                }
-                ExprKind::Binary { op, lhs, rhs, .. } => {
-                    if matches!(op, BinOp::Eq | BinOp::Ne) {
-                        // A comparison operand takes the sibling's type when
-                        // it is known from syntax and the visible scope, so
-                        // `x == b` with a `Bool` parameter reads `x` as Bool.
-                        let rhs_type = syntactic_type(
-                            rhs,
-                            &self.scope,
-                            self.lookup.functions,
-                            self.lookup.program,
-                        );
-                        let lhs_type = syntactic_type(
-                            lhs,
-                            &self.scope,
-                            self.lookup.functions,
-                            self.lookup.program,
-                        );
-                        self.expr(lhs, position_for(rhs_type));
-                        self.expr(rhs, position_for(lhs_type));
-                    } else {
-                        let operand = position_for(Some(HType::binary_operand(*op)));
-                        self.expr(lhs, operand);
-                        self.expr(rhs, operand);
-                    }
-                }
-                ExprKind::Call {
-                    name: callee, args, ..
-                } => {
-                    let params: Option<Vec<HType>> =
-                        self.lookup.functions.get(callee.as_str()).map(|&index| {
-                            self.lookup.program.functions[index]
-                                .params
-                                .iter()
-                                .map(|p| match p.ty {
-                                    Type::Int => HType::Int,
-                                    Type::Bool => HType::Bool,
-                                })
-                                .collect()
-                        });
-                    for (i, arg) in args.iter().enumerate() {
-                        let pos = params.as_ref().and_then(|v| v.get(i).copied()).map_or(
-                            Position::Free,
-                            |ty| match ty {
-                                HType::Int => Position::Int,
-                                HType::Bool => Position::Bool,
-                                HType::Unit => Position::Free,
-                            },
-                        );
-                        self.expr(arg, pos);
-                    }
-                }
-                ExprKind::Print { args, .. } => {
-                    for arg in args {
-                        self.expr(arg, Position::Free);
-                    }
-                }
-                _ => {}
-            }
-        }
-    }
-
-    #[derive(Clone, Copy)]
-    enum Position {
-        Bool,
-        Int,
-        Condition,
-        Return,
-        Free,
-    }
-
-    /// The position a value of `ty` forces on an operand: `Int` or `Bool`
-    /// when known, and no requirement otherwise.
-    fn position_for(ty: Option<HType>) -> Position {
-        match ty {
-            Some(HType::Int) => Position::Int,
-            Some(HType::Bool) => Position::Bool,
-            _ => Position::Free,
-        }
-    }
-
     let mut walk = Walk {
         name,
         uses: NameUses::default(),
@@ -378,50 +426,6 @@ pub(super) fn name_use_in(
         shadowed: false,
         lookup,
     };
-    // Find the declaring block: the outermost block that directly contains
-    // the `let` with this initializer.
-    fn find_declaring<'a>(
-        block: &'a ast::Block,
-        name: &str,
-        binding_init: &ast::Expr,
-    ) -> Option<&'a ast::Block> {
-        for statement in &block.statements {
-            match statement {
-                Stmt::Let {
-                    name: bound, init, ..
-                } if bound == name && std::ptr::eq(init, binding_init) => {
-                    return Some(block);
-                }
-                Stmt::Block(body) => {
-                    if let Some(found) = find_declaring(body, name, binding_init) {
-                        return Some(found);
-                    }
-                }
-                Stmt::If {
-                    branches,
-                    else_block,
-                } => {
-                    for (_, body) in branches {
-                        if let Some(found) = find_declaring(body, name, binding_init) {
-                            return Some(found);
-                        }
-                    }
-                    if let Some(body) = else_block
-                        && let Some(found) = find_declaring(body, name, binding_init)
-                    {
-                        return Some(found);
-                    }
-                }
-                Stmt::While { body, .. } | Stmt::Loop { body } => {
-                    if let Some(found) = find_declaring(body, name, binding_init) {
-                        return Some(found);
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
-    }
     if let Some(declaring) = find_declaring(block, name, binding_init) {
         if std::ptr::eq(declaring, block) && tail_is_return {
             walk.tail_position = Position::Return;
