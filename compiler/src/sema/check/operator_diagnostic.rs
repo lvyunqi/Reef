@@ -154,6 +154,19 @@ pub(super) fn bad_unary_operand(
     )
 }
 
+/// The inputs of `rewrite_statement_alternative()`: the help text, the
+/// surrounding context and the facts the rewrite reads.
+struct StatementAlternative<'a> {
+    help: &'a str,
+    context: Context,
+    result: HType,
+    lhs_unit_wrapped: bool,
+    rhs_unit_wrapped: bool,
+    operand_type: Option<HType>,
+    base_names_sibling: bool,
+    has_statement_alternative: bool,
+}
+
 /// A binary-operand help after its statement alternative is rewritten for
 /// the surrounding position.
 struct RewrittenHelp {
@@ -171,18 +184,22 @@ struct RewrittenHelp {
 /// with a value, and a unit tail or initializer must still receive a
 /// complete value. `base_names_sibling` says whether the unrewritten help
 /// already names the other operand or both operands; the rewritten help can
-/// add such a clause itself. Returns the rewritten help, whether the
-/// position's final step is already included, and whether the help names
-/// replacing the sibling operand.
-fn rewrite_statement_alternative(
-    help: &str,
-    context: Context,
-    result: HType,
-    lhs_unit_wrapped: bool,
-    rhs_unit_wrapped: bool,
-    operand_type: Option<HType>,
-    base_names_sibling: bool,
-) -> RewrittenHelp {
+/// add such a clause itself. `has_statement_alternative` is whether the
+/// help carries that alternative at all, so a help without it is returned
+/// unchanged without scanning the sentence. Returns the rewritten help,
+/// whether the position's final step is already included, and whether the
+/// help names replacing the sibling operand.
+fn rewrite_statement_alternative(alternative: StatementAlternative<'_>) -> RewrittenHelp {
+    let StatementAlternative {
+        help,
+        context,
+        result,
+        lhs_unit_wrapped,
+        rhs_unit_wrapped,
+        operand_type,
+        base_names_sibling,
+        has_statement_alternative,
+    } = alternative;
     // Keep the raw context: an annotated initializer's dedicated arm is only
     // reachable without normalizing it to `Expected` first.
     let unwrap = if lhs_unit_wrapped || rhs_unit_wrapped {
@@ -300,7 +317,7 @@ fn rewrite_statement_alternative(
         },
         _ => (String::new(), false, false),
     };
-    if replacement.is_empty() {
+    if replacement.is_empty() || !has_statement_alternative {
         return RewrittenHelp {
             help: help.to_string(),
             handled_step: false,
@@ -320,12 +337,9 @@ fn rewrite_statement_alternative(
             "or call the functions as separate statements instead.",
             &plural,
         );
-    // A replacement that matched no statement alternative did not add the
-    // position's final step, so the caller must still append it.
-    let applied = rewritten != help;
     RewrittenHelp {
-        handled_step: handled_step && applied,
-        names_sibling: base_names_sibling || (applied && replacement_names_sibling),
+        handled_step,
+        names_sibling: base_names_sibling || replacement_names_sibling,
         help: rewritten,
     }
 }
@@ -349,16 +363,17 @@ fn statement_operand_type(op: BinOp, lhs: HType, rhs: HType) -> Option<HType> {
 
 /// The help for a binary operator whose operands do not match its rule
 /// while its own result fits the surrounding position: an edit that fixes
-/// the operands and keeps the result type, and whether the help already
-/// names replacing the other operand (or both operands) of an enclosing
-/// comparison.
+/// the operands and keeps the result type, whether the help already names
+/// replacing the other operand (or both operands) of an enclosing
+/// comparison, and whether the help carries the "or call the function as a
+/// separate statement instead" alternative.
 fn binary_operand_help(
     op: BinOp,
     lhs: HType,
     rhs: HType,
     context: Context,
     required: Option<HType>,
-) -> (String, bool) {
+) -> (String, bool, bool) {
     let unit_operand = lhs == HType::Unit || rhs == HType::Unit;
     let both_unit = lhs == HType::Unit && rhs == HType::Unit;
     let mixed = !unit_operand && lhs != rhs;
@@ -370,6 +385,7 @@ fn binary_operand_help(
                 (
                 "the operator needs two `Int` operands: replace both `()` operands with `Int` expressions, or call the functions as separate statements instead.".to_string(),
                 false,
+                true,
             )
             } else if unit_operand
                 && (lhs != HType::Unit && lhs != HType::Int
@@ -377,6 +393,7 @@ fn binary_operand_help(
             {
                 (
                 "the operator needs two `Int` operands: replace the `()` operand with an `Int` expression and the other operand with an `Int` expression, or call the function as a separate statement instead.".to_string(),
+                true,
                 true,
             )
             } else if unit_operand {
@@ -389,11 +406,13 @@ fn binary_operand_help(
                     (
                     "replace the `()` operand with an `Int` expression and print the result in a statement; or call the function as a separate statement instead.".to_string(),
                     false,
+                    true,
                 )
                 } else {
                     (
                     "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.".to_string(),
                     false,
+                    true,
                 )
                 }
             } else if mixed {
@@ -401,6 +420,7 @@ fn binary_operand_help(
                     "make both operands `Int`; no operator in M1 accepts an `Int` and a `Bool` together."
                         .to_string(),
                     true,
+                    false,
                 )
             } else if both_bool {
                 // Comparing two Bool values with `==` would produce a Bool,
@@ -412,12 +432,14 @@ fn binary_operand_help(
                     "write `==` or `!=` to compare the two `Bool` values, or replace both operands with `Int` values to do arithmetic."
                         .to_string(),
                     true,
+                    false,
                 )
                 } else {
                     (
                     "replace both operands with `Int` values; arithmetic produces an `Int`, not a `Bool`."
                         .to_string(),
                     true,
+                    false,
                 )
                 }
             } else {
@@ -425,6 +447,7 @@ fn binary_operand_help(
                     "change both operands to `Int`; arithmetic is defined on `Int` only."
                         .to_string(),
                     true,
+                    false,
                 )
             }
         }
@@ -433,10 +456,12 @@ fn binary_operand_help(
                 (
                 "the operator compares two `Int` operands: replace both `()` operands with `Int` expressions, or call the functions as separate statements instead.".to_string(),
                 false,
+                true,
             )
             } else if unit_operand && (lhs == HType::Bool || rhs == HType::Bool) {
                 (
                 "replace the `()` operand with an `Int` expression and the other operand with an `Int` expression; a comparison compares two `Int` values, or call the function as a separate statement instead.".to_string(),
+                true,
                 true,
             )
             } else if unit_operand {
@@ -449,23 +474,27 @@ fn binary_operand_help(
                     (
                     "replace the `()` operand with an `Int` expression and print the result in a statement; or call the function as a separate statement instead.".to_string(),
                     false,
+                    true,
                 )
                 } else {
                     (
                     "replace the `()` operand with an `Int` expression, or call the function as a separate statement instead.".to_string(),
                     false,
+                    true,
                 )
                 }
             } else if mixed {
                 (
                 "make both operands `Int`; no operator in M1 accepts an `Int` and a `Bool` together.".to_string(),
                 true,
+                false,
             )
             } else {
                 (
                     "change both operands to `Int`; a comparison compares two `Int` values."
                         .to_string(),
                     true,
+                    false,
                 )
             }
         }
@@ -474,6 +503,7 @@ fn binary_operand_help(
                 (
                 "the operator needs two `Bool` operands: replace both `()` operands with `Bool` expressions, or call the functions as separate statements instead.".to_string(),
                 false,
+                true,
             )
             } else if unit_operand
                 && (lhs != HType::Unit && lhs != HType::Bool
@@ -482,15 +512,18 @@ fn binary_operand_help(
                 (
                 "the operator needs two `Bool` operands: replace the `()` operand with a `Bool` expression and the other operand with a comparison such as `0 < 1`, or call the function as a separate statement instead.".to_string(),
                 true,
+                true,
             )
             } else if unit_operand {
                 (
                 "replace the `()` operand with a `Bool` expression, or call the function as a separate statement instead.".to_string(),
                 false,
+                true,
             )
             } else if both_int {
                 (
                 "compare the two `Int` values, as in `0 < 1`, to produce the `Bool` operands instead.".to_string(),
+                false,
                 false,
             )
             } else {
@@ -498,6 +531,7 @@ fn binary_operand_help(
                 "make both operands `Bool`; a comparison such as `0 < 1` produces a `Bool` from an `Int`."
                     .to_string(),
                 true,
+                false,
             )
             }
         }
@@ -509,6 +543,7 @@ fn binary_operand_help(
                         operand_article(lhs)
                     ),
                     false,
+                    true,
                 )
             } else if unit_operand && (rhs == HType::Int || rhs == HType::Bool) {
                 (
@@ -517,26 +552,31 @@ fn binary_operand_help(
                         operand_article(rhs)
                     ),
                     false,
+                    true,
                 )
             } else if both_unit {
                 (
                 "replace both `()` operands with expressions of the same type, either `Int` or `Bool`, or call the functions as separate statements instead.".to_string(),
                 false,
+                true,
             )
             } else if unit_operand {
                 (
                 "replace the `()` operand with an `Int` or `Bool` expression, or call the function as a separate statement instead.".to_string(),
                 false,
+                true,
             )
             } else if mixed {
                 (
                 "make both operands the same type, either `Int` or `Bool`; no operator in M1 accepts an `Int` and a `Bool` together.".to_string(),
                 true,
+                false,
             )
             } else {
                 (
                     "change both operands to the same type, either `Int` or `Bool`.".to_string(),
                     true,
+                    false,
                 )
             }
         }
@@ -620,7 +660,7 @@ fn binary_operand_result_help(
     // Whether the help already names replacing the other operand or
     // both operands is decided by the branch that writes it, so a
     // later step reads the fact instead of the sentence.
-    let (help, names_sibling) = if needed == HType::Unit {
+    let (help, names_sibling, has_alternative) = if needed == HType::Unit {
         // The operator's result cannot be a unit value: fix the
         // operands and then perform the position's step (print the
         // result in a statement, or write `return;` after printing).
@@ -638,12 +678,13 @@ fn binary_operand_result_help(
             BinOp::And | BinOp::Or => "make both operands `Bool`",
             BinOp::Eq | BinOp::Ne => "make both operands the same type, either `Int` or `Bool`",
         };
-        (join_step(&format!("{fix}, then"), step), true)
+        (join_step(&format!("{fix}, then"), step), true, false)
     } else if result == HType::Bool {
         (
             format!(
                 "`{symbol}` produces a `Bool`, but an `Int` value is required here, so write an `Int` expression instead."
             ),
+            false,
             false,
         )
     } else if result == HType::Int
@@ -670,18 +711,21 @@ fn binary_operand_result_help(
                 "{fix}, then print the result in a statement, because the block's value must be `()`."
             ),
             true,
+            false,
         )
     } else if both_bool {
         (
             "write `==` or `!=` to compare the two `Bool` values, or replace both operands with `Int` values and compare the result, as in `1 + 0 > 0`."
                 .to_string(),
             true,
+            false,
         )
     } else if both_unit {
         (
             "replace both `()` operands with `Int` expressions and compare the result, as in `1 + 0 > 0`, or call the functions as separate statements instead."
                 .to_string(),
             false,
+            true,
         )
     } else if unit_operand
         && (lhs != HType::Unit && lhs != HType::Int || rhs != HType::Unit && rhs != HType::Int)
@@ -690,12 +734,14 @@ fn binary_operand_result_help(
             "replace the `()` operand with an `Int` expression and the other operand with an `Int` expression, then compare the result, as in `1 + 0 > 0`, or call the function as a separate statement instead."
                 .to_string(),
             true,
+            true,
         )
     } else if unit_operand {
         (
             "replace the `()` operand with an `Int` expression and compare the result, as in `1 + 0 > 0`, or call the function as a separate statement instead."
                 .to_string(),
             false,
+            true,
         )
     } else {
         (
@@ -703,18 +749,20 @@ fn binary_operand_result_help(
                 "make both operands `Int` and compare the result, as in `1 + 0 > 0`; `{symbol}` produces an `Int`, so compare it to get a `Bool`."
             ),
             true,
+            false,
         )
     };
     let operand_type = statement_operand_type(op, lhs, rhs);
-    let rewritten = rewrite_statement_alternative(
-        &help,
+    let rewritten = rewrite_statement_alternative(StatementAlternative {
+        help: &help,
         context,
         result,
-        lhs == HType::Unit && lhs_wrapped,
-        rhs == HType::Unit && rhs_wrapped,
+        lhs_unit_wrapped: lhs == HType::Unit && lhs_wrapped,
+        rhs_unit_wrapped: rhs == HType::Unit && rhs_wrapped,
         operand_type,
-        names_sibling,
-    );
+        base_names_sibling: names_sibling,
+        has_statement_alternative: has_alternative,
+    });
     Diagnostic::new(
         codes::E1104,
         location,
@@ -776,22 +824,24 @@ pub(super) fn bad_binary_operands(operands: BinaryOperands, context: Context) ->
     // The operands do not match the operator's own rule and the result type
     // is fine for the position: the help names an edit that fixes the
     // operands and keeps the result type.
-    let (help, names_sibling) = binary_operand_help(op, lhs, rhs, context, required);
+    let (help, names_sibling, has_alternative) =
+        binary_operand_help(op, lhs, rhs, context, required);
     // The operand edit alone can still leave a wrong result type for the
     // surrounding position: a comparison in a unit tail produces `Bool`, and
     // a condition needs a complete condition after moving a call to a
     // statement. The statement alternative is completed
     // first so it fills the hole it leaves and carries the final step.
     let operand_type = statement_operand_type(op, lhs, rhs);
-    let rewritten = rewrite_statement_alternative(
-        &help,
+    let rewritten = rewrite_statement_alternative(StatementAlternative {
+        help: &help,
         context,
         result,
-        lhs == HType::Unit && lhs_wrapped,
-        rhs == HType::Unit && rhs_wrapped,
+        lhs_unit_wrapped: lhs == HType::Unit && lhs_wrapped,
+        rhs_unit_wrapped: rhs == HType::Unit && rhs_wrapped,
         operand_type,
-        names_sibling,
-    );
+        base_names_sibling: names_sibling,
+        has_statement_alternative: has_alternative,
+    });
     let mut help = rewritten.help;
     if !rewritten.handled_step
         && let Some((needed, kind)) = outer_value_need(context)
