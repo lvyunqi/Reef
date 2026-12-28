@@ -572,16 +572,7 @@ impl Parser<'_> {
         // `print` is a keyword, but declaring `fn print` is a semantic error
         // (E1003 at the name), not a syntax error, so accept it here.
         if self.peek().kind == TokenKind::Eof {
-            let sample = self.fresh_function_name();
-            return Err(Diagnostic::new(
-                codes::E0201,
-                self.peek().location,
-                "expected a function name, found end of file",
-                "the grammar of Reef does not allow this token here.",
-                format!(
-                    "write a function name such as `{sample}`, then `() {{ }}` for its parameter list and body at the end of the file."
-                ),
-            ));
+            return Err(self.function_name_eof());
         }
         let (name, name_loc) = match self.identifier(Expected::plain("a function name")) {
             Ok(named) => named,
@@ -593,20 +584,7 @@ impl Parser<'_> {
             Err(diagnostic) => return Err(diagnostic),
         };
         if self.peek().kind == TokenKind::Eof {
-            return Err(Diagnostic::new(
-                codes::E0201,
-                self.peek().location,
-                "expected `(` after the function name, found end of file",
-                "the grammar of Reef does not allow this token here.",
-                if name == "print" {
-                    "rename the function away from the reserved builtin `print` and write `() { }` after the new name at the end of the file."
-                        .to_string()
-                } else {
-                    format!(
-                        "write `() {{ }}` after the function name at the end of the file; `{name}` still needs a parameter list and a body."
-                    )
-                },
-            ));
+            return Err(self.function_signature_open_eof(&name));
         }
         self.expect(
             &TokenKind::LParen,
@@ -626,20 +604,7 @@ impl Parser<'_> {
         let return_type = if self.peek().kind == TokenKind::Arrow {
             self.bump();
             if is_main && self.peek().kind == TokenKind::Eof {
-                let what = if has_parameters {
-                    "remove the parameter list and the `->` return type"
-                } else {
-                    "remove the `->` return type"
-                };
-                return Err(Diagnostic::new(
-                    codes::E0201,
-                    self.peek().location,
-                    "expected a type, `Int` or `Bool`, found end of file",
-                    "the grammar of Reef does not allow this token here.",
-                    format!(
-                        "{what} at the end of the file and write `fn main() {{ }}`; `main` takes no parameters and declares no return type."
-                    ),
-                ));
+                return Err(self.main_return_type_eof(has_parameters));
             }
             Some(self.return_type_name()?)
         } else {
@@ -653,22 +618,7 @@ impl Parser<'_> {
             && self.peek().kind == TokenKind::Eof
             && (has_parameters || return_type.is_some())
         {
-            let what = if has_parameters && return_type.is_some() {
-                "remove the parameter list and the `->` return type"
-            } else if has_parameters {
-                "remove the parameter list"
-            } else {
-                "remove the `->` return type"
-            };
-            return Err(Diagnostic::new(
-                codes::E0201,
-                self.peek().location,
-                "expected `{` to start a block, found end of file",
-                "the grammar of Reef does not allow this token here.",
-                format!(
-                    "{what} at the end of the file and write `fn main() {{ }}`; `main` takes no parameters and declares no return type."
-                ),
-            ));
+            return Err(self.main_body_open_eof(has_parameters, return_type.is_some()));
         }
         // The body sentinel is only owed until the body block starts; the
         // block itself records its own closing brace.

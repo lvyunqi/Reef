@@ -1034,6 +1034,84 @@ impl Parser<'_> {
         None
     }
 
+    /// The end-of-file diagnostic for a function name cut off right after
+    /// `fn`: the sample names a fresh name, the parameter list and body.
+    pub(super) fn function_name_eof(&self) -> Diagnostic {
+        let sample = self.fresh_function_name();
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected a function name, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            format!(
+                "write a function name such as `{sample}`, then `() {{ }}` for its parameter list and body at the end of the file."
+            ),
+        )
+    }
+
+    /// The end-of-file diagnostic for a function name whose `(` is missing
+    /// at the end of the file.
+    pub(super) fn function_signature_open_eof(&self, name: &str) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected `(` after the function name, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            if name == "print" {
+                "rename the function away from the reserved builtin `print` and write `() { }` after the new name at the end of the file."
+                    .to_string()
+            } else {
+                format!(
+                    "write `() {{ }}` after the function name at the end of the file; `{name}` still needs a parameter list and a body."
+                )
+            },
+        )
+    }
+
+    /// The end-of-file diagnostic for a `main` return type cut off right
+    /// after `->`.
+    pub(super) fn main_return_type_eof(&self, has_parameters: bool) -> Diagnostic {
+        let what = if has_parameters {
+            "remove the parameter list and the `->` return type"
+        } else {
+            "remove the `->` return type"
+        };
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected a type, `Int` or `Bool`, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            format!(
+                "{what} at the end of the file and write `fn main() {{ }}`; `main` takes no parameters and declares no return type."
+            ),
+        )
+    }
+
+    /// The end-of-file diagnostic for a `main` whose body `{` is missing
+    /// after parameters or a return type.
+    pub(super) fn main_body_open_eof(
+        &self,
+        has_parameters: bool,
+        has_return_type: bool,
+    ) -> Diagnostic {
+        let what = if has_parameters && has_return_type {
+            "remove the parameter list and the `->` return type"
+        } else if has_parameters {
+            "remove the parameter list"
+        } else {
+            "remove the `->` return type"
+        };
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected `{` to start a block, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            format!(
+                "{what} at the end of the file and write `fn main() {{ }}`; `main` takes no parameters and declares no return type."
+            ),
+        )
+    }
+
     /// The removal edit for an illegal `main` signature at end of file.
     pub(super) fn main_signature_removal(&self) -> &'static str {
         if self.function_main_has_parameters && self.function_main_has_return_type {
