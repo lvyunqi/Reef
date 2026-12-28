@@ -492,6 +492,12 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `unit_call_value_step()` in `parser/argument_help.rs` returns a
+  `UnitCallStep` struct, with `unit_call_step()` and
+  `unit_call_return_step()` sharing the return-value fallback, so
+  `eof_unit_argument_list_help()` and `overfull_argument_list_help()` take
+  the closing clause and remainder from the struct instead of editing or
+  splitting the sentence (rendered help unchanged).
 - `wrong_argument_operand_cut()`'s branches moved into
   `wrong_argument_wanted_help()`, `wrong_argument_unit_peer_help()`,
   `wrong_argument_typed_peer_help()` and `wrong_argument_no_peer_help()` in

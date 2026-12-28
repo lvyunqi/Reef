@@ -1882,6 +1882,13 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `unit_call_value_step()` in `parser/argument_help.rs` returns a
+  `UnitCallStep` struct (closing clause, remainder, replacement flag) and
+  `unit_call_step()` / `unit_call_return_step()` share the return-value
+  fallback, so `eof_unit_argument_list_help()` no longer calls `replacen()`
+  on the rendered step and `overfull_argument_list_help()` no longer splits
+  the text to recover the remainder (rendered help unchanged).
+
 - `wrong_argument_operand_cut()` in `sema/check/name_diagnostic.rs`
   delegates to `wrong_argument_wanted_help()`,
   `wrong_argument_unit_peer_help()`, `wrong_argument_typed_peer_help()` and
