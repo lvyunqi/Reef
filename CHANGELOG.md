@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `primary()` in `parser/expressions.rs` delegates its `Print`, `Ident`
+  and `LParen` arms to `primary_print()`, `primary_ident()` and
+  `primary_group()`, leaving the entry the literals and the unknown-token
+  error (pure move, behavior unchanged).
+
 - `scan_function_signatures()` in `parser/mod.rs` delegates one
   declaration to `scan_signature()`, its parameter list to
   `scan_parameters()`, its return type to `scan_return_type()` and its body

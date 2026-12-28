@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `primary()`'s `Print`, `Ident` and `LParen` arms moved into
+  `primary_print()`, `primary_ident()` and `primary_group()` in
+  `parser/expressions.rs` (pure move, behavior unchanged).
 - `scan_function_signatures()` in `parser/mod.rs` delegates one declaration
   to `scan_signature()`, `scan_parameters()`, `scan_return_type()` and
   `skip_block_body()` (pure move, behavior unchanged).

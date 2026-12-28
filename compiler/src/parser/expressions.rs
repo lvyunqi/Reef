@@ -287,7 +287,7 @@ impl Parser<'_> {
         Ok((expr, count + operand_height))
     }
 
-    fn primary(&mut self) -> Result<(Expr, u32), Diagnostic> {
+    pub(super) fn primary(&mut self) -> Result<(Expr, u32), Diagnostic> {
         let token = self.peek().clone();
         let location = token.location;
         match token.kind {
@@ -331,89 +331,105 @@ impl Parser<'_> {
                     0,
                 ))
             }
-            TokenKind::Print => {
-                self.bump();
-                if self.peek().kind == TokenKind::Eof {
-                    return Err(self.print_keyword_eof());
-                }
-                self.expect(&TokenKind::LParen, Expected::plain("`(` after `print`"))?;
-                let (args, height) = self.arguments("print")?;
-                Ok((
-                    Expr {
-                        kind: ExprKind::Print {
-                            kw_loc: location,
-                            args,
-                        },
-                        location,
-                    },
-                    height,
-                ))
-            }
-            TokenKind::Ident(name) => {
-                self.bump();
-                if self.peek().kind == TokenKind::LParen {
-                    self.bump();
-                    let (args, height) = self.arguments(&name)?;
-                    Ok((
-                        Expr {
-                            location,
-                            kind: ExprKind::Call {
-                                name,
-                                callee_loc: location,
-                                args,
-                            },
-                        },
-                        height,
-                    ))
-                } else {
-                    Ok((
-                        Expr {
-                            location,
-                            kind: ExprKind::Var {
-                                name,
-                                name_loc: location,
-                            },
-                        },
-                        0,
-                    ))
-                }
-            }
-            TokenKind::LParen => {
-                self.bump();
-                self.open_closers.push(Closer::GroupParen);
-                let parsed = self.expression_at(location, true);
-                let closed = match parsed {
-                    Ok((inner, inner_height)) => {
-                        if self.peek().kind == TokenKind::Eof
-                            && let Some(diagnostic) = self.group_close_eof(&inner)
-                        {
-                            self.open_closers.pop();
-                            return Err(diagnostic);
-                        }
-                        match self.expect(
-                            &TokenKind::RParen,
-                            Expected::naming(
-                                "`)` to close the parenthesised expression",
-                                NamedCloser::Paren,
-                            ),
-                        ) {
-                            Ok(_) => Ok((inner, inner_height)),
-                            Err(diagnostic) => Err(diagnostic),
-                        }
-                    }
-                    Err(diagnostic) => Err(diagnostic),
-                };
-                self.open_closers.pop();
-                let (inner, inner_height) = closed?;
-                Ok((
-                    Expr {
-                        location,
-                        kind: ExprKind::Paren(Box::new(inner)),
-                    },
-                    1 + inner_height,
-                ))
-            }
+            TokenKind::Print => self.primary_print(location),
+            TokenKind::Ident(name) => self.primary_ident(location, name),
+            TokenKind::LParen => self.primary_group(location),
             _ => Err(self.unexpected(Expected::plain("an expression"))),
         }
+    }
+
+    /// Parses a `print` expression starting at the `print` keyword token.
+    fn primary_print(&mut self, location: Location) -> Result<(Expr, u32), Diagnostic> {
+        self.bump();
+        if self.peek().kind == TokenKind::Eof {
+            return Err(self.print_keyword_eof());
+        }
+        self.expect(&TokenKind::LParen, Expected::plain("`(` after `print`"))?;
+        let (args, height) = self.arguments("print")?;
+        Ok((
+            Expr {
+                kind: ExprKind::Print {
+                    kw_loc: location,
+                    args,
+                },
+                location,
+            },
+            height,
+        ))
+    }
+
+    /// Parses a name expression: a call when `(` follows, else a variable
+    /// reference.
+    fn primary_ident(
+        &mut self,
+        location: Location,
+        name: String,
+    ) -> Result<(Expr, u32), Diagnostic> {
+        self.bump();
+        if self.peek().kind == TokenKind::LParen {
+            self.bump();
+            let (args, height) = self.arguments(&name)?;
+            Ok((
+                Expr {
+                    location,
+                    kind: ExprKind::Call {
+                        name,
+                        callee_loc: location,
+                        args,
+                    },
+                },
+                height,
+            ))
+        } else {
+            Ok((
+                Expr {
+                    location,
+                    kind: ExprKind::Var {
+                        name,
+                        name_loc: location,
+                    },
+                },
+                0,
+            ))
+        }
+    }
+
+    /// Parses a parenthesised group: the inner expression runs with a group
+    /// closer pushed, and the group's closing `)` is consumed before the
+    /// closer is popped.
+    fn primary_group(&mut self, location: Location) -> Result<(Expr, u32), Diagnostic> {
+        self.bump();
+        self.open_closers.push(Closer::GroupParen);
+        let parsed = self.expression_at(location, true);
+        let closed = match parsed {
+            Ok((inner, inner_height)) => {
+                if self.peek().kind == TokenKind::Eof
+                    && let Some(diagnostic) = self.group_close_eof(&inner)
+                {
+                    self.open_closers.pop();
+                    return Err(diagnostic);
+                }
+                match self.expect(
+                    &TokenKind::RParen,
+                    Expected::naming(
+                        "`)` to close the parenthesised expression",
+                        NamedCloser::Paren,
+                    ),
+                ) {
+                    Ok(_) => Ok((inner, inner_height)),
+                    Err(diagnostic) => Err(diagnostic),
+                }
+            }
+            Err(diagnostic) => Err(diagnostic),
+        };
+        self.open_closers.pop();
+        let (inner, inner_height) = closed?;
+        Ok((
+            Expr {
+                location,
+                kind: ExprKind::Paren(Box::new(inner)),
+            },
+            1 + inner_height,
+        ))
     }
 }
