@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `bare_return_in_value_function()` in `sema/check/diagnostic.rs` runs the
+  block flow pass once and reuses its result for the tail, recursion and
+  completion checks instead of calling `block_completes()` up to three
+  times on the same body. Behavior and diagnostics are unchanged.
+
 - `block_inner()` and `return_type_name()` in `parser/statements.rs` no
   longer build their end-of-file `E0201` diagnostics inline: a value tail
   cut off at end of file asks `value_tail_eof()` and a return type cut off

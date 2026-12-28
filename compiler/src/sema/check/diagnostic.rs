@@ -1001,10 +1001,12 @@ pub(super) fn bare_return_in_value_function(
 ) -> Diagnostic {
     // Removing the return type is a local edit only when no reachable tail,
     // other value return or recursive use would break in a unit function.
-    let tail_is_reachable = body.tail.is_some() && block_completes(body);
+    // One flow pass per body: every branch below asks whether the block can
+    // reach its closing brace, so the answer is computed once.
+    let completes = block_completes(body);
+    let tail_is_reachable = body.tail.is_some() && completes;
     let other_value_returns = block_has_value_return(body);
     let recursive = body_calls_own_name(body, name);
-    let completes = block_completes(body);
     let help = if tail_is_reachable || other_value_returns {
         if completes && !tail_is_reachable {
             // Fixing this bare return alone leaves the body able to reach its
@@ -1022,7 +1024,7 @@ pub(super) fn bare_return_in_value_function(
                 sample_value(return_type)
             )
         }
-    } else if recursive && block_completes(body) {
+    } else if recursive && completes {
         format!(
             "return a value of type `{}`, as in `return {};`, add a tail value of type `{}` before the closing brace on the completing path, and keep the return type because the recursive call in this function needs it.",
             return_type.name(),
@@ -1035,7 +1037,7 @@ pub(super) fn bare_return_in_value_function(
             return_type.name(),
             sample_value(return_type)
         )
-    } else if block_completes(body) {
+    } else if completes {
         "return a value on every completing path, or remove the return type so the function returns nothing and write `return;` without a value."
             .to_string()
     } else {
