@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `eof_trailing_comma_help()`'s argument-fix steps moved into
+  `eof_trailing_comma_argument_steps()` in `parser/argument_help.rs`, so the
+  trailing-comma completion reads as one sequence of named steps; behavior
+  and diagnostics are unchanged.
+
 - `Checker::infer()`'s `ExprKind::Call` arm moved into
   `Checker::check_call()` in `sema/check/checker.rs`, so expression
   inference keeps one arm per syntax kind and call checking (callee
