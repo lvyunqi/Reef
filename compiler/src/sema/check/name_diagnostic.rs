@@ -1454,7 +1454,7 @@ fn wrong_argument_count_control_help(
     context: Context,
 ) -> Option<String> {
     match context {
-        Context::Return(needed) => {
+        Context::Return(needed) => Some({
             if needed == HType::Unit {
                 // A unit function cannot return a call at all: after fixing
                 // the argument count, `return g();` would be E1105.
@@ -1472,8 +1472,8 @@ fn wrong_argument_count_control_help(
                     needed.name()
                 )
             }
-        }
-        Context::Tail(tail) => {
+        }),
+        Context::Tail(tail) => Some({
             if tail == HType::Unit {
                 format!("pass exactly {expected} argument{plural} to `{name}`.")
             } else if callee_return == tail {
@@ -1487,11 +1487,11 @@ fn wrong_argument_count_control_help(
                     tail.name()
                 )
             }
-        }
+        }),
         // A position that needs a value type can still reject the call after
         // its argument count is fixed, when the callee returns another type
         // (or unit); name that second step too.
-        Context::Condition => {
+        Context::Condition => Some({
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Bool {
                 format!("{call}.")
@@ -1505,7 +1505,7 @@ fn wrong_argument_count_control_help(
                     callee_return.name()
                 )
             }
-        }
+        }),
         _ => None,
     }
 }
@@ -1520,7 +1520,7 @@ fn wrong_argument_count_value_help(
     context: Context,
 ) -> Option<String> {
     match context {
-        Context::ExpectedInit(needed) if needed != HType::Unit => {
+        Context::ExpectedInit(needed) if needed != HType::Unit => Some({
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == needed {
                 format!("{call}.")
@@ -1537,8 +1537,8 @@ fn wrong_argument_count_value_help(
                     callee_return.name()
                 )
             }
-        }
-        Context::Expected(needed) if needed != HType::Unit => {
+        }),
+        Context::Expected(needed) if needed != HType::Unit => Some({
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == needed {
                 format!("{call}.")
@@ -1554,8 +1554,8 @@ fn wrong_argument_count_value_help(
                     callee_return.name()
                 )
             }
-        }
-        Context::Operand(wanted) => {
+        }),
+        Context::Operand(wanted) => Some({
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == wanted {
                 format!("{call}.")
@@ -1571,8 +1571,8 @@ fn wrong_argument_count_value_help(
                     callee_return.name()
                 )
             }
-        }
-        Context::Value | Context::Init => {
+        }),
+        Context::Value | Context::Init => Some({
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
                 format!(
@@ -1581,12 +1581,12 @@ fn wrong_argument_count_value_help(
             } else {
                 format!("{call}.")
             }
-        }
+        }),
         // An operand of an operator whose own result cannot satisfy the
         // surrounding position: an operand with the wrong type would still
         // fail the operator after the count is fixed, and the outer position
         // still needs its edit.
-        Context::Expected(HType::Unit) => {
+        Context::Expected(HType::Unit) => Some({
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
             if callee_return == HType::Unit {
                 format!("{call}.")
@@ -1596,7 +1596,7 @@ fn wrong_argument_count_value_help(
                     callee_return.name()
                 )
             }
-        }
+        }),
         // A discarded statement accepts any return type, and a value
         // position accepts any value type, so fixing the count is enough.
         _ => None,
