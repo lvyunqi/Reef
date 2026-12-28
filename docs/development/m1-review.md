@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `arguments()` in `parser/arguments.rs` delegates its per-argument slot
+  setup to `parse_argument()` and its separator handling to
+  `argument_separator()` (pure move, behavior unchanged).
 - `print_value_required_in()`'s typed value positions moved into
   `print_typed_value_required()` in `sema/check/diagnostic.rs` (pure move,
   behavior unchanged).

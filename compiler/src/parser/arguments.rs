@@ -50,29 +50,7 @@ impl Parser<'_> {
         }
         let mut tallest = 0u32;
         loop {
-            let slot = self.current_callee().and_then(|callee| {
-                let index = args.len();
-                self.declared.get(callee).and_then(|sig| {
-                    sig.params.get(index).map(|ty| match ty {
-                        Type::Int => HType::Int,
-                        Type::Bool => HType::Bool,
-                    })
-                })
-            });
-            self.constraints.push(Constraint {
-                required: slot,
-                origin: ConstraintOrigin::Argument,
-            });
-            if let Some(frame) = self.calls.last_mut() {
-                frame.argument_index = Some(args.len());
-                frame.arg_operand_mismatch = None;
-            }
-            let arg_result = self.expression_height();
-            if let Some(frame) = self.calls.last_mut() {
-                frame.argument_index = None;
-            }
-            self.constraints.pop();
-            let (arg, height) = match arg_result {
+            let (arg, height) = match self.parse_argument(args.len()) {
                 Ok(found) => found,
                 Err(diagnostic) => {
                     self.calls.pop();
@@ -89,37 +67,10 @@ impl Parser<'_> {
                     .push(frame.arg_operand_mismatch);
             }
             args.push(arg);
-            match self.peek().kind {
-                TokenKind::Comma => {
-                    self.bump();
-                    if self.peek().kind == TokenKind::Eof {
-                        let diagnostic = self.trailing_comma_eof(args.len());
-                        self.calls.pop();
-                        self.open_closers.pop();
-                        return Err(diagnostic);
-                    }
-                }
-                TokenKind::RParen => {
-                    self.bump();
-                    break;
-                }
-                _ => {
-                    let token = self.peek().clone();
-                    let diagnostic = if token.kind == TokenKind::Eof {
-                        self.argument_list_eof(args.len())
-                    } else {
-                        Diagnostic::new(
-                            codes::E0201,
-                            token.location,
-                            format!(
-                                "expected `,` or `)` after an argument, found {}",
-                                describe(&token.kind)
-                            ),
-                            "the grammar of Reef does not allow this token here.",
-                            "add `)` to close the argument list, or add `,` and another argument."
-                                .to_string(),
-                        )
-                    };
+            match self.argument_separator(args.len()) {
+                Ok(true) => {}
+                Ok(false) => break,
+                Err(diagnostic) => {
                     self.calls.pop();
                     self.open_closers.pop();
                     return Err(diagnostic);
@@ -129,5 +80,70 @@ impl Parser<'_> {
         self.calls.pop();
         self.open_closers.pop();
         Ok((args, 1 + tallest))
+    }
+
+    /// Parses one call argument at `index` with its parameter slot constraint
+    /// pushed and the frame's pending operand mismatch marked for the
+    /// expression. The caller pops the call frame and closer on error.
+    fn parse_argument(&mut self, index: usize) -> Result<(Expr, u32), Diagnostic> {
+        let slot = self.current_callee().and_then(|callee| {
+            self.declared.get(callee).and_then(|sig| {
+                sig.params.get(index).map(|ty| match ty {
+                    Type::Int => HType::Int,
+                    Type::Bool => HType::Bool,
+                })
+            })
+        });
+        self.constraints.push(Constraint {
+            required: slot,
+            origin: ConstraintOrigin::Argument,
+        });
+        if let Some(frame) = self.calls.last_mut() {
+            frame.argument_index = Some(index);
+            frame.arg_operand_mismatch = None;
+        }
+        let arg_result = self.expression_height();
+        if let Some(frame) = self.calls.last_mut() {
+            frame.argument_index = None;
+        }
+        self.constraints.pop();
+        arg_result
+    }
+
+    /// Consumes the separator after an argument: `,` continues the list, `)`
+    /// ends it, and anything else is the separator error. Returns `true` when
+    /// another argument follows.
+    fn argument_separator(&mut self, args_len: usize) -> Result<bool, Diagnostic> {
+        match self.peek().kind {
+            TokenKind::Comma => {
+                self.bump();
+                if self.peek().kind == TokenKind::Eof {
+                    return Err(self.trailing_comma_eof(args_len));
+                }
+                Ok(true)
+            }
+            TokenKind::RParen => {
+                self.bump();
+                Ok(false)
+            }
+            _ => {
+                let token = self.peek().clone();
+                Err(if token.kind == TokenKind::Eof {
+                    self.argument_list_eof(args_len)
+                } else {
+                    Diagnostic::new(
+                        codes::E0201,
+                        token.location,
+                        format!(
+                            "expected `,` or `)` after an argument, found {}",
+                            describe(&token.kind)
+                        ),
+                        "the grammar of Reef does not allow this token here.",
+                        "add `)` to close the argument list, or add `,` and another argument."
+                            .to_string(),
+                    )
+                })
+            }
+        }
     }
 }

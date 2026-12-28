@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `arguments()` in `parser/arguments.rs` delegates one argument's slot
+  constraint and frame marking to `parse_argument()` and its separator
+  handling (`,`, `)`, bad token, end of file) to `argument_separator()`, so
+  the entry only manages the call frame around the loop (pure move, behavior
+  and diagnostics unchanged).
+
 - `print_value_required_in()` in `sema/check/diagnostic.rs` delegates its
   typed value positions (`ExpectedInit`, `Tail`, `Expected`, `Return`) to
   `print_typed_value_required()`, staying below 100 lines with the
