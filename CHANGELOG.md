@@ -1882,6 +1882,13 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `operand_diagnostic` builders in `sema/check/operator_diagnostic.rs`
+  carry the statement-alternative clause as an `Alternative` enum on
+  `OperandHelp` (the sentence body ends at the comma or semicolon), so
+  `rewrite_statement_alternative()` renders the clause or the position's
+  replacement from the enum instead of `.replace()`-ing the clause text out
+  of the sentence (rendered help unchanged).
+
 - `variable_called_as_function()` in `sema/check/name_diagnostic.rs`
   delegates its `Condition`, `Return`, `Expected`, `Operand`,
   `OperandSame` and `Tail` arms to `variable_called_condition()`,
