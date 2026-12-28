@@ -67,9 +67,9 @@ pub(super) fn bad_unary_operand(
         {
             // The enclosing operator needs another type of this expression:
             // fixing only this operand still leaves a wrong operand for it.
-            join_step(
+            continue_step(
                 &format!(
-                    "replace the `{symbol}` expression with an expression of type `{}`, then",
+                    "replace the `{symbol}` expression with an expression of type `{}`",
                     ty.name()
                 ),
                 &step,
@@ -82,15 +82,15 @@ pub(super) fn bad_unary_operand(
             } else {
                 ""
             };
-            join_step(
+            continue_step(
                 &format!(
-                    "replace the `()` operand with an expression of type `{wanted}`, or {unwrap}call the function as a separate statement first and use an expression of type `{wanted}` such as `{}` as the operand, then",
+                    "replace the `()` operand with an expression of type `{wanted}`, or {unwrap}call the function as a separate statement first and use an expression of type `{wanted}` such as `{}` as the operand",
                     sample_value(wanted_ty)
                 ),
                 &step,
             )
         } else {
-            join_step(&format!("change the operand to `{wanted}`, then"), &step)
+            continue_step(&format!("change the operand to `{wanted}`"), &step)
         }
     } else if unit_return {
         format!(
@@ -692,9 +692,9 @@ fn binary_operand_result_help(
         };
         let step = outer_need_step(kind, needed, outer_result, outer_source, outer_produces);
         let step = step.clause();
-        let replace = join_step(
+        let replace = continue_step(
             &format!(
-                "replace the `{symbol}` expression with {} instead, then",
+                "replace the `{symbol}` expression with {} instead",
                 operand_article(enclosing_wanted)
             ),
             step,
@@ -732,7 +732,7 @@ fn binary_operand_result_help(
             BinOp::And | BinOp::Or => "make both operands `Bool`",
             BinOp::Eq | BinOp::Ne => "make both operands the same type, either `Int` or `Bool`",
         };
-        (join_step(&format!("{fix}, then"), step), true, false)
+        (continue_step(fix, step), true, false)
     } else if result == HType::Bool {
         (
             format!(
@@ -906,7 +906,7 @@ pub(super) fn bad_binary_operands(operands: BinaryOperands, context: Context) ->
         let step = step.clause();
         let base = help.trim_end_matches('.');
         let base = base.strip_suffix(" instead").unwrap_or(base);
-        help = join_step(&format!("{base}, then"), step);
+        help = continue_step(base, step);
     }
     Diagnostic::new(
         codes::E1104,

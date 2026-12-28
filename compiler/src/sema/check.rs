@@ -370,21 +370,29 @@ fn outer_binary_operator(expr: &ast::Expr) -> Option<BinOp> {
 }
 
 /// Joins a leading clause and a trailing step clause into one sentence: an
-/// empty step adds nothing, and a base ending in `, then` keeps its
-/// connective, so no `, .` is left behind.
+/// empty step adds nothing and leaves the clause as its own sentence.
 fn join_step(base: &str, step: &str) -> String {
     let base = base.trim_end_matches('.');
     let step = step.trim();
     if step.is_empty() {
-        let without = base
-            .strip_suffix(", then")
-            .or_else(|| base.strip_suffix(" then"))
-            .unwrap_or(base);
-        format!("{without}.")
-    } else if base.ends_with(", then") || base.ends_with(" then") {
-        format!("{base} {step}.")
+        format!("{base}.")
     } else {
         format!("{base}, {step}.")
+    }
+}
+
+/// Joins a leading clause and the step that follows it with `, then`: an
+/// empty step drops the connective instead of leaving `, .` behind, and a
+/// non-empty one supplies the clause after it. The base carries no trailing
+/// connective; callers pick this or `join_step()` by structure rather than
+/// appending `, then` and letting the joiner read it back out of the text.
+fn continue_step(base: &str, step: &str) -> String {
+    let base = base.trim_end_matches('.');
+    let step = step.trim();
+    if step.is_empty() {
+        format!("{base}.")
+    } else {
+        format!("{base}, then {step}.")
     }
 }
 

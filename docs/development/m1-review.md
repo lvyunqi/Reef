@@ -492,6 +492,10 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `join_step()` no longer inspects the base for a trailing `, then`;
+  `continue_step()` joins a clause with its `, then` step from structure and
+  the operator builders stop passing dangling connectives (behavior
+  unchanged).
 - `rewrite_statement_alternative()`'s per-context replacement table moved
   into `statement_alternative()` and `value_alternative()` in
   `sema/check/operator_diagnostic.rs` (pure move, behavior unchanged).

@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `join_step()` in `sema/check.rs` no longer reads `, then` out of the
+  sentence text: a new `continue_step(base, step)` joins a clause and its
+  `, then` step from structure, and the operator builders pass bases without
+  a dangling connective (`continue_step` drops the connective only when the
+  step is empty). Diagnostics are unchanged.
+
 - `rewrite_statement_alternative()` in `sema/check/operator_diagnostic.rs`
   builds its replacement text in `statement_alternative()` and, for the
   unconstrained `Context::Value` case, `value_alternative()`; the entry
