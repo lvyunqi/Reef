@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `variable_called_as_function()`'s `Context::OperandCut` arm moved into
+  `variable_called_operand_cut()` in `sema/check/name_diagnostic.rs`, so the
+  called-variable help for an operator operand lives in one named helper;
+  behavior and diagnostics are unchanged.
+
 - `eof_trailing_comma_help()`'s argument-fix steps moved into
   `eof_trailing_comma_argument_steps()` in `parser/argument_help.rs`, so the
   trailing-comma completion reads as one sequence of named steps; behavior
