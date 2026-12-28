@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `visit_main_uses()` in `sema/check/main_signature.rs` delegates its
+  recursion to a `MainUseWalk` (`visit()`, `call_uses()`, `print_uses()`,
+  `unary_uses()`, `binary_uses()`), leaving the free function a constructor
+  and call (pure move, behavior and diagnostics unchanged).
+
 - `Walk::statement()` in `sema/check/binding_use.rs` delegates its `Let`
   and `Assign` arms to `let_statement()` and `assign_statement()`, leaving
   the entry a dispatch over the statement kinds (pure move, behavior and

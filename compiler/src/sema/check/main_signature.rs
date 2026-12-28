@@ -105,110 +105,98 @@ fn visit_main_uses(
     functions: &HashMap<String, usize>,
     program: &ast::Program,
 ) {
-    match &expr.kind {
-        ExprKind::Call { name, args, .. } => {
-            if name == "main" {
-                if !args.is_empty() {
-                    shape.with_arg = true;
-                }
-                // A discarded statement or an already compatible unit
-                // tail needs no replacement for the call's result.
-                match use_kind {
-                    Some(MainUse::Let(ty)) => shape.let_types.push(ty),
-                    Some(MainUse::Expr(ty)) => shape.expr_types.push(ty),
-                    None => {}
-                }
-            } else {
-                let param_types: Option<Vec<HType>> = functions.get(name.as_str()).map(|&index| {
-                    program.functions[index]
-                        .params
-                        .iter()
-                        .map(|p| main_param_type(p.ty))
-                        .collect()
-                });
-                for (i, arg) in args.iter().enumerate() {
-                    let ty = param_types.as_ref().and_then(|v| v.get(i).copied());
-                    visit_main_uses(
-                        arg,
-                        shape,
-                        Some(MainUse::Expr(ty)),
-                        locals,
-                        functions,
-                        program,
-                    );
-                }
+    let mut walk = MainUseWalk {
+        shape,
+        locals,
+        functions,
+        program,
+    };
+    walk.visit(expr, use_kind);
+}
+
+/// One `visit_main_uses()` recursion: the mutable shape being collected and
+/// the read-only program facts every recursive call shares.
+struct MainUseWalk<'a> {
+    shape: &'a mut MainCallShape,
+    locals: &'a VisibleScope,
+    functions: &'a HashMap<String, usize>,
+    program: &'a ast::Program,
+}
+
+impl MainUseWalk<'_> {
+    /// Visits `expr` under `use_kind`: dispatches on the expression kind.
+    fn visit(&mut self, expr: &ast::Expr, use_kind: Option<MainUse>) {
+        match &expr.kind {
+            ExprKind::Call { name, args, .. } => self.call_uses(name, args, use_kind),
+            ExprKind::Print { args, .. } => self.print_uses(args),
+            ExprKind::Paren(inner) => self.visit(inner, use_kind),
+            ExprKind::Unary { op, operand, .. } => self.unary_uses(*op, operand),
+            ExprKind::Binary { op, lhs, rhs, .. } => self.binary_uses(*op, lhs, rhs),
+            _ => {}
+        }
+    }
+
+    /// Visits a call expression: a `main` call records the type its position
+    /// consumes, and any other call visits its arguments with the callee's
+    /// parameter types.
+    fn call_uses(&mut self, name: &str, args: &[ast::Expr], use_kind: Option<MainUse>) {
+        if name == "main" {
+            if !args.is_empty() {
+                self.shape.with_arg = true;
+            }
+            // A discarded statement or an already compatible unit
+            // tail needs no replacement for the call's result.
+            match use_kind {
+                Some(MainUse::Let(ty)) => self.shape.let_types.push(ty),
+                Some(MainUse::Expr(ty)) => self.shape.expr_types.push(ty),
+                None => {}
+            }
+        } else {
+            let param_types: Option<Vec<HType>> = self.functions.get(name).map(|&index| {
+                self.program.functions[index]
+                    .params
+                    .iter()
+                    .map(|p| main_param_type(p.ty))
+                    .collect()
+            });
+            for (i, arg) in args.iter().enumerate() {
+                let ty = param_types.as_ref().and_then(|v| v.get(i).copied());
+                self.visit(arg, Some(MainUse::Expr(ty)));
             }
         }
-        ExprKind::Print { args, .. } => {
-            for arg in args {
-                visit_main_uses(
-                    arg,
-                    shape,
-                    Some(MainUse::Expr(None)),
-                    locals,
-                    functions,
-                    program,
-                );
-            }
+    }
+
+    /// Visits the arguments of a `print` call, each in an untyped position.
+    fn print_uses(&mut self, args: &[ast::Expr]) {
+        for arg in args {
+            self.visit(arg, Some(MainUse::Expr(None)));
         }
-        ExprKind::Paren(inner) => {
-            visit_main_uses(inner, shape, use_kind, locals, functions, program)
+    }
+
+    /// Visits the operand of a unary operator, which requires the operator's
+    /// result type.
+    fn unary_uses(&mut self, op: UnOp, operand: &ast::Expr) {
+        let ty = Some(HType::unary_result(op));
+        self.visit(operand, Some(MainUse::Expr(ty)));
+    }
+
+    /// Visits both operands of a binary operator: an equality operand takes
+    /// the sibling's syntactic type when that type is clear, and any other
+    /// operator requires its own operand type.
+    fn binary_uses(&mut self, op: BinOp, lhs: &ast::Expr, rhs: &ast::Expr) {
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            // An equality operand takes the sibling's type when that
+            // type is clear from syntax; an unknown sibling leaves
+            // the choice open but the operand is still consumed.
+            let lhs_type = syntactic_type(lhs, self.locals, self.functions, self.program);
+            let rhs_type = syntactic_type(rhs, self.locals, self.functions, self.program);
+            self.visit(lhs, Some(MainUse::Expr(rhs_type)));
+            self.visit(rhs, Some(MainUse::Expr(lhs_type)));
+        } else {
+            let ty = Some(HType::binary_operand(op));
+            self.visit(lhs, Some(MainUse::Expr(ty)));
+            self.visit(rhs, Some(MainUse::Expr(ty)));
         }
-        ExprKind::Unary { op, operand, .. } => {
-            let ty = Some(HType::unary_result(*op));
-            visit_main_uses(
-                operand,
-                shape,
-                Some(MainUse::Expr(ty)),
-                locals,
-                functions,
-                program,
-            );
-        }
-        ExprKind::Binary { op, lhs, rhs, .. } => {
-            if matches!(op, BinOp::Eq | BinOp::Ne) {
-                // An equality operand takes the sibling's type when that
-                // type is clear from syntax; an unknown sibling leaves
-                // the choice open but the operand is still consumed.
-                let lhs_type = syntactic_type(lhs, locals, functions, program);
-                let rhs_type = syntactic_type(rhs, locals, functions, program);
-                visit_main_uses(
-                    lhs,
-                    shape,
-                    Some(MainUse::Expr(rhs_type)),
-                    locals,
-                    functions,
-                    program,
-                );
-                visit_main_uses(
-                    rhs,
-                    shape,
-                    Some(MainUse::Expr(lhs_type)),
-                    locals,
-                    functions,
-                    program,
-                );
-            } else {
-                let ty = Some(HType::binary_operand(*op));
-                visit_main_uses(
-                    lhs,
-                    shape,
-                    Some(MainUse::Expr(ty)),
-                    locals,
-                    functions,
-                    program,
-                );
-                visit_main_uses(
-                    rhs,
-                    shape,
-                    Some(MainUse::Expr(ty)),
-                    locals,
-                    functions,
-                    program,
-                );
-            }
-        }
-        _ => {}
     }
 }
 
