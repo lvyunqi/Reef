@@ -377,6 +377,9 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `enclosing_operand_step()`'s `Context::OperandCut` arm moved into
+  `enclosing_operand_cut_step()` in `sema/check/operand_context.rs` (pure
+  move, behavior unchanged).
 - `bad_binary_operands()`'s result-mismatch block moved into
   `binary_operand_result_help()` in `sema/check/operator_diagnostic.rs` (pure
   move, behavior unchanged).

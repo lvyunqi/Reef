@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `enclosing_operand_step()`'s `Context::OperandCut` arm moved into
+  `enclosing_operand_cut_step()` in `sema/check/operand_context.rs`, so the
+  enclosing operand-cut help lives in one named helper; behavior and
+  diagnostics are unchanged.
+
 - `bad_binary_operands()`'s result-mismatch block moved into
   `binary_operand_result_help()` in `sema/check/operator_diagnostic.rs`,
   while the operand-fix help stays in `binary_operand_help()`; behavior and
