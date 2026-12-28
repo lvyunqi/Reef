@@ -1886,6 +1886,14 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- The end-of-file completion for a call cut off right after its opening `(`
+  on a callee that declares no parameters now records the closing `)` and
+  the owed closers as a `RepairAction::Append`, so the action and the
+  sentence come from one computation there too. A call that still owes a
+  parameter, or one whose result needs a position step, stays prose-only
+  because an append alone would not make it legal; rendered help is
+  unchanged.
+
 - `parser/eof.rs` no longer repeats the "lowercase the sentence's first letter
   and put a replacement prefix before it" block three times: a shared
   `prefixed_sentence()` helper is used by `eof_grouped_value_help()`,
