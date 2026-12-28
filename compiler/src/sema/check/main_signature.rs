@@ -6,6 +6,7 @@
 //! to name the calls that the signature edit also changes.
 
 use super::flow::collect_param_uses;
+use super::scope::VisibleScope;
 use super::*;
 
 #[cfg(test)]
@@ -55,7 +56,7 @@ enum MainUse {
 /// no known type hides the outer name rather than falling through to it.
 pub(super) fn syntactic_type(
     expr: &ast::Expr,
-    locals: &[(String, Option<HType>)],
+    locals: &VisibleScope,
     functions: &HashMap<String, usize>,
     program: &ast::Program,
 ) -> Option<HType> {
@@ -65,7 +66,7 @@ pub(super) fn syntactic_type(
         ast::ExprKind::Paren(inner) => syntactic_type(inner, locals, functions, program),
         ast::ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
         ast::ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
-        ast::ExprKind::Var { name, .. } => visible_local_type(locals, name),
+        ast::ExprKind::Var { name, .. } => locals.lookup(name),
         ast::ExprKind::Call { name, .. } => functions.get(name.as_str()).and_then(|&index| {
             program.functions[index].return_type.map(|ty| match ty {
                 ast::Type::Int => HType::Int,
@@ -80,24 +81,8 @@ pub(super) fn syntactic_type(
 /// `main_call_shape` and the binding-use walk so both resolve an assignment
 /// target the same way: `locals` is the visible scope, innermost last, and
 /// a shadowing binding with no known type hides the outer name.
-pub(super) fn assignment_target_type(
-    locals: &[(String, Option<HType>)],
-    name: &str,
-) -> Option<HType> {
-    visible_local_type(locals, name)
-}
-
-/// The type of the innermost visible binding named `name` in `locals`
-/// (innermost last); a shadowing binding with no known type hides the outer
-/// name rather than falling through to it. Shared by the syntactic type view
-/// and the assignment-target lookup so both resolve a variable the same
-/// way.
-pub(super) fn visible_local_type(locals: &[(String, Option<HType>)], name: &str) -> Option<HType> {
-    locals
-        .iter()
-        .rev()
-        .find(|(local, _)| local == name)
-        .and_then(|(_, ty)| *ty)
+pub(super) fn assignment_target_type(locals: &VisibleScope, name: &str) -> Option<HType> {
+    locals.lookup(name)
 }
 
 /// The value type an annotation on a `main` parameter or return names,
@@ -116,7 +101,7 @@ fn visit_main_uses(
     expr: &ast::Expr,
     shape: &mut MainCallShape,
     use_kind: Option<MainUse>,
-    locals: &[(String, Option<HType>)],
+    locals: &VisibleScope,
     functions: &HashMap<String, usize>,
     program: &ast::Program,
 ) {
@@ -235,7 +220,7 @@ fn visit_main_uses(
 fn walk_main_uses(
     block: &ast::Block,
     shape: &mut MainCallShape,
-    scope_in: &[(String, Option<HType>)],
+    scope_in: &VisibleScope,
     functions: &HashMap<String, usize>,
     program: &ast::Program,
     tail_consumed: bool,
@@ -244,7 +229,7 @@ fn walk_main_uses(
     // Bindings visible in this block: the enclosing scope plus each `let`
     // as it is passed. A `let` initializer is visited before its own
     // binding is added, so `let x = x;` reads the earlier binding.
-    let mut scope: Vec<(String, Option<HType>)> = scope_in.to_vec();
+    let mut scope = scope_in.clone();
     // A name no statement or tail in this block's subtree reads needs no
     // binding-use walk at all: its uses are empty by construction. The
     // set is collected once per block, on the first unannotated `main()`
@@ -299,7 +284,7 @@ fn walk_main_uses(
                     program,
                 );
                 let binding = required.or_else(|| syntactic_type(init, &scope, functions, program));
-                scope.push((name.clone(), binding));
+                scope.push(name.clone(), binding);
             }
             Stmt::Assign { name, value, .. } => {
                 // The assigned value must fit the binding's type, so a
@@ -430,10 +415,11 @@ fn main_call_shape(
     program: &ast::Program,
 ) -> MainCallShape {
     let mut shape = MainCallShape::default();
-    let main_scope: Vec<(String, Option<HType>)> = param_names
-        .iter()
-        .map(|(name, ty)| (name.clone(), Some(*ty)))
-        .collect();
+    let main_scope = VisibleScope::from_bindings(
+        param_names
+            .iter()
+            .map(|(name, ty)| (name.clone(), Some(*ty))),
+    );
     walk_main_uses(
         block,
         &mut shape,
@@ -453,19 +439,15 @@ fn main_call_shape(
         if std::ptr::eq(other, main_declaration) {
             continue;
         }
-        let other_scope: Vec<(String, Option<HType>)> = other
-            .params
-            .iter()
-            .map(|p| {
-                (
-                    p.name.clone(),
-                    Some(match p.ty {
-                        ast::Type::Int => HType::Int,
-                        ast::Type::Bool => HType::Bool,
-                    }),
-                )
-            })
-            .collect();
+        let other_scope = VisibleScope::from_bindings(other.params.iter().map(|p| {
+            (
+                p.name.clone(),
+                Some(match p.ty {
+                    ast::Type::Int => HType::Int,
+                    ast::Type::Bool => HType::Bool,
+                }),
+            )
+        }));
         let other_return = other.return_type.map(|ty| match ty {
             ast::Type::Int => HType::Int,
             ast::Type::Bool => HType::Bool,

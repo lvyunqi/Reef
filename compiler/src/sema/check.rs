@@ -10,6 +10,9 @@ use main_signature::{assignment_target_type, bad_main_signature, syntactic_type}
 mod binding_use;
 use binding_use::{UseLookup, name_use_in};
 
+mod scope;
+use scope::VisibleScope;
+
 mod operand_context;
 mod operator_diagnostic;
 use operand_context::{

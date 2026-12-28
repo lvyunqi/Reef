@@ -371,15 +371,11 @@ impl Checker<'_> {
                 expr,
             ));
         }
-        let scope: Vec<(String, Option<HType>)> = self
-            .scopes
-            .iter()
-            .flat_map(|scope| {
-                scope
-                    .iter()
-                    .map(|(name, binding)| (name.clone(), Some(binding.ty)))
-            })
-            .collect();
+        let scope = VisibleScope::from_bindings(self.scopes.iter().flat_map(|scope| {
+            scope
+                .iter()
+                .map(|(name, binding)| (name.clone(), Some(binding.ty)))
+        }));
         let uses = name_use_in(
             self.function_body,
             name,
