@@ -198,17 +198,15 @@ impl Checker<'_> {
             // Bool condition (print(1); if true { }) instead of leaving an
             // empty condition behind. A parenthesised print in
             // a condition is rejected the same way, naming the parentheses.
-            if let Err(mut diagnostic) = self.print_arguments(args) {
-                let help = diagnostic.help.trim_end_matches('.');
+            if let Err(diagnostic) = self.print_arguments(args) {
                 let move_first = if wrapped {
                     "remove the parentheses around the `print` and move the `print(...);` to a statement first"
                 } else {
                     "move the `print(...);` to a statement first"
                 };
-                diagnostic.help = format!(
-                    "{help}, then {move_first} and write a `Bool` condition such as `0 < 1`."
-                );
-                return Err(diagnostic);
+                return Err(diagnostic.append_then_help(&format!(
+                    "{move_first} and write a `Bool` condition such as `0 < 1`"
+                )));
             }
             return Err(print_where_value_in(*kw_loc, Context::Condition, wrapped));
         }
@@ -684,10 +682,9 @@ impl Checker<'_> {
             HType::Bool => "a `Bool` expression such as `0 < 1`",
             HType::Unit => return,
         };
-        let help = diagnostic.help.trim_end_matches('.');
-        diagnostic.help = format!(
-            "{help}, and replace the other operand of the enclosing operator with {replacement}."
-        );
+        diagnostic.push_help(&format!(
+            "replace the other operand of the enclosing operator with {replacement}"
+        ));
         diagnostic.sibling_operand = true;
     }
 
@@ -735,8 +732,7 @@ impl Checker<'_> {
             None => None,
         };
         if let Some(clause) = clause {
-            let help = diagnostic.help.trim_end_matches('.');
-            diagnostic.help = format!("{help}, and {clause}.");
+            diagnostic = diagnostic.append_help(&clause);
         }
         if names_sibling {
             diagnostic.sibling_operand = true;
@@ -784,12 +780,11 @@ impl Checker<'_> {
                 Ok(value) => checked.push(value),
                 Err(mut diagnostic) => {
                     if diagnostic.code == codes::E1008 && diagnostic.unit_function {
-                        let help = diagnostic.help.trim_end_matches('.');
-                        diagnostic.help = format!(
-                            "{help}, then pass a value of type `{}` such as `{}` to `{name}`.",
+                        diagnostic = diagnostic.append_then_help(&format!(
+                            "pass a value of type `{}` such as `{}` to `{name}`",
                             param_type.name(),
                             sample_value(*param_type)
-                        );
+                        ));
                     }
                     return Err(self.with_enclosing_step(diagnostic, callee_return));
                 }

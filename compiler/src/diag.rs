@@ -209,6 +209,34 @@ impl Diagnostic {
         }
     }
 
+    /// Appends one more clause to the help sentence, joined with `, and `
+    /// (or `, then ` through `append_then_help`), replacing the sentence's
+    /// final period so the result still ends with one. Callers that add the
+    /// enclosing position's edit use this instead of trimming the period and
+    /// re-formatting the sentence themselves.
+    pub(crate) fn append_help(mut self, clause: &str) -> Self {
+        self.push_help(clause);
+        self
+    }
+
+    /// In-place form of `append_help` for a diagnostic borrowed mutably.
+    pub(crate) fn push_help(&mut self, clause: &str) {
+        let base = self.help.trim_end_matches('.');
+        if clause.is_empty() {
+            self.help = format!("{base}.");
+        } else {
+            self.help = format!("{base}, and {clause}.");
+        }
+    }
+
+    /// Appends a clause to the help sentence joined with `, then `, replacing
+    /// the final period so the result still ends with one.
+    pub(crate) fn append_then_help(mut self, clause: &str) -> Self {
+        let base = self.help.trim_end_matches('.');
+        self.help = format!("{base}, then {clause}.");
+        self
+    }
+
     /// Records a mechanical repair action the help sentence describes.
     pub(crate) fn with_repair(mut self, action: RepairAction) -> Self {
         self.repairs
@@ -348,6 +376,28 @@ mod tests {
             d.render_json("hello.rf"),
             "{\"diagnostics\":[{\"severity\":\"error\",\"code\":\"E1101\",\"file\":\"hello.rf\",\"line\":3,\"column\":13,\"message\":\"type mismatch: expected `Int`, found `Bool`\",\"reason\":\"a value of type `Bool` is not an `Int`.\",\"help\":\"use an `Int` expression here.\"}]}\n"
         );
+    }
+
+    #[test]
+    fn help_append_keeps_one_final_period() {
+        let plain = Diagnostic::new(
+            codes::E1101,
+            Location::new(1, 1),
+            "type mismatch",
+            "a value has the wrong type.",
+            "change the expression.",
+        );
+        assert_eq!(
+            plain.clone().append_help("add a tail value").help,
+            "change the expression, and add a tail value."
+        );
+        assert_eq!(
+            plain.clone().append_then_help("pass a value").help,
+            "change the expression, then pass a value."
+        );
+        let mut updated = plain.clone();
+        updated.push_help("add a tail value");
+        assert_eq!(updated.help, "change the expression, and add a tail value.");
     }
 
     #[test]
