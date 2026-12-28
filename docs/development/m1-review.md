@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `print_value_required_in()`'s typed value positions moved into
+  `print_typed_value_required()` in `sema/check/diagnostic.rs` (pure move,
+  behavior unchanged).
 - `print_where_value_operand_cut()` and `unit_where_value_operand_cut()`'s
   cut branches moved into `print_operand_cut_help()` and
   `unit_operand_cut_help()` behind `PrintOperandCut` / `UnitOperandCut` in

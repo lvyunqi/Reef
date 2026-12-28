@@ -418,6 +418,59 @@ fn print_value_required_in(
     statement: &str,
     parenthesised: bool,
 ) -> Option<Diagnostic> {
+    if let Some(diagnostic) = print_typed_value_required(location, context, statement) {
+        return Some(diagnostic);
+    }
+    match context {
+        Context::Return(_) => Some(Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            "`print` writes a line and produces no value, so it cannot be used as the operand of `return`.",
+            format!("{statement}, then write `return;` without a value."),
+        )),
+        Context::Condition => Some(Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            "`print` writes a line and produces no value, so it cannot be a condition.",
+            if parenthesised {
+                "remove the parentheses around the `print` and move it to a statement first, then give the condition a `Bool` expression such as `true`."
+                    .to_string()
+            } else {
+                "move the `print(...);` to a statement first, then give the condition a `Bool` expression such as `true`."
+                    .to_string()
+            },
+        )),
+        // An operand of an operator: the operand type is known for `-`, `!`,
+        // arithmetic, ordering and `&&`/`||`, and for the first side of
+        // `==`/`!=` when the other side's type is known. Name that type (or
+        // say which comparable type) and the comparison step for `==`/`!=`.
+        Context::Init => Some(Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            "`print` writes a line and produces no value, so it cannot initialize a variable.",
+            if parenthesised {
+                "remove the parentheses around the `print`, run it as a statement first, then initialize the variable with a value such as `0`."
+                    .to_string()
+            } else {
+                "run the `print(...);` as a statement first, then initialize the variable with a value such as `0`."
+                    .to_string()
+            },
+        )),
+        _ => None,
+    }
+}
+
+/// The value-requiring positions that name a type for a print that has no
+/// value: an annotated initializer, a function tail, an expected type and
+/// a `return` value.
+fn print_typed_value_required(
+    location: Location,
+    context: Context,
+    statement: &str,
+) -> Option<Diagnostic> {
     match context {
         Context::ExpectedInit(expected) if expected != HType::Unit => Some(Diagnostic::new(
             codes::E1111,
@@ -471,43 +524,6 @@ fn print_value_required_in(
                 "{statement}, then return a value of type `{}`.",
                 needed.name()
             ),
-        )),
-        Context::Return(_) => Some(Diagnostic::new(
-            codes::E1111,
-            location,
-            "`print` cannot be used where a value is required",
-            "`print` writes a line and produces no value, so it cannot be used as the operand of `return`.",
-            format!("{statement}, then write `return;` without a value."),
-        )),
-        Context::Condition => Some(Diagnostic::new(
-            codes::E1111,
-            location,
-            "`print` cannot be used where a value is required",
-            "`print` writes a line and produces no value, so it cannot be a condition.",
-            if parenthesised {
-                "remove the parentheses around the `print` and move it to a statement first, then give the condition a `Bool` expression such as `true`."
-                    .to_string()
-            } else {
-                "move the `print(...);` to a statement first, then give the condition a `Bool` expression such as `true`."
-                    .to_string()
-            },
-        )),
-        // An operand of an operator: the operand type is known for `-`, `!`,
-        // arithmetic, ordering and `&&`/`||`, and for the first side of
-        // `==`/`!=` when the other side's type is known. Name that type (or
-        // say which comparable type) and the comparison step for `==`/`!=`.
-        Context::Init => Some(Diagnostic::new(
-            codes::E1111,
-            location,
-            "`print` cannot be used where a value is required",
-            "`print` writes a line and produces no value, so it cannot initialize a variable.",
-            if parenthesised {
-                "remove the parentheses around the `print`, run it as a statement first, then initialize the variable with a value such as `0`."
-                    .to_string()
-            } else {
-                "run the `print(...);` as a statement first, then initialize the variable with a value such as `0`."
-                    .to_string()
-            },
         )),
         _ => None,
     }
