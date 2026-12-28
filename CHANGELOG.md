@@ -1904,6 +1904,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `docs/development/complexity.md`: refreshed the baseline to `d3dbe7e`
+  (27 files, 21,769 lines, 677 functions, 3 functions at or over 100 lines,
+  all `#[test]` functions in `link.rs`; no production function remains at or
+  over the threshold).
+
 - A completion's move-to-statement step is now a `StepClause` carrying its
   sentence and a `moves_call` flag, instead of comparing the rendered step
   text with `MOVE_CALL_STEP` in four places (`eof_help_with_outer_repair()`
