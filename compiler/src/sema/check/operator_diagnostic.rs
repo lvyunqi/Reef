@@ -154,6 +154,19 @@ pub(super) fn bad_unary_operand(
     )
 }
 
+/// The inputs of `rewrite_statement_alternative()`: the help text, the
+/// surrounding context and the facts the rewrite reads.
+struct StatementAlternative<'a> {
+    help: &'a str,
+    context: Context,
+    result: HType,
+    lhs_unit_wrapped: bool,
+    rhs_unit_wrapped: bool,
+    operand_type: Option<HType>,
+    base_names_sibling: bool,
+    has_statement_alternative: bool,
+}
+
 /// A binary-operand help after its statement alternative is rewritten for
 /// the surrounding position.
 struct RewrittenHelp {
@@ -176,16 +189,17 @@ struct RewrittenHelp {
 /// unchanged without scanning the sentence. Returns the rewritten help,
 /// whether the position's final step is already included, and whether the
 /// help names replacing the sibling operand.
-fn rewrite_statement_alternative(
-    help: &str,
-    context: Context,
-    result: HType,
-    lhs_unit_wrapped: bool,
-    rhs_unit_wrapped: bool,
-    operand_type: Option<HType>,
-    base_names_sibling: bool,
-    has_statement_alternative: bool,
-) -> RewrittenHelp {
+fn rewrite_statement_alternative(alternative: StatementAlternative<'_>) -> RewrittenHelp {
+    let StatementAlternative {
+        help,
+        context,
+        result,
+        lhs_unit_wrapped,
+        rhs_unit_wrapped,
+        operand_type,
+        base_names_sibling,
+        has_statement_alternative,
+    } = alternative;
     // Keep the raw context: an annotated initializer's dedicated arm is only
     // reachable without normalizing it to `Expected` first.
     let unwrap = if lhs_unit_wrapped || rhs_unit_wrapped {
@@ -739,16 +753,16 @@ fn binary_operand_result_help(
         )
     };
     let operand_type = statement_operand_type(op, lhs, rhs);
-    let rewritten = rewrite_statement_alternative(
-        &help,
+    let rewritten = rewrite_statement_alternative(StatementAlternative {
+        help: &help,
         context,
         result,
-        lhs == HType::Unit && lhs_wrapped,
-        rhs == HType::Unit && rhs_wrapped,
+        lhs_unit_wrapped: lhs == HType::Unit && lhs_wrapped,
+        rhs_unit_wrapped: rhs == HType::Unit && rhs_wrapped,
         operand_type,
-        names_sibling,
-        has_alternative,
-    );
+        base_names_sibling: names_sibling,
+        has_statement_alternative: has_alternative,
+    });
     Diagnostic::new(
         codes::E1104,
         location,
@@ -818,16 +832,16 @@ pub(super) fn bad_binary_operands(operands: BinaryOperands, context: Context) ->
     // statement. The statement alternative is completed
     // first so it fills the hole it leaves and carries the final step.
     let operand_type = statement_operand_type(op, lhs, rhs);
-    let rewritten = rewrite_statement_alternative(
-        &help,
+    let rewritten = rewrite_statement_alternative(StatementAlternative {
+        help: &help,
         context,
         result,
-        lhs == HType::Unit && lhs_wrapped,
-        rhs == HType::Unit && rhs_wrapped,
+        lhs_unit_wrapped: lhs == HType::Unit && lhs_wrapped,
+        rhs_unit_wrapped: rhs == HType::Unit && rhs_wrapped,
         operand_type,
-        names_sibling,
-        has_alternative,
-    );
+        base_names_sibling: names_sibling,
+        has_statement_alternative: has_alternative,
+    });
     let mut help = rewritten.help;
     if !rewritten.handled_step
         && let Some((needed, kind)) = outer_value_need(context)
