@@ -509,7 +509,8 @@ revision.
   the closers it names as one append action derived from the same owed-closer
   and tail computation as the sentence. Actions are not rendered in text or
   JSON and no public interface changes; one parser test applies the action
-  and rechecks the result.
+  and rechecks the result; `main` headers cut off at end of file (`fn main`,
+  `fn main(`) also record the append that completes the declaration.
 
 ## What this review does not claim
 
