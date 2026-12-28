@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `bad_unary_operand()` in `sema/check/operator_diagnostic.rs` delegates
+  its help sentence to `unary_operand_help()`, with the enclosing cut step in
+  `unary_cut_step()` and its cut branch in `unary_cut_help()`; behavior and
+  diagnostics are unchanged.
+
 - A diagnostic's help sentence gains structured append helpers in
   `diag.rs` (`append_help()`, `append_then_help()` and in-place
   `push_help()`), so the checker no longer trims the period off the sentence
