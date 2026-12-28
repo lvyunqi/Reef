@@ -241,6 +241,62 @@ fn function_value_operand_same(
     }
 }
 
+/// The help for a function name used where an expression of type
+/// `expected` is required (an annotated initializer, expected position or
+/// condition slot). Returns the help and the two structured facts.
+fn function_value_expected(
+    name: &str,
+    function_type: HType,
+    expected: HType,
+) -> (String, bool, bool) {
+    if expected == HType::Unit {
+        if function_type == HType::Unit {
+            (
+                format!("call the function as `{name}(...)` to run it, or remove the expression."),
+                false,
+                false,
+            )
+        } else {
+            (
+                format!(
+                    "call the function as `print({name}(...))` to show its `{}` result, or remove the expression.",
+                    function_type.name()
+                ),
+                false,
+                false,
+            )
+        }
+    } else if function_type == expected {
+        (
+            format!(
+                "call the function as `{name}(...)` to produce `{}`.",
+                expected.name()
+            ),
+            false,
+            false,
+        )
+    } else if function_type == HType::Unit {
+        (
+            format!(
+                "call the function as a statement `{name}(...);`; it returns no value and cannot produce `{}`.",
+                expected.name()
+            ),
+            false,
+            true,
+        )
+    } else {
+        (
+            format!(
+                "call the function as `{name}(...)` in an expression of type `{}`; its result is `{}`.",
+                expected.name(),
+                function_type.name()
+            ),
+            false,
+            false,
+        )
+    }
+}
+
 pub(super) fn function_used_as_value(
     location: &Location,
     name: &str,
@@ -325,56 +381,7 @@ pub(super) fn function_used_as_value(
         Context::ExpectedInit(expected) => {
             return function_used_as_value_init(location, name, function_type, expected);
         }
-        Context::Expected(expected) => {
-            if expected == HType::Unit {
-                if function_type == HType::Unit {
-                    (
-                        format!(
-                            "call the function as `{name}(...)` to run it, or remove the expression."
-                        ),
-                        false,
-                        false,
-                    )
-                } else {
-                    (
-                        format!(
-                            "call the function as `print({name}(...))` to show its `{}` result, or remove the expression.",
-                            function_type.name()
-                        ),
-                        false,
-                        false,
-                    )
-                }
-            } else if function_type == expected {
-                (
-                    format!(
-                        "call the function as `{name}(...)` to produce `{}`.",
-                        expected.name()
-                    ),
-                    false,
-                    false,
-                )
-            } else if function_type == HType::Unit {
-                (
-                    format!(
-                        "call the function as a statement `{name}(...);`; it returns no value and cannot produce `{}`.",
-                        expected.name()
-                    ),
-                    false,
-                    true,
-                )
-            } else {
-                (
-                    format!(
-                        "call the function as `{name}(...)` in an expression of type `{}`; its result is `{}`.",
-                        expected.name(),
-                        function_type.name()
-                    ),
-                    false,
-                    false,
-                )
-            }
-        }
+        Context::Expected(expected) => function_value_expected(name, function_type, expected),
         Context::Operand(wanted) => {
             if function_type == wanted {
                 (

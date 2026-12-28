@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `function_used_as_value()`'s `Context::Expected` arm moved into
+  `function_value_expected()` in `sema/check/name_diagnostic.rs`, so the
+  expected-type help for a function name lives in one named helper;
+  behavior and diagnostics are unchanged.
+
 - `enclosing_operand_step()`'s `Context::OperandCut` arm moved into
   `enclosing_operand_cut_step()` in `sema/check/operand_context.rs`, so the
   enclosing operand-cut help lives in one named helper; behavior and
