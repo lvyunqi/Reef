@@ -1882,6 +1882,14 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- Structured repair actions (design 0003) have a first internal slice: a
+  `Diagnostic` can carry a crate-internal `RepairAction::Append`, and the
+  parser's generic end-of-file completion records the closing delimiters it
+  asks for as one append action from the same owed-closer and tail
+  computation that renders the sentence. Actions stay out of the text and
+  JSON renderings and no public API changes; a parser test applies the
+  recorded action to the rejected source and checks the result.
+
 - `bare_return_in_value_function()` in `sema/check/diagnostic.rs` runs the
   block flow pass once and reuses its result for the tail, recursion and
   completion checks instead of calling `block_completes()` up to three

@@ -59,6 +59,33 @@ fn tail(source: &str) -> String {
     show(body.tail.as_ref().expect("function should have a tail"))
 }
 
+// The generic expected-token completion at end of file records the closing
+// delimiters it asks for as a structured append action; applying that action
+// to the rejected source yields a program the checker accepts. A completion
+// that needs more than closing delimiters (a tail expression) stays prose.
+#[test]
+fn expected_token_eof_records_append_repair() {
+    let source = "fn main() { let v: Int = 1";
+    let d = parse_err(source);
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: "; }".to_string()
+        }]
+    );
+    let repaired = match &d.repairs()[0] {
+        crate::diag::RepairAction::Append { text } => format!("{source}{text}"),
+    };
+    assert_eq!(repaired, "fn main() { let v: Int = 1; }");
+    assert!(checks(&repaired), "{repaired}");
+    assert!(checks("fn main() { let v: Int = 2; }"));
+    // A completion whose owed closers include the function body marker stays
+    // prose-only, because appending closing characters alone would not make
+    // the declaration legal.
+    assert!(parse_err("fn f(x: Int").repairs().is_empty());
+}
+
 // A long prefix-operator chain is parsed without consuming parser stack per
 // operator, and a chain past the nesting bound is rejected before the tree
 // becomes too deep to drop.

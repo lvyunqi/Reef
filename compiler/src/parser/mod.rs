@@ -528,18 +528,25 @@ impl Parser<'_> {
     fn unexpected_with(&self, what: Expected, extra_owed: &[Closer]) -> Diagnostic {
         let token = self.peek();
         let phrase = what.phrase;
-        let help = if token.kind == TokenKind::Eof {
-            self.eof_help(what, &format!("write {phrase}"), extra_owed)
+        let (help, repair) = if token.kind == TokenKind::Eof {
+            self.eof_help_with_repair(what, &format!("write {phrase}"), extra_owed)
         } else {
-            format!("write {phrase} at this position, or remove the unexpected token.")
+            (
+                format!("write {phrase} at this position, or remove the unexpected token."),
+                None,
+            )
         };
-        Diagnostic::new(
+        let diagnostic = Diagnostic::new(
             codes::E0201,
             token.location,
             format!("expected {phrase}, found {}", describe(&token.kind)),
             "the grammar of Reef does not allow this token here.",
             help,
-        )
+        );
+        match repair {
+            Some(action) => diagnostic.with_repair(action),
+            None => diagnostic,
+        }
     }
 
     /// Consumes a token of `kind`, or reports `expected <what>` at the current

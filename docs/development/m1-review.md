@@ -492,6 +492,14 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- Structured repair actions (design 0003, still a draft) started with an
+  internal slice: `Diagnostic` can carry a crate-internal
+  `RepairAction::Append`, and the parser's generic end-of-file completion
+  (`eof_help_with_repair()` / `eof_completion()` in `parser/eof.rs`) records
+  the closers it names as one append action derived from the same owed-closer
+  and tail computation as the sentence. Actions are not rendered in text or
+  JSON and no public interface changes; one parser test applies the action
+  and rechecks the result.
 
 ## What this review does not claim
 
