@@ -412,25 +412,49 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     let scratch = ScratchDir::create(&directory, output_path)?;
     let object_path = scratch.path().join("object.o");
     let partial_path = scratch.path().join("output");
+    write_object_file(&scratch, &object_path, &partial_path, object)?;
+    // A `cc` wrapper could make the partial output a hard link to the old
+    // output (or another existing file), so a later chmod would change that
+    // file's mode even when the build fails before the rename. Remember the
+    // old output's identity so a shared inode is refused before any
+    // permission change.
+    let previous_identity = file_identity(output_path);
+    run_linker(&scratch, &directory, &object_path, &partial_path)?;
+    verify_partial_output(&scratch, &object_path, &partial_path, previous_identity)?;
+    set_output_executable(&scratch, &object_path, &partial_path)?;
+    commit_output(output_path, output, &scratch, &object_path, &partial_path)?;
+    let _ = scratch.remove();
+    Ok(())
+}
 
+/// Writes `object` into the scratch object file, with the unix mode set to
+/// 0600 on the open handle before the linker reads it.
+///
+/// The file's initial mode is filtered by the umask: a umask such as 0400
+/// would leave the owner without read access, and `cc` (which reopens the
+/// object by path) could not read it. Setting 0600 on the open handle
+/// (chmod is not subject to the umask) before handing it to the linker fixes
+/// that.
+fn write_object_file(
+    scratch: &ScratchDir,
+    object_path: &Path,
+    partial_path: &Path,
+    object: &[u8],
+) -> Result<(), String> {
     let mut object_file = match OpenOptions::new()
         .write(true)
         .create_new(true)
-        .open(&object_path)
+        .open(object_path)
     {
         Ok(file) => file,
         Err(error) => {
             let message = format!("cannot write temporary object file: {error}");
             return Err(with_cleanup_failure(
                 message,
-                cleanup(&scratch, &object_path, &partial_path),
+                cleanup(scratch, object_path, partial_path),
             ));
         }
     };
-    // The file's initial mode is filtered by the umask: a umask such as 0400
-    // would leave the owner without read access, and `cc` (which reopens)
-    // the object by path) could not read it. Set 0600 on the open handle
-    // (chmod is not subject to the umask) before handing it to the linker.
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -441,7 +465,7 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
             let message = format!("cannot write temporary object file: {error}");
             return Err(with_cleanup_failure(
                 message,
-                cleanup(&scratch, &object_path, &partial_path),
+                cleanup(scratch, object_path, partial_path),
             ));
         }
     }
@@ -450,24 +474,28 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
         let message = format!("cannot write temporary object file: {error}");
         return Err(with_cleanup_failure(
             message,
-            cleanup(&scratch, &object_path, &partial_path),
+            cleanup(scratch, object_path, partial_path),
         ));
     }
     drop(object_file);
+    Ok(())
+}
 
-    // A `cc` wrapper could make the partial output a hard link to the old
-    // output (or another existing file), so a later chmod would change that
-    // file's mode even when the build fails before the rename. Remember the
-    // old output's identity so a shared inode is refused before any
-    // permission change.
-    let previous_identity = file_identity(output_path);
+/// Runs the system linker driver `cc` on the object file into the partial
+/// output, escaping the known paths of its stderr text.
+fn run_linker(
+    scratch: &ScratchDir,
+    directory: &Path,
+    object_path: &Path,
+    partial_path: &Path,
+) -> Result<(), String> {
     let status = Command::new("cc")
         .arg("-o")
-        .arg(&partial_path)
-        .arg(&object_path)
+        .arg(partial_path)
+        .arg(object_path)
         .output();
     match status {
-        Ok(output) if output.status.success() => {}
+        Ok(output) if output.status.success() => Ok(()),
         Ok(output) => {
             // cc may quote the temporary output path, the object path, or
             // their directory in its stderr; escape every known path once
@@ -480,7 +508,7 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
             // line feed, or carriage return escapes to itself, so including
             // the output directory cannot corrupt unrelated text.
             let scratch_dir = scratch.path();
-            let known: [&Path; 4] = [&partial_path, &object_path, scratch_dir, &directory];
+            let known: [&Path; 4] = [partial_path, object_path, scratch_dir, directory];
             let escaped = escape_paths(&stderr_text, &known);
             let detail = single_line(&escaped);
             let exit = output
@@ -493,20 +521,30 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
             } else {
                 format!("linker failed: {detail}")
             };
-            return Err(with_cleanup_failure(
+            Err(with_cleanup_failure(
                 message,
-                cleanup(&scratch, &object_path, &partial_path),
-            ));
+                cleanup(scratch, object_path, partial_path),
+            ))
         }
         Err(error) => {
             let message = format!("failed to run the system linker driver `cc`: {error}");
-            return Err(with_cleanup_failure(
+            Err(with_cleanup_failure(
                 message,
-                cleanup(&scratch, &object_path, &partial_path),
-            ));
+                cleanup(scratch, object_path, partial_path),
+            ))
         }
     }
+}
 
+/// Checks that the partial output the linker left is a file this build
+/// created and a valid Linux x86-64 ELF executable, before any permission
+/// change or rename.
+fn verify_partial_output(
+    scratch: &ScratchDir,
+    object_path: &Path,
+    partial_path: &Path,
+    previous_identity: Option<(u64, u64)>,
+) -> Result<(), String> {
     // The partial output must not be the same file as the previous output:
     // it is still in the scratch directory, so sharing its inode means the
     // linker hard-linked it. Check this before anything reads or changes the
@@ -514,18 +552,18 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     // 0200 file, and that chmod would alter the old output's mode even when
     // the build then fails.
     if let Some(identity) = previous_identity
-        && file_identity(&partial_path) == Some(identity)
+        && file_identity(partial_path) == Some(identity)
     {
         return Err(with_cleanup_failure(
             "linker failed: the output file aliases the previous output file".to_string(),
-            cleanup(&scratch, &object_path, &partial_path),
+            cleanup(scratch, object_path, partial_path),
         ));
     }
     // The partial output must be a file this build created: a hard link made
     // by a cc wrapper has more than one name, and any chmod on it would
     // change the other name too.
     #[cfg(unix)]
-    if let Ok(metadata) = fs::symlink_metadata(&partial_path)
+    if let Ok(metadata) = fs::symlink_metadata(partial_path)
         && metadata.file_type().is_file()
         && {
             use std::os::unix::fs::MetadataExt;
@@ -534,7 +572,7 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     {
         return Err(with_cleanup_failure(
             "linker failed: the output file is a hard link to another file".to_string(),
-            cleanup(&scratch, &object_path, &partial_path),
+            cleanup(scratch, object_path, partial_path),
         ));
     }
     // A linker that exits 0 without leaving a usable executable must not
@@ -542,41 +580,71 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     // Linux x86-64 ELF header before the permission change and the rename.
     // This only rules out an obviously wrong result; it cannot prove that
     // the file runs (REQ-084 keeps Reef from executing it).
-    if let Err(message) = check_linked(&partial_path) {
+    if let Err(message) = check_linked(partial_path) {
         return Err(with_cleanup_failure(
             format!("linker failed: {message}"),
-            cleanup(&scratch, &object_path, &partial_path),
+            cleanup(scratch, object_path, partial_path),
         ));
     }
+    Ok(())
+}
 
-    // A restrictive umask can strip the owner execute bit cc gave the
-    // partial output; REQ-087 requires the executable bit, so set it on the
-    // partial path before the rename — the rename is the final commit step,
-    // and a failure before it leaves the old output untouched (REQ-081).
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        match fs::metadata(&partial_path) {
-            Ok(metadata) => {
-                let mut permissions = metadata.permissions();
-                permissions.set_mode(permissions.mode() | 0o100);
-                if let Err(error) = fs::set_permissions(&partial_path, permissions) {
-                    let message = format!("cannot set the output file permission: {error}");
-                    return Err(with_cleanup_failure(
-                        message,
-                        cleanup(&scratch, &object_path, &partial_path),
-                    ));
-                }
-            }
-            Err(error) => {
-                let message = format!("cannot read the output file metadata: {error}");
+/// Sets the owner execute bit on the partial output on Unix.
+///
+/// A restrictive umask can strip the owner execute bit cc gave the partial
+/// output; REQ-087 requires the executable bit, so set it on the partial path
+/// before the rename — the rename is the final commit step, and a failure
+/// before it leaves the old output untouched (REQ-081).
+#[cfg(unix)]
+fn set_output_executable(
+    scratch: &ScratchDir,
+    object_path: &Path,
+    partial_path: &Path,
+) -> Result<(), String> {
+    use std::os::unix::fs::PermissionsExt;
+    match fs::metadata(partial_path) {
+        Ok(metadata) => {
+            let mut permissions = metadata.permissions();
+            permissions.set_mode(permissions.mode() | 0o100);
+            if let Err(error) = fs::set_permissions(partial_path, permissions) {
+                let message = format!("cannot set the output file permission: {error}");
                 return Err(with_cleanup_failure(
                     message,
-                    cleanup(&scratch, &object_path, &partial_path),
+                    cleanup(scratch, object_path, partial_path),
                 ));
             }
         }
+        Err(error) => {
+            let message = format!("cannot read the output file metadata: {error}");
+            return Err(with_cleanup_failure(
+                message,
+                cleanup(scratch, object_path, partial_path),
+            ));
+        }
     }
+    Ok(())
+}
+
+/// The no-op counterpart of `set_output_executable()` on platforms without
+/// unix permission bits.
+#[cfg(not(unix))]
+fn set_output_executable(
+    _scratch: &ScratchDir,
+    _object_path: &Path,
+    _partial_path: &Path,
+) -> Result<(), String> {
+    Ok(())
+}
+
+/// Checks that the output path is replaceable, removes the intermediate
+/// object file and commits the partial output over the old one.
+fn commit_output(
+    output_path: &Path,
+    output: &str,
+    scratch: &ScratchDir,
+    object_path: &Path,
+    partial_path: &Path,
+) -> Result<(), String> {
     if let Err(message) = check_replaceable(output_path) {
         let message = format!(
             "cannot write output file `{}`: {message}",
@@ -584,7 +652,7 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
         );
         return Err(with_cleanup_failure(
             message,
-            cleanup(&scratch, &object_path, &partial_path),
+            cleanup(scratch, object_path, partial_path),
         ));
     }
     // Remove the intermediate object file explicitly before the output is
@@ -592,22 +660,21 @@ pub fn link(object: &[u8], output: &str) -> Result<(), String> {
     // touching the previous output (REQ-081, REQ-087); the empty directory
     // left by this removal is removed again by the explicit directory
     // removal below.
-    if let Err(error) = fs::remove_file(&object_path) {
+    if let Err(error) = fs::remove_file(object_path) {
         let message = format!("cannot remove temporary object file: {error}");
         return Err(with_cleanup_failure(
             message,
-            cleanup(&scratch, &object_path, &partial_path),
+            cleanup(scratch, object_path, partial_path),
         ));
     }
-    if let Err(message) = commit_output_with(output_path, output, &partial_path, &mut || {
-        remove_scratch_leftovers(&scratch, &partial_path)
+    if let Err(message) = commit_output_with(output_path, output, partial_path, &mut || {
+        remove_scratch_leftovers(scratch, partial_path)
     }) {
         return Err(with_cleanup_failure(
             message,
-            cleanup(&scratch, &object_path, &partial_path),
+            cleanup(scratch, object_path, partial_path),
         ));
     }
-    let _ = scratch.remove();
     Ok(())
 }
 
