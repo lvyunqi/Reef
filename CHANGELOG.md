@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `name_use_in()` in `sema/check/binding_use.rs` shrank from 401 lines to
+  a 27-line entry point: its nested `Walk`, `Position`, `position_for()` and
+  `find_declaring()` items moved to module level (pure move, behavior
+  unchanged).
+
 - The workspace was cleaned up for the new `-D warnings` Clippy gate: collapsed
   nested `if`s, removed redundant `format!` and `return`s, simplified
   iterator checks, grouped two over-long parameter lists (`bad_binary_operands`
