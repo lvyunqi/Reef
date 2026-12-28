@@ -492,6 +492,11 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `eof_group_end_help_for_position()`'s condition, `return`, replacement and
+  inner-literal branches moved into `eof_group_end_in_condition()`,
+  `eof_group_end_in_return()`, `eof_group_end_replacement()` and
+  `group_replacement_help()` in `parser/eof.rs` (pure move, behavior
+  unchanged).
 - `eof_grouped_value_tail()`'s enclosing-result and inner-type branches moved
   into `eof_grouped_overall_tail()` and `eof_grouped_inner_tail()` in
   `parser/eof.rs` (pure move, behavior unchanged).

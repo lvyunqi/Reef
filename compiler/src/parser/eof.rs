@@ -847,46 +847,7 @@ impl Parser<'_> {
     /// or a call slot that needs its inner value replaced.
     fn eof_group_end_help_for_position(&self, inner: &Expr) -> String {
         if let Some(block) = self.condition_base() {
-            // The condition's own result type decides whether the condition
-            // must be replaced; when that result is already `Bool`, a
-            // mismatched literal inside the group is replaced instead of
-            // rewriting the whole condition.
-            let condition_type = self
-                .enclosing_results
-                .first()
-                .map(|enclosing| enclosing.result)
-                .or_else(|| self.static_type(inner));
-            if !matches!(condition_type, Some(HType::Bool)) {
-                return self.eof_condition_in_group_help(block);
-            }
-            // A condition that is already `Bool` can still hold a nested
-            // operator whose result does not fit its operand position, such
-            // as the equality in `if 1 < (2 == (3`.
-            if let Some((replacement, parens)) = self.enclosing_result_replacement() {
-                return self.eof_replace_expression_help(&replacement, parens);
-            }
-            if let Some(prefix) = self.group_inner_replacement(inner) {
-                let base = self
-                    .eof_group_replacement_help("write `)` to close the parenthesised expression")
-                    .unwrap_or_else(|| {
-                        self.eof_help(
-                            Expected::naming(
-                                "`)` to close the parenthesised expression",
-                                NamedCloser::Paren,
-                            ),
-                            "write `)` to close the parenthesised expression",
-                            &[],
-                        )
-                    });
-                let mut chars = base.chars();
-                let first: String = chars
-                    .by_ref()
-                    .take(1)
-                    .flat_map(|c| c.to_lowercase())
-                    .collect();
-                return format!("{prefix}{first}{}", chars.as_str());
-            }
-            return String::new();
+            return self.eof_group_end_in_condition(block, inner);
         }
         // A group that is the value of `return` names what the declared
         // return type still needs; a unit or `main` return cannot carry a
@@ -896,43 +857,7 @@ impl Parser<'_> {
             .iter()
             .rposition(|closer| *closer == Closer::ReturnValue)
         {
-            if !self.function_returns_value || self.function_is_main {
-                // Removing the whole value also drops the parentheses it
-                // opened: the completion only adds `return;` and the block
-                // closers outside the value.
-                let outside = &self.open_closers[..return_index];
-                return self.eof_help_for(
-                    outside,
-                    Expected::plain(""),
-                    "remove the value and write `return;`",
-                    &[],
-                );
-            }
-            if let Some((replacement, parens)) = self.enclosing_result_replacement() {
-                return self.eof_replace_expression_help(&replacement, parens);
-            }
-            if let Some(prefix) = self.group_inner_replacement(inner) {
-                let base = self
-                    .eof_group_replacement_help("write `)` to close the parenthesised expression")
-                    .unwrap_or_else(|| {
-                        self.eof_help(
-                            Expected::naming(
-                                "`)` to close the parenthesised expression",
-                                NamedCloser::Paren,
-                            ),
-                            "write `)` to close the parenthesised expression",
-                            &[],
-                        )
-                    });
-                let mut chars = base.chars();
-                let first: String = chars
-                    .by_ref()
-                    .take(1)
-                    .flat_map(|c| c.to_lowercase())
-                    .collect();
-                return format!("{prefix}{first}{}", chars.as_str());
-            }
-            return String::new();
+            return self.eof_group_end_in_return(return_index, inner);
         }
         if self.in_top_level_tail() {
             return self.eof_grouped_value_help(inner);
@@ -946,31 +871,91 @@ impl Parser<'_> {
         // When an enclosing operator's result itself
         // conflicts with the position around it, the whole expression is
         // replaced instead.
+        self.eof_group_end_replacement(inner)
+    }
+
+    /// The end-of-file help for an unfinished group that is a condition: the
+    /// condition's own result type decides whether the condition is replaced
+    /// or a mismatched literal inside the group is replaced instead.
+    fn eof_group_end_in_condition(&self, block: usize, inner: &Expr) -> String {
+        // The condition's own result type decides whether the condition
+        // must be replaced; when that result is already `Bool`, a
+        // mismatched literal inside the group is replaced instead of
+        // rewriting the whole condition.
+        let condition_type = self
+            .enclosing_results
+            .first()
+            .map(|enclosing| enclosing.result)
+            .or_else(|| self.static_type(inner));
+        if !matches!(condition_type, Some(HType::Bool)) {
+            return self.eof_condition_in_group_help(block);
+        }
+        // A condition that is already `Bool` can still hold a nested
+        // operator whose result does not fit its operand position, such
+        // as the equality in `if 1 < (2 == (3`.
         if let Some((replacement, parens)) = self.enclosing_result_replacement() {
             return self.eof_replace_expression_help(&replacement, parens);
         }
-        if let Some(prefix) = self.group_inner_replacement(inner) {
-            let base = self
-                .eof_group_replacement_help("write `)` to close the parenthesised expression")
-                .unwrap_or_else(|| {
-                    self.eof_help(
-                        Expected::naming(
-                            "`)` to close the parenthesised expression",
-                            NamedCloser::Paren,
-                        ),
-                        "write `)` to close the parenthesised expression",
-                        &[],
-                    )
-                });
-            let mut chars = base.chars();
-            let first: String = chars
-                .by_ref()
-                .take(1)
-                .flat_map(|c| c.to_lowercase())
-                .collect();
-            return format!("{prefix}{first}{}", chars.as_str());
+        self.group_replacement_help(inner).unwrap_or_default()
+    }
+
+    /// The end-of-file help for an unfinished group that is a `return`
+    /// value: a unit or `main` return only removes the value, and a value
+    /// return replaces the whole expression or the group's inner literal.
+    fn eof_group_end_in_return(&self, return_index: usize, inner: &Expr) -> String {
+        if !self.function_returns_value || self.function_is_main {
+            // Removing the whole value also drops the parentheses it
+            // opened: the completion only adds `return;` and the block
+            // closers outside the value.
+            let outside = &self.open_closers[..return_index];
+            return self.eof_help_for(
+                outside,
+                Expected::plain(""),
+                "remove the value and write `return;`",
+                &[],
+            );
         }
-        String::new()
+        if let Some((replacement, parens)) = self.enclosing_result_replacement() {
+            return self.eof_replace_expression_help(&replacement, parens);
+        }
+        self.group_replacement_help(inner).unwrap_or_default()
+    }
+
+    /// The end-of-file help for an unfinished group in a call argument or a
+    /// statement candidate: an enclosing operator's result conflict replaces
+    /// the whole expression, and otherwise a bad inner literal is replaced
+    /// before the group closes.
+    fn eof_group_end_replacement(&self, inner: &Expr) -> String {
+        if let Some((replacement, parens)) = self.enclosing_result_replacement() {
+            return self.eof_replace_expression_help(&replacement, parens);
+        }
+        self.group_replacement_help(inner).unwrap_or_default()
+    }
+
+    /// The end-of-file help for a group whose inner literal is replaced:
+    /// the replacement prefix moved before the group sentence's first letter,
+    /// or `None` when the inner literal fits.
+    fn group_replacement_help(&self, inner: &Expr) -> Option<String> {
+        let prefix = self.group_inner_replacement(inner)?;
+        let base = self
+            .eof_group_replacement_help("write `)` to close the parenthesised expression")
+            .unwrap_or_else(|| {
+                self.eof_help(
+                    Expected::naming(
+                        "`)` to close the parenthesised expression",
+                        NamedCloser::Paren,
+                    ),
+                    "write `)` to close the parenthesised expression",
+                    &[],
+                )
+            });
+        let mut chars = base.chars();
+        let first: String = chars
+            .by_ref()
+            .take(1)
+            .flat_map(|c| c.to_lowercase())
+            .collect();
+        Some(format!("{prefix}{first}{}", chars.as_str()))
     }
 
     /// The end-of-file diagnostic for a missing `{` that starts a block: an
