@@ -214,7 +214,7 @@ fn unit_where_value_operand_cut(location: Location, context: Context) -> Diagnos
     else {
         return unit_where_value(location);
     };
-    let step = outer_need_step(kind, needed, result, source, produces);
+    let step = outer_need_step(kind, needed, result, source, produces).and_clause();
     let reason = match wanted {
         Some(ty) => format!(
             "the expression has type `()`, so it cannot be used where `{}` is required.",
@@ -568,7 +568,7 @@ fn print_where_value_operand_cut(
     else {
         return print_where_value(location);
     };
-    let step = outer_need_step(kind, needed, result, source, produces);
+    let step = outer_need_step(kind, needed, result, source, produces).and_clause();
     let reason = match wanted {
         Some(ty) => format!(
             "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
@@ -909,7 +909,7 @@ pub(super) fn string_outside_print(location: Location, context: Context) -> Diag
                 // A unit or value peer still needs its own replacement
                 // , and a grouped peer is unwrapped before
                 // it moves to a statement.
-                let step = outer_need_step(kind, needed, result, source, produces);
+                let step = outer_need_step(kind, needed, result, source, produces).and_clause();
                 match (wanted, peer) {
                     (Some(ty), Some(peer_ty)) if peer_ty != HType::Unit && peer_ty != ty => {
                         names_sibling = true;
