@@ -1360,6 +1360,19 @@ impl Parser<'_> {
             .0
     }
 
+    /// The step the innermost call's own position needs: the condition step
+    /// when the call sits in a condition, otherwise the call's own position
+    /// outside one (an `Int` result in a `Bool` slot is compared, a `Bool`
+    /// result in an `Int` slot is replaced). `None` when an enclosing call
+    /// frame is replaced as a whole, because that replacement discards the
+    /// expression the inner step would repair.
+    fn enclosing_local_step(&self, condition_local: Option<&'static str>) -> Option<&'static str> {
+        if self.replaced_enclosing_call().is_some() {
+            return None;
+        }
+        condition_local.or_else(|| self.innermost_call_step())
+    }
+
     /// `eof_help_with_outer` together with the append action its sentence
     /// describes, when the completion is a plain closing-delimiter append and
     /// no step clause was added: a named closer the suffix itself writes, plus
@@ -1373,17 +1386,7 @@ impl Parser<'_> {
         suffix_names_replacement: bool,
     ) -> (String, Option<RepairAction>) {
         let (local_step, condition_step) = self.condition_steps();
-        // Outside a condition the innermost call's own position still
-        // decides: an `Int` result in a `Bool` slot is compared, a `Bool`
-        // result in an `Int` slot is replaced.
-        let local_step = local_step.or_else(|| self.innermost_call_step());
-        // When an enclosing call frame is replaced as a whole, the innermost
-        // call's own step repairs an expression that replacement discards.
-        let local_step = if self.replaced_enclosing_call().is_some() {
-            None
-        } else {
-            local_step
-        };
+        let local_step = self.enclosing_local_step(local_step);
         let local_moves = local_step == Some(MOVE_CALL_STEP);
         let (tail, named_parens, tail_terminal, tail_names_replacement) =
             self.enclosing_argument_tail();
@@ -1448,28 +1451,25 @@ impl Parser<'_> {
         };
         let steps_empty =
             local.is_empty() && tail.is_empty() && operator.is_empty() && condition.is_empty();
-        let (text, repair) = if tail.is_empty() {
-            self.eof_help_for_accounted_repair(
-                &self.open_closers,
-                what,
-                &format!("{suffix}{local}{operator}{condition}"),
-                &[],
+        let (sentence, accounted_parens) = if tail.is_empty() {
+            (
+                format!("{suffix}{local}{operator}{condition}"),
                 operator_parens,
             )
         } else {
-            self.eof_help_for_accounted_repair(
-                &self.open_closers,
-                what,
-                &format!("{suffix}{local}{tail}{operator}{condition}"),
-                &[],
+            (
+                format!("{suffix}{local}{tail}{operator}{condition}"),
                 named_parens + operator_parens,
             )
         };
-        if steps_empty {
-            (text, repair)
-        } else {
-            (text, None)
-        }
+        let (text, repair) = self.eof_help_for_accounted_repair(
+            &self.open_closers,
+            what,
+            &sentence,
+            &[],
+            accounted_parens,
+        );
+        (text, if steps_empty { repair } else { None })
     }
 
     /// Adds the argument fixes a trailing comma's end-of-file completion
