@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `emit_write_all()` in `codegen.rs` delegates its loop IR to
+  `emit_write_all_ir()` and its `poll` wait to `emit_write_all_poll()`
+  behind a `WriteAllBlocks` struct, keeping the block creation order (pure
+  move, emitted object bytes unchanged).
+
 - `link()` in `link.rs` delegates its stages to `write_object_file()`,
   `run_linker()`, `verify_partial_output()`, `set_output_executable()` and
   `commit_output()`, leaving the entry the scratch directory and the stage
