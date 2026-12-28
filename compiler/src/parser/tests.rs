@@ -74,9 +74,7 @@ fn expected_token_eof_records_append_repair() {
             text: "; }".to_string()
         }]
     );
-    let repaired = match &d.repairs()[0] {
-        crate::diag::RepairAction::Append { text } => format!("{source}{text}"),
-    };
+    let repaired = d.repairs()[0].apply(source);
     assert_eq!(repaired, "fn main() { let v: Int = 1; }");
     assert!(checks(&repaired), "{repaired}");
     assert!(checks("fn main() { let v: Int = 2; }"));
@@ -101,9 +99,7 @@ fn zero_parameter_call_eof_records_append_repair() {
             text: "); }".to_string()
         }]
     );
-    let repaired = match &d.repairs()[0] {
-        crate::diag::RepairAction::Append { text } => format!("{source}{text}"),
-    };
+    let repaired = d.repairs()[0].apply(source);
     assert_eq!(repaired, "fn zero() {} fn main() { zero(); }");
     assert!(checks(&repaired), "{repaired}");
 
@@ -117,9 +113,7 @@ fn zero_parameter_call_eof_records_append_repair() {
             text: "); }".to_string()
         }]
     );
-    let repaired = match &d.repairs()[0] {
-        crate::diag::RepairAction::Append { text } => format!("{source}{text}"),
-    };
+    let repaired = d.repairs()[0].apply(source);
     assert_eq!(
         repaired,
         "fn zero() {} fn main() { } fn other() { zero(); }"
@@ -188,9 +182,7 @@ fn main_header_eof_records_append_repair() {
             text: "() { }".to_string()
         }]
     );
-    let repaired = match &d.repairs()[0] {
-        crate::diag::RepairAction::Append { text } => format!("{source}{text}"),
-    };
+    let repaired = d.repairs()[0].apply(source);
     assert_eq!(repaired, "fn main() { }");
     assert!(checks(&repaired), "{repaired}");
 
@@ -202,14 +194,37 @@ fn main_header_eof_records_append_repair() {
             text: ") { }".to_string()
         }]
     );
-    let repaired = match &d.repairs()[0] {
-        crate::diag::RepairAction::Append { text } => format!("{source}{text}"),
-    };
+    let repaired = d.repairs()[0].apply(source);
     assert_eq!(repaired, "fn main() { }");
     assert!(checks(&repaired), "{repaired}");
 
     assert!(parse_err("fn").repairs().is_empty());
     assert!(parse_err("fn helper").repairs().is_empty());
+}
+
+// Applying a recorded append to a file that ends inside a line comment puts
+// the text on a line of its own, as the action's contract in `diag.rs` says:
+// writing it on the commented line would make it part of the comment instead
+// of completing the program.
+#[test]
+fn append_repair_applies_after_a_trailing_comment() {
+    let source = "fn zero() {} fn main() { zero( // note";
+    let d = parse_err(source);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: "); }".to_string()
+        }]
+    );
+    let text = match &d.repairs()[0] {
+        crate::diag::RepairAction::Append { text } => text,
+    };
+    // On the same line the append is swallowed by the comment.
+    assert!(!checks(&format!("{source}{text}")));
+    // On its own line it completes the program.
+    let repaired = d.repairs()[0].apply(source);
+    assert_eq!(repaired, "fn zero() {} fn main() { zero( // note\n); }");
+    assert!(checks(&repaired), "{repaired}");
 }
 
 // A long prefix-operator chain is parsed without consuming parser stack per

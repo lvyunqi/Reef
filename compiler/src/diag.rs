@@ -148,7 +148,75 @@ pub fn escape_text(text: &str) -> String {
 #[allow(dead_code)]
 pub(crate) enum RepairAction {
     /// Append text at the end of the source file.
+    ///
+    /// A file may end inside a `//` comment
+    /// (`fn zero() {} fn main() { zero( // note`), and text written on that
+    /// line would become part of the comment instead of completing the
+    /// program. An applier therefore writes a line break first when the file
+    /// ends inside a comment, as `RepairAction::apply()` does. Reef has no
+    /// block comments, and a line break can only separate tokens or end a
+    /// comment, so the extra line never changes what the text means.
     Append { text: String },
+}
+
+impl RepairAction {
+    /// Applies this action to `source` and returns the repaired text.
+    ///
+    /// An append keeps `source` as a prefix. When the file ends inside a
+    /// `//` comment the appended characters go on a new line, because
+    /// written on the commented line they would become part of the comment
+    /// instead of completing the program.
+    #[cfg(test)]
+    pub(crate) fn apply(&self, source: &str) -> String {
+        match self {
+            RepairAction::Append { text } => {
+                if ends_in_line_comment(source) {
+                    format!("{source}\n{text}")
+                } else {
+                    format!("{source}{text}")
+                }
+            }
+        }
+    }
+}
+
+/// Whether `source` ends inside a `//` comment: a scan that skips string
+/// literals and their escapes, so `"a // b"` is text and not a comment.
+#[cfg(test)]
+fn ends_in_line_comment(source: &str) -> bool {
+    let mut chars = source.chars().peekable();
+    let mut in_string = false;
+    while let Some(ch) = chars.next() {
+        if in_string {
+            match ch {
+                '\\' => {
+                    chars.next();
+                }
+                '"' => in_string = false,
+                _ => {}
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '/' if chars.peek() == Some(&'/') => {
+                // The comment runs to the first line feed; only a comment
+                // that reaches the end of the text counts.
+                let mut in_comment = true;
+                for next in chars.by_ref() {
+                    if next == '\n' {
+                        in_comment = false;
+                        break;
+                    }
+                }
+                if in_comment {
+                    return true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 /// One diagnostic's repair actions, boxed so `Diagnostic` stays small enough
@@ -480,5 +548,40 @@ mod tests {
                 "JSON lost part of the position: {json:?}"
             );
         }
+    }
+
+    // An append keeps the file as a prefix, and starts a new line only when
+    // the file ends inside a `//` comment, where the text would otherwise
+    // join the comment. A `//` inside a string literal is text, not a
+    // comment; so is one on an earlier line.
+    #[test]
+    fn append_applies_on_a_new_line_inside_a_comment() {
+        let append = |text: &str| RepairAction::Append {
+            text: text.to_string(),
+        };
+        assert_eq!(append("; }").apply("fn main() {"), "fn main() {; }");
+        assert_eq!(
+            append("); }").apply("fn main() { zero( // note"),
+            "fn main() { zero( // note\n); }"
+        );
+        assert_eq!(
+            append("); }").apply("fn main() { zero( // note\n"),
+            "fn main() { zero( // note\n); }"
+        );
+        // A comment that ends before the file does is not a trailing one.
+        assert_eq!(
+            append("; }").apply("// note\nfn main() {"),
+            "// note\nfn main() {; }"
+        );
+        // `//` inside a string literal does not start a comment.
+        assert_eq!(
+            append(")").apply("fn main() { print(\"a // b\""),
+            "fn main() { print(\"a // b\")"
+        );
+        // An escaped quote does not end the string literal.
+        assert_eq!(
+            append(")").apply("fn main() { print(\"a \\\" // b\""),
+            "fn main() { print(\"a \\\" // b\")"
+        );
     }
 }
