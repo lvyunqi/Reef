@@ -1045,6 +1045,39 @@ impl Parser<'_> {
         }
     }
 
+    /// The end-of-file diagnostic for a `return` keyword cut off right after
+    /// it: a bare `return;` in a function that declares a return type would
+    /// leave E1107, so the help names a value instead.
+    pub(super) fn return_keyword_eof(&self) -> Diagnostic {
+        let location = self.peek().location;
+        let ordinary = if self.function_returns_value {
+            "write a value followed by `;` after `return`, because this function declares a return type"
+        } else {
+            "write `;` after `return` for a bare return, or a value followed by `;` only in a function that declares a return type"
+        };
+        let help = self.eof_help(Expected::plain(""), ordinary, &[]);
+        Diagnostic::new(
+            codes::E0201,
+            location,
+            "expected an expression, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            help,
+        )
+    }
+
+    /// The end-of-file diagnostic for a `return` value that still owes its
+    /// `;`: the tail help names the returned value's own completion.
+    pub(super) fn return_semicolon_eof(&self, value: &Expr) -> Diagnostic {
+        let tail = self.after_return_value_eof(value);
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected `;`, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            tail,
+        )
+    }
+
     /// Help for `return` with its value followed by end of file: the value's
     /// type must fit the declared return type, and a unit or `main` return
     /// cannot carry a value at all.

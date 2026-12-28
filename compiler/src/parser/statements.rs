@@ -409,24 +409,9 @@ impl Parser<'_> {
         // a separate tail value.
         self.open_closers.push(Closer::ReturnValue);
         if self.peek().kind == TokenKind::Eof {
-            let location = self.peek().location;
-            let ordinary = if self.function_returns_value {
-                // A bare `return;` in a function that declares a return type
-                // leaves E1107; the help must name a value of the declared
-                // type instead.
-                "write a value followed by `;` after `return`, because this function declares a return type"
-            } else {
-                "write `;` after `return` for a bare return, or a value followed by `;` only in a function that declares a return type"
-            };
-            let help = self.eof_help(Expected::plain(""), ordinary, &[]);
+            let diagnostic = self.return_keyword_eof();
             self.open_closers.pop();
-            return Err(Diagnostic::new(
-                codes::E0201,
-                location,
-                "expected an expression, found end of file",
-                "the grammar of Reef does not allow this token here.",
-                help,
-            ));
+            return Err(diagnostic);
         }
         let return_requirement = match self.function_return_type {
             Some(Type::Int) if self.function_returns_value => Some(HType::Int),
@@ -453,15 +438,9 @@ impl Parser<'_> {
             self.constraints.pop();
         }
         if self.peek().kind == TokenKind::Eof {
-            let tail = self.after_return_value_eof(&value);
+            let diagnostic = self.return_semicolon_eof(&value);
             self.open_closers.pop();
-            return Err(Diagnostic::new(
-                codes::E0201,
-                self.peek().location,
-                "expected `;`, found end of file",
-                "the grammar of Reef does not allow this token here.",
-                tail,
-            ));
+            return Err(diagnostic);
         }
         let end = self.end_simple_statement();
         self.open_closers.pop();
