@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `walk_main_uses()` in `sema/check/main_signature.rs` moved into a
+  `MainWalk` walker with `run()`, `statement()`, `nested()`, `inferred_let_type()`
+  and `tail()` methods, so the entry function is a short setup and call and
+  the statement dispatch no longer mixes with the binding-use inference
+  (pure move, behavior and diagnostics unchanged).
+
 - `outer_need_step()` in `sema/check.rs` returns a `NeedStep` whose clause no
   longer carries the sentence's `and ` connective: callers ask for
   `clause()` or `and_clause()` from structure instead of stripping the

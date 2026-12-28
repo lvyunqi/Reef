@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `walk_main_uses()`'s body moved into a `MainWalk` walker (`run()`,
+  `statement()`, `nested()`, `inferred_let_type()`, `tail()`) in
+  `sema/check/main_signature.rs` (pure move, behavior unchanged).
 - `outer_need_step()` returns a `NeedStep` whose clause omits the `and `
   connective; the operand, operator, name and diagnostic builders join it
   through `clause()` / `and_clause()` instead of stripping the rendered
