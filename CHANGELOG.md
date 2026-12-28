@@ -1886,6 +1886,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `docs/development/complexity.md`: refreshed the baseline to `80fc9aa`
+  (27 files, 21,611 lines, 670 functions, 3 functions at or over 100 lines,
+  all `#[test]` functions in `link.rs`; no production function remains at or
+  over the threshold).
+
 - The end-of-file completion for a call cut off right after its opening `(`
   on a callee that declares no parameters now records the closing `)` and
   the owed closers as a `RepairAction::Append`, so the action and the
