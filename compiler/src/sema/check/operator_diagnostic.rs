@@ -715,7 +715,7 @@ fn binary_operand_result_help(
         operand_type,
         names_sibling,
     );
-    return Diagnostic::new(
+    Diagnostic::new(
         codes::E1104,
         location,
         format!(
@@ -726,7 +726,7 @@ fn binary_operand_result_help(
         reason,
         rewritten.help,
     )
-    .with_sibling_operand(rewritten.names_sibling);
+    .with_sibling_operand(rewritten.names_sibling)
 }
 
 /// Builds the E1104 diagnostic for a binary operator whose operand types do
