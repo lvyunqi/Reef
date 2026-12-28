@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `Walk::statement()` in `sema/check/binding_use.rs` delegates its `Let`
+  and `Assign` arms to `let_statement()` and `assign_statement()`, leaving
+  the entry a dispatch over the statement kinds (pure move, behavior and
+  diagnostics unchanged).
+
 - `infer()` in `sema/check/checker.rs` delegates its `Var`, `Print`,
   `Unary` and `Paren` arms to `infer_variable()`, `infer_print()`,
   `infer_unary()` and `infer_parenthesised()`, leaving the entry a dispatch

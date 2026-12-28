@@ -137,83 +137,8 @@ impl Walk<'_> {
                 init,
                 ty,
                 ..
-            } => {
-                let position = match ty {
-                    Some(Type::Int) => Position::Int,
-                    Some(Type::Bool) => Position::Bool,
-                    None => Position::Free,
-                };
-                self.expr(init, position);
-                let binding = ty.map(ast_type).or_else(|| {
-                    syntactic_type(
-                        init,
-                        &self.scope,
-                        self.lookup.functions,
-                        self.lookup.program,
-                    )
-                });
-                self.scope.push(bound.clone(), binding);
-                // A binding initialized from the tracked binding (or an
-                // alias) reads the same value, so uses of the alias
-                // count for the tracked binding too (`let x = main();
-                // let y = x; y == true`), until a type fixes the alias
-                // or a later binding shadows the name.
-                if self.reads_tracked(init) {
-                    self.aliases.retain(|(alias, _)| alias != bound);
-                    self.aliases.push((bound.clone(), ty.map(ast_type)));
-                } else {
-                    self.aliases.retain(|(alias, _)| alias != bound);
-                }
-            }
-            Stmt::Assign { name, value, .. } => {
-                if self.reads_name(name) {
-                    // The assigned value must have the binding's type, so
-                    // the value's own type fixes the binding's type when
-                    // it is known.
-                    match syntactic_type(
-                        value,
-                        &self.scope,
-                        self.lookup.functions,
-                        self.lookup.program,
-                    ) {
-                        Some(HType::Int) => self.uses.int_write = true,
-                        Some(HType::Bool) => self.uses.bool_write = true,
-                        _ => {}
-                    }
-                    self.expr(value, Position::Free);
-                } else {
-                    // Assigning to another binding requires the value to
-                    // fit that target's type, so `b = x` reads `x` in
-                    // `b`'s type even while `x` is being inferred.
-                    let target = assignment_target_type(&self.scope, name);
-                    self.expr(value, position_for(target));
-                    // Assigning a tracked value to another binding makes
-                    // that binding an alias; any other assigned value
-                    // stops it being one.
-                    let from_tracked = self.reads_tracked(value);
-                    let was_alias = self.aliases.iter().any(|(alias, _)| alias == name);
-                    if was_alias {
-                        // An alias was initialized from the tracked value,
-                        // so its declared type is the tracked binding's
-                        // type: assigning a value to the alias requires
-                        // that value to fit it.
-                        match syntactic_type(
-                            value,
-                            &self.scope,
-                            self.lookup.functions,
-                            self.lookup.program,
-                        ) {
-                            Some(HType::Int) => self.uses.int_write = true,
-                            Some(HType::Bool) => self.uses.bool_write = true,
-                            _ => {}
-                        }
-                    }
-                    self.aliases.retain(|(alias, _)| alias != name);
-                    if from_tracked {
-                        self.aliases.push((name.clone(), target));
-                    }
-                }
-            }
+            } => self.let_statement(bound, init, ty.as_ref()),
+            Stmt::Assign { name, value, .. } => self.assign_statement(name, value),
             Stmt::Expr { expr } => self.expr(expr, Position::Free),
             Stmt::Block(body) => self.block(body),
             Stmt::If {
@@ -237,6 +162,94 @@ impl Walk<'_> {
                 value: Some(value), ..
             } => self.expr(value, Position::Return),
             _ => {}
+        }
+    }
+
+    /// Walks a `let` statement: the initializer runs in the annotation's
+    /// position, the binding enters the visible scope with its annotated or
+    /// inferred type, and an alias initialized from the tracked binding (or
+    /// one of its aliases) is recorded.
+    fn let_statement(&mut self, bound: &str, init: &ast::Expr, ty: Option<&Type>) {
+        let position = match ty {
+            Some(Type::Int) => Position::Int,
+            Some(Type::Bool) => Position::Bool,
+            None => Position::Free,
+        };
+        self.expr(init, position);
+        let binding = ty.map(|ty| ast_type(*ty)).or_else(|| {
+            syntactic_type(
+                init,
+                &self.scope,
+                self.lookup.functions,
+                self.lookup.program,
+            )
+        });
+        self.scope.push(bound.to_string(), binding);
+        // A binding initialized from the tracked binding (or an
+        // alias) reads the same value, so uses of the alias
+        // count for the tracked binding too (`let x = main();
+        // let y = x; y == true`), until a type fixes the alias
+        // or a later binding shadows the name.
+        if self.reads_tracked(init) {
+            self.aliases.retain(|(alias, _)| alias != bound);
+            self.aliases
+                .push((bound.to_string(), ty.map(|ty| ast_type(*ty))));
+        } else {
+            self.aliases.retain(|(alias, _)| alias != bound);
+        }
+    }
+
+    /// Walks an assignment statement: assigning to the tracked binding reads
+    /// the value in a free position and records its type as a write; assigning
+    /// to another binding reads the value in the target's position and moves
+    /// alias tracking to the target.
+    fn assign_statement(&mut self, name: &str, value: &ast::Expr) {
+        if self.reads_name(name) {
+            // The assigned value must have the binding's type, so
+            // the value's own type fixes the binding's type when
+            // it is known.
+            match syntactic_type(
+                value,
+                &self.scope,
+                self.lookup.functions,
+                self.lookup.program,
+            ) {
+                Some(HType::Int) => self.uses.int_write = true,
+                Some(HType::Bool) => self.uses.bool_write = true,
+                _ => {}
+            }
+            self.expr(value, Position::Free);
+        } else {
+            // Assigning to another binding requires the value to
+            // fit that target's type, so `b = x` reads `x` in
+            // `b`'s type even while `x` is being inferred.
+            let target = assignment_target_type(&self.scope, name);
+            self.expr(value, position_for(target));
+            // Assigning a tracked value to another binding makes
+            // that binding an alias; any other assigned value
+            // stops it being one.
+            let from_tracked = self.reads_tracked(value);
+            let was_alias = self.aliases.iter().any(|(alias, _)| alias == name);
+            if was_alias {
+                // An alias was initialized from the tracked value,
+                // so its declared type is the tracked binding's
+                // type: assigning a value to the alias requires
+                // that value to fit it.
+                match syntactic_type(
+                    value,
+                    &self.scope,
+                    self.lookup.functions,
+                    self.lookup.program,
+                ) {
+                    Some(HType::Int) => self.uses.int_write = true,
+                    Some(HType::Bool) => self.uses.bool_write = true,
+                    _ => {}
+                }
+            }
+            self.aliases.retain(|(alias, _)| alias != name);
+            if from_tracked {
+                self.aliases.push((name.to_string(), target));
+            }
         }
     }
 
