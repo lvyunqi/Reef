@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `eof_help_for_accounted()` in `parser/eof.rs` tags each help part with
+  whether it is the "close the remaining ..." clause and joins the parts by
+  that flag instead of testing `starts_with("close the remaining")`;
+  output and diagnostics are unchanged.
+
 - `rewrite_statement_alternative()` in `sema/check/operator_diagnostic.rs`
   no longer decides whether its rewrite matched by comparing the rewritten
   text with the original; `binary_operand_help()` and the result-mismatch

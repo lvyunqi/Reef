@@ -377,6 +377,9 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `eof_help_for_accounted()` in `parser/eof.rs` carries whether a help
+  part is the trailing-closers clause as a tuple flag, so joining the parts
+  no longer tests the text with `starts_with` (behavior unchanged).
 - `binary_operand_help()` and `binary_operand_result_help()` in
   `sema/check/operator_diagnostic.rs` return whether their help carries the
   "or call the function as a separate statement instead" alternative, so

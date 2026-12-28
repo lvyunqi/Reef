@@ -121,7 +121,9 @@ impl Parser<'_> {
             owed.pop();
             tail = true;
         }
-        let mut parts: Vec<String> = Vec::new();
+        // Each part carries whether it is the trailing-closers clause, so
+        // the connective reads a flag instead of the sentence.
+        let mut parts: Vec<(bool, String)> = Vec::new();
         let mut closers: Vec<&'static str> = Vec::new();
         for entry in owed {
             match entry {
@@ -130,48 +132,66 @@ impl Parser<'_> {
                 Closer::Semicolon | Closer::Stmt => closers.push("`;`"),
                 Closer::Block => {
                     if !closers.is_empty() {
-                        parts.push(format!(
-                            "close the remaining open blocks or parentheses with {}",
-                            join_closers(&closers)
+                        parts.push((
+                            true,
+                            format!(
+                                "close the remaining open blocks or parentheses with {}",
+                                join_closers(&closers)
+                            ),
                         ));
                         closers.clear();
                     }
-                    parts.push("write `{ }` for the block after the condition".to_string());
+                    parts.push((
+                        false,
+                        "write `{ }` for the block after the condition".to_string(),
+                    ));
                 }
                 Closer::Body => {
                     if !closers.is_empty() {
-                        parts.push(format!(
-                            "close the remaining open blocks or parentheses with {}",
-                            join_closers(&closers)
+                        parts.push((
+                            true,
+                            format!(
+                                "close the remaining open blocks or parentheses with {}",
+                                join_closers(&closers)
+                            ),
                         ));
                         closers.clear();
                     }
-                    parts.push("write `{ }` for the body".to_string());
+                    parts.push((false, "write `{ }` for the body".to_string()));
                 }
                 Closer::ReturnValue | Closer::TailExpr => {}
             }
         }
         if !closers.is_empty() {
-            parts.push(format!(
-                "close the remaining open blocks or parentheses with {}",
-                join_closers(&closers)
+            parts.push((
+                true,
+                format!(
+                    "close the remaining open blocks or parentheses with {}",
+                    join_closers(&closers)
+                ),
             ));
         }
         if tail {
             let (declared, sample) = self.declared_tail_names();
-            parts.push(format!(
-                "write a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`"
+            parts.push((
+                false,
+                format!(
+                    "write a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`"
+                ),
             ));
         }
         if illegal_main {
-            parts.push(format!(
-                "{} and write `fn main() {{ }}`; `main` takes no parameters and declares no return type",
-                self.main_signature_removal()
+            parts.push((
+                false,
+                format!(
+                    "{} and write `fn main() {{ }}`; `main` takes no parameters and declares no return type",
+                    self.main_signature_removal()
+                ),
             ));
         }
         let mut help = format!("{ordinary_suffix} at the end of the file");
-        for (index, part) in parts.iter().enumerate() {
-            if index == 0 && part.starts_with("close the remaining") {
+        for (index, (closes_remaining, part)) in parts.iter().enumerate() {
+            if index == 0 && *closes_remaining {
                 help.push_str(", and ");
             } else {
                 help.push_str(", then ");
