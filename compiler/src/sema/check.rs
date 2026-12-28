@@ -8,7 +8,7 @@ mod main_signature;
 use main_signature::{assignment_target_type, bad_main_signature, syntactic_type};
 
 mod binding_use;
-use binding_use::{UseLookup, name_use_in};
+use binding_use::{NameUses, UseLookup, name_use_in};
 
 mod scope;
 use scope::VisibleScope;
