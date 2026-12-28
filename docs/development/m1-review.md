@@ -356,6 +356,9 @@ revision.
 - `bad_binary_operands()`'s per-operator help match moved into
   `binary_operand_help()` in `sema/check/operator_diagnostic.rs` (pure
   move, behavior unchanged).
+- `function_used_as_value()`'s `Context::OperandCut` arm moved into
+  `function_value_operand_cut()` in `sema/check/name_diagnostic.rs` (pure
+  move, behavior unchanged).
 
 ## What this review does not claim
 

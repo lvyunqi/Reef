@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `function_used_as_value()`'s `Context::OperandCut` arm moved into
+  `function_value_operand_cut()` in `sema/check/name_diagnostic.rs`, so the
+  unit or value function-name help for an operator operand lives in one
+  named helper; behavior and diagnostics are unchanged.
+
 - `bad_binary_operands()`'s operand-fixing help match moved into
   `binary_operand_help()` in `sema/check/operator_diagnostic.rs`, so the
   diagnostic builder keeps the position logic and the per-operator help
