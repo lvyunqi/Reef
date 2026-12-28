@@ -10,9 +10,11 @@ adopts it (see [GOVERNANCE.md](../../GOVERNANCE.md) section 3).
 | [0001](0001-initial-proposal.md) | Reef: initial design proposal | Draft for review |
 | [0002](0002-language-and-tooling.md) | Language and tools for reviewable changes | Draft for review |
 | [0003](0003-structured-repair-actions.md) | Structured repair actions for diagnostics | Draft for review |
+| [0004](0004-m2-library-and-client.md) | M2 from a single file to a library and client | Draft for review |
 
-Start with 0002 for current design questions and the
-[delivery plan](../development/roadmap.md) for proposed sequencing.
+Start with 0002 for design goals and 0004 for the proposed M2 language,
+compiler, tools and [implementation steps](../development/m2-delivery.md).
+The [delivery plan](../development/roadmap.md) connects the milestones.
 0001 records the original alternatives. Its `REQ` numbers are local to
 that document. Cite [M1 requirements](../spec/README.md) with their
 specification file and keep [accepted RFCs](../rfcs/README.md) separate

@@ -27,6 +27,11 @@ Windows alone does not deliver a Windows Reef backend.
 
 ## M2. Build a useful library and client
 
+See the [integrated design](../design/0004-m2-library-and-client.md),
+[draft acceptance contract](../rfcs/0008-m2-library-and-client.md) and
+[implementation and evidence plan](m2-delivery.md). The scalar comparison
+runs on M1. The proposed M2 edition and its tools await decisions.
+
 Use the quantity parser in [design 0002](../design/0002-language-and-tooling.md)
 as the shared workload. Develop each row as a reviewable change after its
 decision. Advance when the listed program or counterexample is exercised.

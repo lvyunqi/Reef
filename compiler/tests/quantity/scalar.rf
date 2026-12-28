@@ -1,0 +1,36 @@
+// M1 reference for the M2 quantity workload. The test supplies main.
+// -2 means empty, -1 means invalid and 10000 means too large.
+// Each input byte is an Int in 0..255.
+fn step(state: Int, byte: Int) -> Int {
+    if state == -1 || byte < 48 || byte > 57 {
+        return -1;
+    }
+    let digit = byte - 48;
+    if state == -2 {
+        return digit;
+    }
+    if state > (9999 - digit) / 10 {
+        return 10000;
+    }
+    state * 10 + digit
+}
+
+fn repeat_byte(start: Int, byte: Int, count: Int) -> Int {
+    let mut state = start;
+    let mut i = 0;
+    while i < count {
+        state = step(state, byte);
+        i = i + 1;
+    }
+    state
+}
+
+fn report(state: Int) {
+    if state < 0 {
+        print("Err(InvalidDigit)");
+    } else if state == 10000 {
+        print("Err(OutOfRange)");
+    } else {
+        print("Ok(", state, ")");
+    }
+}

@@ -1,0 +1,44 @@
+pub record Quantity {
+    value: Int,
+}
+
+pub variant ParseError {
+    InvalidDigit,
+    OutOfRange,
+}
+
+pub fn value(q: Quantity) -> Int {
+    q.value
+}
+
+pub fn parse_quantity(text: Str) -> Result<Quantity, ParseError> {
+    let len = byte_len(text);
+    if len == 0 {
+        return Result::Err(ParseError::InvalidDigit);
+    }
+
+    let mut i = 0;
+    let mut n = 0;
+    let mut too_large = false;
+    while i < len {
+        let b = byte_at(text, i);
+        if b < 48 || b > 57 {
+            return Result::Err(ParseError::InvalidDigit);
+        }
+        if !too_large {
+            let digit = b - 48;
+            if n > (9999 - digit) / 10 {
+                too_large = true;
+            } else {
+                n = n * 10 + digit;
+            }
+        }
+        i = i + 1;
+    }
+
+    if too_large {
+        Result::Err(ParseError::OutOfRange)
+    } else {
+        Result::Ok(Quantity(value: n))
+    }
+}
