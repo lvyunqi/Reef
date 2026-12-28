@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `syntactic_type()` and `assignment_target_type()` in
+  `sema/check/main_signature.rs` now share one `visible_local_type()` scan
+  over the visible scope list, so the syntactic type view and the
+  assignment-target lookup resolve a variable the same way.
+
 - `eof_argument_list_help()`'s unit-callee arm moved into
   `eof_unit_argument_list_help()` in `parser/argument_help.rs`, so the
   match lists the callee shapes and the unit-callee help lives in one named
