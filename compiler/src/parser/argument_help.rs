@@ -862,6 +862,86 @@ impl Parser<'_> {
         self.eof_help_with_outer("`)`", &base)
     }
 
+    /// The end-of-file help for a unit callee's argument list cut off
+    /// after `given` arguments in a single call frame: argument fixes, the
+    /// remaining parameters and the move step when the call sits in a
+    /// value position.
+    fn eof_unit_argument_list_help(&self, sig: &FunctionSig, given: usize) -> String {
+        let mut parts = Vec::new();
+        // A whole-expression replacement makes an argument
+        // replacement moot, so it is skipped then.
+        let replaces =
+            self.replaces_enclosing_expression() || self.replaced_enclosing_call().is_some();
+        if replaces {
+            // no argument-level step
+        } else if let Some((index, expected)) = self.mismatched_argument(given) {
+            let (name, sample) = match expected {
+                HType::Bool => ("Bool", "false"),
+                _ => ("Int", "0"),
+            };
+            parts.push(format!(
+                "replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                index + 1
+            ));
+        } else if let Some((index, required)) = self.operand_mismatch_in_argument() {
+            let required = self.argument_replacement_type(index, required);
+            let (name, sample) = match required {
+                HType::Bool => ("Bool", "false"),
+                _ => ("Int", "0"),
+            };
+            parts.push(format!(
+                "replace argument {} with a value of type `{name}` (such as `{sample}`)",
+                index + 1
+            ));
+        }
+        let mut missing = Vec::new();
+        for ty in &sig.params[given..] {
+            missing.push(match ty {
+                Type::Int => "0",
+                Type::Bool => "false",
+            });
+        }
+        let args = if missing.is_empty() {
+            String::new()
+        } else {
+            format!(
+                "add `, {}` for the remaining parameter{}, ",
+                missing.join(", "),
+                if missing.len() > 1 { "s" } else { "" }
+            )
+        };
+        let mismatch = if parts.is_empty() {
+            String::new()
+        } else {
+            format!("{} then ", parts.join(", then "))
+        };
+        let unit_step = self.unit_call_value_step(false).or_else(|| {
+            if self.in_return_value()
+                && (!self.function_returns_value || self.function_is_main)
+            {
+                Some("add `)` to close the call, write `;` after it, move the call before the `return`, and write `return;` without a value".to_string())
+            } else {
+                None
+            }
+        });
+        match unit_step {
+            Some(step) => {
+                let suffix = format!("{mismatch}{args}{step}");
+                let suffix = if args.is_empty() {
+                    suffix
+                } else {
+                    suffix.replacen("add `)` to close the call", "`)` to close the call", 1)
+                };
+                self.eof_help("`)`", &suffix, &[])
+            }
+            None => self.eof_help(
+                "`)`",
+                &format!("{mismatch}{args}add `)` to close the argument list"),
+                &[],
+            ),
+        }
+    }
+
     /// The end-of-file help for an argument list cut off after an argument:
     /// arity-aware for a declared callee, condition-aware for `print` inside
     /// a condition, and a single sentence.
@@ -891,83 +971,7 @@ impl Parser<'_> {
                         && self.condition_base().is_none()
                         && given <= sig.params.len() =>
                 {
-                    let mut parts = Vec::new();
-                    // A whole-expression replacement makes an argument
-                    // replacement moot, so it is skipped then.
-                    let replaces = self.replaces_enclosing_expression()
-                        || self.replaced_enclosing_call().is_some();
-                    if replaces {
-                        // no argument-level step
-                    } else if let Some((index, expected)) = self.mismatched_argument(given) {
-                        let (name, sample) = match expected {
-                            HType::Bool => ("Bool", "false"),
-                            _ => ("Int", "0"),
-                        };
-                        parts.push(format!(
-                            "replace argument {} with a value of type `{name}` (such as `{sample}`)",
-                            index + 1
-                        ));
-                    } else if let Some((index, required)) = self.operand_mismatch_in_argument() {
-                        let required = self.argument_replacement_type(index, required);
-                        let (name, sample) = match required {
-                            HType::Bool => ("Bool", "false"),
-                            _ => ("Int", "0"),
-                        };
-                        parts.push(format!(
-                            "replace argument {} with a value of type `{name}` (such as `{sample}`)",
-                            index + 1
-                        ));
-                    }
-                    let mut missing = Vec::new();
-                    for ty in &sig.params[given..] {
-                        missing.push(match ty {
-                            Type::Int => "0",
-                            Type::Bool => "false",
-                        });
-                    }
-                    let args = if missing.is_empty() {
-                        String::new()
-                    } else {
-                        format!(
-                            "add `, {}` for the remaining parameter{}, ",
-                            missing.join(", "),
-                            if missing.len() > 1 { "s" } else { "" }
-                        )
-                    };
-                    let mismatch = if parts.is_empty() {
-                        String::new()
-                    } else {
-                        format!("{} then ", parts.join(", then "))
-                    };
-                    let unit_step = self.unit_call_value_step(false).or_else(|| {
-                        if self.in_return_value()
-                            && (!self.function_returns_value || self.function_is_main)
-                        {
-                            Some("add `)` to close the call, write `;` after it, move the call before the `return`, and write `return;` without a value".to_string())
-                        } else {
-                            None
-                        }
-                    });
-                    match unit_step {
-                        Some(step) => {
-                            let suffix = format!("{mismatch}{args}{step}");
-                            let suffix = if args.is_empty() {
-                                suffix
-                            } else {
-                                suffix.replacen(
-                                    "add `)` to close the call",
-                                    "`)` to close the call",
-                                    1,
-                                )
-                            };
-                            self.eof_help("`)`", &suffix, &[])
-                        }
-                        None => self.eof_help(
-                            "`)`",
-                            &format!("{mismatch}{args}add `)` to close the argument list"),
-                            &[],
-                        ),
-                    }
+                    self.eof_unit_argument_list_help(&sig, given)
                 }
                 Some(sig)
                     if sig.returns.is_none()
