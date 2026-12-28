@@ -139,8 +139,27 @@ impl Parser<'_> {
         extra_owed: &[Closer],
         accounted_parens: usize,
     ) -> String {
+        self.eof_help_for_accounted_repair(
+            open,
+            what,
+            ordinary_suffix,
+            extra_owed,
+            accounted_parens,
+        )
+        .0
+    }
+
+    /// `eof_help_for_accounted` together with the append action its sentence
+    /// describes.
+    pub(super) fn eof_help_for_accounted_repair(
+        &self,
+        open: &[Closer],
+        what: Expected,
+        ordinary_suffix: &str,
+        extra_owed: &[Closer],
+        accounted_parens: usize,
+    ) -> (String, Option<RepairAction>) {
         self.eof_completion(open, what, ordinary_suffix, extra_owed, accounted_parens)
-            .0
     }
 
     /// The shared completion computation: returns the help sentence and, when
@@ -1446,15 +1465,19 @@ impl Parser<'_> {
     /// The end-of-file diagnostic for a call cut off right after its opening
     /// `(`, naming what the callee still needs.
     pub(super) fn empty_argument_list_eof(&self, callee: &str) -> Diagnostic {
-        let help = self.eof_empty_argument_list_help(callee);
+        let (help, repair) = self.eof_empty_argument_list_help(callee);
         let location = self.peek().location;
-        Diagnostic::new(
+        let diagnostic = Diagnostic::new(
             codes::E0201,
             location,
             "expected an expression, found end of file",
             "the grammar of Reef does not allow this token here.",
             help,
-        )
+        );
+        match repair {
+            Some(action) => diagnostic.with_repair(action),
+            None => diagnostic,
+        }
     }
 
     /// The end-of-file diagnostic for a trailing comma cut off at the end of

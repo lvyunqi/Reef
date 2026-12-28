@@ -86,6 +86,62 @@ fn expected_token_eof_records_append_repair() {
     assert!(parse_err("fn f(x: Int").repairs().is_empty());
 }
 
+// A call cut off right after its opening `(` on a callee that declares no
+// parameters records the `)` and the closers its open blocks still owe, and
+// applying the append to the rejected source yields a program the checker
+// accepts.
+#[test]
+fn zero_parameter_call_eof_records_append_repair() {
+    let source = "fn zero() {} fn main() { zero(";
+    let d = parse_err(source);
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: "); }".to_string()
+        }]
+    );
+    let repaired = match &d.repairs()[0] {
+        crate::diag::RepairAction::Append { text } => format!("{source}{text}"),
+    };
+    assert_eq!(repaired, "fn zero() {} fn main() { zero(); }");
+    assert!(checks(&repaired), "{repaired}");
+
+    // The same completion in another function records the same append: the
+    // repair does not depend on the enclosing function's name.
+    let source = "fn zero() {} fn main() { } fn other() { zero(";
+    let d = parse_err(source);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: "); }".to_string()
+        }]
+    );
+    let repaired = match &d.repairs()[0] {
+        crate::diag::RepairAction::Append { text } => format!("{source}{text}"),
+    };
+    assert_eq!(
+        repaired,
+        "fn zero() {} fn main() { } fn other() { zero(); }"
+    );
+    assert!(checks(&repaired), "{repaired}");
+
+    // A callee that still owes a parameter stays prose-only: appending one
+    // closing parenthesis would not make the call legal.
+    assert!(
+        parse_err("fn take(x: Int) {} fn main() { take(")
+            .repairs()
+            .is_empty()
+    );
+    // So does a zero-parameter call whose enclosing function still owes a
+    // tail value, because the append alone would leave it without one.
+    assert!(
+        parse_err("fn zero() {} fn f() -> Int { zero(")
+            .repairs()
+            .is_empty()
+    );
+}
+
 // A `main` header cut off at end of file records the append that completes
 // the declaration, and applying it yields a program the checker accepts. A
 // `fn` cut off before any name and a non-`main` name record no action,

@@ -492,6 +492,11 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- The end-of-file completion for a zero-parameter call cut off right after
+  `(` now records its closing `)` and the owed closers as an append action
+  through `eof_help_with_outer_repair()` and
+  `eof_help_for_accounted_repair()`; a call that still owes a parameter or a
+  position step stays prose-only (rendered help unchanged).
 - `parser/eof.rs`'s three copies of the lowercase-first-letter prefix join
   moved into `prefixed_sentence()` (pure move, rendered help unchanged).
 - `CHANGELOG.md`'s `[Unreleased]` section was consolidated: one `Added`,

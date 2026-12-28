@@ -6,6 +6,7 @@
 //! live in a child module so `arguments.rs` stays focused on parsing.
 
 use super::*;
+use crate::diag::RepairAction;
 
 pub(super) const COMPARE_CALL_STEP: &str =
     "then compare the call's result with an `Int` value (such as `== 0`)";
@@ -896,24 +897,37 @@ impl Parser<'_> {
     /// The end-of-file help for a call cut off right after its opening `(`:
     /// a zero-parameter callee closes the list, a declared callee names the
     /// remaining arguments, and an unknown callee keeps the expression
-    /// request.
-    pub(super) fn eof_empty_argument_list_help(&self, callee: &str) -> String {
+    /// request. The append action is returned only by the zero-parameter
+    /// branch, and only when its whole completion is the named `)` plus
+    /// plain closers: a call that owes a parameter, or one that needs a
+    /// position step, stays prose-only because an append alone would not make
+    /// it legal.
+    pub(super) fn eof_empty_argument_list_help(
+        &self,
+        callee: &str,
+    ) -> (String, Option<RepairAction>) {
         if callee == "print" {
             // `print` takes no required argument, so closing the list is
             // already a valid `print()` statement; in a value position or
             // inside another call the shared completion still names the
             // move to a statement and the value the position needs.
-            return self.eof_argument_list_help(0);
+            return (self.eof_argument_list_help(0), None);
         }
         let Some(sig) = self.declared.get(callee) else {
-            return self.eof_help(
-                Expected::naming("`)`", NamedCloser::Paren),
-                "write an expression",
-                &[],
+            return (
+                self.eof_help(
+                    Expected::naming("`)`", NamedCloser::Paren),
+                    "write an expression",
+                    &[],
+                ),
+                None,
             );
         };
         if sig.params.is_empty() {
-            return self.eof_help_with_outer(
+            // The whole completion is the missing `)` plus the closers the
+            // open blocks still owe, so the diagnostic also records that
+            // append.
+            return self.eof_help_with_outer_repair(
                 Expected::naming("`)`", NamedCloser::Paren),
                 "add `)` to close the argument list, because the call takes no arguments",
                 false,
@@ -933,7 +947,10 @@ impl Parser<'_> {
             missing.join(", "),
             if missing.len() > 1 { "s" } else { "" }
         );
-        self.eof_help_with_outer(Expected::naming("`)`", NamedCloser::Paren), &base, false)
+        (
+            self.eof_help_with_outer(Expected::naming("`)`", NamedCloser::Paren), &base, false),
+            None,
+        )
     }
 
     /// The end-of-file help for a unit callee's argument list cut off
@@ -1339,6 +1356,22 @@ impl Parser<'_> {
         suffix: &str,
         suffix_names_replacement: bool,
     ) -> String {
+        self.eof_help_with_outer_repair(what, suffix, suffix_names_replacement)
+            .0
+    }
+
+    /// `eof_help_with_outer` together with the append action its sentence
+    /// describes, when the completion is a plain closing-delimiter append and
+    /// no step clause was added: a named closer the suffix itself writes, plus
+    /// only owed closing delimiters. Any step (a comparison, a move to a
+    /// statement, a replacement, a condition fix) makes the append alone
+    /// insufficient, so the action is dropped then.
+    fn eof_help_with_outer_repair(
+        &self,
+        what: Expected,
+        suffix: &str,
+        suffix_names_replacement: bool,
+    ) -> (String, Option<RepairAction>) {
         let (local_step, condition_step) = self.condition_steps();
         // Outside a condition the innermost call's own position still
         // decides: an `Int` result in a `Bool` slot is compared, a `Bool`
@@ -1393,11 +1426,14 @@ impl Parser<'_> {
             // outside the condition (and the condition block itself) stay
             // owed, and no condition-level step follows.
             if let Some(block) = self.condition_base() {
-                return self.eof_help_for(
-                    &self.open_closers[..block],
-                    what,
-                    &format!("{suffix}{local}{tail}"),
-                    &[Closer::Block],
+                return (
+                    self.eof_help_for(
+                        &self.open_closers[..block],
+                        what,
+                        &format!("{suffix}{local}{tail}"),
+                        &[Closer::Block],
+                    ),
+                    None,
                 );
             }
         }
@@ -1410,8 +1446,10 @@ impl Parser<'_> {
                 .map(|step| format!(", {step}"))
                 .unwrap_or_default()
         };
-        if tail.is_empty() {
-            self.eof_help_for_accounted(
+        let steps_empty =
+            local.is_empty() && tail.is_empty() && operator.is_empty() && condition.is_empty();
+        let (text, repair) = if tail.is_empty() {
+            self.eof_help_for_accounted_repair(
                 &self.open_closers,
                 what,
                 &format!("{suffix}{local}{operator}{condition}"),
@@ -1419,13 +1457,18 @@ impl Parser<'_> {
                 operator_parens,
             )
         } else {
-            self.eof_help_for_accounted(
+            self.eof_help_for_accounted_repair(
                 &self.open_closers,
                 what,
                 &format!("{suffix}{local}{tail}{operator}{condition}"),
                 &[],
                 named_parens + operator_parens,
             )
+        };
+        if steps_empty {
+            (text, repair)
+        } else {
+            (text, None)
         }
     }
 
