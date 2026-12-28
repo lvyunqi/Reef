@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `link()` in `link.rs` delegates its stages to `write_object_file()`,
+  `run_linker()`, `verify_partial_output()`, `set_output_executable()` and
+  `commit_output()`, leaving the entry the scratch directory and the stage
+  order (pure move, behavior unchanged).
+
 - `generate()` in `codegen.rs` delegates its module setup to
   `declare_functions()`, `declare_imports()`, `define_literals()`,
   `define_messages()`, `declare_write_all()` and `define_main_wrapper()`,
