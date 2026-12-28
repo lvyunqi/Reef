@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `bad_unary_operand()`'s help moved into `unary_operand_help()`, with
+  `unary_cut_step()` and `unary_cut_help()` for the cut branch, in
+  `sema/check/operator_diagnostic.rs` (behavior unchanged).
 - `Diagnostic` gains `append_help()`, `append_then_help()` and `push_help()`
   in `diag.rs`, replacing the checker's manual `trim_end_matches('.')` +
   `format!` help rewrites (rendered help unchanged).
