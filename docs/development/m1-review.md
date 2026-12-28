@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `eof_trailing_comma_help()` splits into `trailing_comma_suffix()` and
+  `trailing_comma_chain()`, and both it and `eof_help_with_outer()` share
+  `innermost_call_step()` in `parser/argument_help.rs` (behavior unchanged).
 - `enclosing_argument_tail()` and `enclosing_group_tail()` share one
   `enclosing_chain_tail()` walk (with `frame_closers()` and `frame_step()`)
   in `parser/argument_help.rs` (behavior unchanged).

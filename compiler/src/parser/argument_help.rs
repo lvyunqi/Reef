@@ -85,6 +85,17 @@ struct FrameStep {
     closes_steps: bool,
 }
 
+/// The chain steps one trailing-comma completion reads after its argument
+/// and move fixes.
+struct TrailingChain {
+    local_step: Option<&'static str>,
+    condition_step: Option<&'static str>,
+    tail: String,
+    outer_named: usize,
+    tail_terminal: bool,
+    operator_replacement: Option<(String, usize)>,
+}
+
 impl Parser<'_> {
     /// The typed samples for every argument still owed by a declared
     /// callee after `given` arguments, joined for one suggestion. Unknown
@@ -1259,6 +1270,24 @@ impl Parser<'_> {
         self.slot_value_of(frames.saturating_sub(2))
     }
 
+    /// The innermost call's own position step outside a condition: an `Int`
+    /// result in a `Bool` slot is compared, a `Bool` result in an `Int`
+    /// slot is replaced. `None` when the call already fits or produces no
+    /// step this completion names.
+    fn innermost_call_step(&self) -> Option<&'static str> {
+        self.calls
+            .last()
+            .and_then(|frame| match CallStep::of(frame) {
+                CallStep::Compare(operand) => Some(if operand {
+                    COMPARE_OPERAND_STEP
+                } else {
+                    COMPARE_CALL_STEP
+                }),
+                CallStep::Replace(text) => Some(text),
+                _ => None,
+            })
+    }
+
     /// `eof_help` plus the parameters the enclosing calls still owe once the
     /// innermost argument list closes, and any condition result step after
     /// them. The `)` each named enclosing call will close is dropped from
@@ -1270,22 +1299,10 @@ impl Parser<'_> {
         suffix_names_replacement: bool,
     ) -> String {
         let (local_step, condition_step) = self.condition_steps();
-        let local_step = local_step.or_else(|| {
-            // Outside a condition the innermost call's own position still
-            // decides: an `Int` result in a `Bool` slot is compared, a
-            // `Bool` result in an `Int` slot is replaced.
-            self.calls
-                .last()
-                .and_then(|frame| match CallStep::of(frame) {
-                    CallStep::Compare(operand) => Some(if operand {
-                        COMPARE_OPERAND_STEP
-                    } else {
-                        COMPARE_CALL_STEP
-                    }),
-                    CallStep::Replace(text) => Some(text),
-                    _ => None,
-                })
-        });
+        // Outside a condition the innermost call's own position still
+        // decides: an `Int` result in a `Bool` slot is compared, a `Bool`
+        // result in an `Int` slot is replaced.
+        let local_step = local_step.or_else(|| self.innermost_call_step());
         // When an enclosing call frame is replaced as a whole, the innermost
         // call's own step repairs an expression that replacement discards.
         let local_step = if self.replaced_enclosing_call().is_some() {
@@ -1539,21 +1556,10 @@ impl Parser<'_> {
         }
     }
 
-    /// The completion help for a trailing comma cut off at end of file:
-    /// whether the list still owes an argument or the comma goes, the
-    /// argument and operator fixes, the moves, and the closers still open.
-    /// The caller closes the call's frame and reports the diagnostic.
-    pub(super) fn eof_trailing_comma_help(&self, args_len: usize) -> String {
-        // A trailing comma still owes an argument: closing the
-        // list now would leave `f(1,)`, which the grammar
-        // rejects, so name the missing argument and the
-        // closers of what is still open.
-        // A trailing comma still owes an argument, unless
-        // the declared arity is already satisfied: then the
-        // comma itself is what must go. The condition and
-        // result type decide the rest of the edit, and the
-        // closer list keeps naming every delimiter still
-        // owed.
+    /// The initial suffix and move facts of a trailing comma at end of file:
+    /// whether the list still owes an argument or the comma goes, plus the
+    /// argument and operator fixes.
+    fn trailing_comma_suffix(&self, args_len: usize) -> (String, TrailingCommaMoves) {
         let callee = self.current_callee();
         let is_print = callee == Some("print");
         let sig = callee.and_then(|name| self.declared.get(name).cloned());
@@ -1566,47 +1572,40 @@ impl Parser<'_> {
         };
         self.eof_trailing_comma_argument_steps(is_print, &sig, args_len, &mut suffix);
         let moves = self.eof_trailing_comma_moves(is_print, &sig, &mut suffix);
+        (suffix, moves)
+    }
+
+    /// The chain steps a trailing comma completion needs after its argument
+    /// and move fixes: the innermost call's step and condition step, the
+    /// enclosing calls' tail, and any whole-expression replacement.
+    fn trailing_comma_chain(&self, moves: &TrailingCommaMoves) -> TrailingChain {
         let (local_step, condition_step) = if moves.condition_is_print || moves.value_print {
             (None, None)
         } else {
             self.condition_steps()
         };
-        // Outside a condition the innermost call's own position
-        // still decides, as the non-trailing path does: an
-        // `Int` result in a `Bool` slot is compared, a `Bool`
-        // result in an `Int` slot is replaced.
-        let local_step = local_step.or_else(|| {
-            self.calls
-                .last()
-                .and_then(|frame| match CallStep::of(frame) {
-                    CallStep::Compare(operand) => Some(if operand {
-                        COMPARE_OPERAND_STEP
-                    } else {
-                        COMPARE_CALL_STEP
-                    }),
-                    CallStep::Replace(text) => Some(text),
-                    _ => None,
-                })
-        });
-        // When an enclosing call frame is replaced as a whole,
-        // the innermost call's own step repairs an expression
-        // that replacement discards, so it is dropped.
+        // Outside a condition the innermost call's own position still
+        // decides, as the non-trailing path does: an `Int` result in a
+        // `Bool` slot is compared, a `Bool` result in an `Int` slot is
+        // replaced.
+        let local_step = local_step.or_else(|| self.innermost_call_step());
+        // When an enclosing call frame is replaced as a whole, the innermost
+        // call's own step repairs an expression that replacement discards,
+        // so it is dropped.
         let local_step = if self.replaced_enclosing_call().is_some() {
             None
         } else {
             local_step
         };
-        // A trailing comma closes the current call before
-        // naming the enclosing calls' remaining parameters
-        // and the condition steps, so the completion stays in
-        // the order the source must be written.
+        // A trailing comma closes the current call before naming the
+        // enclosing calls' remaining parameters and the condition steps, so
+        // the completion stays in the order the source must be written.
         let (tail, outer_named, tail_terminal, tail_names_replacement) =
             self.enclosing_argument_tail();
-        // An enclosing operator whose result conflicts with
-        // the value position around it names the replacement,
-        // as the non-trailing path does. A step already in the
-        // suffix or the enclosing tail that names the
-        // replacement (a unit call's move wording) already
+        // An enclosing operator whose result conflicts with the value
+        // position around it names the replacement, as the non-trailing
+        // path does. A step already in the suffix or the enclosing tail
+        // that names the replacement (a unit call's move wording) already
         // covers it.
         let inner_names_replacement = moves.names_replacement || tail_names_replacement;
         let operator_replacement = if self.condition_base().is_none() && !inner_names_replacement {
@@ -1614,50 +1613,68 @@ impl Parser<'_> {
         } else {
             None
         };
-        // Replacing the whole enclosing operator expression
-        // makes an inner step that only fixes that expression
-        // moot, so it is dropped.
+        // Replacing the whole enclosing operator expression makes an inner
+        // step that only fixes that expression moot, so it is dropped.
         let local_step = if operator_replacement.is_some() {
             None
         } else {
             local_step
         };
+        TrailingChain {
+            local_step,
+            condition_step,
+            tail,
+            outer_named,
+            tail_terminal,
+            operator_replacement,
+        }
+    }
+
+    /// The completion help for a trailing comma cut off at end of file:
+    /// whether the list still owes an argument or the comma goes, the
+    /// argument and operator fixes, the moves, and the closers still open.
+    /// The caller closes the call's frame and reports the diagnostic.
+    pub(super) fn eof_trailing_comma_help(&self, args_len: usize) -> String {
+        let (mut suffix, moves) = self.trailing_comma_suffix(args_len);
+        let chain = self.trailing_comma_chain(&moves);
+        let local_step = chain.local_step;
         let local = local_step
             .map(|step| format!(", {step}"))
             .unwrap_or_default();
-        let operator = operator_replacement
+        let operator = chain
+            .operator_replacement
             .as_ref()
             .map(|(replacement, _)| format!(", then {replacement}"))
             .unwrap_or_default();
-        let operator_parens = operator_replacement
+        let operator_parens = chain
+            .operator_replacement
             .as_ref()
             .map(|(_, parens)| *parens)
             .unwrap_or(0);
-        let condition = if local_step == Some(MOVE_CALL_STEP) || tail_terminal {
+        let condition = if local_step == Some(MOVE_CALL_STEP) || chain.tail_terminal {
             String::new()
         } else {
-            condition_step
+            chain
+                .condition_step
                 .map(|step| format!(", {step}"))
                 .unwrap_or_default()
         };
         let tail = if local_step == Some(MOVE_CALL_STEP) {
-            // The moved innermost call is part of the
-            // condition that gets replaced, so the frames
-            // further out are discarded with it: name
-            // nothing of theirs (the terminal branch below
-            // also leaves their closers unowed).
+            // The moved innermost call is part of the condition that gets
+            // replaced, so the frames further out are discarded with it:
+            // name nothing of theirs (the terminal branch below also leaves
+            // their closers unowed).
             String::new()
         } else {
-            tail
+            chain.tail
         };
         let current_named = if moves.nested_print || moves.value_print || moves.nested_unit {
-            // The move sentence above already names the
-            // `print` call's `)`: one for a nested `print` and
-            // one for the value-position step.
+            // The move sentence above already names the `print` call's `)`:
+            // one for a nested `print` and one for the value-position step.
             1
         } else if !tail.is_empty()
             || local_step.is_some()
-            || condition_step.is_some()
+            || chain.condition_step.is_some()
             || !operator.is_empty()
         {
             suffix.push_str(", add `)` to close the argument list");
@@ -1666,12 +1683,12 @@ impl Parser<'_> {
             0
         };
         let suffix = format!("{suffix}{local}{tail}{operator}{condition}");
-        if (local_step == Some(MOVE_CALL_STEP) || tail_terminal) && self.condition_base().is_some()
+        if (local_step == Some(MOVE_CALL_STEP) || chain.tail_terminal)
+            && self.condition_base().is_some()
         {
-            // The moved call replaces the condition, so
-            // the frames further out are discarded with
-            // it: only the closers outside the condition
-            // (and the condition block) stay owed.
+            // The moved call replaces the condition, so the frames further
+            // out are discarded with it: only the closers outside the
+            // condition (and the condition block) stay owed.
             let block = self.condition_base().unwrap();
             self.eof_help_for(
                 &self.open_closers[..block],
@@ -1685,7 +1702,7 @@ impl Parser<'_> {
                 Expected::plain("an expression"),
                 &suffix,
                 &[],
-                outer_named + current_named + operator_parens,
+                chain.outer_named + current_named + operator_parens,
             )
         }
     }
