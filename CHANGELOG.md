@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `bad_binary_operands()`'s result-mismatch block moved into
+  `binary_operand_result_help()` in `sema/check/operator_diagnostic.rs`,
+  while the operand-fix help stays in `binary_operand_help()`; behavior and
+  diagnostics are unchanged.
+
 - `variable_called_as_function()`'s `Context::OperandCut` arm moved into
   `variable_called_operand_cut()` in `sema/check/name_diagnostic.rs`, so the
   called-variable help for an operator operand lives in one named helper;
