@@ -10,6 +10,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- `scripts/measure_complexity.py` and `docs/development/complexity.md`:
+  a reproducible, observational baseline for source size and function
+  length (files, lines, functions and the functions at or over 100 lines,
+  with the current numbers and the command to regenerate them). Linked
+  from the development index and the navigation map.
+
 - `docs/development/m1-review.md`: the M1 milestone review the delivery
   plan asks for. It names the reviewed revision (`f2ae8df`), records each
   M1 order's evidence as that revision had it, and lists the open gaps
@@ -61,6 +67,12 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   M1 language semantics, checked arithmetic traps, and print output.
 
 ### Fixed
+
+- `codegen.rs` declares `memcpy` after the string-literal and trap-message
+  data items again: the `generate()` split in #488 had moved `memcpy` ahead
+  of them, which can change the symbol order and so the object bytes. The
+  declaration order now matches the pre-split code (no behavior change
+  intended; object bytes are back to the original order).
 
 - A `let` that shadows a removed `main` parameter now hides it: a body
   whose only uses are the shadow needs no replacement binding, and an
@@ -1872,23 +1884,13 @@ states the new limits and the cleanup rule.
   interrupted run is skipped instead of being reused with stale contents.
 - Add an `err_undefined_variable.rf` fixture and its text and JSON goldens.
 
-### Added
-
-- `scripts/measure_complexity.py` and `docs/development/complexity.md`:
-  a reproducible, observational baseline for source size and function
-  length (files, lines, functions and the functions at or over 100 lines,
-  with the current numbers and the command to regenerate them). Linked
-  from the development index and the navigation map.
-
-### Fixed
-
-- `codegen.rs` declares `memcpy` after the string-literal and trap-message
-  data items again: the `generate()` split in #488 had moved `memcpy` ahead
-  of them, which can change the symbol order and so the object bytes. The
-  declaration order now matches the pre-split code (no behavior change
-  intended; object bytes are back to the original order).
-
 ### Changed
+
+- This file's `[Unreleased]` section now has one `Added`, one `Fixed`
+  and one `Changed` heading: the `measure_complexity.py` baseline entry and
+  the `memcpy` declaration-order fix were folded into the first `Added` and
+  `Fixed` sections instead of appearing under duplicate headings (no entry
+  added or removed).
 
 - `docs/development/complexity.md`: refreshed the baseline to `a645a1d`
   (27 files, 21,549 lines, 665 functions, 3 functions at or over 100 lines,
