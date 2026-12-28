@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `eof_grouped_value_tail()` in `parser/eof.rs` delegates its
+  enclosing-result branch to `eof_grouped_overall_tail()` and its inner-type
+  branch to `eof_grouped_inner_tail()`, leaving the entry the main-signature
+  check and the enclosing-result lookup (pure move, behavior unchanged).
+
 - `bad_main_signature()` in `sema/check/main_signature.rs` delegates its
   help clauses to `main_binding_help()`, `main_return_help()` and
   `main_call_help()`, leaving the entry the shape collection and the

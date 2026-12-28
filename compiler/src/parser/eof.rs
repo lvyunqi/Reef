@@ -611,46 +611,75 @@ impl Parser<'_> {
             .map(|enclosing| enclosing.result)
             .or_else(|| self.calls.iter().rev().find_map(|frame| frame.result));
         if let Some(overall) = overall_result {
-            if self.function_is_main || !self.function_returns_value {
-                let tail = if self.function_is_main {
-                    "`main` has no return type"
-                } else {
-                    "this function returns no value"
-                };
-                return (
-                    format!(
-                        "{close}, print the expression with `print(...);` in a statement, and close the block with `}}`; {tail}."
-                    ),
-                    false,
-                );
-            }
-            let matches = match (overall, self.function_return_type) {
-                (HType::Int, Some(Type::Int)) => Some(true),
-                (HType::Bool, Some(Type::Bool)) => Some(true),
-                (HType::Int, Some(Type::Bool)) | (HType::Bool, Some(Type::Int)) => Some(false),
-                _ => None,
-            };
-            return match matches {
-                Some(true) => (
-                    format!(
-                        "{close} and close the block with `}}` to use the value as the function's tail."
-                    ),
-                    false,
-                ),
-                Some(false) => (
-                    format!(
-                        "{close} and replace the expression with a value of type `{declared}` (such as `{sample}`), then close the block with `}}`."
-                    ),
-                    false,
-                ),
-                None => (
-                    format!(
-                        "{close} and close the block with `}}` only if the expression has type `{declared}`, or replace it with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
-                    ),
-                    false,
-                ),
-            };
+            return self.eof_grouped_overall_tail(overall, &close, declared, sample);
         }
+        self.eof_grouped_inner_tail(inner_type, inner_is_str, &close, declared, sample)
+    }
+
+    /// The grouped-value completion when an enclosing operator or call
+    /// decides the whole expression's type: a unit tail moves the group to a
+    /// print statement, and a value tail closes or replaces the expression to
+    /// match the declared return type.
+    fn eof_grouped_overall_tail(
+        &self,
+        overall: HType,
+        close: &str,
+        declared: &str,
+        sample: &str,
+    ) -> (String, bool) {
+        if self.function_is_main || !self.function_returns_value {
+            let tail = if self.function_is_main {
+                "`main` has no return type"
+            } else {
+                "this function returns no value"
+            };
+            return (
+                format!(
+                    "{close}, print the expression with `print(...);` in a statement, and close the block with `}}`; {tail}."
+                ),
+                false,
+            );
+        }
+        let matches = match (overall, self.function_return_type) {
+            (HType::Int, Some(Type::Int)) => Some(true),
+            (HType::Bool, Some(Type::Bool)) => Some(true),
+            (HType::Int, Some(Type::Bool)) | (HType::Bool, Some(Type::Int)) => Some(false),
+            _ => None,
+        };
+        match matches {
+            Some(true) => (
+                format!(
+                    "{close} and close the block with `}}` to use the value as the function's tail."
+                ),
+                false,
+            ),
+            Some(false) => (
+                format!(
+                    "{close} and replace the expression with a value of type `{declared}` (such as `{sample}`), then close the block with `}}`."
+                ),
+                false,
+            ),
+            None => (
+                format!(
+                    "{close} and close the block with `}}` only if the expression has type `{declared}`, or replace it with an expression of type `{declared}` (such as `{sample}`) and close the block with `}}`."
+                ),
+                false,
+            ),
+        }
+    }
+
+    /// The grouped-value completion without an enclosing operator or call
+    /// result: a unit, main or print inner value moves to a statement, and a
+    /// value inner tail closes or is replaced to match the declared return
+    /// type.
+    fn eof_grouped_inner_tail(
+        &self,
+        inner_type: Option<HType>,
+        inner_is_str: bool,
+        close: &str,
+        declared: &str,
+        sample: &str,
+    ) -> (String, bool) {
         if self.function_is_main || !self.function_returns_value {
             let tail = if self.function_is_main {
                 "`main` has no return type"
