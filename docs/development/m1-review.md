@@ -492,6 +492,10 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `generate()`'s module setup moved into `declare_functions()`,
+  `declare_imports()`, `define_literals()`, `define_messages()`,
+  `declare_write_all()` and `define_main_wrapper()` in `codegen.rs` (pure
+  move, behavior unchanged).
 - `build()` in `driver.rs` delegates `--help` output to `build_help()` and
   the option forms to `build_option()` (pure move, behavior unchanged).
 - `eof_completion()`'s owed-closer and tail-brace computation moved into
