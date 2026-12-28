@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `rewrite_statement_alternative()`'s per-context replacement table moved
+  into `statement_alternative()` and `value_alternative()` in
+  `sema/check/operator_diagnostic.rs` (pure move, behavior unchanged).
 - `walk_main_uses()`'s body moved into a `MainWalk` walker (`run()`,
   `statement()`, `nested()`, `inferred_let_type()`, `tail()`) in
   `sema/check/main_signature.rs` (pure move, behavior unchanged).

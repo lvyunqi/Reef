@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `rewrite_statement_alternative()` in `sema/check/operator_diagnostic.rs`
+  builds its replacement text in `statement_alternative()` and, for the
+  unconstrained `Context::Value` case, `value_alternative()`; the entry
+  function only applies the rewrite to the help sentence (pure move,
+  behavior and diagnostics unchanged).
+
 - `walk_main_uses()` in `sema/check/main_signature.rs` moved into a
   `MainWalk` walker with `run()`, `statement()`, `nested()`, `inferred_let_type()`
   and `tail()` methods, so the entry function is a short setup and call and
