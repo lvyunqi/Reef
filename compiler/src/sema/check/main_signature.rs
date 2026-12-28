@@ -5,7 +5,7 @@
 //! rest of the checker because the help walks every other function body
 //! to name the calls that the signature edit also changes.
 
-use super::flow::{body_summary, collect_param_uses};
+use super::flow::{ParamUses, body_summary, collect_param_uses};
 use super::scope::VisibleScope;
 use super::*;
 
@@ -620,15 +620,7 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
     let param_names: Vec<(String, HType)> = function
         .params
         .iter()
-        .map(|param| {
-            (
-                param.name.clone(),
-                match param.ty {
-                    ast::Type::Int => HType::Int,
-                    ast::Type::Bool => HType::Bool,
-                },
-            )
-        })
+        .map(|param| (param.name.clone(), ast_type(param.ty)))
         .collect();
     let functions: HashMap<String, usize> = program
         .functions
@@ -644,11 +636,30 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
         .collect();
     let param_uses = collect_param_uses(&function.body, &param_names_only);
     let mut help = "declare `main` as `fn main() { ... }`".to_string();
-    // A removed parameter that the body still reads must become a local
-    // binding; one the body writes must be mutable, or the replacement
-    // local would still be rejected by an immutable assignment. Only the
-    // parameters actually read or written while visible count, so a `let`
-    // that shadows a parameter does not keep it alive or make it mutable.
+    main_binding_help(&mut help, function, &param_uses);
+    main_return_help(&mut help, function);
+    // Calls to `main` whose result is used must be replaced by a value, and
+    // the binding they initialize stays, so a `let` initializer is not simply
+    // dropped.
+    let former = function.return_type.map(ast_type);
+    main_call_help(&mut help, &shape, former);
+    help.push('.');
+    Diagnostic::new(
+        codes::E1006,
+        *location,
+        "`main` must take no parameters and declare no return type",
+        "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
+        help,
+    )
+}
+
+/// Appends the `let` bindings the removed parameters need. A removed
+/// parameter the body still reads must become a local binding, and one the
+/// body writes must be mutable or the replacement local would still be
+/// rejected by an immutable assignment. Only parameters actually read or
+/// written while visible count, so a `let` that shadows a parameter does not
+/// keep it alive or make it mutable.
+fn main_binding_help(help: &mut String, function: &ast::Function, param_uses: &ParamUses) {
     let bindings: Vec<String> = function
         .params
         .iter()
@@ -672,6 +683,11 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
         help.push_str(", and ");
         help.push_str(&bindings.join(", "));
     }
+}
+
+/// Appends the step for a declared return type whose body returns or tails a
+/// value.
+fn main_return_help(help: &mut String, function: &ast::Function) {
     if function.return_type.is_some() {
         let body = body_summary(&function.body, &function.name);
         let has_tail = body.has_tail && body.completes;
@@ -681,14 +697,11 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
             );
         }
     }
-    // Calls to `main` whose result is used must be replaced by a value, and
-    // the binding they initialize stays, so a `let` initializer is not simply
-    // dropped.
-    let former = match function.return_type {
-        Some(ast::Type::Int) => Some(HType::Int),
-        Some(ast::Type::Bool) => Some(HType::Bool),
-        None => None,
-    };
+}
+
+/// Appends the calls to `main` that must change: an argument removed, and
+/// a used result replaced by a sample value.
+fn main_call_help(help: &mut String, shape: &MainCallShape, former: Option<HType>) {
     if shape.with_arg || shape.other_with_arg {
         help.push_str(", and remove the argument from every call to `main`");
     }
@@ -720,14 +733,6 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
             former,
         ));
     }
-    help.push('.');
-    Diagnostic::new(
-        codes::E1006,
-        *location,
-        "`main` must take no parameters and declare no return type",
-        "the entry point is called by the operating system with no arguments, so it takes no parameters and returns unit.",
-        help,
-    )
 }
 
 #[cfg(test)]

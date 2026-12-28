@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `bad_main_signature()`'s help clauses moved into `main_binding_help()`,
+  `main_return_help()` and `main_call_help()` in
+  `sema/check/main_signature.rs` (pure move, behavior unchanged).
 - `visit_main_uses()` in `sema/check/main_signature.rs` delegates its
   recursion to a `MainUseWalk` (`visit()`, `call_uses()`, `print_uses()`,
   `unary_uses()`, `binary_uses()`) (pure move, behavior unchanged).
