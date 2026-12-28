@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `string_outside_print()` in `sema/check/diagnostic.rs` delegates its
+  per-position help to `string_outside_print_help()` and its operand-cut
+  arm to `string_outside_print_operand_cut()`, so the entry function only
+  handles the unit-return wording and builds the `Diagnostic` (pure move,
+  behavior and diagnostics unchanged).
+
 - `docs/development/complexity.md`: refreshed the baseline table to
   `c98b7ec` (27 files, 20,919 lines, 600 functions, 25 at or over 100 lines,
   down from 41 at `f036f11`); the diagnostic modules now have no function at
