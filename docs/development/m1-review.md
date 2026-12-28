@@ -492,6 +492,12 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `binary_operand_help()` and `result_operand_help()` in
+  `sema/check/operator_diagnostic.rs` return an `OperandHelp` struct with an
+  `ends_instead` flag, so `bad_binary_operands()` appends the outer step from
+  the flag instead of stripping `" instead"` from the rendered sentence;
+  `RewrittenHelp::into_sentence()` renders the `instead` word once (rendered
+  help unchanged).
 - `unit_call_value_step()` in `parser/argument_help.rs` returns a
   `UnitCallStep` struct, with `unit_call_step()` and
   `unit_call_return_step()` sharing the return-value fallback, so

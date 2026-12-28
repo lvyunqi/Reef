@@ -1882,6 +1882,14 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `binary_operand_help()` and `result_operand_help()` in
+  `sema/check/operator_diagnostic.rs` return an `OperandHelp` struct whose
+  `ends_instead` flag records whether the sentence ends with `instead`, so
+  `bad_binary_operands()` no longer strips `" instead"` off the rendered
+  sentence before appending the outer step; `rewrite_statement_alternative()`
+  and `RewrittenHelp::into_sentence()` carry the flag through the rewrite
+  (rendered help unchanged).
+
 - `unit_call_value_step()` in `parser/argument_help.rs` returns a
   `UnitCallStep` struct (closing clause, remainder, replacement flag) and
   `unit_call_step()` / `unit_call_return_step()` share the return-value
