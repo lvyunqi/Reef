@@ -492,6 +492,11 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `binary_operand_help()` and `result_operand_help()` carry the
+  statement-alternative clause as an `Alternative` enum on `OperandHelp` in
+  `sema/check/operator_diagnostic.rs`, and `rewrite_statement_alternative()`
+  renders the clause or the position's replacement from it instead of
+  replacing the clause text inside the sentence (rendered help unchanged).
 - `variable_called_as_function()`'s `Condition`, `Return`, `Expected`,
   `Operand`, `OperandSame` and `Tail` arms moved into
   `variable_called_condition()`, `variable_called_return()`,
