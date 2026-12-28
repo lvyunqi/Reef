@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- The trailing-comma end-of-file completion moved out of `arguments()`
+  into `argument_help::eof_trailing_comma_help`, so `arguments.rs` keeps
+  only argument-list parsing and `argument_help.rs` keeps the completion
+  text; behavior and diagnostics are unchanged.
+
 - Later help steps no longer decide from the wording of an earlier help
   sentence: `Diagnostic` carries internal `unit_function` and
   `sibling_operand` facts set by the branch that writes the help, so

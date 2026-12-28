@@ -345,6 +345,10 @@ revision.
   flags set where each help branch is written, with `HelpClause` and
   `RewrittenHelp` carrying the sibling fact through enclosing steps. Output
   text and JSON are unchanged; one sema test covers the facts.
+- `arguments()` in `parser/arguments.rs` shrank from 414 lines to about
+  130: its trailing-comma end-of-file completion moved to
+  `argument_help::eof_trailing_comma_help` (pure move, behavior
+  unchanged).
 
 ## What this review does not claim
 
