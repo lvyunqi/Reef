@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `eof_trailing_comma_help()`'s nested-print/unit-call move steps moved
+  into `eof_trailing_comma_moves()` (returning a `TrailingCommaMoves` flag
+  struct) in `parser/argument_help.rs`, so the completion reads as named
+  steps; behavior and diagnostics are unchanged.
+
 - `Checker::infer()`'s `ExprKind::Binary` arm moved into
   `Checker::check_binary()` in `sema/check/checker.rs`, so expression
   inference keeps one arm per syntax kind and binary operand checking lives
