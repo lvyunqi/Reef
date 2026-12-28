@@ -261,7 +261,7 @@ pub(super) fn enclosing_operand_step(context: Context, result: HType) -> Option<
                     Some(inner) => {
                         let names_sibling = inner.names_sibling;
                         let inner = inner.text.trim_end_matches('.');
-                        let joined = join_step(&inner, step);
+                        let joined = join_step(inner, step);
                         Some(HelpClause {
                             text: joined.trim_end_matches('.').to_string(),
                             names_sibling,
@@ -394,7 +394,7 @@ pub(super) fn unary_operand_context(
         // is a concrete type the unary cannot produce, the help changes that
         // peer rather than asking the unary to change its result type, so the
         // outer step is empty.
-        let needed = if ty == HType::Unit { result } else { result };
+        let needed = result;
         let kind = NeedKind::Operand;
         return Context::OperandCut {
             wanted: Some(wanted),

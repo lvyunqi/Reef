@@ -310,67 +310,67 @@ impl Lexer {
                 break;
             }
         }
-        if let Some(ch) = self.peek(0) {
-            if is_ident_continue(ch) {
-                // Consume the remaining word so the message can show it.
-                let mut suffix = String::new();
-                while let Some(c) = self.peek(0) {
-                    if !is_ident_continue(c) {
-                        break;
-                    }
-                    suffix.push(c);
-                    self.bump();
+        if let Some(ch) = self.peek(0)
+            && is_ident_continue(ch)
+        {
+            // Consume the remaining word so the message can show it.
+            let mut suffix = String::new();
+            while let Some(c) = self.peek(0) {
+                if !is_ident_continue(c) {
+                    break;
                 }
-                let word = format!("{digits}{suffix}");
-                // A suffix can start a new name only when its first character
-                // can begin an identifier: a Unicode digit such as U+0662 or
-                // a reserved word such as `fn` cannot (`1 + ٢` is E0101 and
-                // `1 + fn` does not parse), so those suffix characters must be
-                // removed or the number rewritten as decimal.
-                // An out-of-range digit string with an identifier suffix fails
-                // both the range rule and the suffix rule; its help names an
-                // in-range number first.
-                let suffix_can_start_name = suffix.chars().next().is_some_and(is_ident_start)
-                    && !matches!(
-                        suffix.as_str(),
-                        "fn" | "let"
-                            | "mut"
-                            | "if"
-                            | "else"
-                            | "while"
-                            | "loop"
-                            | "return"
-                            | "break"
-                            | "continue"
-                            | "print"
-                            | "true"
-                            | "false"
-                            | "Int"
-                            | "Bool"
-                    );
-                let out_of_range = digits.parse::<i64>().is_err();
-                let help = match (out_of_range, suffix_can_start_name) {
-                    (true, true) => {
-                        "the digits are also above 9223372036854775807; write an in-range number, then remove the suffix or put an operator before the name."
-                    }
-                    (true, false) => {
-                        "the digits are also above 9223372036854775807; write an in-range decimal number without the following characters."
-                    }
-                    (false, true) => {
-                        "write the number on its own, or put an operator between the number and the following name."
-                    }
-                    (false, false) => {
-                        "write the number on its own and remove the following characters, or rewrite it as a decimal number."
-                    }
-                };
-                return Err(Diagnostic::new(
-                    codes::E0105,
-                    start,
-                    format!("invalid integer literal `{word}`"),
-                    "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
-                    help,
-                ));
+                suffix.push(c);
+                self.bump();
             }
+            let word = format!("{digits}{suffix}");
+            // A suffix can start a new name only when its first character
+            // can begin an identifier: a Unicode digit such as U+0662 or
+            // a reserved word such as `fn` cannot (`1 + ٢` is E0101 and
+            // `1 + fn` does not parse), so those suffix characters must be
+            // removed or the number rewritten as decimal.
+            // An out-of-range digit string with an identifier suffix fails
+            // both the range rule and the suffix rule; its help names an
+            // in-range number first.
+            let suffix_can_start_name = suffix.chars().next().is_some_and(is_ident_start)
+                && !matches!(
+                    suffix.as_str(),
+                    "fn" | "let"
+                        | "mut"
+                        | "if"
+                        | "else"
+                        | "while"
+                        | "loop"
+                        | "return"
+                        | "break"
+                        | "continue"
+                        | "print"
+                        | "true"
+                        | "false"
+                        | "Int"
+                        | "Bool"
+                );
+            let out_of_range = digits.parse::<i64>().is_err();
+            let help = match (out_of_range, suffix_can_start_name) {
+                (true, true) => {
+                    "the digits are also above 9223372036854775807; write an in-range number, then remove the suffix or put an operator before the name."
+                }
+                (true, false) => {
+                    "the digits are also above 9223372036854775807; write an in-range decimal number without the following characters."
+                }
+                (false, true) => {
+                    "write the number on its own, or put an operator between the number and the following name."
+                }
+                (false, false) => {
+                    "write the number on its own and remove the following characters, or rewrite it as a decimal number."
+                }
+            };
+            return Err(Diagnostic::new(
+                codes::E0105,
+                start,
+                format!("invalid integer literal `{word}`"),
+                "an integer literal is a sequence of decimal digits and cannot be followed directly by a letter or another identifier character.",
+                help,
+            ));
         }
         match digits.parse::<i64>() {
             Ok(value) => Ok(TokenKind::IntLit(value)),

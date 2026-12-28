@@ -129,10 +129,10 @@ impl Parser<'_> {
             if self.depth + lhs_height + 1 > MAX_NESTING_DEPTH {
                 return Err(too_deep(op_loc));
             }
-            if self.open_closers.last() == Some(&Closer::Stmt) {
-                if let Some(last) = self.open_closers.last_mut() {
-                    *last = Closer::TailExpr;
-                }
+            if self.open_closers.last() == Some(&Closer::Stmt)
+                && let Some(last) = self.open_closers.last_mut()
+            {
+                *last = Closer::TailExpr;
             }
             self.depth += 1;
             self.bump();

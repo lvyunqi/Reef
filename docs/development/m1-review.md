@@ -372,7 +372,11 @@ revision.
 - Clippy runs in the compiler CI job
   (`cargo clippy --locked --workspace --all-targets -- -D warnings`) on the
   pinned 1.97.0 toolchain, with the `clippy` component installed beside
-  `rustfmt`.
+  `rustfmt`. The 47 default lints that `-D warnings` reported were fixed
+  (collapsed `if`s, redundant `format!`/`return`, iterator checks, the
+  over-long parameter lists of `bad_binary_operands`, `name_use_in` and
+  `emit_function` grouped into `BinaryOperands`, `UseLookup` and
+  `ModuleContext`) with no behavior or diagnostic change.
 
 ## What this review does not claim
 

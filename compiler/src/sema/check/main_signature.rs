@@ -10,8 +10,8 @@ use super::*;
 
 #[cfg(test)]
 std::thread_local! {
-    pub(crate) static USE_WALKS: std::cell::Cell<usize> = std::cell::Cell::new(0);
-    pub(crate) static USE_SKIPS: std::cell::Cell<usize> = std::cell::Cell::new(0);
+    pub(crate) static USE_WALKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    pub(crate) static USE_SKIPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 /// Where the body uses a call to `main`, so a signature change can name the
@@ -275,8 +275,7 @@ fn walk_main_uses(
                         function_return.unwrap_or(HType::Unit),
                         tail_consumed,
                         &scope,
-                        functions,
-                        program,
+                        UseLookup { functions, program },
                     );
                     let needs_bool = uses.bool_read || uses.bool_write;
                     let needs_int = uses.int_read || uses.int_write;
@@ -410,9 +409,7 @@ fn walk_main_uses(
         // block's tail is discarded, so a `main()` call directly in
         // it needs no replacement, but an operator inside that tail
         // still consumes the call's result and is visited.
-        let tail_use = if !tail_consumed {
-            None
-        } else if is_main_call(tail) && function_return.is_none() {
+        let tail_use = if !tail_consumed || (is_main_call(tail) && function_return.is_none()) {
             None
         } else {
             Some(MainUse::Expr(function_return))
@@ -577,10 +574,10 @@ fn is_main_call(expr: &ast::Expr) -> bool {
 /// type the use requires when it is known, otherwise the function's own
 /// former return type, and `0` when nothing constrains it.
 fn main_sample(types: &[Option<HType>], former: Option<HType>) -> &'static str {
-    if types.iter().any(|ty| *ty == Some(HType::Bool)) {
+    if types.contains(&Some(HType::Bool)) {
         return "false";
     }
-    if types.iter().any(|ty| *ty == Some(HType::Int)) {
+    if types.contains(&Some(HType::Int)) {
         return "0";
     }
     match former {
@@ -594,8 +591,8 @@ fn main_sample(types: &[Option<HType>], former: Option<HType>) -> &'static str {
 /// sample cannot satisfy both, so the clause names each type's value
 /// ; otherwise it keeps the single-sample wording.
 fn main_sample_clause(prefix: &str, types: &[Option<HType>], former: Option<HType>) -> String {
-    let needs_bool = types.iter().any(|ty| *ty == Some(HType::Bool));
-    let needs_int = types.iter().any(|ty| *ty == Some(HType::Int));
+    let needs_bool = types.contains(&Some(HType::Bool));
+    let needs_int = types.contains(&Some(HType::Int));
     if needs_bool && needs_int {
         format!(
             "{prefix} with `false` where a `Bool` is required and `0` where an `Int` is required"

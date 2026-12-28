@@ -499,10 +499,10 @@ impl Parser<'_> {
         self.expect(&TokenKind::If, "`if`")?;
         let mut branches = Vec::new();
         let cond = self.condition_expression()?;
-        if self.peek().kind == TokenKind::Eof {
-            if let Some(diagnostic) = self.eof_condition_help(&cond) {
-                return Err(diagnostic);
-            }
+        if self.peek().kind == TokenKind::Eof
+            && let Some(diagnostic) = self.eof_condition_help(&cond)
+        {
+            return Err(diagnostic);
         }
         let body = self.block()?;
         branches.push((cond, body));
@@ -515,10 +515,10 @@ impl Parser<'_> {
             if self.peek().kind == TokenKind::If {
                 self.bump();
                 let cond = self.condition_expression()?;
-                if self.peek().kind == TokenKind::Eof {
-                    if let Some(diagnostic) = self.eof_condition_help(&cond) {
-                        return Err(diagnostic);
-                    }
+                if self.peek().kind == TokenKind::Eof
+                    && let Some(diagnostic) = self.eof_condition_help(&cond)
+                {
+                    return Err(diagnostic);
                 }
                 let body = self.block()?;
                 branches.push((cond, body));
@@ -536,10 +536,10 @@ impl Parser<'_> {
     fn while_statement(&mut self) -> Result<Stmt, Diagnostic> {
         self.expect(&TokenKind::While, "`while`")?;
         let cond = self.condition_expression()?;
-        if self.peek().kind == TokenKind::Eof {
-            if let Some(diagnostic) = self.eof_condition_help(&cond) {
-                return Err(diagnostic);
-            }
+        if self.peek().kind == TokenKind::Eof
+            && let Some(diagnostic) = self.eof_condition_help(&cond)
+        {
+            return Err(diagnostic);
         }
         let body = self.block()?;
         Ok(Stmt::While { cond, body })

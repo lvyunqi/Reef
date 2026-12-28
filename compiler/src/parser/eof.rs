@@ -67,11 +67,11 @@ impl Parser<'_> {
         let mut named: Option<usize> = None;
         if !what.contains(" or ") {
             for (index, closer) in open.iter().enumerate().rev() {
-                if let Some(text) = closer.text() {
-                    if what.contains(text) {
-                        named = Some(index);
-                        break;
-                    }
+                if let Some(text) = closer.text()
+                    && what.contains(text)
+                {
+                    named = Some(index);
+                    break;
                 }
             }
         }
@@ -616,10 +616,10 @@ impl Parser<'_> {
     /// remaining parameters and closers.
     pub(super) fn eof_group_end_help(&self, inner: &Expr) -> String {
         let help = self.eof_group_end_help_for_position(inner);
-        if help.is_empty() {
-            if let Some(help) = self.eof_group_in_call_help() {
-                return help;
-            }
+        if help.is_empty()
+            && let Some(help) = self.eof_group_in_call_help()
+        {
+            return help;
         }
         help
     }

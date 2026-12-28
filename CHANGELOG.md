@@ -1874,6 +1874,14 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- The workspace was cleaned up for the new `-D warnings` Clippy gate: collapsed
+  nested `if`s, removed redundant `format!` and `return`s, simplified
+  iterator checks, grouped two over-long parameter lists (`bad_binary_operands`
+  into `BinaryOperands`, `name_use_in` into `UseLookup`, `emit_function` into
+  `ModuleContext`), and removed one duplicate unreachable branch. Behavior and
+  diagnostics are unchanged. `main_param_type`/`visit_main_uses` and
+  `walk_main_uses` remain module-level helpers.
+
 - The compiler CI job installs the Clippy component on the pinned toolchain and
   runs `cargo clippy --locked --workspace --all-targets -- -D warnings`
   after the test build, so lint regressions fail the PR check.
