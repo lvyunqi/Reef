@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `function_used_as_value()`'s `Context::OperandSame` arm moved into
+  `function_value_operand_same()` in `sema/check/name_diagnostic.rs`, so the
+  comparison-operand help for a function name lives in one named helper;
+  behavior and diagnostics are unchanged.
+
 - `syntactic_type()` and `assignment_target_type()` in
   `sema/check/main_signature.rs` now share one `visible_local_type()` scan
   over the visible scope list, so the syntactic type view and the
