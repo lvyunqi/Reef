@@ -492,6 +492,10 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `statement()`'s `Let`, `Assign`, `If`, `While` and `Return` arms moved
+  into `let_statement()`, `assign_statement()`, `if_statement()`,
+  `while_statement()` and `return_statement()` in `sema/check/checker.rs`
+  (pure move, behavior unchanged).
 - `expected_let_init()`'s binding-use mismatch branch moved into
   `let_init_use_mismatch()`, `let_init_value_use()` and
   `let_init_mismatch_help()` in `sema/check/checker.rs` (pure move,
