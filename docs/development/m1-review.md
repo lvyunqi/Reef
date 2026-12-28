@@ -492,6 +492,9 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `Walk::statement()`'s `Let` and `Assign` arms moved into
+  `let_statement()` and `assign_statement()` in `sema/check/binding_use.rs`
+  (pure move, behavior unchanged).
 - `infer()`'s `Var`, `Print`, `Unary` and `Paren` arms moved into
   `infer_variable()`, `infer_print()`, `infer_unary()` and
   `infer_parenthesised()` in `sema/check/checker.rs` (pure move, behavior
