@@ -334,14 +334,7 @@ impl Parser<'_> {
             TokenKind::Print => {
                 self.bump();
                 if self.peek().kind == TokenKind::Eof {
-                    let help = self.eof_print_keyword_help();
-                    return Err(Diagnostic::new(
-                        codes::E0201,
-                        self.peek().location,
-                        "expected `(` after `print`, found end of file",
-                        "the grammar of Reef does not allow this token here.",
-                        help,
-                    ));
+                    return Err(self.print_keyword_eof());
                 }
                 self.expect(&TokenKind::LParen, Expected::plain("`(` after `print`"))?;
                 let (args, height) = self.arguments("print")?;
@@ -391,18 +384,11 @@ impl Parser<'_> {
                 let parsed = self.expression_at(location, true);
                 let closed = match parsed {
                     Ok((inner, inner_height)) => {
-                        if self.peek().kind == TokenKind::Eof {
-                            let help = self.eof_group_end_help(&inner);
-                            if !help.is_empty() {
-                                self.open_closers.pop();
-                                return Err(Diagnostic::new(
-                                    codes::E0201,
-                                    self.peek().location,
-                                    "expected `)` to close the parenthesised expression, found end of file",
-                                    "the grammar of Reef does not allow this token here.",
-                                    help,
-                                ));
-                            }
+                        if self.peek().kind == TokenKind::Eof
+                            && let Some(diagnostic) = self.group_close_eof(&inner)
+                        {
+                            self.open_closers.pop();
+                            return Err(diagnostic);
                         }
                         match self.expect(
                             &TokenKind::RParen,

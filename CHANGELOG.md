@@ -1874,6 +1874,15 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `expression_at()` in `parser/expressions.rs` and `arguments()` in
+  `parser/arguments.rs` no longer build their end-of-file `E0201`
+  diagnostics inline: `print` cut off before `(`, a parenthesised group
+  cut off before `)`, a call cut off right after `(`, a trailing comma at
+  end of file and an argument list cut off after an argument ask
+  `print_keyword_eof()`, `group_close_eof()`, `empty_argument_list_eof()`,
+  `trailing_comma_eof()` and `argument_list_eof()` in `parser/eof.rs`.
+  Behavior and diagnostics are unchanged.
+
 - `parameter_list()` in `parser/mod.rs` no longer builds its end-of-file
   `E0201` diagnostics inline: an empty parameter list cut off at
   end of file and a missing parameter name or `:` ask

@@ -43,17 +43,10 @@ impl Parser<'_> {
         // declared callee names the remaining arguments, and an unknown one
         // keeps the ordinary expression request.
         if self.peek().kind == TokenKind::Eof {
-            let help = self.eof_empty_argument_list_help(callee);
-            let location = self.peek().location;
+            let diagnostic = self.empty_argument_list_eof(callee);
             self.calls.pop();
             self.open_closers.pop();
-            return Err(Diagnostic::new(
-                codes::E0201,
-                location,
-                "expected an expression, found end of file",
-                "the grammar of Reef does not allow this token here.",
-                help,
-            ));
+            return Err(diagnostic);
         }
         let mut tallest = 0u32;
         loop {
@@ -100,16 +93,10 @@ impl Parser<'_> {
                 TokenKind::Comma => {
                     self.bump();
                     if self.peek().kind == TokenKind::Eof {
-                        let base = self.eof_trailing_comma_help(args.len());
+                        let diagnostic = self.trailing_comma_eof(args.len());
                         self.calls.pop();
                         self.open_closers.pop();
-                        return Err(Diagnostic::new(
-                            codes::E0201,
-                            self.peek().location,
-                            "expected an expression, found end of file",
-                            "the grammar of Reef does not allow this token here.",
-                            base,
-                        ));
+                        return Err(diagnostic);
                     }
                 }
                 TokenKind::RParen => {
@@ -118,24 +105,24 @@ impl Parser<'_> {
                 }
                 _ => {
                     let token = self.peek().clone();
-                    let help = if token.kind == TokenKind::Eof {
-                        self.eof_argument_list_help(args.len())
+                    let diagnostic = if token.kind == TokenKind::Eof {
+                        self.argument_list_eof(args.len())
                     } else {
-                        "add `)` to close the argument list, or add `,` and another argument."
-                            .to_string()
+                        Diagnostic::new(
+                            codes::E0201,
+                            token.location,
+                            format!(
+                                "expected `,` or `)` after an argument, found {}",
+                                describe(&token.kind)
+                            ),
+                            "the grammar of Reef does not allow this token here.",
+                            "add `)` to close the argument list, or add `,` and another argument."
+                                .to_string(),
+                        )
                     };
                     self.calls.pop();
                     self.open_closers.pop();
-                    return Err(Diagnostic::new(
-                        codes::E0201,
-                        token.location,
-                        format!(
-                            "expected `,` or `)` after an argument, found {}",
-                            describe(&token.kind)
-                        ),
-                        "the grammar of Reef does not allow this token here.",
-                        help,
-                    ));
+                    return Err(diagnostic);
                 }
             }
         }
