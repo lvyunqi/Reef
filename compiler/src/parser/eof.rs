@@ -936,6 +936,104 @@ impl Parser<'_> {
         ))
     }
 
+    /// The end-of-file diagnostic for a `let` cut off right after the
+    /// keyword: the missing name, `=`, initializer and `;` are named
+    /// together.
+    pub(super) fn let_name_eof(&self) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected a variable name after `let`, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            self.eof_help(
+                Expected::plain(""),
+                "write a variable name, `=`, an initializer and `;` for this `let`",
+                &[],
+            ),
+        )
+    }
+
+    /// The end-of-file diagnostic for a `let` cut off right after `:`: the
+    /// missing type, `=`, initializer and `;` are named together.
+    pub(super) fn let_type_eof(&self) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected a type, `Int` or `Bool`, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            self.eof_help(
+                Expected::plain(""),
+                "write a type, `=`, an initializer and `;` for this `let`",
+                &[],
+            ),
+        )
+    }
+
+    /// The end-of-file diagnostic for a `let` initializer: an annotated
+    /// binding whose initializer has another type names the replacement,
+    /// and a unit initializer names the statement move. `None` when the
+    /// generic `;` completion applies.
+    pub(super) fn let_initializer_eof(&self, init: &Expr, ty: Option<Type>) -> Option<Diagnostic> {
+        if let Some(annotation) = ty {
+            let mismatch = matches!(
+                (self.static_type(init), annotation),
+                (Some(HType::Int), Type::Bool) | (Some(HType::Bool), Type::Int)
+            );
+            if mismatch {
+                let declared = match annotation {
+                    Type::Int => "Int",
+                    Type::Bool => "Bool",
+                };
+                let sample = match annotation {
+                    Type::Int => "0",
+                    Type::Bool => "false",
+                };
+                return Some(Diagnostic::new(
+                    codes::E0201,
+                    self.peek().location,
+                    "expected `;` after the `let` initializer, found end of file",
+                    "the grammar of Reef does not allow this token here.",
+                    self.eof_help(
+                        Expected::plain(""),
+                        &format!(
+                            "replace the initializer with a value of type `{declared}` (such as `{sample}`) and write `;` after the `let` initializer"
+                        ),
+                        &[],
+                    ),
+                ));
+            }
+        }
+        // A unit initializer (a `print` or a call that returns nothing)
+        // cannot initialize a binding: move it to a statement and give
+        // the binding a value.
+        if matches!(self.static_type(init), Some(HType::Unit)) {
+            let (declared, sample) = match ty {
+                Some(Type::Int) => ("Int", "0"),
+                Some(Type::Bool) => ("Bool", "false"),
+                _ => ("Int", "0"),
+            };
+            let suffix = match value_kind(init) {
+                ExprKind::Print { .. } => format!(
+                    "write `;` after the `print` statement, move the `print` before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
+                ),
+                ExprKind::Call { .. } => format!(
+                    "write `;` after the call, move the call before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
+                ),
+                _ => format!(
+                    "replace the initializer with a value of type `{declared}` (such as `{sample}`)"
+                ),
+            };
+            return Some(Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected `;` after the `let` initializer, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                self.eof_help(Expected::plain(""), &suffix, &[]),
+            ));
+        }
+        None
+    }
+
     /// The removal edit for an illegal `main` signature at end of file.
     pub(super) fn main_signature_removal(&self) -> &'static str {
         if self.function_main_has_parameters && self.function_main_has_return_type {

@@ -377,6 +377,9 @@ revision.
   over-long parameter lists of `bad_binary_operands`, `name_use_in` and
   `emit_function` grouped into `BinaryOperands`, `UseLookup` and
   `ModuleContext`) with no behavior or diagnostic change.
+- `let_statement()`'s end-of-file diagnostics moved to `let_name_eof()`,
+  `let_type_eof()` and `let_initializer_eof()` in `parser/eof.rs` (pure
+  move, behavior unchanged).
 - `block()` and `block_inner()`'s end-of-file diagnostics moved to
   `block_start_eof()` and `block_close_eof()` in `parser/eof.rs`, so the
   statement parser's token branches call named eof-help builders instead of
