@@ -1874,6 +1874,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `Checker::infer()`'s `ExprKind::Call` arm moved into
+  `Checker::check_call()` in `sema/check/checker.rs`, so expression
+  inference keeps one arm per syntax kind and call checking (callee
+  lookup, argument count, argument types and enclosing step) lives in a
+  named method; behavior and diagnostics are unchanged.
+
 - `function_used_as_value()`'s `Context::OperandSame` arm moved into
   `function_value_operand_same()` in `sema/check/name_diagnostic.rs`, so the
   comparison-operand help for a function name lives in one named helper;
