@@ -1874,6 +1874,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `return_statement()` in `parser/statements.rs` no longer builds its
+  end-of-file `E0201` diagnostics inline: a bare `return` cut off at end
+  of file asks `return_keyword_eof()` and a value still owing `;` asks
+  `return_semicolon_eof()` in `parser/eof.rs`. Behavior and diagnostics
+  are unchanged.
+
 - `let_statement()` in `parser/statements.rs` no longer builds its
   end-of-file `E0201` diagnostics inline: the missing name, type and
   initializer cases ask `let_name_eof()`, `let_type_eof()` and
