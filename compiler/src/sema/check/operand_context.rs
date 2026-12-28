@@ -126,6 +126,20 @@ impl HelpClause {
     }
 }
 
+/// One `Context::OperandCut`'s fields, grouped so the cut-step helpers stay
+/// under the argument-count lint limit.
+struct CutInfo<'a> {
+    peer: Option<HType>,
+    peer_wrapped: bool,
+    own_type: HType,
+    result: HType,
+    outer_result: HType,
+    needed: HType,
+    kind: NeedKind,
+    source: &'a str,
+    produces: &'a str,
+}
+
 /// The enclosing step for an expression cut by an operator whose own
 /// result cannot satisfy the surrounding position: the repaired operand or
 /// sibling fix and the outer position step.
@@ -146,103 +160,102 @@ fn enclosing_operand_cut_step(context: Context, result: HType) -> Option<HelpCla
     };
     // The comparison's repaired side takes the inner expression's own
     // type; the enclosing result still decides the position step.
-    let own_type = own;
+    let info = CutInfo {
+        peer,
+        peer_wrapped,
+        own_type: own,
+        result,
+        outer_result,
+        needed,
+        kind,
+        source,
+        produces,
+    };
     if let Some(ty) = wanted
         && result != ty
     {
-        // The operator still needs its operand of type `ty`, then
-        // the enclosing position may need its own edit. That edit is
-        // empty when the position already accepts `outer_result`, and
-        // a unit sibling still needs its replacement then (REQ-072).
-        let repaired = if own_type != HType::Unit {
-            own_type
-        } else if result != HType::Unit {
-            result
-        } else {
-            outer_result
-        };
-        let mut clauses: Vec<String> = vec![format!(
-            "the operator needs an operand of type `{}`, so use {} instead",
-            ty.name(),
-            operand_article(ty)
-        )];
-        let mut names_sibling = false;
-        if peer == Some(HType::Unit) && repaired != HType::Unit {
-            let unwrap = if peer_wrapped {
-                "remove the parentheses around the `()` operand, "
-            } else {
-                ""
-            };
-            clauses.push(format!(
-                    "{unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
-                    operand_article(repaired)
-                ));
-            names_sibling = true;
-        }
-        if needed != outer_result {
-            let step = outer_need_step(kind, needed, outer_result, source, produces);
-            if !step.clause().is_empty() {
-                clauses.push(step.clause().to_string());
-            }
-        }
-        return Some(HelpClause {
-            text: clauses.join(", then "),
-            names_sibling,
-        });
+        return Some(cut_wanted_step(&info, ty));
     }
     // The comparison itself has no operand requirement, so a
     // repaired side needs the same sibling and destination steps
     // the comparison's own operand context names.
     if wanted.is_none() {
-        // The sibling may already match the repaired side, in which
-        // case the comparison's own step is `None`; the enclosing
-        // position can still reject the comparison's `Bool` result,
-        // so its step is kept then (REQ-072).
-        let inner = enclosing_operand_step(Context::OperandSame(peer, peer_wrapped), result);
-        let step = outer_need_step(kind, needed, outer_result, source, produces);
-        let step = step.clause();
-        return match inner {
-            Some(inner) => {
-                let names_sibling = inner.names_sibling;
-                let inner = inner.text.trim_end_matches('.');
-                let joined = join_step(inner, step);
-                Some(HelpClause {
-                    text: joined.trim_end_matches('.').to_string(),
-                    names_sibling,
-                })
-            }
-            None if !step.is_empty() => Some(HelpClause::plain(step.to_string())),
-            None => None,
-        };
+        return cut_same_type_step(&info);
     }
-    // The sibling must match the type of the expression being
-    // repaired when that type is a value type; the comparison's own
-    // `Bool` result is only the fallback.
-    let repaired = if own_type != HType::Unit {
-        own_type
-    } else if result != HType::Unit {
-        result
-    } else {
-        outer_result
-    };
+    cut_sibling_step(&info)
+}
+
+/// The cut step when the operator still needs its operand of type `ty`: that
+/// operand edit, a unit sibling's replacement, and the enclosing position's
+/// own step when the position still rejects the outer result.
+fn cut_wanted_step(info: &CutInfo<'_>, ty: HType) -> HelpClause {
+    // The operator still needs its operand of type `ty`, then the enclosing
+    // position may need its own edit. That edit is empty when the position
+    // already accepts `outer_result`, and a unit sibling still needs its
+    // replacement then (REQ-072).
+    let repaired = cut_repaired(info.own_type, info.result, info.outer_result);
+    let mut clauses: Vec<String> = vec![format!(
+        "the operator needs an operand of type `{}`, so use {} instead",
+        ty.name(),
+        operand_article(ty)
+    )];
+    let mut names_sibling = false;
+    if info.peer == Some(HType::Unit) && repaired != HType::Unit {
+        let unwrap = if info.peer_wrapped {
+            "remove the parentheses around the `()` operand, "
+        } else {
+            ""
+        };
+        clauses.push(format!(
+            "{unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+            operand_article(repaired)
+        ));
+        names_sibling = true;
+    }
+    if info.needed != info.outer_result {
+        let step = outer_need_step(
+            info.kind,
+            info.needed,
+            info.outer_result,
+            info.source,
+            info.produces,
+        );
+        if !step.clause().is_empty() {
+            clauses.push(step.clause().to_string());
+        }
+    }
+    HelpClause {
+        text: clauses.join(", then "),
+        names_sibling,
+    }
+}
+
+/// The cut step for a comparison whose sibling operand determines the
+/// repaired side's type: a unit or wrong-type sibling is replaced, and the
+/// enclosing position's step follows when it is still needed.
+fn cut_sibling_step(info: &CutInfo<'_>) -> Option<HelpClause> {
+    // The sibling must match the type of the expression being repaired when
+    // that type is a value type; the comparison's own `Bool` result is only
+    // the fallback.
+    let repaired = cut_repaired(info.own_type, info.result, info.outer_result);
     let mut clauses: Vec<String> = Vec::new();
     let mut names_sibling = false;
-    match peer {
+    match info.peer {
         Some(HType::Unit) => {
-            let unwrap = if peer_wrapped {
+            let unwrap = if info.peer_wrapped {
                 "remove the parentheses around the `()` operand, "
             } else {
                 ""
             };
-            if outer_result == HType::Unit {
+            if info.outer_result == HType::Unit {
                 clauses.push(format!(
-                        "{unwrap}call the `()` operand as a statement too, because unit cannot be an operand of `==` or `!=`"
-                    ));
+                    "{unwrap}call the `()` operand as a statement too, because unit cannot be an operand of `==` or `!=`"
+                ));
             } else {
                 clauses.push(format!(
-                        "{unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
-                        operand_article(repaired)
-                    ));
+                    "{unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
+                    operand_article(repaired)
+                ));
                 names_sibling = true;
             }
         }
@@ -256,8 +269,14 @@ fn enclosing_operand_cut_step(context: Context, result: HType) -> Option<HelpCla
         }
         _ => {}
     }
-    if needed != outer_result {
-        let step = outer_need_step(kind, needed, outer_result, source, produces);
+    if info.needed != info.outer_result {
+        let step = outer_need_step(
+            info.kind,
+            info.needed,
+            info.outer_result,
+            info.source,
+            info.produces,
+        );
         clauses.push(step.clause().to_string());
     }
     if clauses.is_empty() {
@@ -267,6 +286,52 @@ fn enclosing_operand_cut_step(context: Context, result: HType) -> Option<HelpCla
             text: clauses.join(", then "),
             names_sibling,
         })
+    }
+}
+
+/// The cut step for a comparison with no operand requirement of its own:
+/// the comparison's sibling step plus the enclosing position's step.
+fn cut_same_type_step(info: &CutInfo<'_>) -> Option<HelpClause> {
+    // The sibling may already match the repaired side, in which case the
+    // comparison's own step is `None`; the enclosing position can still
+    // reject the comparison's `Bool` result, so its step is kept then
+    // (REQ-072).
+    let inner = enclosing_operand_step(
+        Context::OperandSame(info.peer, info.peer_wrapped),
+        info.result,
+    );
+    let step = outer_need_step(
+        info.kind,
+        info.needed,
+        info.outer_result,
+        info.source,
+        info.produces,
+    );
+    let step = step.clause();
+    match inner {
+        Some(inner) => {
+            let names_sibling = inner.names_sibling;
+            let inner = inner.text.trim_end_matches('.');
+            let joined = join_step(inner, step);
+            Some(HelpClause {
+                text: joined.trim_end_matches('.').to_string(),
+                names_sibling,
+            })
+        }
+        None if !step.is_empty() => Some(HelpClause::plain(step.to_string())),
+        None => None,
+    }
+}
+
+/// The repaired side's type: the inner expression's own type, else the
+/// operator's result, else the enclosing position's `outer_result`.
+fn cut_repaired(own_type: HType, result: HType, outer_result: HType) -> HType {
+    if own_type != HType::Unit {
+        own_type
+    } else if result != HType::Unit {
+        result
+    } else {
+        outer_result
     }
 }
 
