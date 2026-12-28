@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `bad_binary_operands()`'s operand-fixing help match moved into
+  `binary_operand_help()` in `sema/check/operator_diagnostic.rs`, so the
+  diagnostic builder keeps the position logic and the per-operator help
+  lives in one helper; behavior and diagnostics are unchanged.
+
 - `print_where_value_in()`'s operator-operand arm (`Context::OperandCut`)
   moved into `print_where_value_operand_cut()` in
   `sema/check/diagnostic.rs`, so the match stays a list of position

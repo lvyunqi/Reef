@@ -353,6 +353,9 @@ revision.
   `print_where_value_operand_cut()` in `sema/check/diagnostic.rs`; the match
   arms stay position branches and the operand-cut help is one named
   helper. Behavior and diagnostics are unchanged.
+- `bad_binary_operands()`'s per-operator help match moved into
+  `binary_operand_help()` in `sema/check/operator_diagnostic.rs` (pure
+  move, behavior unchanged).
 
 ## What this review does not claim
 
