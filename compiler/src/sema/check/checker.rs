@@ -802,6 +802,99 @@ impl Checker<'_> {
         })
     }
 
+    /// Checks a binary operator expression: each operand is checked with
+    /// the operator requirement as its context (REQ-072), the operand types
+    /// are checked at the operator after both operands in source order, and
+    /// a failing non-equality operand also names a wrong-type sibling.
+    fn check_binary(
+        &mut self,
+        location: Location,
+        op: BinOp,
+        op_loc: &Location,
+        lhs: &ast::Expr,
+        rhs: &ast::Expr,
+    ) -> Result<hir::Expr, Diagnostic> {
+        // Each operand is checked with the operator's requirement as
+        // its context (REQ-072); the type error is still reported at
+        // the operator after both operands, in source order.
+        let result_type = HType::binary_result(op);
+        let lhs_wrapped = is_parenthesised(lhs);
+        let rhs_wrapped = is_parenthesised(rhs);
+        let (lhs, rhs) = match op {
+            BinOp::Eq | BinOp::Ne => {
+                // Read the right operand's type from the syntax before
+                // checking the left one, so the left operand is checked
+                // once with its sibling as the peer. Rechecking a failed
+                // left operand a second time made a failing equality
+                // chain cost exponential time.
+                let peer = self.probe_type(rhs);
+                let lhs_context =
+                    comparison_operand_context(self.context, peer, peer.is_some() && rhs_wrapped);
+                let lhs = self.value_in(lhs, lhs_context)?;
+                // The right operand sees the left operand's type,
+                // including unit: unit can never be an operand of
+                // `==` or `!=`, so the help must say to replace the
+                // unit side instead of speaking of "the other side's
+                // type" as if it could be matched.
+                let rhs_context =
+                    comparison_operand_context(self.context, Some(lhs.ty), lhs_wrapped);
+                let rhs = self.value_in(rhs, rhs_context)?;
+                (lhs, rhs)
+            }
+            _ => {
+                // Every non-equality operator names one operand type,
+                // read from the shared `HType` rule so this check and
+                // the parser cannot disagree.
+                let wanted = HType::binary_operand(op);
+                let lhs_context = operand_context(self.context, op, wanted, result_type);
+                let lhs = match self.value_in(lhs, lhs_context) {
+                    Ok(lhs) => lhs,
+                    Err(mut diagnostic) => {
+                        // The sibling operand can also be the wrong
+                        // type; fixing only the reported operand would
+                        // still leave the operator rejected.
+                        self.name_wrong_sibling(&mut diagnostic, wanted, self.probe_type(rhs));
+                        return Err(diagnostic);
+                    }
+                };
+                let rhs_context = operand_context(self.context, op, wanted, result_type);
+                let rhs = match self.value_in(rhs, rhs_context) {
+                    Ok(rhs) => rhs,
+                    Err(mut diagnostic) => {
+                        self.name_wrong_sibling(&mut diagnostic, wanted, Some(lhs.ty));
+                        return Err(diagnostic);
+                    }
+                };
+                (lhs, rhs)
+            }
+        };
+        // Only the operand types are decided here. Whether the
+        // operator's own result satisfies the surrounding position
+        // is decided by the caller that holds the full expression,
+        // so a mismatch is reported at the start of that expression
+        // (for example the `(` of a parenthesised group) rather than
+        // at the operator inside it.
+        let result = check_binary_operand_types(
+            op_loc,
+            op,
+            lhs.ty,
+            rhs.ty,
+            lhs_wrapped,
+            rhs_wrapped,
+            self.context,
+        )?;
+        Ok(hir::Expr {
+            kind: hir::ExprKind::Binary {
+                op: op,
+                op_location: op_loc,
+                lhs: Box::new(lhs),
+                rhs: Box::new(rhs),
+            },
+            ty: result,
+            location,
+        })
+    }
+
     fn infer(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
         let location = expr.location;
         match &expr.kind {
@@ -897,94 +990,7 @@ impl Checker<'_> {
                 op_loc,
                 lhs,
                 rhs,
-            } => {
-                // Each operand is checked with the operator's requirement as
-                // its context (REQ-072); the type error is still reported at
-                // the operator after both operands, in source order.
-                let result_type = HType::binary_result(*op);
-                let lhs_wrapped = is_parenthesised(lhs);
-                let rhs_wrapped = is_parenthesised(rhs);
-                let (lhs, rhs) = match op {
-                    BinOp::Eq | BinOp::Ne => {
-                        // Read the right operand's type from the syntax before
-                        // checking the left one, so the left operand is checked
-                        // once with its sibling as the peer. Rechecking a failed
-                        // left operand a second time made a failing equality
-                        // chain cost exponential time.
-                        let peer = self.probe_type(rhs);
-                        let lhs_context = comparison_operand_context(
-                            self.context,
-                            peer,
-                            peer.is_some() && rhs_wrapped,
-                        );
-                        let lhs = self.value_in(lhs, lhs_context)?;
-                        // The right operand sees the left operand's type,
-                        // including unit: unit can never be an operand of
-                        // `==` or `!=`, so the help must say to replace the
-                        // unit side instead of speaking of "the other side's
-                        // type" as if it could be matched.
-                        let rhs_context =
-                            comparison_operand_context(self.context, Some(lhs.ty), lhs_wrapped);
-                        let rhs = self.value_in(rhs, rhs_context)?;
-                        (lhs, rhs)
-                    }
-                    _ => {
-                        // Every non-equality operator names one operand type,
-                        // read from the shared `HType` rule so this check and
-                        // the parser cannot disagree.
-                        let wanted = HType::binary_operand(*op);
-                        let lhs_context = operand_context(self.context, *op, wanted, result_type);
-                        let lhs = match self.value_in(lhs, lhs_context) {
-                            Ok(lhs) => lhs,
-                            Err(mut diagnostic) => {
-                                // The sibling operand can also be the wrong
-                                // type; fixing only the reported operand would
-                                // still leave the operator rejected.
-                                self.name_wrong_sibling(
-                                    &mut diagnostic,
-                                    wanted,
-                                    self.probe_type(rhs),
-                                );
-                                return Err(diagnostic);
-                            }
-                        };
-                        let rhs_context = operand_context(self.context, *op, wanted, result_type);
-                        let rhs = match self.value_in(rhs, rhs_context) {
-                            Ok(rhs) => rhs,
-                            Err(mut diagnostic) => {
-                                self.name_wrong_sibling(&mut diagnostic, wanted, Some(lhs.ty));
-                                return Err(diagnostic);
-                            }
-                        };
-                        (lhs, rhs)
-                    }
-                };
-                // Only the operand types are decided here. Whether the
-                // operator's own result satisfies the surrounding position
-                // is decided by the caller that holds the full expression,
-                // so a mismatch is reported at the start of that expression
-                // (for example the `(` of a parenthesised group) rather than
-                // at the operator inside it.
-                let result = check_binary_operand_types(
-                    *op_loc,
-                    *op,
-                    lhs.ty,
-                    rhs.ty,
-                    lhs_wrapped,
-                    rhs_wrapped,
-                    self.context,
-                )?;
-                Ok(hir::Expr {
-                    kind: hir::ExprKind::Binary {
-                        op: *op,
-                        op_location: *op_loc,
-                        lhs: Box::new(lhs),
-                        rhs: Box::new(rhs),
-                    },
-                    ty: result,
-                    location,
-                })
-            }
+            } => self.check_binary(location, *op, op_loc, lhs, rhs),
             ExprKind::Paren(inner) => {
                 let was_parenthesised = self.parenthesised;
                 self.parenthesised = true;

@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `Checker::infer()`'s `ExprKind::Binary` arm moved into
+  `Checker::check_binary()` in `sema/check/checker.rs`, so expression
+  inference keeps one arm per syntax kind and binary operand checking lives
+  in a named method; behavior and diagnostics are unchanged.
+
 - `wrong_argument_count()`'s three `Context::OperandSame` arms moved
   into `wrong_argument_operand_same()` in `sema/check/name_diagnostic.rs`,
   so the equality-operand help for a wrong argument count lives in one
