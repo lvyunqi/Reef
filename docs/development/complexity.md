@@ -30,13 +30,13 @@ below describe the current tree exactly.
 
 ## Baseline
 
-Recorded at commit `a645a1d` (`main`), 2026-12-29, with the script above:
+Recorded at commit `80fc9aa` (`main`), 2026-12-29, with the script above:
 
 | Metric | Value |
 | --- | ---: |
 | Files | 27 |
-| Lines | 21,549 |
-| Functions | 665 |
+| Lines | 21,611 |
+| Functions | 670 |
 | Functions at or over 100 lines | 3 |
 
 ### Files by size
@@ -44,10 +44,10 @@ Recorded at commit `a645a1d` (`main`), 2026-12-29, with the script above:
 | File | Lines | Functions | Longest function | Long functions |
 | --- | ---: | ---: | ---: | ---: |
 | `link.rs` | 2,609 | 77 | 181 | 3 |
-| `codegen.rs` | 2,492 | 95 | 95 | 0 |
+| `codegen.rs` | 2,496 | 96 | 95 | 0 |
 | `sema/check/name_diagnostic.rs` | 1,914 | 48 | 93 | 0 |
-| `parser/eof.rs` | 1,891 | 71 | 82 | 0 |
-| `parser/argument_help.rs` | 1,732 | 44 | 95 | 0 |
+| `parser/eof.rs` | 1,906 | 73 | 82 | 0 |
+| `parser/argument_help.rs` | 1,775 | 46 | 92 | 0 |
 | `sema/check/operator_diagnostic.rs` | 1,241 | 30 | 94 | 0 |
 | `sema/check/diagnostic.rs` | 1,211 | 30 | 98 | 0 |
 | `sema/check/checker.rs` | 1,125 | 36 | 88 | 0 |
