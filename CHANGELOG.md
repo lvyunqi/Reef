@@ -1874,6 +1874,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `let_statement()` in `parser/statements.rs` no longer builds its
+  end-of-file `E0201` diagnostics inline: the missing name, type and
+  initializer cases ask `let_name_eof()`, `let_type_eof()` and
+  `let_initializer_eof()` in `parser/eof.rs`. Behavior and diagnostics are
+  unchanged.
+
 - `block()` and `block_inner()` in `parser/statements.rs` no longer build
   their end-of-file `E0201` diagnostics inline: the token branch asks
   `block_start_eof()` / `block_close_eof()` in `parser/eof.rs`, which own
