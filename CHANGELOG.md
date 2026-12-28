@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `eof_argument_list_help()`'s unit-callee arm moved into
+  `eof_unit_argument_list_help()` in `parser/argument_help.rs`, so the
+  match lists the callee shapes and the unit-callee help lives in one named
+  helper; behavior and diagnostics are unchanged.
+
 - `name_use_in()` in `sema/check/binding_use.rs` shrank from 401 lines to
   a 27-line entry point: its nested `Walk`, `Position`, `position_for()` and
   `find_declaring()` items moved to module level (pure move, behavior
