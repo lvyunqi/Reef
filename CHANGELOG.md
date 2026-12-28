@@ -1882,6 +1882,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `docs/development/complexity.md`: refreshed the baseline to `a645a1d`
+  (27 files, 21,549 lines, 665 functions, 3 functions at or over 100 lines,
+  all `#[test]` functions in `link.rs`; no production function remains at or
+  over the threshold).
+
 - `check_linked()` in `link.rs` delegates opening to `open_linked_output()`, the
   ELF header to `check_elf_header()` behind an `ElfLayout` struct, each
   program header to `check_program_header()`, `check_loadable_segment()` and
