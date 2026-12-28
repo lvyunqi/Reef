@@ -1347,31 +1347,17 @@ impl Parser<'_> {
         }
     }
 
-    /// The completion help for a trailing comma cut off at end of file:
-    /// whether the list still owes an argument or the comma goes, the
-    /// argument and operator fixes, the moves, and the closers still open.
-    /// The caller closes the call's frame and reports the diagnostic.
-    pub(super) fn eof_trailing_comma_help(&self, args_len: usize) -> String {
-        // A trailing comma still owes an argument: closing the
-        // list now would leave `f(1,)`, which the grammar
-        // rejects, so name the missing argument and the
-        // closers of what is still open.
-        // A trailing comma still owes an argument, unless
-        // the declared arity is already satisfied: then the
-        // comma itself is what must go. The condition and
-        // result type decide the rest of the edit, and the
-        // closer list keeps naming every delimiter still
-        // owed.
-        let callee = self.current_callee();
-        let is_print = callee == Some("print");
-        let sig = callee.and_then(|name| self.declared.get(name).cloned());
-        let owes_argument = is_print || sig.as_ref().is_none_or(|s| args_len < s.params.len());
-        let remaining = self.remaining_argument_samples(args_len);
-        let mut suffix = if owes_argument {
-            format!("write an argument after `,` (such as `{remaining}`)")
-        } else {
-            "remove the `,` after the last argument".to_string()
-        };
+    /// Adds the argument fixes a trailing comma's end-of-file completion
+    /// names (a mismatched or operator-mismatched argument and extra
+    /// arguments) to `suffix`, and returns the argument index already named
+    /// by the operator-mismatch step so a second replacement is not added.
+    fn eof_trailing_comma_argument_steps(
+        &self,
+        is_print: bool,
+        sig: &Option<FunctionSig>,
+        args_len: usize,
+        suffix: &mut String,
+    ) -> Option<usize> {
         // An operator operand inside the last argument that
         // differs from the operator's operand type still needs
         // its replacement before the list closes. A whole
@@ -1423,6 +1409,36 @@ impl Parser<'_> {
                 index + 1
             ));
         }
+        named_argument
+    }
+
+    /// The completion help for a trailing comma cut off at end of file:
+    /// whether the list still owes an argument or the comma goes, the
+    /// argument and operator fixes, the moves, and the closers still open.
+    /// The caller closes the call's frame and reports the diagnostic.
+    pub(super) fn eof_trailing_comma_help(&self, args_len: usize) -> String {
+        // A trailing comma still owes an argument: closing the
+        // list now would leave `f(1,)`, which the grammar
+        // rejects, so name the missing argument and the
+        // closers of what is still open.
+        // A trailing comma still owes an argument, unless
+        // the declared arity is already satisfied: then the
+        // comma itself is what must go. The condition and
+        // result type decide the rest of the edit, and the
+        // closer list keeps naming every delimiter still
+        // owed.
+        let callee = self.current_callee();
+        let is_print = callee == Some("print");
+        let sig = callee.and_then(|name| self.declared.get(name).cloned());
+        let owes_argument = is_print || sig.as_ref().is_none_or(|s| args_len < s.params.len());
+        let remaining = self.remaining_argument_samples(args_len);
+        let mut suffix = if owes_argument {
+            format!("write an argument after `,` (such as `{remaining}`)")
+        } else {
+            "remove the `,` after the last argument".to_string()
+        };
+        let named_argument =
+            self.eof_trailing_comma_argument_steps(is_print, &sig, args_len, &mut suffix);
         // A `print` inside another call's argument list cannot
         // stay a nested value: closing it needs the move to a
         // statement and a value of the enclosing parameter
