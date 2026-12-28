@@ -53,6 +53,15 @@ impl CallStep {
     }
 }
 
+/// Which statement-move steps a trailing-comma completion applied.
+#[derive(Clone, Copy)]
+struct TrailingCommaMoves {
+    condition_is_print: bool,
+    nested_print: bool,
+    value_print: bool,
+    nested_unit: bool,
+}
+
 impl Parser<'_> {
     /// The typed samples for every argument still owed by a declared
     /// callee after `given` arguments, joined for one suggestion. Unknown
@@ -1411,32 +1420,17 @@ impl Parser<'_> {
         }
     }
 
-    /// The completion help for a trailing comma cut off at end of file:
-    /// whether the list still owes an argument or the comma goes, the
-    /// argument and operator fixes, the moves, and the closers still open.
-    /// The caller closes the call's frame and reports the diagnostic.
-    pub(super) fn eof_trailing_comma_help(&self, args_len: usize) -> String {
-        // A trailing comma still owes an argument: closing the
-        // list now would leave `f(1,)`, which the grammar
-        // rejects, so name the missing argument and the
-        // closers of what is still open.
-        // A trailing comma still owes an argument, unless
-        // the declared arity is already satisfied: then the
-        // comma itself is what must go. The condition and
-        // result type decide the rest of the edit, and the
-        // closer list keeps naming every delimiter still
-        // owed.
-        let callee = self.current_callee();
-        let is_print = callee == Some("print");
-        let sig = callee.and_then(|name| self.declared.get(name).cloned());
-        let owes_argument = is_print || sig.as_ref().is_none_or(|s| args_len < s.params.len());
-        let remaining = self.remaining_argument_samples(args_len);
-        let mut suffix = if owes_argument {
-            format!("write an argument after `,` (such as `{remaining}`)")
-        } else {
-            "remove the `,` after the last argument".to_string()
-        };
-        self.eof_trailing_comma_argument_steps(is_print, &sig, args_len, &mut suffix);
+    /// The statement moves a trailing-comma completion needs: a nested `print`
+    /// or unit call in an enclosing argument moves to a statement, and a `print`
+    /// or unit call in a single-frame value position needs its move plus the
+    /// value the position owes. Appends those steps to `suffix`; returns the
+    /// flags the caller uses for its condition step and closer accounting.
+    fn eof_trailing_comma_moves(
+        &self,
+        is_print: bool,
+        sig: &Option<FunctionSig>,
+        suffix: &mut String,
+    ) -> TrailingCommaMoves {
         // A `print` inside another call's argument list cannot
         // stay a nested value: closing it needs the move to a
         // statement and a value of the enclosing parameter
@@ -1516,7 +1510,42 @@ impl Parser<'_> {
         if let Some(step) = &nested_unit_step {
             suffix.push_str(&format!(", then {step}"));
         }
-        let (local_step, condition_step) = if condition_is_print || value_print_step.is_some() {
+        TrailingCommaMoves {
+            condition_is_print,
+            nested_print,
+            value_print: value_print_step.is_some(),
+            nested_unit: nested_unit_step.is_some(),
+        }
+    }
+
+    /// The completion help for a trailing comma cut off at end of file:
+    /// whether the list still owes an argument or the comma goes, the
+    /// argument and operator fixes, the moves, and the closers still open.
+    /// The caller closes the call's frame and reports the diagnostic.
+    pub(super) fn eof_trailing_comma_help(&self, args_len: usize) -> String {
+        // A trailing comma still owes an argument: closing the
+        // list now would leave `f(1,)`, which the grammar
+        // rejects, so name the missing argument and the
+        // closers of what is still open.
+        // A trailing comma still owes an argument, unless
+        // the declared arity is already satisfied: then the
+        // comma itself is what must go. The condition and
+        // result type decide the rest of the edit, and the
+        // closer list keeps naming every delimiter still
+        // owed.
+        let callee = self.current_callee();
+        let is_print = callee == Some("print");
+        let sig = callee.and_then(|name| self.declared.get(name).cloned());
+        let owes_argument = is_print || sig.as_ref().is_none_or(|s| args_len < s.params.len());
+        let remaining = self.remaining_argument_samples(args_len);
+        let mut suffix = if owes_argument {
+            format!("write an argument after `,` (such as `{remaining}`)")
+        } else {
+            "remove the `,` after the last argument".to_string()
+        };
+        self.eof_trailing_comma_argument_steps(is_print, &sig, args_len, &mut suffix);
+        let moves = self.eof_trailing_comma_moves(is_print, &sig, &mut suffix);
+        let (local_step, condition_step) = if moves.condition_is_print || moves.value_print {
             (None, None)
         } else {
             self.condition_steps()
@@ -1602,22 +1631,21 @@ impl Parser<'_> {
         } else {
             tail
         };
-        let current_named =
-            if nested_print || value_print_step.is_some() || nested_unit_step.is_some() {
-                // The move sentence above already names the
-                // `print` call's `)`: one for a nested `print` and
-                // one for the value-position step.
-                1
-            } else if !tail.is_empty()
-                || local_step.is_some()
-                || condition_step.is_some()
-                || !operator.is_empty()
-            {
-                suffix.push_str(", add `)` to close the argument list");
-                1
-            } else {
-                0
-            };
+        let current_named = if moves.nested_print || moves.value_print || moves.nested_unit {
+            // The move sentence above already names the
+            // `print` call's `)`: one for a nested `print` and
+            // one for the value-position step.
+            1
+        } else if !tail.is_empty()
+            || local_step.is_some()
+            || condition_step.is_some()
+            || !operator.is_empty()
+        {
+            suffix.push_str(", add `)` to close the argument list");
+            1
+        } else {
+            0
+        };
         let suffix = format!("{suffix}{local}{tail}{operator}{condition}");
         if (local_step == Some(MOVE_CALL_STEP) || tail_terminal) && self.condition_base().is_some()
         {
