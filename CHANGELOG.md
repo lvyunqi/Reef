@@ -1874,6 +1874,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- The grouped value-tail and nested-tail end-of-file helpers in
+  `parser/eof.rs` report whether their help already names the inner
+  replacement as a returned flag instead of the caller scanning the
+  sentence for two phrases, so these two completions no longer branch on
+  help wording; output and diagnostics are unchanged.
+
 - `function_used_as_value()`'s `Context::Tail` arm moved into
   `function_value_tail()` in `sema/check/name_diagnostic.rs`, so the
   tail-context help for a function name lives in one named helper;
