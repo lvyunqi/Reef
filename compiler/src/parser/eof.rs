@@ -828,6 +828,114 @@ impl Parser<'_> {
         String::new()
     }
 
+    /// The end-of-file diagnostic for a missing `{` that starts a block: an
+    /// illegal `main` signature names the removal, a value-returning
+    /// function names the tail value and the closers its nested block still
+    /// owes, and any other block only closes the brace it asked for.
+    pub(super) fn block_start_eof(&self) -> Diagnostic {
+        if self.function_main_has_parameters || self.function_main_has_return_type {
+            return Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected `{` to start a block, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                format!(
+                    "{} at the end of the file and write `fn main() {{ }}`; `main` takes no parameters and declares no return type.",
+                    self.main_signature_removal()
+                ),
+            );
+        }
+        if self.function_returns_value {
+            let (declared, sample) = self.declared_tail_names();
+            if self.function_block_depth == 0 {
+                return Diagnostic::new(
+                    codes::E0201,
+                    self.peek().location,
+                    "expected `{` to start a block, found end of file",
+                    "the grammar of Reef does not allow this token here.",
+                    format!(
+                        "write `{{ {sample} }}` to start the block and give the function a tail value of type `{declared}`."
+                    ),
+                );
+            }
+            // A block nested in a value-returning body (the body of an
+            // `if`, `while`, `loop` or `else`) still owes its own
+            // `{ }`, every inner block's closer, the function's tail
+            // value and the function body's `}`.
+            let inner = self.function_block_depth as usize - 1;
+            let inner_text = if inner == 0 {
+                String::new()
+            } else if inner == 1 {
+                ", close the inner block with `}`".to_string()
+            } else {
+                format!(", close {inner} inner blocks with {}", close_braces(inner))
+            };
+            return Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected `{` to start a block, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                format!(
+                    "write `{{ }}` for the block{inner_text}, then write a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+                ),
+            );
+        }
+        self.unexpected_with(Expected::plain("`{` to start a block"), &[Closer::Brace])
+    }
+
+    /// The end-of-file diagnostic for a missing `}` that closes a block: an
+    /// illegal `main` signature names the removal, a value-returning body
+    /// without a tail value names the tail and the inner closers, and any
+    /// other block only closes its innermost brace.
+    pub(super) fn block_close_eof(&self) -> Diagnostic {
+        if self.function_main_has_parameters || self.function_main_has_return_type {
+            return Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected `}` to close the block, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                format!(
+                    "{} at the end of the file and write `fn main() {{ }}`; `main` takes no parameters and declares no return type.",
+                    self.main_signature_removal()
+                ),
+            );
+        }
+        // A value-returning function body with no tail value at
+        // all would force E1107 if closed as is: name the tail
+        // value and the closer. A nested block also needs its
+        // own closer before the function's tail.
+        if self.function_returns_value {
+            let (declared, sample) = self.declared_tail_names();
+            let inner = self.function_block_depth.saturating_sub(1) as usize;
+            if inner > 0 {
+                return Diagnostic::new(
+                    codes::E0201,
+                    self.peek().location,
+                    "expected `}` to close the block, found end of file",
+                    "the grammar of Reef does not allow this token here.",
+                    format!(
+                        "close the inner block{} with {}, then write a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`.",
+                        if inner == 1 { "" } else { "s" },
+                        close_braces(inner)
+                    ),
+                );
+            }
+            return Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected `}` to close the block, found end of file",
+                "the grammar of Reef does not allow this token here.",
+                format!(
+                    "write a tail value of type `{declared}` (such as `{sample}`) and close the block with `}}`, or write `return {sample};` and close the block with `}}`."
+                ),
+            );
+        }
+        self.unexpected(Expected::naming(
+            "`}` to close the block",
+            NamedCloser::Brace,
+        ))
+    }
+
     /// The removal edit for an illegal `main` signature at end of file.
     pub(super) fn main_signature_removal(&self) -> &'static str {
         if self.function_main_has_parameters && self.function_main_has_return_type {
