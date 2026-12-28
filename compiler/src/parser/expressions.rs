@@ -61,7 +61,7 @@ impl Parser<'_> {
         // is a syntax error (E0201) at that token, not E0204, because it
         // would not open a level (REQ-041).
         if !starts_expression(&self.peek().kind) {
-            return Err(self.unexpected("an expression"));
+            return Err(self.unexpected(Expected::plain("an expression")));
         }
         if self.depth >= MAX_NESTING_DEPTH {
             // When the open levels are only blocks plus this expression
@@ -343,7 +343,7 @@ impl Parser<'_> {
                         help,
                     ));
                 }
-                self.expect(&TokenKind::LParen, "`(` after `print`")?;
+                self.expect(&TokenKind::LParen, Expected::plain("`(` after `print`"))?;
                 let (args, height) = self.arguments("print")?;
                 Ok((
                     Expr {
@@ -406,7 +406,10 @@ impl Parser<'_> {
                         }
                         match self.expect(
                             &TokenKind::RParen,
-                            "`)` to close the parenthesised expression",
+                            Expected::naming(
+                                "`)` to close the parenthesised expression",
+                                NamedCloser::Paren,
+                            ),
                         ) {
                             Ok(_) => Ok((inner, inner_height)),
                             Err(diagnostic) => Err(diagnostic),
@@ -424,7 +427,7 @@ impl Parser<'_> {
                     1 + inner_height,
                 ))
             }
-            _ => Err(self.unexpected("an expression")),
+            _ => Err(self.unexpected(Expected::plain("an expression"))),
         }
     }
 }

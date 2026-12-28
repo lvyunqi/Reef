@@ -1874,6 +1874,13 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- The parser's expected-token messages now pass an `Expected` value (the
+  phrase plus the `NamedCloser` the message names and whether it offers
+  two alternatives) into `expect()`, `unexpected()`, `eof_help()` and the
+  other completion helpers, so `eof_help_for_accounted()` reads those facts
+  directly instead of searching `what` for `" or "` and the closer's text.
+  No message or completion changes.
+
 - `eof_help_for_accounted()` in `parser/eof.rs` tags each help part with
   whether it is the "close the remaining ..." clause and joins the parts by
   that flag instead of testing `starts_with("close the remaining")`;

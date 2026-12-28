@@ -27,7 +27,7 @@ impl Parser<'_> {
     /// names the removal.
     pub(super) fn eof_help(
         &self,
-        what: &str,
+        what: Expected,
         ordinary_suffix: &str,
         extra_owed: &[Closer],
     ) -> String {
@@ -40,7 +40,7 @@ impl Parser<'_> {
     pub(super) fn eof_help_for(
         &self,
         open: &[Closer],
-        what: &str,
+        what: Expected,
         ordinary_suffix: &str,
         extra_owed: &[Closer],
     ) -> String {
@@ -53,23 +53,23 @@ impl Parser<'_> {
     pub(super) fn eof_help_for_accounted(
         &self,
         open: &[Closer],
-        what: &str,
+        what: Expected,
         ordinary_suffix: &str,
         extra_owed: &[Closer],
         accounted_parens: usize,
     ) -> String {
-        // A message that names a closer itself (`what` contains it, such as
-        // "`}` to close the block") accounts for exactly the innermost open
-        // closer of that kind; every other open closer is still owed. A
-        // message that offers two alternatives ("`;` after the statement or
-        // `}` to close the block") does not say which one the reader picks,
-        // so the closer it names stays in the owed list.
+        // A message that names a closer itself (such as "`}` to close the
+        // block") accounts for exactly the innermost open closer of that
+        // kind; every other open closer is still owed. A message that offers
+        // two alternatives ("`;` after the statement or `}` to close the
+        // block") does not say which one the reader picks, so the closer it
+        // names stays in the owed list. Both facts come from `what` directly.
         let mut named: Option<usize> = None;
-        if !what.contains(" or ") {
+        if !what.alternative
+            && let Some(names) = what.names
+        {
             for (index, closer) in open.iter().enumerate().rev() {
-                if let Some(text) = closer.text()
-                    && what.contains(text)
-                {
+                if closer.named() == Some(names) {
                     named = Some(index);
                     break;
                 }
@@ -344,7 +344,13 @@ impl Parser<'_> {
         if let Some(help) = self.eof_group_replacement_help(&lead) {
             return help;
         }
-        self.eof_help_for_accounted(&self.open_closers, "", &lead, &[], parens.max(1))
+        self.eof_help_for_accounted(
+            &self.open_closers,
+            Expected::plain(""),
+            &lead,
+            &[],
+            parens.max(1),
+        )
     }
 
     /// When the expression inside an unfinished group has a type different
@@ -381,7 +387,7 @@ impl Parser<'_> {
     pub(super) fn eof_condition_in_group_help(&self, block: usize) -> String {
         self.eof_help_for(
             &self.open_closers[..block],
-            "`{` to start a block",
+            Expected::plain("`{` to start a block"),
             "replace the condition with a `Bool` comparison such as `0 < 1`",
             &[Closer::Block],
         )
@@ -719,7 +725,10 @@ impl Parser<'_> {
                     .eof_group_replacement_help("write `)` to close the parenthesised expression")
                     .unwrap_or_else(|| {
                         self.eof_help(
-                            "`)` to close the parenthesised expression",
+                            Expected::naming(
+                                "`)` to close the parenthesised expression",
+                                NamedCloser::Paren,
+                            ),
                             "write `)` to close the parenthesised expression",
                             &[],
                         )
@@ -747,7 +756,12 @@ impl Parser<'_> {
                 // opened: the completion only adds `return;` and the block
                 // closers outside the value.
                 let outside = &self.open_closers[..return_index];
-                return self.eof_help_for(outside, "", "remove the value and write `return;`", &[]);
+                return self.eof_help_for(
+                    outside,
+                    Expected::plain(""),
+                    "remove the value and write `return;`",
+                    &[],
+                );
             }
             if let Some((replacement, parens)) = self.enclosing_result_replacement() {
                 return self.eof_replace_expression_help(&replacement, parens);
@@ -757,7 +771,10 @@ impl Parser<'_> {
                     .eof_group_replacement_help("write `)` to close the parenthesised expression")
                     .unwrap_or_else(|| {
                         self.eof_help(
-                            "`)` to close the parenthesised expression",
+                            Expected::naming(
+                                "`)` to close the parenthesised expression",
+                                NamedCloser::Paren,
+                            ),
                             "write `)` to close the parenthesised expression",
                             &[],
                         )
@@ -792,7 +809,10 @@ impl Parser<'_> {
                 .eof_group_replacement_help("write `)` to close the parenthesised expression")
                 .unwrap_or_else(|| {
                     self.eof_help(
-                        "`)` to close the parenthesised expression",
+                        Expected::naming(
+                            "`)` to close the parenthesised expression",
+                            NamedCloser::Paren,
+                        ),
                         "write `)` to close the parenthesised expression",
                         &[],
                     )
@@ -944,7 +964,11 @@ impl Parser<'_> {
             },
             _ => return None,
         };
-        let help = self.eof_help("`{` to start a block", &suffix, &[Closer::Block]);
+        let help = self.eof_help(
+            Expected::plain("`{` to start a block"),
+            &suffix,
+            &[Closer::Block],
+        );
         Some(Diagnostic::new(
             codes::E0201,
             self.peek().location,
