@@ -365,6 +365,10 @@ revision.
 - `wrong_argument_count()`'s `Context::OperandCut` arm moved into
   `wrong_argument_operand_cut()` in `sema/check/name_diagnostic.rs` (pure
   move, behavior unchanged).
+- `main_call_shape()`'s nested `visit`/`walk`/`param_type` helpers moved to
+  module-level `visit_main_uses()`, `walk_main_uses()` and
+  `main_param_type()` in `sema/check/main_signature.rs` (pure move,
+  behavior unchanged).
 
 ## What this review does not claim
 

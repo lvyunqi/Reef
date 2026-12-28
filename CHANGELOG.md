@@ -1874,6 +1874,11 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `main_call_shape()`'s nested shape walk moved to module-level
+  `visit_main_uses()`, `walk_main_uses()` and `main_param_type()` in
+  `sema/check/main_signature.rs`, so the shape entry point stays short and
+  the traversal helpers are separately readable; behavior is unchanged.
+
 - `unit_where_value_in()`'s `Context::OperandCut` arm moved into
   `unit_where_value_operand_cut()` in `sema/check/diagnostic.rs`, so the
   unit-value help for an operator operand lives in one named helper;
