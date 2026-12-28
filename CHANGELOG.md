@@ -1874,6 +1874,13 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- The end-of-file outer-argument completion in `parser/argument_help.rs`
+  now receives whether an inner step already names replacing the enclosing
+  expression as a returned flag (`TrailingCommaMoves::names_replacement`
+  and the fourth field of `enclosing_argument_tail()`), so it no longer
+  scans its suffix or tail text for an English phrase; output and
+  diagnostics are unchanged.
+
 - The grouped value-tail and nested-tail end-of-file helpers in
   `parser/eof.rs` report whether their help already names the inner
   replacement as a returned flag instead of the caller scanning the
