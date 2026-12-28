@@ -1882,6 +1882,13 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `statement_alternative()` and `value_alternative()` in
+  `sema/check/operator_diagnostic.rs` take whether the moved-call clause is
+  plural and render `call the function as a separate statement first` /
+  `call the functions as separate statements first` through `moved_call()`,
+  using the `Alternative` variant from `OperandHelp`; the last `.replace()`
+  on a rendered help sentence is gone (rendered help unchanged).
+
 - `unknown_callee()` in `sema/check/name_diagnostic.rs` delegates its
   `Return`, `Tail`, `Expected`, `Condition`, `Operand`, `OperandSame`,
   `OperandCut` and unit-position arms to `unknown_callee_return()`,
