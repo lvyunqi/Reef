@@ -356,6 +356,37 @@ pub(super) fn print_where_value_in(
     } else {
         "keep the `print(...);` as a statement"
     };
+    if let Some(diagnostic) = print_value_required_in(location, context, statement, parenthesised) {
+        return diagnostic;
+    }
+    if let Some(diagnostic) = print_operand_required_in(location, context, statement) {
+        return diagnostic;
+    }
+    if let Context::OperandCut { .. } = context {
+        return print_where_value_operand_cut(location, context, statement);
+    }
+    if parenthesised {
+        Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            "`print` writes a line and produces no value, so it cannot be used where a value is required.",
+            "remove the parentheses around the `print` and run it as a statement, then supply a value such as `0` or `false` here.",
+        )
+    } else {
+        print_where_value(location)
+    }
+}
+
+/// Value-requiring positions for a print that has no value: the statement
+/// move plus the value the position needs. Operator operand positions are
+/// handled by print_operand_required_in().
+fn print_value_required_in(
+    location: Location,
+    context: Context,
+    statement: &str,
+    parenthesised: bool,
+) -> Option<Diagnostic> {
     match context {
         Context::ExpectedInit(expected) if expected != HType::Unit => Diagnostic::new(
             codes::E1111,
@@ -434,6 +465,31 @@ pub(super) fn print_where_value_in(
         // arithmetic, ordering and `&&`/`||`, and for the first side of
         // `==`/`!=` when the other side's type is known. Name that type (or
         // say which comparable type) and the comparison step for `==`/`!=`.
+        Context::Init => Diagnostic::new(
+            codes::E1111,
+            location,
+            "`print` cannot be used where a value is required",
+            "`print` writes a line and produces no value, so it cannot initialize a variable.",
+            if parenthesised {
+                "remove the parentheses around the `print`, run it as a statement first, then initialize the variable with a value such as `0`."
+                    .to_string()
+            } else {
+                "run the `print(...);` as a statement first, then initialize the variable with a value such as `0`."
+                    .to_string()
+            },
+        ),
+        _ => None,
+    }
+}
+
+/// Operator operand positions for a print that has no value: the operand
+/// type and comparison step the help names.
+fn print_operand_required_in(
+    location: Location,
+    context: Context,
+    statement: &str,
+) -> Option<Diagnostic> {
+    match context {
         Context::Operand(wanted) => Diagnostic::new(
             codes::E1111,
             location,
@@ -485,31 +541,7 @@ pub(super) fn print_where_value_in(
                 "{statement}, then compare two values of the same type, either `Int` or `Bool`."
             ),
         ),
-        // The operand of an operator whose own result cannot satisfy the
-        // surrounding position: name the operand's type, the statement step,
-        // and how to make the position valid.
-        Context::OperandCut { .. } => print_where_value_operand_cut(location, context, statement),
-        Context::Init => Diagnostic::new(
-            codes::E1111,
-            location,
-            "`print` cannot be used where a value is required",
-            "`print` writes a line and produces no value, so it cannot initialize a variable.",
-            if parenthesised {
-                "remove the parentheses around the `print`, run it as a statement first, then initialize the variable with a value such as `0`."
-                    .to_string()
-            } else {
-                "run the `print(...);` as a statement first, then initialize the variable with a value such as `0`."
-                    .to_string()
-            },
-        ),
-        _ if parenthesised => Diagnostic::new(
-            codes::E1111,
-            location,
-            "`print` cannot be used where a value is required",
-            "`print` writes a line and produces no value, so it cannot be used where a value is required.",
-            "remove the parentheses around the `print` and run it as a statement, then supply a value such as `0` or `false` here.",
-        ),
-        _ => print_where_value(location),
+        _ => None,
     }
 }
 

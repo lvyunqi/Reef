@@ -1874,6 +1874,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `print_where_value_in()` in `sema/check/diagnostic.rs` delegates its
+  value-requiring positions to `print_value_required_in()` and its
+  operator-operand positions to `print_operand_required_in()`, leaving the
+  entry point to name the statement step and handle the operand cut and the
+  fallback; behavior and diagnostics are unchanged.
+
 - `eof_argument_list_help()` in `parser/argument_help.rs` delegates its
   three declared-callee arms to `unit_callee_argument_list_help()`,
   `overfull_argument_list_help()` and `declared_argument_list_help()`, so
