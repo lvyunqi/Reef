@@ -492,6 +492,10 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `wrong_argument_operand_cut()`'s branches moved into
+  `wrong_argument_wanted_help()`, `wrong_argument_unit_peer_help()`,
+  `wrong_argument_typed_peer_help()` and `wrong_argument_no_peer_help()` in
+  `sema/check/name_diagnostic.rs` (pure move, behavior unchanged).
 - `function_value_operand_cut()`'s branches moved into
   `function_value_wanted_match()`, `function_value_unit_cut()`,
   `function_value_wanted_other()` and `function_value_same_operand_cut()` in

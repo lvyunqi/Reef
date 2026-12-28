@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `wrong_argument_operand_cut()` in `sema/check/name_diagnostic.rs`
+  delegates to `wrong_argument_wanted_help()`,
+  `wrong_argument_unit_peer_help()`, `wrong_argument_typed_peer_help()` and
+  `wrong_argument_no_peer_help()` behind a `WrongArgCut` struct (pure move,
+  behavior and diagnostics unchanged).
+
 - `function_value_operand_cut()` in `sema/check/name_diagnostic.rs`
   delegates to `function_value_wanted_match()`, `function_value_unit_cut()`,
   `function_value_wanted_other()` and `function_value_same_operand_cut()`, so
