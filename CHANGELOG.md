@@ -1882,6 +1882,12 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- `eof_completion()` in `parser/eof.rs` no longer builds the trailing
+  closers and the append action inline: `eof_closing_parts()` renders the
+  clauses and feeds the same closers to an `AppendRepair` accumulator, so the
+  entry point keeps the completion dispatch small (behavior and diagnostics
+  unchanged).
+
 - `parameter_list()` and `let_statement()` no longer build their end-of-file
   `E0201` diagnostics inline: the parameter-limit, `main`-parameter and
   missing-`=` cases ask `parameter_limit_at_eof()`, `main_parameter_at_eof()`,
