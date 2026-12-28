@@ -937,6 +937,9 @@ fn variable_called_operand_cut(
     (help, names_sibling)
 }
 
+/// E1007: a variable name used as the callee of a call, with the help for
+/// the surrounding position and whether it already names replacing the other
+/// operand of an enclosing comparison.
 pub(super) fn variable_called_as_function(
     location: &Location,
     name: &str,
@@ -948,123 +951,26 @@ pub(super) fn variable_called_as_function(
     // operands of an enclosing comparison; later steps read the fact.
     let mut names_sibling = false;
     let help = match context {
+        Context::ExpectedInit(expected) => {
+            return variable_called_as_function_init(location, name, variable_type, expected);
+        }
         Context::Discarded => {
             "remove this expression, or call a declared function instead; a variable cannot be called."
                 .to_string()
         }
-        Context::Condition => {
-            if variable_type == HType::Bool {
-                format!(
-                    "remove the argument list after `{name}` to test `{name}` directly, or rename the call to the function you meant."
-                )
-            } else {
-                format!(
-                    "remove the argument list after `{name}` and compare it, as in `{name} != 0`, or call a declared function instead."
-                )
-            }
-        }
-        Context::Return(needed) => {
-            let enclosing_return = needed;
-            if enclosing_return == HType::Unit {
-                format!(
-                    "write `return;` without a value, or print `{name}` before returning; a variable cannot be called."
-                )
-            } else if variable_type == enclosing_return {
-                format!(
-                    "remove the argument list after `{name}` to return its value, or rename the call to the function you meant."
-                )
-            } else {
-                format!(
-                    "return an expression of type `{}`; `{name}` has type `{}`.",
-                    enclosing_return.name(),
-                    variable_type.name()
-                )
-            }
-        }
-        Context::ExpectedInit(expected) => {
-            return variable_called_as_function_init(location, name, variable_type, expected);
-        }
-        Context::Expected(expected) => {
-            if expected == HType::Unit {
-                format!(
-                    "write `print({name})` to show its value, or remove the expression; a variable cannot be called."
-                )
-            } else if variable_type == expected {
-                format!(
-                    "remove the argument list after `{name}`, or rename the call to the function you meant."
-                )
-            } else {
-                format!(
-                    "use an expression of type `{}`; `{name}` has type `{}`.",
-                    expected.name(),
-                    variable_type.name()
-                )
-            }
-        }
-        Context::Operand(wanted) => {
-            if variable_type == wanted {
-                format!(
-                    "remove the argument list after `{name}` to use its `{}` value as the operand.",
-                    wanted.name()
-                )
-            } else {
-                format!(
-                    "the operator needs an operand of type `{}` and `{name}` has type `{}`, so use an expression of type `{}` instead.",
-                    wanted.name(),
-                    variable_type.name(),
-                    wanted.name()
-                )
-            }
-        }
-        Context::OperandSame(other, _) => match other {
-            Some(HType::Unit) => format!(
-                "remove the argument list after `{name}` to use its `{}` value, and replace the `()` operand with {}; unit can never be an operand of `==` or `!=`.",
-                variable_type.name(),
-                operand_article(variable_type)
-            ),
-            Some(ty) => {
-                if variable_type == ty {
-                    format!(
-                        "remove the argument list after `{name}` to compare its `{}` value.",
-                        ty.name()
-                    )
-                } else {
-                    names_sibling = true;
-                    format!(
-                        "both operands must have the same type, but `{name}` has type `{}` while the other operand is `{}`; remove the argument list after `{name}` and change the other operand to `{}`, or use a variable of type `{}` here.",
-                        variable_type.name(),
-                        ty.name(),
-                        variable_type.name(),
-                        ty.name()
-                    )
-                }
-            }
-            None => {
-                names_sibling = true;
-                format!(
-                    "remove the argument list after `{name}` to use its `{}` value, and compare it with an operand of the same type, replacing the other operand if it has another type; both operands of `==` and `!=` must have the same type, either `Int` or `Bool`.",
-                    variable_type.name()
-                )
-            }
-        },
-        Context::Tail(expected) => {
-            if variable_type == expected {
-                format!(
-                    "remove the argument list after `{name}` to produce the `{}` tail value.",
-                    expected.name()
-                )
-            } else {
-                format!(
-                    "this function returns `{}`, `{name}` has type `{}`, so give the function {} tail value or call a declared function that returns it.",
-                    expected.name(),
-                    variable_type.name(),
-                    type_article(expected)
-                )
-            }
-        }
         Context::Value | Context::Init => format!(
             "remove the argument list after `{name}`, or rename the call to the function you meant."
         ),
+        Context::Condition => variable_called_condition(name, variable_type),
+        Context::Return(needed) => variable_called_return(name, variable_type, needed),
+        Context::Expected(expected) => variable_called_expected(name, variable_type, expected),
+        Context::Operand(wanted) => variable_called_operand(name, variable_type, wanted),
+        Context::OperandSame(other, _) => {
+            let (help, sibling) = variable_called_operand_same(name, variable_type, other);
+            names_sibling = sibling;
+            help
+        }
+        Context::Tail(expected) => variable_called_tail(name, variable_type, expected),
         Context::OperandCut { .. } => {
             let (help, sibling) = variable_called_operand_cut(name, variable_type, context);
             names_sibling = sibling;
@@ -1079,6 +985,140 @@ pub(super) fn variable_called_as_function(
         help,
     )
     .with_sibling_operand(names_sibling)
+}
+
+/// The E1007 help in a condition: a `Bool` variable is tested directly and an
+/// `Int` variable needs a comparison.
+fn variable_called_condition(name: &str, variable_type: HType) -> String {
+    if variable_type == HType::Bool {
+        format!(
+            "remove the argument list after `{name}` to test `{name}` directly, or rename the call to the function you meant."
+        )
+    } else {
+        format!(
+            "remove the argument list after `{name}` and compare it, as in `{name} != 0`, or call a declared function instead."
+        )
+    }
+}
+
+/// The E1007 help in a `return` value position.
+fn variable_called_return(name: &str, variable_type: HType, enclosing_return: HType) -> String {
+    if enclosing_return == HType::Unit {
+        format!(
+            "write `return;` without a value, or print `{name}` before returning; a variable cannot be called."
+        )
+    } else if variable_type == enclosing_return {
+        format!(
+            "remove the argument list after `{name}` to return its value, or rename the call to the function you meant."
+        )
+    } else {
+        format!(
+            "return an expression of type `{}`; `{name}` has type `{}`.",
+            enclosing_return.name(),
+            variable_type.name()
+        )
+    }
+}
+
+/// The E1007 help in an expression checked against an explicit expected type.
+fn variable_called_expected(name: &str, variable_type: HType, expected: HType) -> String {
+    if expected == HType::Unit {
+        format!(
+            "write `print({name})` to show its value, or remove the expression; a variable cannot be called."
+        )
+    } else if variable_type == expected {
+        format!(
+            "remove the argument list after `{name}`, or rename the call to the function you meant."
+        )
+    } else {
+        format!(
+            "use an expression of type `{}`; `{name}` has type `{}`.",
+            expected.name(),
+            variable_type.name()
+        )
+    }
+}
+
+/// The E1007 help as an operand of an operator that requires `wanted`.
+fn variable_called_operand(name: &str, variable_type: HType, wanted: HType) -> String {
+    if variable_type == wanted {
+        format!(
+            "remove the argument list after `{name}` to use its `{}` value as the operand.",
+            wanted.name()
+        )
+    } else {
+        format!(
+            "the operator needs an operand of type `{}` and `{name}` has type `{}`, so use an expression of type `{}` instead.",
+            wanted.name(),
+            variable_type.name(),
+            wanted.name()
+        )
+    }
+}
+
+/// The E1007 help as an operand of `==` or `!=`, with whether it names
+/// replacing the other operand.
+fn variable_called_operand_same(
+    name: &str,
+    variable_type: HType,
+    other: Option<HType>,
+) -> (String, bool) {
+    match other {
+        Some(HType::Unit) => (
+            format!(
+                "remove the argument list after `{name}` to use its `{}` value, and replace the `()` operand with {}; unit can never be an operand of `==` or `!=`.",
+                variable_type.name(),
+                operand_article(variable_type)
+            ),
+            false,
+        ),
+        Some(ty) => {
+            if variable_type == ty {
+                (
+                    format!(
+                        "remove the argument list after `{name}` to compare its `{}` value.",
+                        ty.name()
+                    ),
+                    false,
+                )
+            } else {
+                (
+                    format!(
+                        "both operands must have the same type, but `{name}` has type `{}` while the other operand is `{}`; remove the argument list after `{name}` and change the other operand to `{}`, or use a variable of type `{}` here.",
+                        variable_type.name(),
+                        ty.name(),
+                        variable_type.name(),
+                        ty.name()
+                    ),
+                    true,
+                )
+            }
+        }
+        None => (
+            format!(
+                "remove the argument list after `{name}` to use its `{}` value, and compare it with an operand of the same type, replacing the other operand if it has another type; both operands of `==` and `!=` must have the same type, either `Int` or `Bool`.",
+                variable_type.name()
+            ),
+            true,
+        ),
+    }
+}
+
+/// The E1007 help as a function's tail value.
+fn variable_called_tail(name: &str, variable_type: HType, expected: HType) -> String {
+    if variable_type == expected {
+        format!(
+            "remove the argument list after `{name}` to produce the `{}` tail value.",
+            expected.name()
+        )
+    } else {
+        format!(
+            "this function returns `{}`, `{name}` has type `{}`, so give the function {} tail value or call a declared function that returns it.",
+            expected.name(),
+            variable_type.name(),
+            type_article(expected)
+        )
+    }
 }
 
 /// E1007 in an annotated `let` initializer: removing the argument list

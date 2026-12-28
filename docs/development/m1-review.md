@@ -492,6 +492,12 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- `variable_called_as_function()`'s `Condition`, `Return`, `Expected`,
+  `Operand`, `OperandSame` and `Tail` arms moved into
+  `variable_called_condition()`, `variable_called_return()`,
+  `variable_called_expected()`, `variable_called_operand()`,
+  `variable_called_operand_same()` and `variable_called_tail()` in
+  `sema/check/name_diagnostic.rs` (pure move, behavior unchanged).
 - `binary_operand_help()` and `result_operand_help()` in
   `sema/check/operator_diagnostic.rs` return an `OperandHelp` struct with an
   `ends_instead` flag, so `bad_binary_operands()` appends the outer step from
