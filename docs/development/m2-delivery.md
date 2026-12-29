@@ -16,9 +16,12 @@ A compiled [M1 program](../../compiler/tests/quantity/scalar.rf) computes
 the output from byte inputs. The first passing [CI run](https://github.com/lvyunqi/Reef/actions/runs/52144930236)
 used `b3791e0` on the proposal branch. Check the newest head separately.
 
-This evidence establishes the comparison workload. Every M2 step below
-remains open. The illustrative [library](../design/m2/quantity.rf.txt)
-and [client](../design/m2/main.rf.txt) still require an M2 compiler.
+This evidence establishes the comparison workload. Step 01 (source identity)
+is implemented: `Token` carries a UTF-8 byte `Span` and `source.rs` provides
+the `LineIndex` mapping offsets to the same one-based line and scalar column
+as the lexer. The remaining M2 steps below stay open; the illustrative
+[library](../design/m2/quantity.rf.txt) and [client](../design/m2/main.rf.txt)
+still require an M2 compiler.
 
 ## Implementation order
 

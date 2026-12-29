@@ -5,6 +5,7 @@
 //! ending with [`TokenKind::Eof`].
 
 use crate::diag::{Diagnostic, Location, codes};
+use crate::source::Span;
 
 /// The lexical category of a token. Literal tokens carry their decoded value.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -95,13 +96,18 @@ pub enum TokenKind {
     Eof,
 }
 
-/// A token with the one-based location of its first character.
+/// A token with the one-based location of its first character and the
+/// half-open byte span it covers in the source text.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Token {
     /// What kind of token this is.
     pub kind: TokenKind,
     /// Location of the first character of the token.
     pub location: Location,
+    /// The bytes of the token itself: from its first byte up to, not
+    /// including, the byte after its last one. The end-of-file token has a
+    /// zero-width span at the end of the source.
+    pub span: Span,
 }
 
 /// Returns a short source-like spelling of a token for use in parser
@@ -162,6 +168,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
     let mut lexer = Lexer {
         chars: source.chars().collect(),
         index: 0,
+        byte: 0,
         line: 1,
         column: 1,
     };
@@ -169,21 +176,29 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
     loop {
         lexer.skip_trivia();
         let location = lexer.location();
+        let start = lexer.byte;
         let Some(ch) = lexer.peek(0) else {
             tokens.push(Token {
                 kind: TokenKind::Eof,
                 location,
+                span: Span::empty(start),
             });
             return Ok(tokens);
         };
         let kind = lexer.token(ch, location)?;
-        tokens.push(Token { kind, location });
+        tokens.push(Token {
+            kind,
+            location,
+            span: Span::new(start, lexer.byte),
+        });
     }
 }
 
 struct Lexer {
     chars: Vec<char>,
     index: usize,
+    /// Byte offset in the source text of the character at `index`.
+    byte: usize,
     line: u64,
     column: u64,
 }
@@ -204,6 +219,7 @@ impl Lexer {
     fn bump(&mut self) -> Option<char> {
         let ch = self.peek(0)?;
         self.index += 1;
+        self.byte += ch.len_utf8();
         if ch == '\n' {
             self.line = self.line.saturating_add(1);
             self.column = 1;
@@ -767,6 +783,7 @@ mod tests {
         let mut lexer = Lexer {
             chars: vec!['1'],
             index: 0,
+            byte: 0,
             line: 1,
             column: u64::MAX,
         };
@@ -779,6 +796,7 @@ mod tests {
         let mut lexer = Lexer {
             chars: vec!['\n'],
             index: 0,
+            byte: 0,
             line: u64::MAX,
             column: 7,
         };
@@ -792,6 +810,7 @@ mod tests {
         let mut lexer = Lexer {
             chars: vec![' ', ' '],
             index: 0,
+            byte: 0,
             line: 1,
             column: (u32::MAX - 1) as u64,
         };

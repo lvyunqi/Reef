@@ -1242,11 +1242,13 @@ fn empty_token_stream_is_rejected_without_panicking() {
     // though the final token is still an EOF.
     let mut tokens = lex("fn main() { }").expect("the source lexes");
     let location = tokens[0].location;
+    let span = tokens[0].span;
     tokens.insert(
         1,
         Token {
             kind: TokenKind::Eof,
             location,
+            span,
         },
     );
     let d = parse(&tokens).expect_err("an early EOF is not a program");
