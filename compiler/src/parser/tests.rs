@@ -161,6 +161,12 @@ fn zero_parameter_call_append_needs_a_statement_position() {
         // The program still has no `main`, so completing the call alone
         // leaves nothing the checker accepts.
         "fn zero() {} fn other() { zero(",
+        // A `main` that carries parameters, a return type or a second
+        // declaration fails the declaration checks (E1006/E1003) whatever
+        // any body does, so the append cannot make the program legal.
+        "fn zero() {} fn main(x: Int) {} fn other() { zero(",
+        "fn zero() {} fn main() -> Int { 0 } fn other() { zero(",
+        "fn zero() {} fn main() {} fn main() {} fn other() { zero(",
     ] {
         assert!(
             parse_err(source).repairs().is_empty(),
@@ -213,6 +219,11 @@ fn print_empty_list_eof_records_append_repair() {
         "fn f() -> Int { print(",
         // An enclosing call demands a value in its slot.
         "fn take(x: Int) {} fn main() { take(print(",
+        // An illegal or duplicated `main` fails the declaration checks
+        // before any body, so the append cannot complete the program.
+        "fn main(x: Int) {} fn other() { print(",
+        "fn main() -> Int { 0 } fn other() { print(",
+        "fn main() {} fn main() {} fn other() { print(",
     ] {
         assert!(
             parse_err(source).repairs().is_empty(),
@@ -272,6 +283,11 @@ fn print_keyword_eof_records_append_repair() {
         // The program still has no `main`, so completing the call alone
         // leaves nothing the linker could enter at.
         "fn other() { print",
+        // An illegal or duplicated `main` fails the declaration checks
+        // before any body, so the append cannot complete the program.
+        "fn main(x: Int) {} fn other() { print",
+        "fn main() -> Int { 0 } fn other() { print",
+        "fn main() {} fn main() {} fn other() { print",
     ] {
         assert!(
             parse_err(source).repairs().is_empty(),
@@ -314,6 +330,20 @@ fn main_header_eof_records_append_repair() {
 
     assert!(parse_err("fn").repairs().is_empty());
     assert!(parse_err("fn helper").repairs().is_empty());
+    // A second `main` header would complete into a duplicate declaration
+    // (E1003), so the append is only offered when none was pre-scanned.
+    for source in [
+        "fn main() {} fn main",
+        "fn main() {} fn main(",
+        "fn main(x: Int) {} fn main",
+        "fn main(x: Int) {} fn main(",
+    ] {
+        assert!(
+            parse_err(source).repairs().is_empty(),
+            "{source} should not record an append: {:?}",
+            parse_err(source).repairs()
+        );
+    }
 }
 
 // Applying a recorded append to a file that ends inside a line comment puts

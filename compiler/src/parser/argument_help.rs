@@ -1555,21 +1555,37 @@ impl Parser<'_> {
         (text, if appends_to_a_statement { repair } else { None })
     }
 
+    /// Whether the program's declaration-level checks would pass after the
+    /// append: exactly one top-level `main` was scanned, and its header
+    /// carries no parameters and no return type. The checker reports E1003
+    /// (duplicate `main`), E1005 (no `main`) and E1006 (illegal `main`
+    /// signature) before it looks at any body, so an appended statement in
+    /// another function cannot make such a program legal.
+    fn program_declares_legal_main(&self) -> bool {
+        if self.main_declarations != 1 {
+            return false;
+        }
+        self.declared
+            .get("main")
+            .is_some_and(|sig| sig.params.is_empty() && sig.returns.is_none())
+    }
+
     /// Whether the completion's missing characters are the whole edit: the
-    /// program declares a `main` somewhere (the pre-scan sees one, or the
-    /// function being parsed is a `main` whose header was read), the
+    /// program declares exactly one legal `main` (the pre-scan counts one
+    /// header and its signature carries no parameters or return type), the
     /// expression being completed is the statement-like one itself and no
     /// enclosing call frame or condition is open. With one call frame open
     /// that means the closer directly below its argument list is
     /// `Closer::Stmt` and its result fits the position around it; with no
     /// call frame (`print` cut off before its `(`) the marker is on top of
     /// the open-closer stack. Every other shape needs an edit beyond closing
-    /// delimiters: a program still without `main`, a unit-valued call
-    /// initializing a `let`, feeding another call's argument, standing in a
-    /// condition, or sitting in a value-returning function's tail is still
-    /// rejected after the closers are appended.
+    /// delimiters: a program with no `main`, two declarations of it, or one
+    /// with parameters or a return type (checks E1003/E1006 before any body),
+    /// a unit-valued call initializing a `let`, feeding another call's
+    /// argument, standing in a condition, or sitting in a value-returning
+    /// function's tail is still rejected after the closers are appended.
     fn append_completes_statement(&self) -> bool {
-        if !self.declared.contains_key("main") && !self.function_is_main {
+        if !self.program_declares_legal_main() {
             return false;
         }
         if self.condition_base().is_some() {

@@ -42,6 +42,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
             "pass a token stream whose only end-of-file token is its last token.".to_string(),
         ));
     }
+    let (declared, main_declarations) = scan_function_signatures(tokens);
     let mut parser = Parser {
         tokens,
         position: 0,
@@ -54,7 +55,8 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         function_block_depth: 0,
         function_main_has_parameters: false,
         function_main_has_return_type: false,
-        declared: scan_function_signatures(tokens),
+        declared,
+        main_declarations,
         enclosing_results: Vec::new(),
         calls: Vec::new(),
         locals: Locals::default(),
@@ -203,8 +205,11 @@ struct FunctionSig {
 /// [param {, param}] ) [-> type] block`. A declaration that does not fit is
 /// skipped rather than trusted, so a malformed prefix can never supply a
 /// wrong arity to a completion.
-fn scan_function_signatures(tokens: &[Token]) -> std::collections::HashMap<String, FunctionSig> {
+fn scan_function_signatures(
+    tokens: &[Token],
+) -> (std::collections::HashMap<String, FunctionSig>, usize) {
     let mut map = std::collections::HashMap::new();
+    let mut main_declarations = 0usize;
     let mut i = 0usize;
     while i < tokens.len() {
         if tokens[i].kind != TokenKind::Fn {
@@ -212,6 +217,9 @@ fn scan_function_signatures(tokens: &[Token]) -> std::collections::HashMap<Strin
             continue;
         }
         if let Some((name, sig, next)) = scan_signature(tokens, i) {
+            if name == "main" {
+                main_declarations += 1;
+            }
             map.insert(name, sig);
             // Skip the body so a `fn` inside it is never read as top level.
             i = next;
@@ -219,7 +227,7 @@ fn scan_function_signatures(tokens: &[Token]) -> std::collections::HashMap<Strin
         }
         i += 1;
     }
-    map
+    (map, main_declarations)
 }
 
 /// Reads one `fn` declaration starting at the `fn` token at `start`:
@@ -457,6 +465,12 @@ struct Parser<'a> {
     /// can name the declared arity and parameter types even when the callee
     /// is declared later.
     declared: std::collections::HashMap<String, FunctionSig>,
+    /// How many top-level declarations are named `main`, counted by the
+    /// same pre-scan. A program with no `main`, two of them (E1003), or one
+    /// with parameters or a return type (E1006) cannot be completed into a
+    /// program the checker accepts by appending closing delimiters, so an
+    /// end-of-file append is only offered when exactly one legal one exists.
+    main_declarations: usize,
     /// Result type, outer requirement, the length of `open_closers` and the
     /// call depth when each enclosing operator started its right operand,
     /// outermost first, so a group cut off at end of file knows what the

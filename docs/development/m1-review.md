@@ -496,8 +496,12 @@ revision.
   now records its missing `()` plus the owed closers as an append action
   through `print_keyword_plain_help()` and `Expected::opening()` (a literal
   lead an append begins with). `append_completes_statement()` additionally
-  requires the pre-scan or the current declaration to name `main`, and
-  accepts a statement-position completion with no call frame.
+  requires `program_declares_legal_main()` (exactly one top-level `main`
+  in the pre-scan, with no parameters and no return type), and accepts a
+  statement-position completion with no call frame. The `fn main` and
+  `fn main(` header appends apply the same rule from the other side: they
+  are recorded only when the pre-scan has seen no `main` declaration yet,
+  because a second one would fail E1003.
 - The end-of-file completion for `print(` in a statement position now
   records its closing `)` and owed closers as an append action through
   `print_empty_list_help()` in `parser/argument_help.rs` (`print()` is a
