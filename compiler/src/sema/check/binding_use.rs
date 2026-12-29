@@ -77,6 +77,12 @@ impl Walk<'_> {
     }
 
     fn block(&mut self, block: &ast::Block) {
+        self.block_positioned(block, Position::Free);
+    }
+
+    /// Walks a block whose tail value sits in `position`: a branch of a value
+    /// `if` carries the position the `if` expression itself has.
+    fn block_positioned(&mut self, block: &ast::Block, position: Position) {
         let saved = self.scope.len();
         // Alias updates in the block are scoped to it: a shadowing `let`
         // or assignment may remove an outer alias with `retain`, which
@@ -97,7 +103,7 @@ impl Walk<'_> {
             self.statement(statement);
         }
         if let Some(tail) = &block.tail {
-            self.expr(tail, Position::Free);
+            self.expr(tail, position);
         }
         self.scope.truncate(saved);
         self.aliases = saved_aliases;
@@ -327,6 +333,18 @@ impl Walk<'_> {
                     self.expr(arg, Position::Free);
                 }
             }
+            ExprKind::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, body) in branches {
+                    self.expr(cond, Position::Condition);
+                    self.block_positioned(body, position);
+                }
+                if let Some(body) = else_block {
+                    self.block_positioned(body, position);
+                }
+            }
             _ => {}
         }
     }
@@ -376,7 +394,10 @@ fn find_declaring<'a>(
                 branches,
                 else_block,
             } => {
-                for (_, body) in branches {
+                for (cond, body) in branches {
+                    if let Some(found) = find_declaring_expr(cond, name, binding_init) {
+                        return Some(found);
+                    }
                     if let Some(found) = find_declaring(body, name, binding_init) {
                         return Some(found);
                     }
@@ -395,7 +416,52 @@ fn find_declaring<'a>(
             _ => {}
         }
     }
+    if let Some(tail) = &block.tail {
+        return find_declaring_expr(tail, name, binding_init);
+    }
     None
+}
+
+/// Finds the block that directly contains a `let` of `name` whose initializer
+/// is `binding_init` inside an expression, such as a branch of an `if`
+/// expression or one of its conditions.
+fn find_declaring_expr<'a>(
+    expr: &'a ast::Expr,
+    name: &str,
+    binding_init: &ast::Expr,
+) -> Option<&'a ast::Block> {
+    match &expr.kind {
+        ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, body) in branches {
+                if let Some(found) = find_declaring_expr(cond, name, binding_init) {
+                    return Some(found);
+                }
+                if let Some(found) = find_declaring(body, name, binding_init) {
+                    return Some(found);
+                }
+            }
+            if let Some(body) = else_block {
+                return find_declaring(body, name, binding_init);
+            }
+            None
+        }
+        ExprKind::Paren(inner) => find_declaring_expr(inner, name, binding_init),
+        ExprKind::Unary { operand, .. } => find_declaring_expr(operand, name, binding_init),
+        ExprKind::Binary { lhs, rhs, .. } => find_declaring_expr(lhs, name, binding_init)
+            .or_else(|| find_declaring_expr(rhs, name, binding_init)),
+        ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
+            for arg in args {
+                if let Some(found) = find_declaring_expr(arg, name, binding_init) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => None,
+    }
 }
 
 /// How the binding named `name` is used where the checker can prove it:

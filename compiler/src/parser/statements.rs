@@ -5,6 +5,7 @@
 //! `pub(super)` visibility.
 
 use super::*;
+use crate::source::Span;
 
 impl Parser<'_> {
     /// Parses a block. The opening brace is checked before the level is
@@ -62,7 +63,9 @@ impl Parser<'_> {
                     ));
                 }
                 TokenKind::Let => statements.push(self.let_statement()?),
-                TokenKind::If => statements.push(self.if_statement()?),
+                TokenKind::If if self.edition == Edition::M1 => {
+                    statements.push(self.if_statement()?)
+                }
                 TokenKind::While => statements.push(self.while_statement()?),
                 TokenKind::Loop => statements.push(self.loop_statement()?),
                 TokenKind::Return => statements.push(self.return_statement()?),
@@ -94,6 +97,15 @@ impl Parser<'_> {
                     self.open_closers.pop();
                     let expr = expr?;
                     if self.peek().kind == TokenKind::Semicolon {
+                        // Under M2 a block-like `if` expression takes no
+                        // semicolon (RFC 0007 REQ-001): the semicolon itself
+                        // is rejected here, at that token.
+                        if self.edition == Edition::M2 && matches!(&expr.kind, ExprKind::If { .. })
+                        {
+                            return Err(self.unexpected(Expected::alternative(
+                                "`}` to close the block or another statement after the `if`",
+                            )));
+                        }
                         self.bump();
                         match &expr.kind {
                             ExprKind::Call { .. } | ExprKind::Print { .. } => {
@@ -107,6 +119,12 @@ impl Parser<'_> {
                         break;
                     } else if self.peek().kind == TokenKind::Eof {
                         return Err(self.value_tail_eof(&expr));
+                    } else if self.edition == Edition::M2
+                        && matches!(&expr.kind, ExprKind::If { .. })
+                    {
+                        // Under M2 an `if` without `else` used as a statement
+                        // needs no terminator; another statement follows it.
+                        statements.push(Stmt::Expr { expr });
                     } else {
                         return Err(self.unexpected(Expected::alternative(
                             "`;` after the statement or `}` to close the block",
@@ -314,6 +332,57 @@ impl Parser<'_> {
         Ok(Stmt::If {
             branches,
             else_block,
+        })
+    }
+
+    /// Parses an `if` used where a value is expected under the M2 edition
+    /// (RFC 0007 REQ-001): `if cond { ... }`, any `else if cond { ... }`
+    /// branches and an optional final `else { ... }` block. Whether the
+    /// expression is used as a value or discarded is decided by its
+    /// position, so the parser keeps the optional `else`.
+    pub(super) fn if_expression(
+        &mut self,
+        location: Location,
+        start: usize,
+    ) -> Result<Expr, Diagnostic> {
+        self.expect(&TokenKind::If, Expected::plain("`if`"))?;
+        let mut branches = Vec::new();
+        let cond = self.condition_expression()?;
+        if self.peek().kind == TokenKind::Eof
+            && let Some(diagnostic) = self.eof_condition_help(&cond)
+        {
+            return Err(diagnostic);
+        }
+        let body = self.block()?;
+        branches.push((cond, body));
+        let mut else_block = None;
+        loop {
+            if self.peek().kind != TokenKind::Else {
+                break;
+            }
+            self.bump();
+            if self.peek().kind == TokenKind::If {
+                self.bump();
+                let cond = self.condition_expression()?;
+                if self.peek().kind == TokenKind::Eof
+                    && let Some(diagnostic) = self.eof_condition_help(&cond)
+                {
+                    return Err(diagnostic);
+                }
+                let body = self.block()?;
+                branches.push((cond, body));
+            } else {
+                else_block = Some(Box::new(self.block()?));
+                break;
+            }
+        }
+        Ok(Expr {
+            kind: ExprKind::If {
+                branches,
+                else_block,
+            },
+            location,
+            span: Span::new(start, self.last_end()),
         })
     }
 

@@ -835,6 +835,7 @@ impl Checker<'_> {
                 .map(|&index| function_return_type(&self.program.functions[index])),
             ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
             ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
+            ExprKind::If { .. } => None,
         }
     }
 
@@ -1110,6 +1111,10 @@ impl Checker<'_> {
                 rhs,
             } => self.check_binary(location, *op, *op_loc, lhs, rhs),
             ExprKind::Paren(inner) => self.infer_parenthesised(location, inner),
+            ExprKind::If {
+                branches,
+                else_block,
+            } => self.infer_if(location, branches, else_block.as_deref()),
         }
     }
 
@@ -1225,5 +1230,156 @@ impl Checker<'_> {
         let mut checked = result?;
         checked.location = location;
         Ok(checked)
+    }
+
+    /// Checks an `if` expression of the M2 edition (RFC 0007 REQ-001).
+    ///
+    /// In a discarded or unit-expected position the expression is used as a
+    /// statement: its branches are discarded, so an `else` is optional and a
+    /// non-unit branch tail is rejected by the discard rule. In a value
+    /// position an `else` is required (`E1113`), every branch that can
+    /// complete normally produces a value of one type (`E1114` when it does
+    /// not), and a branch that always returns, breaks or continues takes no
+    /// part in the join.
+    fn infer_if(
+        &mut self,
+        location: Location,
+        branches: &[(ast::Expr, ast::Block)],
+        else_block: Option<&ast::Block>,
+    ) -> Result<hir::Expr, Diagnostic> {
+        let statement_like = matches!(
+            self.context,
+            Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
+        );
+        if statement_like {
+            let mut checked = Vec::with_capacity(branches.len());
+            for (cond, body) in branches {
+                let cond = self.condition(cond, "if")?;
+                let body = self.discard_block(body)?;
+                checked.push((cond, body));
+            }
+            let else_block = match else_block {
+                Some(block) => Some(Box::new(self.discard_block(block)?)),
+                None => None,
+            };
+            return Ok(hir::Expr {
+                kind: hir::ExprKind::If {
+                    branches: checked,
+                    else_block,
+                },
+                ty: HType::Unit,
+                location,
+            });
+        }
+        // The surrounding position may fix the branch type; otherwise the
+        // first branch that can complete normally fixes it.
+        let wanted = required_type(self.context);
+        let change_others = wanted.is_none();
+        let mut branch_ty = wanted;
+        let mut checked = Vec::with_capacity(branches.len());
+        for (cond, body) in branches {
+            let cond = self.condition(cond, "if")?;
+            let completing = block_completes(body);
+            let body = self.if_branch(body, branch_ty, change_others)?;
+            if completing && branch_ty.is_none() {
+                branch_ty = body.tail.as_ref().map(|tail| tail.ty);
+            }
+            checked.push((cond, body));
+        }
+        let else_checked = match else_block {
+            Some(block) => {
+                let completing = block_completes(block);
+                let body = self.if_branch(block, branch_ty, change_others)?;
+                if completing && branch_ty.is_none() {
+                    branch_ty = body.tail.as_ref().map(|tail| tail.ty);
+                }
+                Some(Box::new(body))
+            }
+            None => {
+                return Err(missing_if_value(location, branch_ty));
+            }
+        };
+        // When every branch exits, no path produces a value; the expression
+        // can still stand in any value position, so it takes the type that
+        // position requires (or a harmless default) without a join value.
+        let ty = branch_ty.unwrap_or_else(|| self.fallback_value_type());
+        Ok(hir::Expr {
+            kind: hir::ExprKind::If {
+                branches: checked,
+                else_block: else_checked,
+            },
+            ty,
+            location,
+        })
+    }
+
+    /// The type a diverging value expression takes when no branch produces a
+    /// value: the type the surrounding position requires when it fixes one,
+    /// otherwise `Int` (or `Bool` in a condition).
+    fn fallback_value_type(&self) -> HType {
+        match self.context {
+            Context::Return(ty) => ty,
+            _ => match required_type(self.context) {
+                Some(ty) => ty,
+                None if self.context == Context::Condition => HType::Bool,
+                None => HType::Int,
+            },
+        }
+    }
+
+    /// Checks one branch body of a value `if`: a branch that cannot complete
+    /// normally is checked like a discarded block and takes no part in the
+    /// join; every other branch must produce `branch_ty` when it is known.
+    fn if_branch(
+        &mut self,
+        body: &ast::Block,
+        branch_ty: Option<HType>,
+        change_others: bool,
+    ) -> Result<hir::Block, Diagnostic> {
+        if !block_completes(body) {
+            return self.discard_block(body);
+        }
+        self.push_scope();
+        let mut statements = Vec::with_capacity(body.statements.len());
+        for statement in &body.statements {
+            statements.push(self.statement(statement)?);
+        }
+        let tail = match (&body.tail, branch_ty) {
+            (Some(tail), Some(expected)) => {
+                let checked = self.infer_in(tail, Context::Expected(expected))?;
+                if checked.ty == HType::Unit {
+                    self.pop_scope();
+                    return Err(branch_unit_value(checked.location, Some(expected)));
+                }
+                if checked.ty != expected {
+                    self.pop_scope();
+                    return Err(branch_type_mismatch(
+                        checked.location,
+                        expected,
+                        checked.ty,
+                        change_others,
+                    ));
+                }
+                Some(checked)
+            }
+            (Some(tail), None) => {
+                let checked = self.value_in(tail, Context::Value)?;
+                if checked.ty == HType::Unit {
+                    self.pop_scope();
+                    return Err(branch_unit_value(checked.location, None));
+                }
+                Some(checked)
+            }
+            (None, Some(expected)) => {
+                self.pop_scope();
+                return Err(branch_unit_value(body.location, Some(expected)));
+            }
+            (None, None) => {
+                self.pop_scope();
+                return Err(branch_unit_value(body.location, None));
+            }
+        };
+        self.pop_scope();
+        Ok(hir::Block { statements, tail })
     }
 }

@@ -27,12 +27,12 @@ use operator_diagnostic::{
 };
 mod diagnostic;
 use diagnostic::{
-    assign_to_immutable, bare_return_in_value_function, discarded_value, is_parenthesised,
-    loop_control_outside_loop, missing_value_at_name, non_bool_condition, operand_article,
-    print_where_value, print_where_value_in, string_outside_print, type_article, type_mismatch,
-    type_mismatch_in_main, type_mismatch_in_main_return, type_mismatch_in_unit_return,
-    unit_in_unit_return, unit_return_where_value, unit_where_value_for_init,
-    unit_where_value_parenthesised,
+    assign_to_immutable, bare_return_in_value_function, branch_type_mismatch, branch_unit_value,
+    discarded_value, is_parenthesised, loop_control_outside_loop, missing_if_value,
+    missing_value_at_name, non_bool_condition, operand_article, print_where_value,
+    print_where_value_in, string_outside_print, type_article, type_mismatch, type_mismatch_in_main,
+    type_mismatch_in_main_return, type_mismatch_in_unit_return, unit_in_unit_return,
+    unit_return_where_value, unit_where_value_for_init, unit_where_value_parenthesised,
 };
 
 mod name_diagnostic;
@@ -46,7 +46,7 @@ mod checker;
 #[cfg(test)]
 pub(crate) use checker::{reset_scope_visits, scope_visits};
 mod flow;
-use flow::{BodySummary, body_summary};
+use flow::{BodySummary, block_completes, body_summary};
 
 mod declaration_diagnostic;
 use declaration_diagnostic::{
@@ -64,9 +64,10 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
 /// Checks a parsed program under one explicit language edition.
 ///
 /// The M1 edition is [`check`]. The M2 edition also rejects a `let` whose
-/// name is already bound in the same block or shadows a parameter, and a
-/// non-unit value discarded implicitly by an expression statement or a
-/// discarded block tail. Every other rule is shared.
+/// name is already bound in the same block or shadows a parameter, a non-unit
+/// value discarded implicitly by an expression statement or a discarded block
+/// tail, and checks `if` used as a value (a missing `else` and mismatched
+/// branch types). Every other rule is shared.
 pub fn check_with_edition(
     program: &ast::Program,
     edition: Edition,

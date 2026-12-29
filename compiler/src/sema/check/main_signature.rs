@@ -132,7 +132,40 @@ impl MainUseWalk<'_> {
             ExprKind::Paren(inner) => self.visit(inner, use_kind),
             ExprKind::Unary { op, operand, .. } => self.unary_uses(*op, operand),
             ExprKind::Binary { op, lhs, rhs, .. } => self.binary_uses(*op, lhs, rhs),
+            ExprKind::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, body) in branches {
+                    self.visit(cond, Some(MainUse::Expr(Some(HType::Bool))));
+                    self.block_uses(body, use_kind);
+                }
+                if let Some(body) = else_block {
+                    self.block_uses(body, use_kind);
+                }
+            }
             _ => {}
+        }
+    }
+
+    /// Visits the statements and tail of a block whose result is used as
+    /// `use_kind`: a continuing tail carries the use to its expressions and
+    /// the statements are walked for their own uses.
+    fn block_uses(&mut self, body: &ast::Block, use_kind: Option<MainUse>) {
+        let mut walk = MainWalk {
+            block: body,
+            scope: self.locals.clone(),
+            mentions: None,
+            functions: self.functions,
+            program: self.program,
+            tail_consumed: false,
+            function_return: None,
+        };
+        for statement in &body.statements {
+            walk.statement(statement, self.shape);
+        }
+        if let Some(tail) = &body.tail {
+            self.visit(tail, use_kind);
         }
     }
 
@@ -528,6 +561,18 @@ fn mentioned_names(block: &ast::Block, names: &mut std::collections::HashSet<Str
             ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
                 for arg in args {
                     walk_expr(arg, names);
+                }
+            }
+            ExprKind::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, body) in branches {
+                    walk_expr(cond, names);
+                    mentioned_names(body, names);
+                }
+                if let Some(body) = else_block {
+                    mentioned_names(body, names);
                 }
             }
             _ => {}

@@ -69,6 +69,29 @@ fn show(expr: &Expr) -> String {
             format!("({} {} {})", show(lhs), op.symbol(), show(rhs))
         }
         ExprKind::Paren(inner) => show(inner),
+        ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            let mut parts: Vec<String> = branches
+                .iter()
+                .map(|(cond, body)| format!("if {} -> {}", show(cond), show_tail(body)))
+                .collect();
+            match else_block {
+                Some(body) => parts.push(format!("else -> {}", show_tail(body))),
+                None => parts.push("no else".to_string()),
+            }
+            format!("({})", parts.join(", "))
+        }
+    }
+}
+
+/// Renders the tail of an `if` branch block for `show`; the branch's value
+/// comes from its tail, so the statements are not shown.
+fn show_tail(block: &Block) -> String {
+    match &block.tail {
+        Some(tail) => show(tail),
+        None => "none".to_string(),
     }
 }
 
@@ -4951,4 +4974,113 @@ fn m2_edition_rejects_chained_comparisons() {
     ] {
         assert!(parse_m2(source).is_ok(), "{source:?}");
     }
+}
+
+// The M2 edition makes `if` an expression (RFC 0007 REQ-001): it parses in
+// every expression position, keeps its optional `else`, and a bare `if`
+// without `else` before another statement is a statement. The M1 parser
+// keeps treating `if` as a statement only, so `let x = if ...` is E0201
+// there. A semicolon directly after a bare M2 `if` is rejected at that
+// semicolon because a block-like statement takes none.
+#[test]
+fn m2_edition_parses_if_expressions() {
+    // A block-level value `if` with an `else` is the block's tail expression.
+    assert_eq!(
+        tail_m2("fn f(b: Bool) -> Int { if b { 1 } else { 2 } }"),
+        "(if b -> 1, else -> 2)"
+    );
+    // An `else if` chain keeps every branch in order, and no `else`.
+    assert_eq!(
+        tail_m2("fn f(b: Bool) -> Int { if b { 1 } else if false { 2 } }"),
+        "(if b -> 1, if false -> 2, no else)"
+    );
+    // A parenthesised value `if` is a group.
+    assert_eq!(
+        tail_m2("fn f(b: Bool) -> Int { (if b { 1 } else { 2 }) }"),
+        "(if b -> 1, else -> 2)"
+    );
+    // A value `if` in an initializer, an argument, an operand and an
+    // `if` condition parses, and a branch without a tail has no tail value.
+    for source in [
+        "fn main() { let x = if true { 1 } else { 2 }; }",
+        "fn main() { let x = 1 + if true { 2 } else { 3 }; }",
+        "fn main() { let x = -if true { 2 } else { 3 }; }",
+        "fn take(x: Int) { }\nfn main() { take(if true { 1 } else { 2 }); }",
+        "fn main() { print(if true { 1 } else { 2 }); }",
+        "fn main() { if if true { true } else { false } { print(1); } }",
+        "fn main() { let x = (if true { 1 } else { 2 }) + 1; }",
+        "fn main() { let x = if true { return; } else { 1 }; }",
+    ] {
+        assert!(parse_m2(source).is_ok(), "M2 should parse {source:?}");
+    }
+    // A branch's statements are kept; its tail is the part after them.
+    let program = parse_m2("fn f(b: Bool) -> Int { if b { let x = 2; x + 1 } else { 0 } }")
+        .expect("M2 parses the branch statements");
+    let tail = program.functions[0]
+        .body
+        .tail
+        .as_ref()
+        .expect("the if is the tail");
+    let ExprKind::If {
+        branches,
+        else_block,
+    } = &tail.kind
+    else {
+        panic!("expected an if expression: {tail:?}");
+    };
+    assert_eq!(branches.len(), 1);
+    assert_eq!(branches[0].1.statements.len(), 1);
+    assert!(branches[0].1.tail.is_some());
+    assert!(
+        else_block
+            .as_ref()
+            .is_some_and(|block| block.tail.is_some())
+    );
+
+    // A bare `if` without `else` used as a statement needs no semicolon:
+    // another statement may follow it directly.
+    for source in [
+        "fn main() { if true { print(1); } print(2); }",
+        "fn main() { let x = 1; if x == 1 { print(x); } let y = 2; print(y); }",
+        "fn main() { loop { if true { break; } } }",
+    ] {
+        assert!(parse_m2(source).is_ok(), "M2 should parse {source:?}");
+        assert!(
+            parse(&lex(source).expect("M1 lexes")).is_ok(),
+            "M1 should parse {source:?}"
+        );
+    }
+    // A semicolon after a bare `if` is rejected at the semicolon under M2.
+    for (source, column) in [
+        ("fn main() { if true { print(1); }; }", 34),
+        (
+            "fn main() { if true { print(1); } else { print(2); }; }",
+            53,
+        ),
+    ] {
+        let d = parse_m2(source).expect_err("M2 should reject the semicolon");
+        assert_eq!(d.code, codes::E0201, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(1, column), "{source:?}");
+        assert!(d.message.contains("found `;`"), "{source:?}: {}", d.message);
+    }
+    // The M1 edition keeps `if` a statement: it is not an expression there.
+    for source in [
+        "fn main() { let x = if true { 1 } else { 2 }; }",
+        "fn main() { print(if true { 1 } else { 2 }); }",
+    ] {
+        let d = parse_err(source);
+        assert_eq!(d.code, codes::E0201, "{source:?}");
+    }
+    // An `if` cut off at end of file keeps the M1 completion wording: the
+    // M2 parser reaches the same block and condition completions.
+    let d = parse_m2("fn f(b: Bool) -> Int { if b { 1 }").expect_err("M2 rejects the open block");
+    assert_eq!(d.code, codes::E0201, "{}", d.help);
+}
+
+/// Renders the tail of a value-returning function parsed under the M2
+/// edition with `show`.
+fn tail_m2(source: &str) -> String {
+    let program = parse_m2(source).expect("source should parse under M2");
+    let body = &program.functions[0].body;
+    show(body.tail.as_ref().expect("function should have a tail"))
 }

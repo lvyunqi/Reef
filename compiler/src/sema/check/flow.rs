@@ -65,24 +65,13 @@ struct SummaryWalk<'a> {
 }
 
 impl SummaryWalk<'_> {
-    /// Walks one block. `tail_consumed` is true for the function body's own
-    /// tail, whose value is the function's result; a nested block's tail is
-    /// discarded with its block.
+    /// Walks one block for the counts and returns its flow facts.
+    /// `tail_consumed` is true when the block's tail value is consumed (an
+    /// expression position, or a `if` expression used as a value); a nested
+    /// block statement's tail is discarded with its block.
     fn block(&mut self, block: &ast::Block, tail_consumed: bool) -> Flow {
-        let mut flow = Flow {
-            completes: true,
-            has_break: false,
-        };
-        let mut open = true;
         for statement in &block.statements {
-            let statement_flow = self.statement(statement);
-            if open {
-                flow.has_break |= statement_flow.has_break;
-                if !statement_flow.completes {
-                    flow.completes = false;
-                    open = false;
-                }
-            }
+            self.statement(statement);
         }
         if let Some(tail) = &block.tail {
             if tail_consumed {
@@ -91,94 +80,44 @@ impl SummaryWalk<'_> {
                 self.discarded(tail);
             }
         }
-        flow
+        block_flow(block)
     }
 
-    /// Walks one statement and returns its flow facts.
-    fn statement(&mut self, statement: &Stmt) -> Flow {
+    /// Walks one statement for the counts in the function body.
+    fn statement(&mut self, statement: &Stmt) {
         match statement {
-            Stmt::Let { init, .. } => {
-                self.consumed(init);
-                Flow {
-                    completes: true,
-                    has_break: false,
+            Stmt::Let { init, .. } => self.consumed(init),
+            Stmt::Assign { value, .. } => self.consumed(value),
+            Stmt::Expr { expr } => self.discarded(expr),
+            Stmt::Return { value, .. } => match value {
+                Some(value) => {
+                    self.value_returns += 1;
+                    self.consumed(value);
                 }
-            }
-            Stmt::Assign { value, .. } => {
-                self.consumed(value);
-                Flow {
-                    completes: true,
-                    has_break: false,
-                }
-            }
-            Stmt::Expr { expr } => {
-                self.discarded(expr);
-                Flow {
-                    completes: true,
-                    has_break: false,
-                }
-            }
-            Stmt::Return { value, .. } => {
-                match value {
-                    Some(value) => {
-                        self.value_returns += 1;
-                        self.consumed(value);
-                    }
-                    None => self.bare_return = true,
-                }
-                Flow {
-                    completes: false,
-                    has_break: false,
-                }
-            }
-            Stmt::Continue { .. } => Flow {
-                completes: false,
-                has_break: false,
+                None => self.bare_return = true,
             },
-            Stmt::Break { .. } => Flow {
-                completes: false,
-                has_break: true,
-            },
-            Stmt::Block(body) => self.block(body, false),
+            Stmt::Continue { .. } | Stmt::Break { .. } => {}
+            Stmt::Block(body) => {
+                self.block(body, false);
+            }
             Stmt::If {
                 branches,
                 else_block,
             } => {
-                let mut completes = else_block.is_none();
-                let mut has_break = false;
                 for (cond, body) in branches {
                     self.consumed(cond);
-                    let flow = self.block(body, false);
-                    completes |= flow.completes;
-                    has_break |= flow.has_break;
+                    self.block(body, false);
                 }
                 if let Some(body) = else_block {
-                    let flow = self.block(body, false);
-                    completes |= flow.completes;
-                    has_break |= flow.has_break;
-                }
-                Flow {
-                    completes,
-                    has_break,
+                    self.block(body, false);
                 }
             }
             Stmt::While { cond, body } => {
                 self.consumed(cond);
                 self.block(body, false);
-                Flow {
-                    completes: true,
-                    has_break: false,
-                }
             }
             Stmt::Loop { body } => {
-                // A `loop` completes normally exactly when its body contains
-                // a reachable `break`; that `break` targets this loop, not an
-                // outer one, so it does not propagate further.
-                let flow = self.block(body, false);
-                Flow {
-                    completes: flow.has_break,
-                    has_break: false,
-                }
+                self.block(body, false);
             }
         }
     }
@@ -205,6 +144,20 @@ impl SummaryWalk<'_> {
                 self.consumed(lhs);
                 self.consumed(rhs);
             }
+            ExprKind::If {
+                branches,
+                else_block,
+            } => {
+                // A value `if` expression consumes its branch tails, which
+                // join into the value.
+                for (cond, body) in branches {
+                    self.consumed(cond);
+                    self.block(body, true);
+                }
+                if let Some(body) = else_block {
+                    self.block(body, true);
+                }
+            }
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
         }
     }
@@ -224,9 +177,131 @@ impl SummaryWalk<'_> {
                 self.consumed(lhs);
                 self.consumed(rhs);
             }
+            ExprKind::If {
+                branches,
+                else_block,
+            } => {
+                // A statement `if` discards its branch tails as well.
+                for (cond, body) in branches {
+                    self.consumed(cond);
+                    self.block(body, false);
+                }
+                if let Some(body) = else_block {
+                    self.block(body, false);
+                }
+            }
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
         }
     }
+}
+
+/// Flow facts of a block: whether it can reach its end and whether a
+/// reachable `break` targets the loop enclosing it.
+fn block_flow(block: &ast::Block) -> Flow {
+    let mut flow = Flow {
+        completes: true,
+        has_break: false,
+    };
+    let mut open = true;
+    for statement in &block.statements {
+        if !open {
+            break;
+        }
+        let statement_flow = statement_flow(statement);
+        flow.has_break |= statement_flow.has_break;
+        if !statement_flow.completes {
+            flow.completes = false;
+            open = false;
+        }
+    }
+    if open && let Some(tail) = &block.tail {
+        let tail_flow = expr_flow(tail);
+        flow.completes &= tail_flow.completes;
+        flow.has_break |= tail_flow.has_break;
+    }
+    flow
+}
+
+/// Flow facts of one statement.
+fn statement_flow(statement: &Stmt) -> Flow {
+    let leaving = Flow {
+        completes: false,
+        has_break: false,
+    };
+    match statement {
+        Stmt::Let { init, .. } => expr_flow(init),
+        Stmt::Assign { value, .. } => expr_flow(value),
+        Stmt::Expr { expr } => expr_flow(expr),
+        Stmt::Return { .. } | Stmt::Continue { .. } => leaving,
+        Stmt::Break { .. } => Flow {
+            completes: false,
+            has_break: true,
+        },
+        Stmt::Block(body) => block_flow(body),
+        Stmt::If {
+            branches,
+            else_block,
+        } => if_flow(branches, else_block.as_ref()),
+        Stmt::While { cond, .. } => expr_flow(cond),
+        Stmt::Loop { body } => {
+            // A `loop` completes normally exactly when its body contains
+            // a reachable `break`; that `break` targets this loop, not an
+            // outer one, so it does not propagate further.
+            let flow = block_flow(body);
+            Flow {
+                completes: flow.has_break,
+                has_break: false,
+            }
+        }
+    }
+}
+
+/// Flow facts of an expression: every form completes normally except an
+/// `if` expression whose every branch leaves the function or the loop, which
+/// is the expression form of the statement rule.
+fn expr_flow(expr: &ast::Expr) -> Flow {
+    match &expr.kind {
+        ExprKind::If {
+            branches,
+            else_block,
+        } => if_flow(branches, else_block.as_deref()),
+        ExprKind::Paren(inner) => expr_flow(inner),
+        _ => Flow {
+            completes: true,
+            has_break: false,
+        },
+    }
+}
+
+/// Flow facts of an `if` chain: it completes normally when some path does, so
+/// a missing `else` completes, as does any branch body or `else` block that
+/// can reach its end; a `break` in any branch propagates to the enclosing
+/// loop.
+fn if_flow(branches: &[(ast::Expr, ast::Block)], else_block: Option<&ast::Block>) -> Flow {
+    let mut completes = else_block.is_none();
+    let mut has_break = false;
+    for (cond, body) in branches {
+        let cond_flow = expr_flow(cond);
+        has_break |= cond_flow.has_break;
+        let flow = block_flow(body);
+        completes |= flow.completes;
+        has_break |= flow.has_break;
+    }
+    if let Some(body) = else_block {
+        let flow = block_flow(body);
+        completes |= flow.completes;
+        has_break |= flow.has_break;
+    }
+    Flow {
+        completes,
+        has_break,
+    }
+}
+
+/// Whether `block` can complete normally, for the branch of an `if`
+/// expression that takes part in the join value.
+pub(super) fn block_completes(block: &ast::Block) -> bool {
+    block_flow(block).completes
 }
 
 /// How a function body uses each of its parameters while the parameter is
@@ -310,7 +385,12 @@ fn param_block(
     shadowed.truncate(saved);
 }
 
-fn param_expr(expr: &ast::Expr, params: &[String], shadowed: &VisibleScope, uses: &mut ParamUses) {
+fn param_expr(
+    expr: &ast::Expr,
+    params: &[String],
+    shadowed: &mut VisibleScope,
+    uses: &mut ParamUses,
+) {
     match &expr.kind {
         ExprKind::Var { name, .. } => {
             if params.iter().any(|param| param == name) && !shadowed.is_bound(name) {
@@ -326,6 +406,18 @@ fn param_expr(expr: &ast::Expr, params: &[String], shadowed: &VisibleScope, uses
         ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
             for arg in args {
                 param_expr(arg, params, shadowed, uses);
+            }
+        }
+        ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, body) in branches {
+                param_expr(cond, params, shadowed, uses);
+                param_block(body, params, shadowed, uses);
+            }
+            if let Some(body) = else_block {
+                param_block(body, params, shadowed, uses);
             }
         }
         ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}

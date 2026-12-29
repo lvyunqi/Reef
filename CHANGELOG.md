@@ -10,6 +10,33 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 04, `if` as an expression for the M2 edition (RFC 0007 `REQ-001`,
+  accepted for the M2 edition on 2026-12-29): under `--edition=m2` the
+  parser accepts `if cond { ... } else if ... { ... } else { ... }` in
+  every value position (a `let` initializer, an assignment, a `return`
+  operand, an argument, an operand, a condition, a branch tail and a block
+  tail), and a bare `if` without `else` used where the value is discarded
+  stays a statement. The checker requires a value `if` to have an `else`
+  branch (`E1113` at the `if`, whose help names the required type when the
+  surrounding position or a checked branch fixes it), requires every
+  continuing branch to produce the same type (`E1114` at the branch's tail
+  expression, or `E1105` at its opening brace or unit tail when the branch
+  produces no value), and ignores branches that always `return`, `break`
+  or `continue`; the surrounding position or the first continuing branch
+  fixes the type. A discarded `if` keeps the statement rules, so a non-unit
+  branch tail is `E1112` and a semicolon directly after a bare `if`
+  statement is `E0201` at that semicolon. Code generation joins the
+  continuing branches in one Cranelift block parameter. The M1 edition keeps
+  `if` a statement and rejects `if` as a value as syntax; every M2 check is
+  paired with the M1 control, the CLI build and a dynamic diagnostic probe
+  (`parser::tests::m2_edition_parses_if_expressions`,
+  `sema::tests::m2_edition_makes_if_an_expression`,
+  `tests/cli.rs::edition_option_selects_a_profile`,
+  `tests/diagnostics.rs::every_registered_code_is_exercised`). Docs:
+  `docs/spec/diagnostics.md`, `docs/spec/cli.md`,
+  `docs/rfcs/0007-language-consistency-pass.md`,
+  `docs/development/m2-delivery.md`.
+
 - M2 step 03, the discard rule for the M2 edition (RFC 0007 `REQ-002`,
   accepted for the M2 edition on 2026-12-29): under `--edition=m2`, the
   checker rejects a non-unit value discarded implicitly by an expression

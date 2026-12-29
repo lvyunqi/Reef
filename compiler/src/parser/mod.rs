@@ -36,7 +36,13 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
 ///
 /// The M1 edition is [`parse`]. The M2 edition accepts one trailing comma in
 /// a nonempty parameter list or call argument list (`fn f(a: Int,) {}`,
-/// `f(1,)`); every other M1 rule is unchanged, and so is every diagnostic.
+/// `f(1,)`), requires the semicolon on `return`, `break` and `continue`
+/// directly before `}` (`return 1 }` is `E0201`), rejects a comparison
+/// operator directly inside another comparison without parentheses
+/// (`a == b == c` is `E0206`), and parses `if` as an expression in every
+/// value position (`let x = if b { 1 } else { 2 };`, `if b { 1 } else { 2 }`
+/// as a block tail); every other M1 rule is unchanged, and the M1 edition
+/// keeps its M1 diagnostics.
 pub fn parse_with_edition(tokens: &[Token], edition: Edition) -> Result<Program, Diagnostic> {
     if tokens.is_empty()
         || tokens.last().map(|token| &token.kind) != Some(&TokenKind::Eof)
@@ -1078,16 +1084,16 @@ fn too_deep_block(location: Location, open_blocks: u32) -> Diagnostic {
 /// A literal, a `true`/`false`, or a name is a leaf (a name may still begin
 /// a call, but the call adds its levels only for its arguments), so its
 /// depth is fixed by the levels around it and the help names fewer blocks.
-fn starts_shallow_operand(kind: &TokenKind) -> bool {
+fn starts_shallow_operand(kind: &TokenKind, edition: Edition) -> bool {
     matches!(
         kind,
         TokenKind::LParen | TokenKind::Print | TokenKind::Minus | TokenKind::Bang
-    )
+    ) || (edition == Edition::M2 && matches!(kind, TokenKind::If))
 }
 
 /// Returns whether `kind` can begin an expression: the tokens that may
 /// start `primary`, plus the prefix operators.
-fn starts_expression(kind: &TokenKind) -> bool {
+fn starts_expression(kind: &TokenKind, edition: Edition) -> bool {
     matches!(
         kind,
         TokenKind::IntLit(_)
@@ -1099,7 +1105,7 @@ fn starts_expression(kind: &TokenKind) -> bool {
             | TokenKind::LParen
             | TokenKind::Minus
             | TokenKind::Bang
-    )
+    ) || (edition == Edition::M2 && matches!(kind, TokenKind::If))
 }
 
 /// Returns the binary operator for a token and its precedence level, where a

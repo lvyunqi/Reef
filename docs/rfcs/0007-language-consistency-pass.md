@@ -65,10 +65,17 @@ ownership and a standard library depend on the answers.
 Each item is a draft requirement. The items are independent enough to be
 accepted or rejected separately; a later RFC may split them.
 
-**REQ-001 (draft).** `if` is an expression. Used as a value it MUST have an
-`else` branch, every value-producing branch MUST have the same type, and
-`return`, `break` and `continue` MAY exit early. An `if` without `else`
-stays a statement. `match` and blocks follow the same value rule.
+**REQ-001 (accepted for the M2 edition, 2026-12-29).** `if` is an
+expression. Used as a value it MUST have an `else` branch and every
+value-producing branch MUST have the same type; `return`, `break` and
+`continue` MAY exit early and take no part in the type. An `if` used
+where the value is discarded stays a statement and needs no `else`. A
+missing `else` in value position is `E1113` at the `if` keyword, a
+branch whose tail has another type is `E1114` at that tail, and a branch
+that produces no value is `E1105` at its opening `{` or at its unit tail.
+The rule applies under `--edition=m2` only; the M1 edition keeps `if`
+a statement. Blocks follow the same value rule; `match` belongs to
+RFC 0006 and is not implemented yet.
 
 **REQ-002 (accepted for the M2 edition, 2026-12-29).** A non-unit value
 MUST NOT be discarded implicitly. A statement position accepts a unit-typed
@@ -236,7 +243,8 @@ checked repair where REQ-072 applies, and a statement in the specification
 or the adopting RFC:
 
 - REQ-001: `if` as a value with both branches; a missing `else` in value
-  position is rejected; branches of different types are rejected.
+  position is rejected (`E1113`); branches of different types are rejected
+  (`E1114`); a branch that always returns takes no part in the join.
 - REQ-002: a discarded value is rejected with a help that names the legal
   fixes; a unit call as a statement passes.
 - REQ-003: `return 1` without `;` before `}` is rejected with the insertion.
@@ -279,12 +287,16 @@ edit.
 
 ## Decision
 
-Pending for REQ-001 and REQ-007 to REQ-012. The owner decides each item
+Pending for REQ-007 to REQ-012. The owner decides each item
 separately or as a set, records the date and rationale here, and names
 the RFCs that carry the accepted items (grammar, types, error handling,
 ownership).
 
-Accepted so far: REQ-002 (no implicit discard of a non-unit value,
+Accepted so far: REQ-001 (`if` as an expression: a value `if` needs an
+`else` branch, `E1113`; its value-producing branches must have one type,
+`E1114`; a non-value branch is `E1105`; a `return`, `break` or
+`continue` branch takes no part in the join; a discarded `if` stays a
+statement, and a semicolon after a bare statement `if` is `E0201`), REQ-002 (no implicit discard of a non-unit value,
 `E1112`; the explicit `discard` statement stays open), REQ-003
 (semicolon on `return`, `break` and `continue` before `}`), REQ-004
 (no chained comparison without parentheses, `E0206`), REQ-005 (no
@@ -299,7 +311,16 @@ normally under M2 with `E1112` at the discarded expression; a unit call,
 removal and, only when the enclosing function returns that type, `return`
 with removing the function's tail when that return would leave the tail
 unreachable, and `tests/cli.rs::edition_option_selects_a_profile` pairs
-the two editions. REQ-004 rejects `a == b == c` under M2 with
+the two editions. REQ-001 parses `if` in every value position under M2,
+checks a value `if` with a missing `else` as `E1113` at the `if`, a
+branch of another type as `E1114` at its tail, and a branch that produces
+no value as `E1105`; a branch that always returns adds no join value, and
+a discarded `if` keeps the statement rules (a non-unit branch tail is
+`E1112`, and a semicolon after the `if` is `E0201`); the parser and
+checker tests (`parser::tests::m2_edition_parses_if_expressions`,
+`sema::tests::m2_edition_makes_if_an_expression`) and
+`tests/cli.rs::edition_option_selects_a_profile` pair the two editions.
+REQ-004 rejects `a == b == c` under M2 with
 `E0206` at the second operator; `(a == b) == c` and `a == b && b == c`
 pass, and `tests/cli.rs::edition_option_selects_a_profile` pairs the two
 editions. REQ-003 rejects `return 1 }` under M2 with `E0201`

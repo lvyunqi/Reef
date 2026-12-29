@@ -8,11 +8,14 @@
 //! argument list under M2 (RFC 0007 REQ-006), requires the semicolon on
 //! `return`, `break` and `continue` directly before `}` (REQ-003), and
 //! rejects a comparison directly inside another comparison (REQ-004,
-//! `E0206`), while the checker rejects a duplicate binding in the same block
-//! and a `let` that shadows a parameter (REQ-005, `E1009`), and rejects a
+//! `E0206`), parses `if` as an expression in every value position
+//! (REQ-001), while the checker rejects a duplicate binding in the same block
+//! and a `let` that shadows a parameter (REQ-005, `E1009`), rejects a
 //! non-unit value discarded implicitly by an expression statement or a
-//! discarded block tail (REQ-002, `E1112`); every M1 input keeps its M1
-//! diagnostics and output.
+//! discarded block tail (REQ-002, `E1112`), rejects a value `if` without an
+//! `else` branch (REQ-001, `E1113`) and a value `if` branch whose type
+//! differs from the other value-producing branches (REQ-001, `E1114`); every
+//! M1 input keeps its M1 diagnostics and output.
 
 /// The language profile a build runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

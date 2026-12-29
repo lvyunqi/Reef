@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 
-use cranelift::codegen::ir::{FuncRef, Function, GlobalValue, StackSlot, UserFuncName};
+use cranelift::codegen::ir::{BlockArg, FuncRef, Function, GlobalValue, StackSlot, UserFuncName};
 use cranelift::codegen::isa::CallConv;
 use cranelift::module::{self, DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift::native;
@@ -430,6 +430,18 @@ fn collect_expr(expr: &hir::Expr, called: &mut Vec<usize>) {
                 }
             }
         }
+        hir::ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                collect_expr(cond, called);
+                collect_block(block, called);
+            }
+            if let Some(block) = else_block {
+                collect_block(block, called);
+            }
+        }
     }
 }
 
@@ -504,6 +516,18 @@ fn literals_in_expr(expr: &hir::Expr, literals: &mut Vec<Vec<u8>>) {
                     hir::PrintArg::Str(bytes) => literals.push(bytes.clone()),
                     hir::PrintArg::Expr(expr) => literals_in_expr(expr, literals),
                 }
+            }
+        }
+        hir::ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                literals_in_expr(cond, literals);
+                literals_in_block(block, literals);
+            }
+            if let Some(block) = else_block {
+                literals_in_block(block, literals);
             }
         }
     }
@@ -635,6 +659,18 @@ fn traps_in_expr(expr: &hir::Expr, file: &str, messages: &mut Vec<String>) {
                 }
             }
         }
+        hir::ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                traps_in_expr(cond, file, messages);
+                traps_in_block(block, file, messages);
+            }
+            if let Some(block) = else_block {
+                traps_in_block(block, file, messages);
+            }
+        }
     }
 }
 
@@ -666,31 +702,80 @@ fn mark_assigned_block(block: &hir::Block, assigned: &mut [bool]) {
     for statement in &block.statements {
         mark_assigned_statement(statement, assigned);
     }
+    if let Some(tail) = &block.tail {
+        mark_assigned_expr(tail, assigned);
+    }
 }
 
-fn mark_assigned_statement(statement: &hir::Stmt, assigned: &mut [bool]) {
-    match statement {
-        hir::Stmt::Assign { slot, .. } => assigned[*slot as usize] = true,
-        hir::Stmt::If {
+/// Marks the slots assigned inside an expression, such as the branches of an
+/// `if` expression used as a value.
+fn mark_assigned_expr(expr: &hir::Expr, assigned: &mut [bool]) {
+    match &expr.kind {
+        hir::ExprKind::If {
             branches,
             else_block,
         } => {
-            for (_, block) in branches {
+            for (cond, block) in branches {
+                mark_assigned_expr(cond, assigned);
                 mark_assigned_block(block, assigned);
             }
             if let Some(block) = else_block {
                 mark_assigned_block(block, assigned);
             }
         }
-        hir::Stmt::While { body, .. } | hir::Stmt::Loop { body } => {
-            mark_assigned_block(body, assigned)
+        hir::ExprKind::Call { args, .. } => {
+            for arg in args {
+                mark_assigned_expr(arg, assigned);
+            }
         }
+        hir::ExprKind::Binary { lhs, rhs, .. } => {
+            mark_assigned_expr(lhs, assigned);
+            mark_assigned_expr(rhs, assigned);
+        }
+        hir::ExprKind::Unary { operand, .. } => mark_assigned_expr(operand, assigned),
+        hir::ExprKind::Print { args } => {
+            for arg in args {
+                if let hir::PrintArg::Expr(arg) = arg {
+                    mark_assigned_expr(arg, assigned);
+                }
+            }
+        }
+        hir::ExprKind::Int(_) | hir::ExprKind::Bool(_) | hir::ExprKind::Var(_) => {}
+    }
+}
+
+fn mark_assigned_statement(statement: &hir::Stmt, assigned: &mut [bool]) {
+    match statement {
+        hir::Stmt::Assign { slot, value } => {
+            assigned[*slot as usize] = true;
+            mark_assigned_expr(value, assigned);
+        }
+        hir::Stmt::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                mark_assigned_expr(cond, assigned);
+                mark_assigned_block(block, assigned);
+            }
+            if let Some(block) = else_block {
+                mark_assigned_block(block, assigned);
+            }
+        }
+        hir::Stmt::While { cond, body } => {
+            mark_assigned_expr(cond, assigned);
+            mark_assigned_block(body, assigned);
+        }
+        hir::Stmt::Loop { body } => mark_assigned_block(body, assigned),
         hir::Stmt::Block(block) => mark_assigned_block(block, assigned),
-        hir::Stmt::Let { .. }
-        | hir::Stmt::Return { .. }
-        | hir::Stmt::Break
-        | hir::Stmt::Continue
-        | hir::Stmt::Expr(_) => {}
+        hir::Stmt::Let { init, .. } => mark_assigned_expr(init, assigned),
+        hir::Stmt::Return { value } => {
+            if let Some(value) = value {
+                mark_assigned_expr(value, assigned);
+            }
+        }
+        hir::Stmt::Expr(expr) => mark_assigned_expr(expr, assigned),
+        hir::Stmt::Break | hir::Stmt::Continue => {}
     }
 }
 
@@ -786,6 +871,18 @@ fn widest_print_expr(expr: &hir::Expr, widest: &mut usize) {
                 if let hir::PrintArg::Expr(expr) = arg {
                     widest_print_expr(expr, widest);
                 }
+            }
+        }
+        hir::ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                widest_print_expr(cond, widest);
+                widest_print_block(block, widest);
+            }
+            if let Some(block) = else_block {
+                widest_print_block(block, widest);
             }
         }
     }
@@ -913,6 +1010,18 @@ fn widest_staging_expr(expr: &hir::Expr, widest: &mut usize) {
                 if let hir::PrintArg::Expr(expr) = arg {
                     widest_staging_expr(expr, widest);
                 }
+            }
+        }
+        hir::ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                widest_staging_expr(cond, widest);
+                widest_staging_block(block, widest);
+            }
+            if let Some(block) = else_block {
+                widest_staging_block(block, widest);
             }
         }
     }
@@ -1118,6 +1227,16 @@ struct ModuleContext<'a> {
     memcpy_id: FuncId,
     message_ids: &'a [DataId],
     messages: &'a [String],
+}
+
+/// Returns the join block of a value `if`, creating it with one `I64`
+/// block parameter on first use.
+fn join_target(b: &mut FunctionBuilder<'_>, join: &mut Option<Block>) -> Block {
+    *join.get_or_insert_with(|| {
+        let block = b.create_block();
+        b.append_block_param(block, types::I64);
+        block
+    })
 }
 
 /// Emits one Reef function into the object module.
@@ -1618,6 +1737,82 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 operand,
             } => self.unary(op, op_location, operand),
             hir::ExprKind::Print { args } => self.print(args),
+            hir::ExprKind::If {
+                branches,
+                else_block,
+            } => self.if_expression(branches, else_block.as_deref(), expr.ty),
+        }
+    }
+
+    /// Emits an `if` expression: each condition selects its branch in turn,
+    /// a continuing branch contributes its value to the join block, and the
+    /// `else` block supplies the last path. A branch that always returns,
+    /// breaks or continues has already terminated its block and adds no join
+    /// operand. A unit-typed `if` joins nothing and returns a dummy zero.
+    fn if_expression(
+        &mut self,
+        branches: &[(hir::Expr, hir::Block)],
+        else_block: Option<&hir::Block>,
+        ty: HType,
+    ) -> Value {
+        if ty == HType::Unit {
+            self.if_statement(branches, else_block);
+            return self.iconst(0);
+        }
+        let mut join: Option<Block> = None;
+        for (cond, block) in branches {
+            let cond_value = self.expr(cond);
+            let body_block = self.b.create_block();
+            let next_block = self.b.create_block();
+            self.brif(cond_value, body_block, next_block);
+            self.enter(body_block);
+            if let Some(value) = self.branch_value(block) {
+                let target = join_target(&mut self.b, &mut join);
+                self.b.ins().jump(target, &[BlockArg::Value(value)]);
+            }
+            self.enter(next_block);
+        }
+        if let Some(block) = else_block
+            && let Some(value) = self.branch_value(block)
+        {
+            let target = join_target(&mut self.b, &mut join);
+            self.b.ins().jump(target, &[BlockArg::Value(value)]);
+        }
+        match join {
+            Some(block) => {
+                self.enter(block);
+                self.b.block_params(block)[0]
+            }
+            None => {
+                // Every path has left the function or loop: no value reaches
+                // the join. Continue lowering in an unreachable block so a
+                // caller can still emit its closing terminator.
+                self.ensure_open();
+                self.iconst(0)
+            }
+        }
+    }
+
+    /// Emits one continuing branch of a value `if`: its statements, then its
+    /// tail value. Returns `None` when the branch has already left the
+    /// function or loop and so contributes no value to the join.
+    fn branch_value(&mut self, block: &hir::Block) -> Option<Value> {
+        for statement in &block.statements {
+            self.statement(statement);
+        }
+        if self.terminated {
+            return None;
+        }
+        match &block.tail {
+            Some(tail) => Some(self.expr(tail)),
+            None => {
+                // A branch that left the function or loop through an
+                // unreachable path (such as the exit of a loop with no
+                // break) has no tail to join; end that path at a trap.
+                self.b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+                self.terminated = true;
+                None
+            }
         }
     }
 
