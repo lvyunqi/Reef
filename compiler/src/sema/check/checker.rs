@@ -7,9 +7,10 @@
 use super::*;
 
 // Test-only counters for the name-resolution walk: how many scope entries a
-// body visits while resolving names. A test reads them to confirm each
-// reference is resolved once and that the cost does not grow quadratically
-// with the number of bindings.
+// body actually examines while resolving names, counted inside the lookup
+// loop so a name found in the innermost scope costs one entry whatever the
+// stack depth. A test reads them to confirm each reference is resolved once
+// and that the cost does not grow quadratically with the number of bindings.
 #[cfg(test)]
 std::thread_local! {
     pub(crate) static SCOPE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -82,8 +83,8 @@ impl Checker<'_> {
     }
 
     fn lookup(&self, name: &str) -> Option<Binding> {
-        note_scope_visits(self.scopes.len());
         for scope in self.scopes.iter().rev() {
+            note_scope_visits(1);
             if let Some(binding) = scope.get(name) {
                 return Some(*binding);
             }

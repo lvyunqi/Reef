@@ -248,6 +248,82 @@ fn repeated_names_resolve_once_per_reference() {
     }
 }
 
+// The scope-visit counter counts the scope entries a lookup actually
+// examines: a name found in the innermost scope costs one entry however deep
+// the stack is, a name found in the function body costs one entry per open
+// block plus the body, and a parameter costs the body and every open block
+// plus the parameter scope. The earlier count charged the whole stack depth
+// before the walk started, which over-reported shallow hits in deep blocks.
+#[test]
+fn scope_visits_count_only_examined_scopes() {
+    let depth = 12usize;
+    let nested = |inner: &str| {
+        let mut source = String::from("fn f() {\n");
+        for _ in 0..depth {
+            source.push_str("    { ");
+        }
+        source.push_str(inner);
+        for _ in 0..depth {
+            source.push_str(" }");
+        }
+        source.push_str("\n}\nfn main() { }");
+        source
+    };
+
+    // A binding declared in the innermost block is found there on the first
+    // probe: one examined scope, not depth plus two.
+    let source = nested("let x = 1; print(x);");
+    reset_scope_visits();
+    assert!(checked(&source).is_ok(), "the innermost read checks");
+    assert_eq!(
+        scope_visits(),
+        1,
+        "a binding read in its own block examines one scope"
+    );
+
+    // A binding declared in the function body is found after the open block
+    // scopes: the depth block scopes plus the body scope.
+    let source = format!("fn f() {{\n    let x = 1;\n{}\n}}\nfn main() {{ }}", {
+        let mut s = String::new();
+        for _ in 0..depth {
+            s.push_str("    { ");
+        }
+        s.push_str("print(x);");
+        for _ in 0..depth {
+            s.push_str(" }");
+        }
+        s
+    });
+    reset_scope_visits();
+    assert!(checked(&source).is_ok(), "the body-scope read checks");
+    assert_eq!(
+        scope_visits(),
+        depth + 1,
+        "a body binding read from {depth} nested blocks examines the block scopes and the body"
+    );
+
+    // A parameter is found in the parameter scope, the last scope searched:
+    // the depth block scopes, the body scope and the parameter scope.
+    let source = format!("fn f(x: Int) {{\n{}\n}}\nfn main() {{ }}", {
+        let mut s = String::new();
+        for _ in 0..depth {
+            s.push_str("    { ");
+        }
+        s.push_str("print(x);");
+        for _ in 0..depth {
+            s.push_str(" }");
+        }
+        s
+    });
+    reset_scope_visits();
+    assert!(checked(&source).is_ok(), "the parameter read checks");
+    assert_eq!(
+        scope_visits(),
+        depth + 2,
+        "a parameter read from {depth} nested blocks examines every open scope"
+    );
+}
+
 #[test]
 fn name_resolution_errors() {
     let d = err("fn main() { let b = a; }");

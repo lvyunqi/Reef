@@ -241,6 +241,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- The test-only scope-visit counter now counts the scope entries a name
+  lookup actually examines (it is charged inside the lookup loop) instead of
+  charging the whole scope-stack depth before the walk starts. A name found
+  in the innermost scope costs one entry however many nested blocks are
+  open; the existing linear-growth test still passes, and a new test
+  (`sema::tests::scope_visits_count_only_examined_scopes`) pins the exact
+  count for an innermost binding, a body binding and a parameter under 12
+  nested blocks.
+
 - Ordinary compilation no longer allocates the trivia list: `lex` now runs the
   shared lexer loop in a tokens-only mode (`skip_trivia_only`) that consumes
   the same whitespace and line comments without recording them, so token
