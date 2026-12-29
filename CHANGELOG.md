@@ -1922,6 +1922,11 @@ states the new limits and the cleanup rule.
   an enclosing call and a value-returning body keep their own steps and stay
   prose-only; rendered help is unchanged.
 
+- `docs/development/complexity.md`: refreshed the baseline to `9955622`
+  (27 files, 21,860 lines, 680 functions, 3 functions at or over 100 lines,
+  all `#[test]` functions in `link.rs`; no production function remains at or
+  over the threshold).
+
 - `docs/development/complexity.md`: refreshed the baseline to `d3dbe7e`
   (27 files, 21,769 lines, 677 functions, 3 functions at or over 100 lines,
   all `#[test]` functions in `link.rs`; no production function remains at or

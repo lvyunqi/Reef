@@ -30,13 +30,13 @@ below describe the current tree exactly.
 
 ## Baseline
 
-Recorded at commit `d3dbe7e` (`main`), 2026-12-29, with the script above:
+Recorded at commit `9955622` (`main`), 2026-12-29, with the script above:
 
 | Metric | Value |
 | --- | ---: |
 | Files | 27 |
-| Lines | 21,769 |
-| Functions | 677 |
+| Lines | 21,860 |
+| Functions | 680 |
 | Functions at or over 100 lines | 3 |
 
 ### Files by size
@@ -46,12 +46,12 @@ Recorded at commit `d3dbe7e` (`main`), 2026-12-29, with the script above:
 | `link.rs` | 2,609 | 77 | 181 | 3 |
 | `codegen.rs` | 2,496 | 96 | 95 | 0 |
 | `sema/check/name_diagnostic.rs` | 1,914 | 48 | 93 | 0 |
-| `parser/eof.rs` | 1,906 | 73 | 82 | 0 |
-| `parser/argument_help.rs` | 1,830 | 50 | 93 | 0 |
+| `parser/eof.rs` | 1,915 | 73 | 82 | 0 |
+| `parser/argument_help.rs` | 1,893 | 52 | 93 | 0 |
 | `sema/check/operator_diagnostic.rs` | 1,241 | 30 | 94 | 0 |
 | `sema/check/diagnostic.rs` | 1,211 | 30 | 98 | 0 |
 | `sema/check/checker.rs` | 1,125 | 36 | 88 | 0 |
-| `parser/mod.rs` | 1,005 | 39 | 95 | 0 |
+| `parser/mod.rs` | 1,024 | 40 | 95 | 0 |
 | `lexer.rs` | 808 | 26 | 83 | 0 |
 | `sema/check/main_signature.rs` | 799 | 27 | 92 | 0 |
 | `sema/check/operand_context.rs` | 645 | 17 | 73 | 0 |
