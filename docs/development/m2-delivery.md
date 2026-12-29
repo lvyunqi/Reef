@@ -19,7 +19,11 @@ used `b3791e0` on the proposal branch. Check the newest head separately.
 This evidence establishes the comparison workload. Step 01 (source identity)
 is implemented: `Token` carries a UTF-8 byte `Span` and `source.rs` provides
 the `LineIndex` mapping offsets to the same one-based line and scalar column
-as the lexer. Step 02 (binding and repair facts) is implemented:
+as the lexer. Step 03 (edition and grammar) has begun with the trivia half:
+`lex_with_trivia()` returns the tokens beside the whitespace runs and line
+comments between them, covering every byte of the source in source order;
+the explicit edition selection stays open. Step 02 (binding and repair
+facts) is implemented:
 `hir::Function` lists each resolved binding use with its `BindingId` and
 kind, a test counts the scope visits on repeated names, and
 `ast::Expr` carries its byte `Span` beside the M1 location. Structured

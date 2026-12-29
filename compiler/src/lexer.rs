@@ -110,6 +110,41 @@ pub struct Token {
     pub span: Span,
 }
 
+/// The lexical category of a trivia item: text between tokens that carries
+/// no syntax, kept so a formatter can reproduce and rewrite the original
+/// spacing and comments.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TriviaKind {
+    /// A run of spaces, tabs, CR and LF characters between tokens.
+    Whitespace,
+    /// A `//` comment from its first `/` up to, not including, the line
+    /// feed that ends it (or the end of the source).
+    LineComment,
+}
+
+/// One trivia item with the half-open byte span it covers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Trivia {
+    /// What kind of trivia this is.
+    pub kind: TriviaKind,
+    /// The bytes of the item: from its first byte up to, not including, the
+    /// byte after its last one.
+    pub span: Span,
+}
+
+/// The tokens of a source text and the trivia between them, in source order.
+///
+/// Every byte of the source appears in exactly one token span or one trivia
+/// span, and the spans never overlap, so concatenating the two lists in
+/// offset order reproduces the source text byte for byte.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Lexed {
+    /// The tokens, ending with the zero-width `Eof` token.
+    pub tokens: Vec<Token>,
+    /// The whitespace and line comments between the tokens.
+    pub trivia: Vec<Trivia>,
+}
+
 /// Returns a short source-like spelling of a token for use in parser
 /// messages, for example `` `}` `` or ``identifier `x` ``.
 pub fn describe(kind: &TokenKind) -> String {
@@ -165,6 +200,17 @@ pub fn describe(kind: &TokenKind) -> String {
 /// Returns the first lexical error. Line and column numbers count Unicode
 /// scalar values; line feeds increment the line and reset the column.
 pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
+    lex_with_trivia(source).map(|lexed| lexed.tokens)
+}
+
+/// Lexes `source` into tokens together with the whitespace and line comments
+/// between them, in source order.
+///
+/// The token list and the first returned error are identical to [`lex`];
+/// the trivia list adds the text `lex` drops, so a formatter can reproduce
+/// the original source from the two lists. Like `lex`, it reports the first
+/// lexical error and stops there.
+pub fn lex_with_trivia(source: &str) -> Result<Lexed, Diagnostic> {
     let mut lexer = Lexer {
         chars: source.chars().collect(),
         index: 0,
@@ -173,8 +219,9 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
         column: 1,
     };
     let mut tokens = Vec::new();
+    let mut trivia = Vec::new();
     loop {
-        lexer.skip_trivia();
+        lexer.skip_trivia(&mut trivia);
         let location = lexer.location();
         let start = lexer.byte;
         let Some(ch) = lexer.peek(0) else {
@@ -183,7 +230,7 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
                 location,
                 span: Span::empty(start),
             });
-            return Ok(tokens);
+            return Ok(Lexed { tokens, trivia });
         };
         let kind = lexer.token(ch, location)?;
         tokens.push(Token {
@@ -229,11 +276,22 @@ impl Lexer {
         Some(ch)
     }
 
-    fn skip_trivia(&mut self) {
+    /// Skips whitespace and line comments, recording each run in `trivia`:
+    /// a maximal run of whitespace is one `Whitespace` item, and a `//`
+    /// comment is one `LineComment` item that stops before the line feed
+    /// ending its line, which then opens the next whitespace item.
+    fn skip_trivia(&mut self, trivia: &mut Vec<Trivia>) {
         loop {
+            let start = self.byte;
             match self.peek(0) {
                 Some(' ' | '\t' | '\r' | '\n') => {
-                    self.bump();
+                    while matches!(self.peek(0), Some(' ' | '\t' | '\r' | '\n')) {
+                        self.bump();
+                    }
+                    trivia.push(Trivia {
+                        kind: TriviaKind::Whitespace,
+                        span: Span::new(start, self.byte),
+                    });
                 }
                 Some('/') if self.peek(1) == Some('/') => {
                     while let Some(ch) = self.peek(0) {
@@ -242,6 +300,10 @@ impl Lexer {
                         }
                         self.bump();
                     }
+                    trivia.push(Trivia {
+                        kind: TriviaKind::LineComment,
+                        span: Span::new(start, self.byte),
+                    });
                 }
                 _ => return,
             }
@@ -823,5 +885,82 @@ mod tests {
         );
         // `Location` is 64-bit: the column accepted from `new` matches.
         assert_eq!(Location::new(1, u32::MAX as u64 + 1).column, 4_294_967_296);
+    }
+
+    // The token list `lex_with_trivia` returns is identical to `lex`, and the
+    // tokens and trivia together cover the source byte for byte in source
+    // order: a maximal whitespace run is one item, a `//` comment stops before
+    // the line feed that ends it, and every byte belongs to exactly one span.
+    #[test]
+    fn lex_with_trivia_covers_the_source_without_gaps() {
+        for source in [
+            "fn main() {\n    let x = 1; // note\n}\n",
+            "// lead\r\nlet x = 1;\r\n",
+            "  \t let x = 1;   ",
+            "let x = 1; // end",
+            "\"a // b\" // real",
+            "",
+            "   ",
+            "// only a comment",
+        ] {
+            let lexed = lex_with_trivia(source).expect("source lexes");
+            assert_eq!(lexed.tokens, lex(source).expect("lex agrees"), "{source:?}");
+            let mut pieces: Vec<(usize, usize, &str)> = Vec::new();
+            for token in &lexed.tokens {
+                pieces.push((token.span.start, token.span.end, "token"));
+            }
+            for item in &lexed.trivia {
+                pieces.push((item.span.start, item.span.end, "trivia"));
+            }
+            pieces.sort_by_key(|(start, _, _)| *start);
+            let mut offset = 0usize;
+            for (start, end, what) in &pieces {
+                assert_eq!(*start, offset, "{source:?}: {what} at {start} leaves a gap");
+                offset = *end;
+            }
+            assert_eq!(offset, source.len(), "{source:?} ends at {offset}");
+            // The end-of-file token is zero-width and shares its offset with
+            // the end of the last trivia item, so it adds no bytes.
+            let eof = lexed.tokens.last().expect("an end-of-file token");
+            assert!(eof.span.is_empty());
+            assert_eq!(eof.span.start, source.len());
+        }
+    }
+
+    // Trivia kinds and spans: whitespace runs are merged, a comment runs up
+    // to but not including the line feed, and a `//` inside a string literal
+    // stays part of the string token instead of becoming a comment.
+    #[test]
+    fn trivia_kinds_and_spans() {
+        let source = "let x = \"a // b\"; // real\n// last";
+        let lexed = lex_with_trivia(source).expect("source lexes");
+        let texts: Vec<(TriviaKind, &str)> = lexed
+            .trivia
+            .iter()
+            .map(|item| (item.kind, &source[item.span.start..item.span.end]))
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                (TriviaKind::Whitespace, " "),
+                (TriviaKind::Whitespace, " "),
+                (TriviaKind::Whitespace, " "),
+                (TriviaKind::Whitespace, " "),
+                (TriviaKind::LineComment, "// real"),
+                (TriviaKind::Whitespace, "\n"),
+                (TriviaKind::LineComment, "// last"),
+            ]
+        );
+        // A comment at the end of the file ends at the end of the source.
+        let last = lexed.trivia.last().expect("trailing comment");
+        assert_eq!(last.span.end, source.len());
+        // CRLF whitespace is one run and keeps both bytes in its span.
+        let crlf = lex_with_trivia("let x = 1;\r\n").expect("CRLF lexes");
+        let last_crlf = crlf.trivia.last().expect("trailing line break");
+        assert_eq!(last_crlf.kind, TriviaKind::Whitespace);
+        assert_eq!(last_crlf.span.len(), 2);
+        // A trivia-free source has tokens only.
+        let bare = lex_with_trivia("let x=1;").expect("bare source lexes");
+        assert!(bare.trivia.is_empty());
     }
 }

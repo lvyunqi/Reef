@@ -10,6 +10,18 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 03, source trivia (first slice): `compiler/src/lexer.rs` adds
+  `TriviaKind` (`Whitespace`, `LineComment`), `Trivia { kind, span }` and
+  `Lexed { tokens, trivia }`, and `lex_with_trivia(source)` returns the
+  token list together with the whitespace runs and `//` comments between
+  them in source order. Every byte of the source belongs to exactly one
+  token span or one trivia span, so a formatter can reproduce the original
+  text; `lex()` now delegates to it and returns the identical token list
+  and first lexical error, leaving M1 behavior unchanged. Unit tests check
+  token equality with `lex()`, gapless byte coverage, merged whitespace
+  runs, comment spans ending before the line feed, CRLF trivia, and that a
+  `//` inside a string literal is token text rather than a comment.
+
 - The [source complexity baseline](docs/development/complexity.md) was
   refreshed to `12136b5`: 28 files, 22,485 lines, 699 functions, and 3
   functions at or over 100 lines (all `#[test]` functions in `link.rs`);
