@@ -327,6 +327,15 @@ impl Diagnostic {
     }
 
     /// In-place form of `append_help` for a diagnostic borrowed mutably.
+    ///
+    /// A further step appended to the help means the edit the sentence
+    /// already named is not the whole repair: once the sentence names another
+    /// edit, the actions recorded so far would leave the program rejected if
+    /// applied on their own. They are therefore dropped, so a diagnostic
+    /// either carries the complete mechanical repair or stays prose-only;
+    /// this keeps the actions and the final sentence from disagreeing. A
+    /// caller that wants actions for a composed edit adds the complete set
+    /// after composing the sentence.
     pub(crate) fn push_help(&mut self, clause: &str) {
         let base = self.help.trim_end_matches('.');
         if clause.is_empty() {
@@ -334,13 +343,21 @@ impl Diagnostic {
         } else {
             self.help = format!("{base}, and {clause}.");
         }
+        if !clause.is_empty() {
+            self.repairs = None;
+        }
     }
 
     /// Appends a clause to the help sentence joined with `, then `, replacing
-    /// the final period so the result still ends with one.
+    /// the final period so the result still ends with one. Like `push_help`,
+    /// a nonempty clause drops the actions recorded so far because the
+    /// sentence now names a further edit the actions do not cover.
     pub(crate) fn append_then_help(mut self, clause: &str) -> Self {
         let base = self.help.trim_end_matches('.');
         self.help = format!("{base}, then {clause}.");
+        if !clause.is_empty() {
+            self.repairs = None;
+        }
         self
     }
 
@@ -505,6 +522,52 @@ mod tests {
         let mut updated = plain.clone();
         updated.push_help("add a tail value");
         assert_eq!(updated.help, "change the expression, and add a tail value.");
+    }
+
+    // A further help step means the earlier named edit is not the whole
+    // repair, so the actions recorded so far are dropped and the diagnostic
+    // stays prose-only; an empty clause or a single sentence keeps them.
+    #[test]
+    fn help_appended_clause_drops_incomplete_repair_actions() {
+        let plain = Diagnostic::new(
+            codes::E1104,
+            Location::new(1, 1),
+            "operator `-` cannot be applied to `Bool`",
+            "the `-` operator requires an operand of type `Int`.",
+            "change the operand to `Int`.",
+        );
+        let replace = RepairAction::Replace {
+            start: 0,
+            end: 4,
+            text: "0".to_string(),
+        };
+        let single = plain.clone().with_repair(replace.clone());
+        assert_eq!(single.repairs(), std::slice::from_ref(&replace));
+        // An empty appended clause adds no edit and keeps the action.
+        let mut empty = single.clone();
+        empty.push_help("");
+        assert_eq!(empty, single);
+        // A nonempty clause names another edit: the recorded action would
+        // leave the program rejected on its own, so it is dropped.
+        let mut widened = single.clone();
+        widened.push_help("replace the other operand with a `Bool` expression");
+        assert!(
+            widened.repairs().is_empty(),
+            "a further step drops the earlier actions: {:?}",
+            widened.repairs()
+        );
+        assert_eq!(
+            widened.help,
+            "change the operand to `Int`, and replace the other operand with a `Bool` expression."
+        );
+        let chained = single.clone().append_then_help("call the function first");
+        assert!(
+            chained.repairs().is_empty(),
+            "a `then` step drops the earlier actions too"
+        );
+        // An empty `then` clause leaves the action in place.
+        let kept = single.append_then_help("");
+        assert_eq!(kept.repairs(), &[replace]);
     }
 
     #[test]

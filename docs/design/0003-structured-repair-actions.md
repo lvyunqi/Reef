@@ -57,6 +57,15 @@ Prose-only guidance ("fix the spelling", "change the expected type or the
 annotation") stays prose; actions cover the mechanical, position-bearing
 edits where a test can apply them.
 
+A diagnostic carries either the complete mechanical repair or none. When a
+later help step is appended to a sentence that already named an edit
+(`push_help`, `append_help`, `append_then_help` with a nonempty clause),
+the actions recorded so far are dropped: applying one edit alone would still
+leave the program rejected, so keeping it would make the actions disagree
+with the final sentence (`fn main() { print(-true + false); }` stays
+prose-only). A caller that can name the whole composed repair adds the
+complete set after composing the sentence.
+
 ## Scope and sequencing
 
 Start with the end-of-file completion path in `parser/arguments.rs` and

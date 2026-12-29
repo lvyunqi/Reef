@@ -241,6 +241,17 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- Recorded mechanical repair actions no longer survive a further help step:
+  `Diagnostic::push_help`, `append_help` and `append_then_help` drop the
+  actions recorded so far when a nonempty clause is appended, because the
+  edit the sentence first named is then only part of the repair and applying
+  it alone would still fail (`fn main() { print(-true + false); }` no longer
+  records only `true` -> `0` beside a help that names two edits). The M1
+  rendered text and JSON are unchanged; tests pin the dropped action, the
+  single-sentence action that stays, and the prose-only nested case
+  (`diag::tests::help_appended_clause_drops_incomplete_repair_actions`,
+  `sema::tests::appended_help_step_drops_the_partial_repair_action`).
+
 - The test-only scope-visit counter now counts the scope entries a name
   lookup actually examines (it is charged inside the lookup loop) instead of
   charging the whole scope-stack depth before the walk starts. A name found
