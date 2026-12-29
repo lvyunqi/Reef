@@ -10,6 +10,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- The [source complexity baseline](docs/development/complexity.md) was
+  refreshed to `437a0ea`: 29 files, 22,761 lines, 707 functions, and 3
+  functions at or over 100 lines (all `#[test]` functions in `link.rs`);
+  no production function is at or over the threshold.
+
 - M2 step 03, the first M2 language rule (RFC 0007 `REQ-006`, accepted
   for the M2 edition on 2026-12-29): under `--edition=m2` the parser
   accepts one trailing comma in a nonempty parameter list or call argument
