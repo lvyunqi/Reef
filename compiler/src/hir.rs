@@ -280,6 +280,9 @@ pub enum ExprKind {
         /// The final `else` block, if present.
         else_block: Option<Box<Block>>,
     },
+    /// A checked block expression (M2 edition): its statements run in their
+    /// own scope and its tail expression is the block's value.
+    Block(Box<Block>),
 }
 
 /// One argument of `print`.

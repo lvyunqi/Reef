@@ -28,12 +28,13 @@ use operator_diagnostic::{
 mod diagnostic;
 use diagnostic::{
     assign_to_immutable, assign_to_parameter_with_local, bare_return_in_value_function,
-    branch_type_mismatch, branch_unit_value, discarded_print_value, discarded_unit_value,
-    discarded_value, is_parenthesised, loop_control_outside_loop, missing_if_value,
-    missing_value_at_name, non_bool_condition, operand_article, print_where_value,
-    print_where_value_in, string_outside_print, type_article, type_mismatch, type_mismatch_in_main,
-    type_mismatch_in_main_return, type_mismatch_in_unit_return, unit_in_unit_return,
-    unit_return_where_value, unit_where_value_for_init, unit_where_value_parenthesised,
+    block_unit_value, branch_type_mismatch, branch_unit_value, discarded_print_value,
+    discarded_unit_value, discarded_value, is_parenthesised, loop_control_outside_loop,
+    missing_if_value, missing_value_at_name, non_bool_condition, operand_article,
+    print_where_value, print_where_value_in, string_outside_print, type_article, type_mismatch,
+    type_mismatch_in_main, type_mismatch_in_main_return, type_mismatch_in_unit_return,
+    unit_in_unit_return, unit_return_where_value, unit_where_value_for_init,
+    unit_where_value_parenthesised,
 };
 
 mod name_diagnostic;
@@ -67,10 +68,10 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
 /// The M1 edition is [`check`]. The M2 edition also rejects a `let` whose
 /// name is already bound in the same block or shadows a parameter, a non-unit
 /// value discarded implicitly by an expression statement or a discarded block
-/// tail, checks `if` used as a value (a missing `else` and mismatched
-/// branch types), and accepts the explicit `discard expr;` statement for a
-/// non-unit value (a unit expression there is `E1105`). Every other rule is
-/// shared.
+/// tail, checks `if` and blocks used as values (a missing `else`,
+/// mismatched branch types, a value block that produces no value), and
+/// accepts the explicit `discard expr;` statement for a non-unit value (a
+/// unit expression there is `E1105`). Every other rule is shared.
 pub fn check_with_edition(
     program: &ast::Program,
     edition: Edition,

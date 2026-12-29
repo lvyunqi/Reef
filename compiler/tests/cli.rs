@@ -583,6 +583,72 @@ fn edition_option_selects_a_profile() {
         assert_driver_error(&reserved_m1, "unsupported host");
     }
     fs::remove_file(dir.join("reserved.out")).ok();
+
+    // The edition reaches the value block rule too: under M2 a block is an
+    // expression whose tail is its value and builds, while the same source is
+    // rejected under M1 as syntax; a value block with no tail is E1105.
+    let value_block = write_source(
+        &dir,
+        "value_block.rf",
+        "fn main() {\n    let x = { let y = 1; y + 1 };\n    print(x);\n}\n",
+    );
+    let value_block_m2 = reef(
+        &dir,
+        &[
+            "build",
+            &value_block,
+            "--edition=m2",
+            "-o",
+            "value_block.out",
+        ],
+    );
+    if supported() {
+        assert_eq!(
+            value_block_m2.status,
+            0,
+            "M2 should build the value block: {}",
+            value_block_m2.err()
+        );
+        assert_eq!(value_block_m2.out(), "");
+        assert_eq!(value_block_m2.err(), "");
+        assert_eq!(run_program(&dir.join("value_block.out")).out(), "2\n");
+    } else {
+        assert_driver_error(&value_block_m2, "unsupported host");
+    }
+    fs::remove_file(dir.join("value_block.out")).ok();
+    let value_block_m1 = reef(&dir, &["build", &value_block, "-o", "value_block.out"]);
+    assert_eq!(value_block_m1.status, 1, "M1 should reject the value block");
+    assert!(
+        value_block_m1.err().contains("error[E0201]"),
+        "{}",
+        value_block_m1.err()
+    );
+    assert!(!dir.join("value_block.out").exists());
+
+    let unit_block = write_source(
+        &dir,
+        "unit_block.rf",
+        "fn main() {\n    let x = { };\n    print(x);\n}\n",
+    );
+    let unit_block_m2 = reef(
+        &dir,
+        &["build", &unit_block, "--edition=m2", "-o", "unit_block.out"],
+    );
+    assert_eq!(
+        unit_block_m2.status, 1,
+        "M2 should reject a unit block in a value position"
+    );
+    assert!(
+        unit_block_m2.err().contains("error[E1105]"),
+        "{}",
+        unit_block_m2.err()
+    );
+    assert!(
+        unit_block_m2.err().contains("the block produces no value"),
+        "{}",
+        unit_block_m2.err()
+    );
+    assert!(!dir.join("unit_block.out").exists());
 }
 
 /// Asserts that `run` built `output` successfully: on the supported host the

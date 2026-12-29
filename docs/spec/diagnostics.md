@@ -392,7 +392,7 @@ and `E1114` are used only by the M2 edition:
 | `E1102` | `if` or `while` condition is not `Bool` | First token of the condition expression |
 | `E1103` | Call passes a different number of arguments than the declaration has parameters | The callee name |
 | `E1104` | Operator is applied to operands of the wrong type | The operator token |
-| `E1105` | An expression that produces no value (unit) is used where a value is required (including the expression of an M2 `discard` statement) | The expression (for a value `if`, a branch's opening brace when the branch has no tail, or the unit tail expression when it has one; for a `discard` statement whose expression is unit or grouped) |
+| `E1105` | An expression that produces no value (unit) is used where a value is required (including the expression of an M2 `discard` statement and a value block that produces no value) | The expression (for a value `if` or value block, its opening brace when it has no tail, or the unit tail expression when it has one; for a `discard` statement whose expression is unit or grouped) |
 | `E1106` | Assignment to an immutable binding or to a parameter | The assignment target name. An assignment to a plain `let` binding names `let mut`. An assignment to a parameter names a mutable local at the start of the function body, because a parameter list cannot declare `mut` and a per-iteration binding inside a loop would reset each pass: under M1 the local may shadow the parameter (`let mut a = a;`); under the M2 edition a `let` may not shadow a parameter (`E1009`), so the help names an independent mutable local with a fresh name (`let mut a_mut = a;`) and says to assign to that local instead. |
 | `E1107` | A value is missing: bare `return;` in a non-unit function, or a non-unit body with no tail that can complete normally | The `return` keyword, or the function name |
 | `E1108` | An argument of `print` is neither a string literal, an `Int`, nor a `Bool` | The argument expression |
@@ -442,6 +442,22 @@ and the parentheses of a grouped call). A `discard` with no expression
 inside `discard` is checked as a value `if`, so a missing `else` is `E1113`
 there. The M1 edition keeps `discard` an ordinary identifier and has no
 discard statement.
+
+Under `--edition=m2` a block is also an expression
+([`REQ-001`](../rfcs/0007-language-consistency-pass.md)): `{ ... tail }`
+may appear wherever a value is expected, and its tail is the block's value.
+In a discarded or unit-expected position the block keeps the discarded
+rules (a non-unit tail is `E1112`). In a value position a block without a
+tail or with a unit tail is `E1105` at the block's opening `{` (or at the
+unit tail), and a tail of another type is `E1101` at that tail. A block
+that cannot complete normally takes no part in a value position and takes
+the type the position requires. An expression that contains an always-exiting
+value `if` or block as an operand or argument (other than a short-circuited
+right operand of `&&` or `||`) never completes normally, so a value
+function body ending in it owes no tail value. A bare block expression
+before other code is a statement with no terminator, and a semicolon
+directly after it is `E0201` at that semicolon. The M1 edition keeps a
+block a statement only and rejects it where a value is expected.
 
 Under `--edition=m2` an `if` is also an expression ([`REQ-001`](../rfcs/0007-language-consistency-pass.md)):
 it may appear wherever a value is expected (a `let` initializer, an

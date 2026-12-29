@@ -443,6 +443,7 @@ fn collect_expr(expr: &hir::Expr, called: &mut Vec<usize>) {
                 collect_block(block, called);
             }
         }
+        hir::ExprKind::Block(block) => collect_block(block, called),
     }
 }
 
@@ -532,6 +533,7 @@ fn literals_in_expr(expr: &hir::Expr, literals: &mut Vec<Vec<u8>>) {
                 literals_in_block(block, literals);
             }
         }
+        hir::ExprKind::Block(block) => literals_in_block(block, literals),
     }
 }
 
@@ -674,6 +676,7 @@ fn traps_in_expr(expr: &hir::Expr, file: &str, messages: &mut Vec<String>) {
                 traps_in_block(block, file, messages);
             }
         }
+        hir::ExprKind::Block(block) => traps_in_block(block, file, messages),
     }
 }
 
@@ -726,6 +729,7 @@ fn mark_assigned_expr(expr: &hir::Expr, assigned: &mut [bool]) {
                 mark_assigned_block(block, assigned);
             }
         }
+        hir::ExprKind::Block(block) => mark_assigned_block(block, assigned),
         hir::ExprKind::Call { args, .. } => {
             for arg in args {
                 mark_assigned_expr(arg, assigned);
@@ -890,6 +894,7 @@ fn widest_print_expr(expr: &hir::Expr, widest: &mut usize) {
                 widest_print_block(block, widest);
             }
         }
+        hir::ExprKind::Block(block) => widest_print_block(block, widest),
     }
 }
 
@@ -1030,6 +1035,7 @@ fn widest_staging_expr(expr: &hir::Expr, widest: &mut usize) {
                 widest_staging_block(block, widest);
             }
         }
+        hir::ExprKind::Block(block) => widest_staging_block(block, widest),
     }
 }
 
@@ -1750,6 +1756,25 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 branches,
                 else_block,
             } => self.if_expression(branches, else_block.as_deref(), expr.ty),
+            hir::ExprKind::Block(block) => self.block_expression(block),
+        }
+    }
+
+    /// Emits a block expression: its statements run in source order and its
+    /// tail value, when present, is the expression's value. A block without
+    /// a tail only reaches here in a unit position, where the value is a
+    /// dummy zero; a value-position block always has a tail because the
+    /// checker rejects a unit block there.
+    fn block_expression(&mut self, block: &hir::Block) -> Value {
+        for statement in &block.statements {
+            self.statement(statement);
+        }
+        // A statement may have terminated the current block (a return, break
+        // or continue); continue in a fresh block so the tail still emits.
+        self.ensure_open();
+        match &block.tail {
+            Some(tail) => self.expr(tail),
+            None => self.iconst(0),
         }
     }
 

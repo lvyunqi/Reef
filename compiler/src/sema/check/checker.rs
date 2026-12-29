@@ -893,7 +893,7 @@ impl Checker<'_> {
                 .map(|&index| function_return_type(&self.program.functions[index])),
             ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
             ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
-            ExprKind::If { .. } => None,
+            ExprKind::If { .. } | ExprKind::Block(_) => None,
         }
     }
 
@@ -1174,6 +1174,7 @@ impl Checker<'_> {
                 branches,
                 else_block,
             } => self.infer_if(location, branches, else_block.as_deref()),
+            ExprKind::Block(body) => self.infer_block(location, body),
         }
     }
 
@@ -1289,6 +1290,102 @@ impl Checker<'_> {
         let mut checked = result?;
         checked.location = location;
         Ok(checked)
+    }
+
+    /// Checks a block expression of the M2 edition (RFC 0007 REQ-001).
+    ///
+    /// In a discarded or unit-expected position the block is a statement
+    /// block: its tail is discarded, so a non-unit tail is rejected by the
+    /// discard rule (E1112) and the block's type is unit. In a value position
+    /// the block must produce a value: a block that cannot complete normally
+    /// takes no part in the join and the surrounding position keeps its type,
+    /// a block with no tail or a unit tail is E1105 at the block's opening
+    /// brace or at the unit tail, and a tail of another type is E1101 at the
+    /// tail.
+    fn infer_block(
+        &mut self,
+        location: Location,
+        body: &ast::Block,
+    ) -> Result<hir::Expr, Diagnostic> {
+        let statement_like = matches!(
+            self.context,
+            Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
+        );
+        if statement_like {
+            let checked = self.discard_block(body)?;
+            return Ok(hir::Expr {
+                kind: hir::ExprKind::Block(Box::new(checked)),
+                ty: HType::Unit,
+                location,
+            });
+        }
+        if !block_completes(body) {
+            let checked = self.discard_block(body)?;
+            let ty = self.fallback_value_type();
+            return Ok(hir::Expr {
+                kind: hir::ExprKind::Block(Box::new(checked)),
+                ty,
+                location,
+            });
+        }
+        // A typed value position checks the block tail against its expected
+        // type here, so a wrong tail is reported at the tail itself. Other
+        // positions (an operand, a condition, a return operand) leave the
+        // block's own type to the surrounding rule, which reports at its own
+        // token as it does for any other expression.
+        let wanted = match self.context {
+            Context::Expected(ty) | Context::ExpectedInit(ty) | Context::Tail(ty)
+                if ty != HType::Unit =>
+            {
+                Some(ty)
+            }
+            _ => None,
+        };
+        self.push_scope();
+        let mut statements = Vec::with_capacity(body.statements.len());
+        for statement in &body.statements {
+            statements.push(self.statement(statement)?);
+        }
+        let tail = match (&body.tail, wanted) {
+            (Some(tail), Some(expected)) => {
+                let checked = self.infer_in(tail, Context::Expected(expected))?;
+                if checked.ty == HType::Unit {
+                    self.pop_scope();
+                    return Err(block_unit_value(checked.location, Some(expected)));
+                }
+                if checked.ty != expected {
+                    self.pop_scope();
+                    return Err(type_mismatch(checked.location, expected, checked.ty));
+                }
+                checked
+            }
+            (Some(tail), None) => {
+                let checked = self.value_in(tail, Context::Value)?;
+                if checked.ty == HType::Unit {
+                    self.pop_scope();
+                    return Err(block_unit_value(checked.location, None));
+                }
+                checked
+            }
+            (None, Some(expected)) => {
+                self.pop_scope();
+                return Err(block_unit_value(location, Some(expected)));
+            }
+            (None, None) => {
+                self.pop_scope();
+                return Err(block_unit_value(location, None));
+            }
+        };
+        let ty = tail.ty;
+        self.pop_scope();
+        Ok(hir::Expr {
+            kind: hir::ExprKind::Block(Box::new(hir::Block {
+                statements,
+                tail: Some(tail),
+            })),
+            ty,
+            location,
+        })
     }
 
     /// Checks an `if` expression of the M2 edition (RFC 0007 REQ-001).

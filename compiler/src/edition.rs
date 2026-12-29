@@ -8,7 +8,7 @@
 //! argument list under M2 (RFC 0007 REQ-006), requires the semicolon on
 //! `return`, `break` and `continue` directly before `}` (REQ-003), and
 //! rejects a comparison directly inside another comparison (REQ-004,
-//! `E0206`), parses `if` as an expression in every value position
+//! `E0206`), parses `if` and blocks as expressions in every value position
 //! (REQ-001), while the checker rejects a duplicate binding in the same block
 //! and a `let` that shadows a parameter (REQ-005, `E1009`), rejects a
 //! non-unit value discarded implicitly by an expression statement or a

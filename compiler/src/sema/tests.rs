@@ -6582,3 +6582,156 @@ fn m2_edition_accepts_explicit_discard() {
     );
     assert!(checked("fn one() -> Int { 1 }\nfn main() { one(); }").is_ok());
 }
+
+// Under the M2 edition a block is an expression (RFC 0007 REQ-001): a value
+// block produces its tail, and a statement-like block (discarded, unit tail
+// or unit expected) keeps the discarded rules so a non-unit tail is E1112.
+// A value block without a tail or with a unit tail is E1105, a tail of
+// another type is E1101, and a value block that always leaves takes the type
+// the position requires. The M1 control rejects a block in a value position
+// as syntax.
+#[test]
+fn m2_edition_checks_value_blocks() {
+    for source in [
+        "fn main() { let x = { 1 }; print(x); }",
+        "fn main() { let x = { let y = 2; y }; print(x); }",
+        "fn main() { let x = { 1 } + 2; print(x); }",
+        "fn main() { let x = -{ 1 }; print(x); }",
+        "fn take(x: Int) { }\nfn main() { take({ 1 }); }",
+        "fn main() { print({ 1 }); }",
+        "fn main() { if { true } { print(1); } }",
+        "fn f() -> Int { return { 1 }; }\nfn main() { print(f()); }",
+        "fn f() -> Int { if true { { 1 } } else { { 2 } } }\nfn main() { print(f()); }",
+        "fn f() -> Int { { 1 } }\nfn main() { print(f()); }",
+        "fn main() { let x = ({ 1 }) + 2; print(x); }",
+        "fn main() { let x = if true { { 1 } } else { { 2 } }; print(x); }",
+        "fn main() { let x = { if true { 1 } else { 2 } }; print(x); }",
+        // A value block whose body always returns produces no value; in an
+        // unannotated initializer it takes a harmless fallback type.
+        "fn f() -> Int { let x = { return 1; }; return 2; }\nfn main() { print(f()); }",
+        // A block statement whose tail is unit stays valid in both editions.
+        "fn main() { { print(1); } }",
+        "fn main() { { let y = 1; print(y); } }",
+    ] {
+        assert!(
+            checked_m2(source).is_ok(),
+            "M2 should accept {source:?}: {:?}",
+            checked_m2(source)
+                .err()
+                .map(|d| (d.code, d.message, d.help))
+        );
+    }
+    // A value block's type flows into the lowered HIR.
+    let program = checked_m2("fn main() { let x = { 1 }; print(x); }")
+        .expect("M2 should check the value block");
+    let hir::Stmt::Let { init, .. } = &program.functions[0].body.statements[0] else {
+        panic!("expected a let");
+    };
+    assert_eq!(init.ty, HType::Int);
+    assert!(matches!(init.kind, hir::ExprKind::Block(_)));
+
+    // A statement-like block keeps the discard rule: a non-unit tail is
+    // E1112 at that tail, in the block tail and in a block statement.
+    for source in ["fn main() { { 1 } }", "fn main() { { 1 } print(2); }"] {
+        let d = checked_m2(source).expect_err("M2 rejects the discarded block tail");
+        assert_eq!(d.code, codes::E1112, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(1, 15), "{source:?}");
+        // The M1 control keeps accepting the block statement.
+        assert!(checked(source).is_ok(), "{source:?}");
+    }
+    // A value block that produces no value is E1105 at its opening brace or
+    // at its unit tail, with the required type in the help when one is known.
+    for (source, line, column, expected) in [
+        ("fn main() { let x = { }; }", 1, 21, None),
+        ("fn main() { let x: Bool = { }; }", 1, 27, Some("Bool")),
+        ("fn main() { let x = { let y = 1; }; }", 1, 21, None),
+        ("fn g() { }\nfn main() { let x = { g() }; }", 2, 23, None),
+        ("fn main() { print({ }); }", 1, 19, None),
+    ] {
+        let d = checked_m2(source).expect_err("M2 rejects the unit block");
+        assert_eq!(d.code, codes::E1105, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(line, column), "{source:?}");
+        assert!(
+            d.message.contains("expression produces no value"),
+            "{source:?}: {}",
+            d.message
+        );
+        assert!(
+            d.reason.contains("the block produces no value"),
+            "{source:?}: {}",
+            d.reason
+        );
+        match expected {
+            Some(ty) => assert!(
+                d.help.contains(&format!(
+                    "make the block's tail produce a value of type `{ty}`"
+                )),
+                "{source:?}: {}",
+                d.help
+            ),
+            None => assert!(
+                d.help.contains("make the block's tail produce a value"),
+                "{source:?}: {}",
+                d.help
+            ),
+        }
+    }
+    // A print tail is rejected as E1111 at the print keyword, matching the
+    // ordering a print in a typed position keeps elsewhere.
+    let d = checked_m2("fn main() { let x: Bool = { print(1) }; }")
+        .expect_err("M2 rejects the print tail");
+    assert_eq!(d.code, codes::E1111, "{}", d.help);
+    // A tail of another type is E1101 at that tail when the position fixes
+    // the type; as an operand of an operator, the operator reports E1104 at
+    // its own token, as for any other operand type mismatch.
+    let d = checked_m2("fn main() { let x: Int = { false }; }")
+        .expect_err("M2 rejects the wrong tail type");
+    assert_eq!(d.code, codes::E1101, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 28));
+    let d =
+        checked_m2("fn main() { let x = { true } + 1; }").expect_err("M2 rejects the Bool operand");
+    assert_eq!(d.code, codes::E1104, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 30));
+    // The M1 control rejects a block where an expression is expected as
+    // syntax.
+    for source in ["fn main() { let x = { 1 }; }", "fn main() { let x = { }; }"] {
+        let d = checked(source).expect_err("M1 rejects the block expression");
+        assert_eq!(d.code, codes::E0201, "{source:?}");
+    }
+}
+
+// Under M2 an expression that contains an always-exiting value `if` or block
+// never completes normally, while a short-circuit operand may be skipped and
+// still completes. That divergence decides whether a value function without
+// a tail value owes one (E1107), and it is computed through operands and
+// arguments as well as through the top-level expression.
+#[test]
+fn m2_diverging_expressions_do_not_require_a_tail_value() {
+    for source in [
+        "fn f(b: Bool) -> Int { let x = 1 + if b { return 2; } else { return 3; }; }\nfn main() { print(f(true)); }",
+        "fn f(b: Bool) -> Int { print(if b { return 2; } else { return 3; }); }\nfn main() { print(f(true)); }",
+        "fn f(b: Bool) -> Int { let x = 1 + { if b { return 2; } else { return 3; } }; }\nfn main() { print(f(true)); }",
+        "fn take(x: Int) { }\nfn f(b: Bool) -> Int { take(if b { return 2; } else { return 3; }); }\nfn main() { print(f(true)); }",
+    ] {
+        assert!(
+            checked_m2(source).is_ok(),
+            "M2 should accept {source:?}: {:?}",
+            checked_m2(source)
+                .err()
+                .map(|d| (d.code, d.message, d.help))
+        );
+    }
+    // A short-circuit right operand may be skipped, so a body ending in a
+    // `&&` expression still completes normally and owes its tail value.
+    let d = checked_m2(
+        "fn f(b: Bool) -> Bool { let x = true && if b { return true; } else { return false; }; }\nfn main() { }",
+    )
+    .expect_err("the completing body owes a tail value");
+    assert_eq!(d.code, codes::E1107, "{}", d.help);
+    assert!(
+        checked_m2(
+            "fn f(b: Bool) -> Bool { true && if b { return true; } else { return false; } }\nfn main() { print(f(true)); }"
+        )
+        .is_ok()
+    );
+}

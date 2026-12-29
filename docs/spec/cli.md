@@ -35,18 +35,20 @@ another comparison without parentheses (`REQ-004`, `E0206`), rejects a
 an expression statement or a discarded block tail and accepts the explicit
 `discard expr;` statement that consumes it (`REQ-002`, `E1112`, with
 `E1105` for a unit expression and `E1111` for a `print` expression), and
-makes `if` an expression in every value position (`REQ-001`, with
-`E1113` for a missing `else` and `E1114` for a branch of another type),
-so `fn f(a: Int,) {}`, `f(1,)`, `discard one();` and
-`let x = if true { 1 } else { 2 };` are accepted under `m2` only (the
-semicolon form `return 1; }` is accepted in both editions), while
-`return 1 }` (`E0201`), `a == b == c` (`E0206`),
+makes `if` and blocks expressions in every value position (`REQ-001`,
+with `E1113` for a missing `else`, `E1114` for a branch of another type
+and `E1105` for a block in a value position that produces no value),
+so `fn f(a: Int,) {}`, `f(1,)`, `discard one();`,
+`let x = if true { 1 } else { 2 };` and `let x = { 1 };` are accepted
+under `m2` only (the semicolon form `return 1; }` is accepted in both
+editions), while `return 1 }` (`E0201`), `a == b == c` (`E0206`),
 `let x = 1; let x = 2;` (`E1009`), `one();` where `one` returns
 `Int` (`E1112`), `let x = if true { 1 };` (`E1113`),
 `if true { 1 } else { false }` where `Int` is required (`E1114`),
-`discard g();` where `g` returns no value (`E1105`), `discard` used as a
-name (`E0201`) and `discard one()` without `;` (`E0201`) are rejected
-only under `m2`; every other rule and every diagnostic is shared. Any
+`let x = { };` in a value position (`E1105`), `discard g();` where `g`
+returns no value (`E1105`), `discard` used as a name (`E0201`) and
+`discard one()` without `;` (`E0201`) are rejected only under `m2`; every
+other rule and every diagnostic is shared. Any
 other value, a repeated option, or a bare `--edition` without `=value` is a
 usage error. Both exit with
 status 0 when the text can be written; if standard output rejects the write or

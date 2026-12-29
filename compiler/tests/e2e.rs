@@ -3626,3 +3626,73 @@ fn m2_if_expression_evaluates_once_in_taken_and_skipped_paths() {
     assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
     assert!(!dir.join("m1").exists());
 }
+
+// M2 step 04, RFC 0007 REQ-001: under --edition=m2 a block is an expression
+// whose tail is its value. A value block in an initializer, an operand and a
+// branch tail runs its statements once and yields its tail; a statement
+// block before another statement runs and discards its value; a trap in the
+// selected block stops before later statements. The M1 edition rejects a
+// block where an expression is expected as syntax.
+#[test]
+fn m2_value_blocks_evaluate_and_yield_their_tail() {
+    require_linux!();
+    let dir = TempDir::new("m2-value-block");
+    let source = concat!(
+        "fn tick(tag: Int) -> Int {\n",
+        "    print(\"tick\", tag);\n",
+        "    tag\n",
+        "}\n",
+        "fn main() {\n",
+        "    let chosen = { let a = tick(1); { a + tick(2) } };\n",
+        "    print(chosen);\n",
+        "    print({ 3 } + { tick(4) });\n",
+        "    { print(\"block\"); }\n",
+        "    print(\"done\");\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "block.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(
+        built.status,
+        0,
+        "M2 should build the value blocks: {}",
+        built.err()
+    );
+    assert_eq!(built.out(), "");
+    assert_eq!(built.err(), "");
+    let run = run_program(&dir.join("prog"));
+    // `print({ 3 } + { tick(4) })` evaluates both arguments left to right
+    // before printing, so `tick4` is printed before the sum `7`.
+    assert_ran(&run, 0, "tick1\ntick2\n3\ntick4\n7\nblock\ndone\n");
+
+    // A trap in a value block stops before later statements and reports at
+    // the division.
+    let trap_source = concat!(
+        "fn main() {\n",
+        "    let zero: Int = 0;\n",
+        "    let x = { 1 / zero };\n",
+        "    print(x);\n",
+        "    print(\"never\");\n",
+        "}\n",
+    );
+    let trap_input = write_source(&dir, "trap.rf", trap_source);
+    let trap_built = reef(&dir, &["build", &trap_input, "--edition=m2", "-o", "trap"]);
+    assert_eq!(
+        trap_built.status,
+        0,
+        "M2 should build the trap block: {}",
+        trap_built.err()
+    );
+    let trap_run = run_program(&dir.join("trap"));
+    assert_trapped(
+        &trap_run,
+        "",
+        "error: runtime trap: division by zero at trap.rf:3:17\n",
+    );
+
+    // The M1 control rejects the block expression as syntax.
+    let m1 = reef(&dir, &["build", &input, "-o", "m1"]);
+    assert_eq!(m1.status, 1, "M1 should reject the value block");
+    assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
+    assert!(!dir.join("m1").exists());
+}

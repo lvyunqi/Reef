@@ -83,6 +83,7 @@ fn show(expr: &Expr) -> String {
             }
             format!("({})", parts.join(", "))
         }
+        ExprKind::Block(body) => format!("{{ {} }}", show_tail(body)),
     }
 }
 
@@ -5342,4 +5343,67 @@ fn m2_edition_parses_discard_statements() {
     let program = parse(&lex("fn discard() {} fn main() { discard(); }").expect("M1 lexes"))
         .expect("M1 keeps discard an ordinary name");
     assert_eq!(program.functions[0].name, "discard");
+}
+
+// The M2 edition makes a block an expression in every value position
+// (RFC 0007 REQ-001): `{ ... tail }` produces its tail, so a value block
+// appears in an initializer, an operand, an argument, a condition and a
+// return operand, and as a block tail. A bare block before other code is a
+// statement with no terminator, a semicolon directly after a block
+// expression is rejected at that semicolon, and an empty block is a block
+// expression with no tail. The M1 parser keeps rejecting a block where an
+// expression is expected.
+#[test]
+fn m2_edition_parses_value_blocks() {
+    // A block as the function tail is a block expression.
+    assert_eq!(tail_m2("fn f() -> Int { { 1 } }"), "{ 1 }");
+    // Every value position accepts a value block, and a block with its own
+    // bindings keeps them in the tree.
+    for source in [
+        "fn main() { let x = { 1 }; print(x); }",
+        "fn main() { let x = { let y = 2; y }; print(x); }",
+        "fn main() { let x = { 1 } + 2; print(x); }",
+        "fn main() { let x = -{ 1 }; print(x); }",
+        "fn take(x: Int) { }\nfn main() { take({ 1 }); }",
+        "fn main() { print({ 1 }); }",
+        "fn main() { if { true } { print(1); } }",
+        "fn f() -> Int { return { 1 }; }\nfn main() { print(f()); }",
+        "fn f() -> Int { if true { { 1 } } else { { 2 } } }\nfn main() { print(f()); }",
+        "fn main() { let x = ({ 1 }) + 2; print(x); }",
+        "fn main() { let x = { }; }",
+    ] {
+        assert!(parse_m2(source).is_ok(), "M2 should parse {source:?}");
+    }
+    // A block statement before another statement needs no terminator. The
+    // M1 control keeps its nested-block statement parse for the same
+    // sources.
+    for source in [
+        "fn main() { { 1 } }",
+        "fn main() { { 1 } print(2); }",
+        "fn main() { { 1 } let x = 2; }",
+    ] {
+        assert!(parse_m2(source).is_ok(), "M2 should parse {source:?}");
+        assert!(
+            parse(&lex(source).expect("M1 lexes")).is_ok(),
+            "the M1 control keeps parsing {source:?}"
+        );
+    }
+    // A semicolon directly after a block expression is rejected at that
+    // semicolon under M2: a block-like expression takes no semicolon.
+    let d = parse_m2("fn main() { { 1 }; }").expect_err("M2 should reject the semicolon");
+    assert_eq!(d.code, codes::E0201, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 18));
+    assert!(d.message.contains("found `;`"), "{}", d.message);
+    // The M1 parser rejects a block where an expression is expected.
+    for source in [
+        "fn main() { let x = { 1 }; }",
+        "fn main() { let x = { }; }",
+        "fn main() { print({ 1 }); }",
+    ] {
+        let d = parse_err(source);
+        assert_eq!(d.code, codes::E0201, "{source:?}");
+    }
+    // An incomplete block expression at end of file reports the open block.
+    let d = parse_m2("fn main() { let x = { 1").expect_err("M2 rejects the open block");
+    assert_eq!(d.code, codes::E0201, "{}", d.help);
 }

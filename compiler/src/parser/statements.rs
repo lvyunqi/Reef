@@ -83,7 +83,7 @@ impl Parser<'_> {
                 {
                     statements.push(self.discard_statement()?)
                 }
-                TokenKind::LBrace => {
+                TokenKind::LBrace if self.edition == Edition::M1 => {
                     let nested = self.block()?;
                     statements.push(Stmt::Block(nested));
                 }
@@ -126,12 +126,17 @@ impl Parser<'_> {
         self.open_closers.pop();
         let expr = expr?;
         if self.peek().kind == TokenKind::Semicolon {
-            // Under M2 a block-like `if` expression takes no semicolon
-            // (RFC 0007 REQ-001): the semicolon itself is rejected here, at
-            // that token.
+            // Under M2 a block-like `if` or block expression takes no
+            // semicolon (RFC 0007 REQ-001): the semicolon itself is rejected
+            // here, at that token.
             if self.edition == Edition::M2 && matches!(&expr.kind, ExprKind::If { .. }) {
                 return Err(self.unexpected(Expected::alternative(
                     "`}` to close the block or another statement after the `if`",
+                )));
+            }
+            if self.edition == Edition::M2 && matches!(&expr.kind, ExprKind::Block(_)) {
+                return Err(self.unexpected(Expected::alternative(
+                    "`}` to close the block or another statement after the block",
                 )));
             }
             self.bump();
@@ -149,9 +154,11 @@ impl Parser<'_> {
         if self.peek().kind == TokenKind::Eof {
             return Err(self.value_tail_eof(&expr));
         }
-        if self.edition == Edition::M2 && matches!(&expr.kind, ExprKind::If { .. }) {
-            // Under M2 an `if` without `else` used as a statement needs no
-            // terminator; another statement follows it.
+        if self.edition == Edition::M2
+            && matches!(&expr.kind, ExprKind::If { .. } | ExprKind::Block(_))
+        {
+            // Under M2 a block-like `if` or block expression used as a
+            // statement needs no terminator; another statement follows it.
             return Ok(BlockItem::Statement(Stmt::Expr { expr }));
         }
         Err(self.unexpected(Expected::alternative(

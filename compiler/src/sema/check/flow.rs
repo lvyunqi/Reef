@@ -159,6 +159,11 @@ impl SummaryWalk<'_> {
                     self.block(body, true);
                 }
             }
+            ExprKind::Block(body) => {
+                // A block expression consumes its tail, which is the block's
+                // value.
+                self.block(body, true);
+            }
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
         }
     }
@@ -190,6 +195,11 @@ impl SummaryWalk<'_> {
                 if let Some(body) = else_block {
                     self.block(body, false);
                 }
+            }
+            ExprKind::Block(body) => {
+                // A block expression whose value is discarded discards its
+                // tail as well.
+                self.block(body, false);
             }
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
         }
@@ -266,7 +276,46 @@ fn expr_flow(expr: &ast::Expr) -> Flow {
             branches,
             else_block,
         } => if_flow(branches, else_block.as_deref()),
+        ExprKind::Block(body) => block_flow(body),
         ExprKind::Paren(inner) => expr_flow(inner),
+        ExprKind::Unary { operand, .. } => expr_flow(operand),
+        ExprKind::Binary { op, lhs, rhs, .. } => {
+            // The left operand always runs. The right operand runs only when
+            // the left one completes, and a short-circuit operator may skip
+            // it; an operand that never completes makes the whole expression
+            // diverge, while a skipped right operand does not.
+            let left = expr_flow(lhs);
+            let mut completes = left.completes;
+            let mut has_break = left.has_break;
+            if left.completes {
+                let right = expr_flow(rhs);
+                has_break |= right.has_break;
+                if !matches!(op, BinOp::And | BinOp::Or) {
+                    completes &= right.completes;
+                }
+            }
+            Flow {
+                completes,
+                has_break,
+            }
+        }
+        ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
+            // Arguments are evaluated left to right; an argument that never
+            // completes makes the call never complete.
+            let mut flow = Flow {
+                completes: true,
+                has_break: false,
+            };
+            for arg in args {
+                if !flow.completes {
+                    break;
+                }
+                let arg_flow = expr_flow(arg);
+                flow.completes = arg_flow.completes;
+                flow.has_break |= arg_flow.has_break;
+            }
+            flow
+        }
         _ => Flow {
             completes: true,
             has_break: false,
@@ -356,6 +405,7 @@ pub(super) fn collect_names(block: &ast::Block, names: &mut HashSet<String>) {
                     collect_names(body, names);
                 }
             }
+            ExprKind::Block(body) => collect_names(body, names),
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
         }
     }
@@ -510,6 +560,7 @@ fn param_expr(
                 param_block(body, params, shadowed, uses);
             }
         }
+        ExprKind::Block(body) => param_block(body, params, shadowed, uses),
         ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
     }
 }
