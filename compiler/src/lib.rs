@@ -20,6 +20,7 @@ pub mod ast;
 pub mod codegen;
 pub mod diag;
 pub mod driver;
+pub mod edition;
 pub mod hir;
 pub mod lexer;
 pub mod link;

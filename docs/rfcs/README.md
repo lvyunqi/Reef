@@ -15,7 +15,7 @@ decision is made.
 | [0005](0005-m2-memory-and-values.md) | Draft | M2 memory safety and value semantics |
 | [0006](0006-m2-records-variants-matching.md) | Draft | M2 records, closed variants and pattern matching |
 | [0007](0007-language-consistency-pass.md) | Draft | Language consistency pass before M2 |
-| [0008](0008-m2-library-and-client.md) | Draft | M2 library and client acceptance contract |
+| [0008](0008-m2-library-and-client.md) | Accepted | M2 library and client acceptance contract |
 
 The [design index](../design/README.md) uses a separate numbering sequence.
 Add a row here when opening an RFC and update its status with the decision.

@@ -16,11 +16,12 @@ use support::*;
 
 /// The top-level usage summary printed by `reef --help` and by top-level
 /// usage errors.
-const TOP_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-format=text|json]\n       reef --version\n       reef --help";
+const TOP_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-format=text|json] [--edition=m1|m2]\n       reef --version\n       reef --help";
 
 /// The usage summary printed by `reef build --help` and by build usage
 /// errors.
-const BUILD_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-format=text|json]";
+const BUILD_USAGE: &str =
+    "usage: reef build <file.rf> [-o <output>] [--error-format=text|json] [--edition=m1|m2]";
 
 /// Returns whether the backend and linker are available on this host.
 fn supported() -> bool {
@@ -133,6 +134,69 @@ fn assert_driver_error(run: &Run, fragment: &str) {
     assert!(
         !stderr.contains("panicked") && !stderr.contains("stack backtrace"),
         "internal compiler details leaked into a driver error: {stderr:?}"
+    );
+}
+
+// The `--edition` option selects an explicit language profile for the whole
+// invocation: `m1` is the default and `m2` is accepted, both build the same
+// program while the M2 profile shares the M1 rules, and every other spelling
+// is a usage error.
+
+#[test]
+fn edition_option_selects_a_profile() {
+    let dir = TempDir::new("cli-edition");
+    let source = write_source(&dir, "hello.rf", "fn main() {\n    print(\"hello\");\n}\n");
+
+    // Both values are accepted before or after the input path, and each
+    // builds the file the default build accepts.
+    for edition in ["m1", "m2"] {
+        let option = format!("--edition={edition}");
+        for args in [
+            vec!["build", &source, option.as_str()],
+            vec!["build", option.as_str(), &source],
+        ] {
+            let run = reef(&dir, &args);
+            if supported() {
+                assert_eq!(run.status, 0, "{args:?}: {}", run.err());
+                assert_eq!(run.out(), "", "{args:?}: a build wrote to stdout");
+                assert_eq!(run.err(), "", "{args:?}: a build wrote to stderr");
+                assert_prints_hello(&dir, "a.out");
+                fs::remove_file(dir.join("a.out")).expect("remove a.out");
+            } else {
+                assert_driver_error(&run, "unsupported host");
+            }
+        }
+    }
+
+    // Unknown, empty and repeated values are usage errors, and the bare
+    // option names the expected spelling.
+    assert_usage_error(
+        &dir,
+        &["build", &source, "--edition=m3"],
+        "unknown edition `m3` (expected `m1` or `m2`)",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", "--edition=", &source],
+        "unknown edition `` (expected `m1` or `m2`)",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", &source, "--edition"],
+        "missing value for `--edition` (use `--edition=m1|m2`)",
+        BUILD_USAGE,
+    );
+    assert_usage_error(
+        &dir,
+        &["build", &source, "--edition=m1", "--edition=m2"],
+        "option `--edition` given more than once",
+        BUILD_USAGE,
+    );
+    assert!(
+        !dir.join("a.out").exists(),
+        "a rejected option created a.out"
     );
 }
 
@@ -1161,7 +1225,7 @@ fn req_087_artifacts_and_permissions() {
     assert_prints_hello(&default, "a.out");
 }
 
-// REQ-089: M1 accepts no options beyond the three documented ones.
+// REQ-089: M1 accepts no options beyond the documented ones.
 
 #[test]
 fn req_089_no_extra_options() {
@@ -1236,6 +1300,7 @@ fn req_089_no_extra_options() {
                 ("REEF_TARGET", "bogus-target"),
                 ("REEF_OUTPUT", "elsewhere"),
                 ("REEF_ERROR_FORMAT", "json"),
+                ("REEF_EDITION", "m2"),
                 ("RUSTFLAGS", "--reef-test-flag"),
             ],
         );

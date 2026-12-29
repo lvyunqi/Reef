@@ -12,15 +12,17 @@ use std::panic::AssertUnwindSafe;
 use std::path::{Path, PathBuf};
 
 use crate::diag::Diagnostic;
+use crate::edition::Edition;
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 use crate::{codegen, link};
 use crate::{hir, lexer, parser, sema};
 
 /// Short usage summary printed by `reef --help`.
-const TOP_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-format=text|json]\n       reef --version\n       reef --help";
+const TOP_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-format=text|json] [--edition=m1|m2]\n       reef --version\n       reef --help";
 
 /// Usage summary for `reef build`.
-const BUILD_USAGE: &str = "usage: reef build <file.rf> [-o <output>] [--error-format=text|json]";
+const BUILD_USAGE: &str =
+    "usage: reef build <file.rf> [-o <output>] [--error-format=text|json] [--edition=m1|m2]";
 
 /// Runs the command line with operating-system argument values.
 ///
@@ -98,6 +100,7 @@ pub fn build(args: &[String]) -> i32 {
     let mut input: Option<&str> = None;
     let mut output: Option<&str> = None;
     let mut error_format: Option<&str> = None;
+    let mut edition: Option<Edition> = None;
     let mut index = 0;
     while index < args.len() {
         let argument = args[index].as_str();
@@ -125,7 +128,7 @@ pub fn build(args: &[String]) -> i32 {
                 BUILD_USAGE,
             );
         }
-        match build_option(args, index, &mut output, &mut error_format) {
+        match build_option(args, index, &mut output, &mut error_format, &mut edition) {
             Ok(0) => {}
             Ok(advance) => {
                 index += advance;
@@ -150,7 +153,7 @@ pub fn build(args: &[String]) -> i32 {
     };
     let output = output.unwrap_or("a.out");
     let json = error_format == Some("json");
-    compile(input, output, json)
+    compile(input, output, json, edition.unwrap_or(Edition::M1))
 }
 
 /// The `--help` text for `reef build`, written to standard output; a failed
@@ -163,15 +166,17 @@ fn build_help() -> i32 {
 }
 
 /// Parses the option forms at `args[index]`: `-o VALUE`, `-oVALUE`,
-/// `--error-format=TEXT|json` and the bare `--error-format`. Returns how many
-/// arguments the option consumed, `0` when the argument is not an option
-/// form handled here (including a positional argument or an unknown `-`
-/// argument, which `build()` reports), or the usage-error exit status.
+/// `--error-format=TEXT|json`, `--edition=m1|m2` and the bare
+/// `--error-format`. Returns how many arguments the option consumed, `0`
+/// when the argument is not an option form handled here (including a
+/// positional argument or an unknown `-` argument, which `build()`
+/// reports), or the usage-error exit status.
 fn build_option<'a>(
     args: &'a [String],
     index: usize,
     output: &mut Option<&'a str>,
     error_format: &mut Option<&'a str>,
+    edition: &mut Option<Edition>,
 ) -> Result<usize, i32> {
     let argument = args[index].as_str();
     if argument == "-o" {
@@ -219,6 +224,31 @@ fn build_option<'a>(
     if argument == "--error-format" {
         return Err(usage_error(
             "missing value for `--error-format` (use `--error-format=text|json`)",
+            BUILD_USAGE,
+        ));
+    }
+    if let Some(value) = argument.strip_prefix("--edition=") {
+        if edition.is_some() {
+            return Err(usage_error(
+                "option `--edition` given more than once",
+                BUILD_USAGE,
+            ));
+        }
+        let Some(selected) = Edition::parse(value) else {
+            return Err(usage_error(
+                &format!(
+                    "unknown edition `{}` (expected `m1` or `m2`)",
+                    crate::diag::escape_text(value)
+                ),
+                BUILD_USAGE,
+            ));
+        };
+        *edition = Some(selected);
+        return Ok(1);
+    }
+    if argument == "--edition" {
+        return Err(usage_error(
+            "missing value for `--edition` (use `--edition=m1|m2`)",
             BUILD_USAGE,
         ));
     }
@@ -366,7 +396,7 @@ enum Outcome {
 /// The pipeline runs on its own thread so that a deeply nested expression tree
 /// cannot overflow the stack of the caller. The outcome is reported on the
 /// calling thread; a failure to start the thread is itself a driver error.
-fn compile(input: &str, output: &str, json: bool) -> i32 {
+fn compile(input: &str, output: &str, json: bool, edition: Edition) -> i32 {
     if same_file(input, output) {
         return driver_error(&format!(
             "output path `{}` is the same file as the input `{}`",
@@ -379,7 +409,7 @@ fn compile(input: &str, output: &str, json: bool) -> i32 {
     let worker = std::thread::Builder::new()
         .name("reef-pipeline".to_string())
         .stack_size(PIPELINE_STACK_SIZE)
-        .spawn(move || pipeline(&source_path, &output_path));
+        .spawn(move || pipeline(&source_path, &output_path, edition));
     let outcome = match worker {
         Ok(handle) => match handle.join() {
             Ok(outcome) => outcome,
@@ -400,7 +430,14 @@ fn compile(input: &str, output: &str, json: bool) -> i32 {
 }
 
 /// Runs the stages of the build pipeline in order and reports the outcome.
-fn pipeline(input: &str, output: &str) -> Outcome {
+///
+/// The `Edition` argument is the profile selected for the whole invocation;
+/// today both profiles share the frozen M1 rules, so it changes no diagnostic
+/// or output until an M2 rule with its own recorded decision ships.
+fn pipeline(input: &str, output: &str, _edition: Edition) -> Outcome {
+    // Both profiles currently share the frozen M1 front end, so the selected
+    // edition changes no diagnostic or output yet; the command line has
+    // already rejected every value other than `m1` and `m2`.
     guard_pipeline(|| {
         let source = match fs::read_to_string(input) {
             Ok(source) => source,
@@ -487,7 +524,7 @@ mod tests {
         let input = directory.join("bad.rf");
         std::fs::write(&input, "fn main() { let x: Int = true; }\n").expect("write source");
         let input = input.to_string_lossy().into_owned();
-        let outcome = pipeline(&input, "out");
+        let outcome = pipeline(&input, "out", Edition::M1);
         let _ = std::fs::remove_dir_all(&directory);
         match outcome {
             Outcome::Diagnostic(diagnostic) => {
