@@ -158,6 +158,9 @@ fn zero_parameter_call_append_needs_a_statement_position() {
         "fn zero() {} fn main() { if zero(",
         // A binary chain turns the statement into a tail expression.
         "fn n() -> Int { 1 } fn main() { n() + n(",
+        // The program still has no `main`, so completing the call alone
+        // leaves nothing the checker accepts.
+        "fn zero() {} fn other() { zero(",
     ] {
         assert!(
             parse_err(source).repairs().is_empty(),
@@ -210,6 +213,65 @@ fn print_empty_list_eof_records_append_repair() {
         "fn f() -> Int { print(",
         // An enclosing call demands a value in its slot.
         "fn take(x: Int) {} fn main() { take(print(",
+    ] {
+        assert!(
+            parse_err(source).repairs().is_empty(),
+            "{source} should not record an append: {:?}",
+            parse_err(source).repairs()
+        );
+    }
+}
+
+// A `print` keyword cut off before its `(` in a statement position records
+// the `()` plus the owed closers as one append: `print()` is already a
+// legal statement (REQ-060), so appending completes the program. A value
+// position, a condition, an operand, an enclosing call, a parenthesised
+// `print` and a value-returning body keep their own edits and stay
+// prose-only.
+#[test]
+fn print_keyword_eof_records_append_repair() {
+    let source = "fn main() { print";
+    let d = parse_err(source);
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: "(); }".to_string()
+        }]
+    );
+    let repaired = d.repairs()[0].apply(source);
+    assert_eq!(repaired, "fn main() { print(); }");
+    assert!(checks(&repaired), "{repaired}");
+
+    // A nested block owes one more brace.
+    let source = "fn main() { { print";
+    let d = parse_err(source);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: "(); } }".to_string()
+        }]
+    );
+    let repaired = d.repairs()[0].apply(source);
+    assert!(checks(&repaired), "{repaired}");
+
+    for source in [
+        // A value position moves the `print` before the binding.
+        "fn main() { let x: Int = print",
+        "fn main() { let x = print",
+        // An operator operand must be a value.
+        "fn main() { let x: Int = 1 + print",
+        // A condition names the move and the comparison.
+        "fn main() { if print",
+        // A value-returning body still owes its tail value.
+        "fn f() -> Int { print",
+        // An enclosing call demands a value in its slot.
+        "fn take(x: Int) {} fn main() { take(print",
+        // A parenthesised `print` is not a statement on its own.
+        "fn main() { (print",
+        // The program still has no `main`, so completing the call alone
+        // leaves nothing the linker could enter at.
+        "fn other() { print",
     ] {
         assert!(
             parse_err(source).repairs().is_empty(),

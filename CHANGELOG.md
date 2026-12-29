@@ -1904,6 +1904,16 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- The end-of-file completion for a `print` keyword cut off before its `(`
+  now records the missing `()` and the owed closers as a
+  `RepairAction::Append` through `print_keyword_plain_help()` in
+  `parser/argument_help.rs`; `print()` is already a legal statement
+  (REQ-060). The append is gated on `append_completes_statement()`, which
+  now also requires the program to declare `main` and accepts a
+  statement-position completion with no call frame; value positions,
+  conditions, operands, enclosing calls and value-returning bodies stay
+  prose-only. Rendered help is unchanged.
+
 - The end-of-file completion for `print(` cut off right after its opening
   `(` in a statement position now records the closing `)` and the owed
   closers as a `RepairAction::Append`, through `print_empty_list_help()` in

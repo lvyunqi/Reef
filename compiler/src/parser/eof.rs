@@ -34,8 +34,10 @@ struct AppendRepair {
 
 impl AppendRepair {
     /// Starts the accumulator: the message's own named closer is written by
-    /// the suffix itself, so its character comes first; every condition that
-    /// blocks a mechanical append clears the accumulator immediately.
+    /// the suffix itself, so its character comes first; a message whose
+    /// missing text starts with a literal lead (the `()` after `print`)
+    /// starts with that lead instead; every condition that blocks a
+    /// mechanical append clears the accumulator immediately.
     fn start(what: Expected, trusted: bool) -> Self {
         let named = match what.names {
             Some(NamedCloser::Brace) => Some('}'),
@@ -43,9 +45,12 @@ impl AppendRepair {
             Some(NamedCloser::Semicolon) => Some(';'),
             None => None,
         };
-        let append = match named {
-            Some(ch) if trusted => Some(ch.to_string()),
-            _ => None,
+        let append = if !trusted {
+            None
+        } else if let Some(lead) = what.lead {
+            Some(lead.to_string())
+        } else {
+            named.map(|ch| ch.to_string())
         };
         Self { append }
     }
@@ -1435,14 +1440,18 @@ impl Parser<'_> {
 
     /// The end-of-file diagnostic for `print` cut off before its `(`.
     pub(super) fn print_keyword_eof(&mut self) -> Diagnostic {
-        let help = self.eof_print_keyword_help();
-        Diagnostic::new(
+        let (help, repair) = self.eof_print_keyword_help();
+        let diagnostic = Diagnostic::new(
             codes::E0201,
             self.peek().location,
             "expected `(` after `print`, found end of file",
             "the grammar of Reef does not allow this token here.",
             help,
-        )
+        );
+        match repair {
+            Some(action) => diagnostic.with_repair(action),
+            None => diagnostic,
+        }
     }
 
     /// The end-of-file diagnostic for a parenthesised expression whose `)`

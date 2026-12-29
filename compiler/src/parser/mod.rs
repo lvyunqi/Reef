@@ -139,6 +139,10 @@ struct Expected {
     /// Whether the message offers two alternatives ("`;` after the statement
     /// or `}` to close the block"), which does not say which one completes.
     alternative: bool,
+    /// Literal text an append begins with when the message asks for more than
+    /// one closing delimiter, such as the `()` the `print` keyword is
+    /// missing; `None` when the message names one of `names` or nothing.
+    lead: Option<&'static str>,
 }
 
 impl Expected {
@@ -148,6 +152,7 @@ impl Expected {
             phrase,
             names: None,
             alternative: false,
+            lead: None,
         }
     }
 
@@ -157,6 +162,7 @@ impl Expected {
             phrase,
             names: None,
             alternative: true,
+            lead: None,
         }
     }
 
@@ -166,6 +172,19 @@ impl Expected {
             phrase,
             names: Some(names),
             alternative: false,
+            lead: None,
+        }
+    }
+
+    /// A message whose missing text is a literal lead followed by the owed
+    /// closers, such as the `()` after a `print` keyword cut off before its
+    /// argument list.
+    fn opening(phrase: &'static str, lead: &'static str) -> Self {
+        Self {
+            phrase,
+            names: None,
+            alternative: false,
+            lead: Some(lead),
         }
     }
 }
