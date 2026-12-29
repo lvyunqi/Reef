@@ -1904,6 +1904,14 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- The end-of-file completion for `print(` cut off right after its opening
+  `(` in a statement position now records the closing `)` and the owed
+  closers as a `RepairAction::Append`, through `print_empty_list_help()` in
+  `parser/argument_help.rs`: `print()` is already a legal statement
+  (REQ-060), so the append is the whole edit. A value position, a condition,
+  an enclosing call and a value-returning body keep their own steps and stay
+  prose-only; rendered help is unchanged.
+
 - `docs/development/complexity.md`: refreshed the baseline to `d3dbe7e`
   (27 files, 21,769 lines, 677 functions, 3 functions at or over 100 lines,
   all `#[test]` functions in `link.rs`; no production function remains at or
