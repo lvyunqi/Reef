@@ -5692,6 +5692,51 @@ fn unary_operand_repair_replaces_the_operand_span() {
     }
 }
 
+// A recorded repair action is dropped once the help grows another step: the
+// edit the sentence first named would leave the program rejected, so the
+// diagnostic stays prose-only instead of carrying a partial action that
+// disagrees with the final sentence.
+#[test]
+fn appended_help_step_drops_the_partial_repair_action() {
+    // -true + false: the unary operand is replaced by 0, then the enclosing
+    // operator adds a second step for the Bool sibling. The final help names
+    // both edits, so the single Replace is not recorded.
+    let d = err("fn main() { print(-true + false); }");
+    assert_eq!(d.code, codes::E1104, "{}", d.help);
+    assert!(
+        d.help.contains("replace the other operand"),
+        "the final help names the second edit: {}",
+        d.help
+    );
+    assert!(
+        d.repairs().is_empty(),
+        "a partial action must not survive the second help step: {:?}",
+        d.repairs()
+    );
+    // A help that keeps one sentence keeps its action: the same unary error
+    // alone in an unconstrained initializer still records the Replace.
+    let d = err("fn main() { let x = -true; }");
+    assert_eq!(d.code, codes::E1104, "{}", d.help);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Replace {
+            start: 21,
+            end: 25,
+            text: "0".to_string(),
+        }]
+    );
+    // A nested operand whose enclosing operator adds a step is prose-only as
+    // well: applying only the inner replacement would still fail the operator.
+    let d = err("fn main() { print(!1 + 2); }");
+    assert_eq!(d.code, codes::E1104, "{}", d.help);
+    assert!(
+        d.help.contains("an `Int` value is required here"),
+        "{}",
+        d.help
+    );
+    assert!(d.repairs().is_empty(), "{:?}", d.repairs());
+}
+
 /// Checks `source` under the M2 edition after lexing and parsing it with
 /// the M2-aware entry points.
 fn checked_m2(source: &str) -> Result<hir::Program, Diagnostic> {
