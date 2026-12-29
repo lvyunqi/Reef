@@ -9,17 +9,24 @@ Normative requirements in this document use identifiers `REQ-080` to
 subcommands:
 
 ```text
-reef build <file.rf> [-o <output>] [--error-format=text|json]
+reef build <file.rf> [-o <output>] [--error-format=text|json] [--edition=m1|m2]
 reef --version
 reef --help
 ```
 
 `reef build --help` prints the one-line build usage
-`usage: reef build <file.rf> [-o <output>] [--error-format=text|json]`.
+`usage: reef build <file.rf> [-o <output>] [--error-format=text|json] [--edition=m1|m2]`.
 `reef --version` prints a single line `reef <version>` where `<version>` is
 the package version. `reef --help` prints a three-line usage summary: a
-first line `usage: reef build <file.rf> [-o <output>] [--error-format=text|json]`
-followed by `       reef --version` and `       reef --help`. Both exit with
+first line `usage: reef build <file.rf> [-o <output>] [--error-format=text|json] [--edition=m1|m2]`
+followed by `       reef --version` and `       reef --help`.
+`--edition=m1|m2` selects one language profile for the whole invocation:
+`m1` is the frozen M1 slice and is the default when the option is absent;
+`m2` selects the profile proposed by
+[RFC 0008](../rfcs/0008-m2-library-and-client.md). Until an M2 rule with its
+own recorded decision changes a stage, both profiles share the M1 front end
+and produce the same diagnostics and output. Any other value, a repeated
+option, or a bare `--edition` without `=value` is a usage error. Both exit with
 status 0 when the text can be written; if standard output rejects the write or
 has an unusable descriptor or handle at the point the process starts (for
 example a descriptor opened read-only, a Windows handle that is 0, or a
@@ -85,7 +92,9 @@ execute the compiled program during a build.
 writes `error: <message>` and a usage line to standard error and exits with
 status 2. Usage errors are: no subcommand or arguments; an unknown subcommand;
 an unknown option; a missing value for `-o`; an unknown value for
-`--error-format`; zero or more than one input path; a second `-o` or
+`--error-format`; an unknown value for `--edition`, a bare `--edition`
+without `=value`, or a repeated `--edition`; zero or more than one input
+path; a second `-o` or
 `--error-format`; `--` followed by anything other than one path; an argument
 that is not valid UTF-8; and an argument after `--help` or `--version`. A path
 beginning with `-` is not accepted in M1. An error line is `error: <message>`
@@ -183,7 +192,8 @@ the system linker may vary.
 **REQ-089.** M1 has no incremental mode, no `reef run`, no JIT, no
 optimisation flags, no cross-compilation flags, and no environment variables
 that change compilation. Unrecognised options are usage errors rather than
-being ignored.
+being ignored. The only option beyond `-o` and `--error-format` is
+`--edition=m1|m2`, documented under `REQ-080`.
 
 ## Reproducing in CI
 

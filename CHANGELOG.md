@@ -10,6 +10,19 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 03, edition selection: `reef build` accepts
+  `--edition=m1|m2`, one explicit language profile per invocation
+  (`compiler/src/edition.rs`, `Edition::M1` default, `Edition::M2` for
+  the profile of RFC 0008). RFC 0008 was accepted by the owner on
+  2026-12-29 without a comment period because no external users depend on
+  the project; the RFC index and `docs/spec/cli.md` (`REQ-080`,
+  `REQ-085`, `REQ-089`) record the option, and the usage line and help
+  text now name it. Both profiles share the frozen M1 front end, so
+  `--edition=m2` currently changes no diagnostic or output. Unknown,
+  empty, bare or repeated values are usage errors. New tests cover the
+  accepted values before and after the input path and each usage error;
+  `conformance.md` traces them to `REQ-085` and `REQ-089`.
+
 - M2 step 03, source trivia (first slice): `compiler/src/lexer.rs` adds
   `TriviaKind` (`Whitespace`, `LineComment`), `Trivia { kind, span }` and
   `Lexed { tokens, trivia }`, and `lex_with_trivia(source)` returns the

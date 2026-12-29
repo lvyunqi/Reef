@@ -19,7 +19,7 @@ fn main() {
 ```
 
 The [hello fixture](compiler/tests/fixtures/hello.rf) exercises this program.
-The M1 command is `reef build <file.rf> [-o <output>] [--error-format=text|json]`.
+The M1 command is `reef build <file.rf> [-o <output>] [--error-format=text|json] [--edition=m1|m2]`.
 
 ## Documentation
 

@@ -1,11 +1,11 @@
 # RFC 0008: M2 library and client contract
 
-- **Status:** Draft
+- **Status:** Accepted
 - **Author:** mryunqi (@lvyunqi)
 - **Created:** 2026-12-28
 - **Supersedes:** None
 - **Superseded by:** None
-- **Decision:** Pending
+- **Decision:** Accepted 2026-12-29 by the owner.
 - **Discussion:** [#394](https://github.com/lvyunqi/Reef/issues/394)
 
 ## Summary
@@ -181,5 +181,10 @@ requires a separate compatibility decision.
 
 ## Decision
 
-Pending owner review. Record the date, decision, rationale, accepted scope
-and outstanding dependencies here after the comment period.
+Accepted 2026-12-29 by the owner, who took the decision without waiting for
+the comment period because no external users depend on the project yet. The
+acceptance adopts the workload and evidence requirements above; syntax,
+diagnostic codes, memory rules and public commands stay subject to their own
+recorded decisions (RFC 0005 to RFC 0007 and the design 0004 decision list).
+The default edition stays M1, and M2 is selected explicitly with
+`--edition=m2` as recorded in [cli.md](../spec/cli.md) `REQ-080`.
