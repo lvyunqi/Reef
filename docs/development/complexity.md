@@ -30,13 +30,13 @@ below describe the current tree exactly.
 
 ## Baseline
 
-Recorded at commit `437a0ea` (`main`), 2026-12-29, with the script above:
+Recorded at commit `357a102` (`main`), 2026-12-29, with the script above:
 
 | Metric | Value |
 | --- | ---: |
 | Files | 29 |
-| Lines | 22,761 |
-| Functions | 707 |
+| Lines | 22,888 |
+| Functions | 713 |
 | Functions at or over 100 lines | 3 |
 
 ### Files by size
@@ -50,25 +50,25 @@ Recorded at commit `437a0ea` (`main`), 2026-12-29, with the script above:
 | `parser/argument_help.rs` | 1,911 | 53 | 93 | 0 |
 | `sema/check/operator_diagnostic.rs` | 1,315 | 31 | 94 | 0 |
 | `sema/check/diagnostic.rs` | 1,211 | 30 | 98 | 0 |
-| `sema/check/checker.rs` | 1,194 | 42 | 88 | 0 |
-| `parser/mod.rs` | 1,146 | 43 | 95 | 0 |
+| `sema/check/checker.rs` | 1,210 | 42 | 88 | 0 |
+| `parser/mod.rs` | 1,170 | 45 | 95 | 0 |
 | `lexer.rs` | 966 | 29 | 83 | 0 |
 | `sema/check/main_signature.rs` | 799 | 27 | 92 | 0 |
 | `sema/check/operand_context.rs` | 645 | 17 | 73 | 0 |
-| `diag.rs` | 612 | 24 | 35 | 0 |
+| `diag.rs` | 618 | 24 | 35 | 0 |
 | `driver.rs` | 577 | 21 | 83 | 0 |
-| `sema/check.rs` | 509 | 12 | 89 | 0 |
-| `parser/expressions.rs` | 459 | 12 | 84 | 0 |
+| `sema/check.rs` | 527 | 13 | 91 | 0 |
+| `parser/expressions.rs` | 471 | 12 | 96 | 0 |
 | `sema/check/binding_use.rs` | 450 | 12 | 77 | 0 |
-| `parser/statements.rs` | 425 | 13 | 80 | 0 |
+| `parser/statements.rs` | 447 | 14 | 80 | 0 |
 | `sema/check/flow.rs` | 377 | 10 | 87 | 0 |
 | `ast.rs` | 285 | 2 | 17 | 0 |
 | `hir.rs` | 281 | 5 | 17 | 0 |
 | `source.rs` | 187 | 9 | 31 | 0 |
 | `parser/arguments.rs` | 155 | 3 | 69 | 0 |
-| `sema/check/declaration_diagnostic.rs` | 66 | 5 | 13 | 0 |
+| `sema/check/declaration_diagnostic.rs` | 91 | 7 | 13 | 0 |
 | `sema/check/scope.rs` | 64 | 6 | 7 | 0 |
-| `edition.rs` | 53 | 3 | 9 | 0 |
+| `edition.rs` | 57 | 3 | 9 | 0 |
 | `main.rs` | 42 | 3 | 13 | 0 |
 | `lib.rs` | 29 | 0 | 0 | 0 |
 | `sema/mod.rs` | 13 | 0 | 0 | 0 |
