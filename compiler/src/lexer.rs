@@ -960,7 +960,7 @@ mod tests {
         assert_eq!(last_crlf.kind, TriviaKind::Whitespace);
         assert_eq!(last_crlf.span.len(), 2);
         // A trivia-free source has tokens only.
-        let bare = lex_with_trivia("let x=1;").expect("bare source lexes");
+        let bare = lex_with_trivia("x=1;").expect("bare source lexes");
         assert!(bare.trivia.is_empty());
     }
 }
