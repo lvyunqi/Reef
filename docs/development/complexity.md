@@ -30,13 +30,13 @@ below describe the current tree exactly.
 
 ## Baseline
 
-Recorded at commit `357a102` (`main`), 2026-12-29, with the script above:
+Recorded at commit `606f8c2` (`main`), 2026-12-30, with the script above:
 
 | Metric | Value |
 | --- | ---: |
 | Files | 29 |
-| Lines | 22,888 |
-| Functions | 713 |
+| Lines | 24,772 |
+| Functions | 758 |
 | Functions at or over 100 lines | 3 |
 
 ### Files by size
@@ -44,31 +44,31 @@ Recorded at commit `357a102` (`main`), 2026-12-29, with the script above:
 | File | Lines | Functions | Longest function | Long functions |
 | --- | ---: | ---: | ---: | ---: |
 | `link.rs` | 2,609 | 77 | 181 | 3 |
-| `codegen.rs` | 2,496 | 96 | 95 | 0 |
-| `parser/eof.rs` | 1,971 | 74 | 88 | 0 |
-| `sema/check/name_diagnostic.rs` | 1,914 | 48 | 93 | 0 |
-| `parser/argument_help.rs` | 1,911 | 53 | 93 | 0 |
+| `codegen.rs` | 2,725 | 101 | 95 | 0 |
+| `parser/eof.rs` | 2,077 | 76 | 88 | 0 |
+| `parser/argument_help.rs` | 2,005 | 55 | 89 | 0 |
+| `sema/check/name_diagnostic.rs` | 2,000 | 49 | 93 | 0 |
+| `sema/check/checker.rs` | 1,541 | 48 | 88 | 0 |
+| `sema/check/diagnostic.rs` | 1,424 | 38 | 98 | 0 |
 | `sema/check/operator_diagnostic.rs` | 1,315 | 31 | 94 | 0 |
-| `sema/check/diagnostic.rs` | 1,211 | 30 | 98 | 0 |
-| `sema/check/checker.rs` | 1,210 | 42 | 88 | 0 |
-| `parser/mod.rs` | 1,170 | 45 | 95 | 0 |
-| `lexer.rs` | 966 | 29 | 83 | 0 |
-| `sema/check/main_signature.rs` | 799 | 27 | 92 | 0 |
+| `parser/mod.rs` | 1,200 | 46 | 95 | 0 |
+| `lexer.rs` | 1,008 | 31 | 83 | 0 |
+| `sema/check/main_signature.rs` | 864 | 29 | 89 | 0 |
+| `diag.rs` | 772 | 27 | 41 | 0 |
 | `sema/check/operand_context.rs` | 645 | 17 | 73 | 0 |
-| `diag.rs` | 618 | 24 | 35 | 0 |
+| `sema/check/flow.rs` | 610 | 16 | 83 | 0 |
+| `parser/statements.rs` | 596 | 18 | 80 | 0 |
 | `driver.rs` | 577 | 21 | 83 | 0 |
-| `sema/check.rs` | 527 | 13 | 91 | 0 |
-| `parser/expressions.rs` | 471 | 12 | 96 | 0 |
-| `sema/check/binding_use.rs` | 450 | 12 | 77 | 0 |
-| `parser/statements.rs` | 447 | 14 | 80 | 0 |
-| `sema/check/flow.rs` | 377 | 10 | 87 | 0 |
-| `ast.rs` | 285 | 2 | 17 | 0 |
-| `hir.rs` | 281 | 5 | 17 | 0 |
+| `sema/check.rs` | 535 | 13 | 91 | 0 |
+| `sema/check/binding_use.rs` | 523 | 14 | 90 | 0 |
+| `parser/expressions.rs` | 498 | 13 | 96 | 0 |
+| `ast.rs` | 307 | 2 | 17 | 0 |
+| `hir.rs` | 295 | 5 | 17 | 0 |
 | `source.rs` | 187 | 9 | 31 | 0 |
 | `parser/arguments.rs` | 155 | 3 | 69 | 0 |
 | `sema/check/declaration_diagnostic.rs` | 91 | 7 | 13 | 0 |
+| `edition.rs` | 65 | 3 | 9 | 0 |
 | `sema/check/scope.rs` | 64 | 6 | 7 | 0 |
-| `edition.rs` | 57 | 3 | 9 | 0 |
 | `main.rs` | 42 | 3 | 13 | 0 |
 | `lib.rs` | 29 | 0 | 0 | 0 |
 | `sema/mod.rs` | 13 | 0 | 0 | 0 |
