@@ -348,4 +348,8 @@ comma stay rejected, and the M1 edition keeps its `E0201` diagnostics. The
 rule lives in the parser behind the edition, and
 `tests/cli.rs::edition_option_selects_a_profile` plus
 `parser::tests::m2_edition_accepts_one_trailing_comma_in_lists` pair the M2
-acceptance with the M1 control.
+acceptance with the M1 control. The M2 value expressions also share one
+evaluation rule: a value `if` evaluates its condition once and only the
+selected branch, and a value block evaluates its statements and tail once
+(`tests/e2e.rs::m2_if_expression_evaluates_once_in_taken_and_skipped_paths`,
+`tests/e2e.rs::m2_value_blocks_evaluate_and_yield_their_tail`).
