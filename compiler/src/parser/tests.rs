@@ -5084,3 +5084,129 @@ fn tail_m2(source: &str) -> String {
     let body = &program.functions[0].body;
     show(body.tail.as_ref().expect("function should have a tail"))
 }
+
+// Under the M2 edition a value-returning call cut off at end of file cannot be
+// completed into a discarded statement, so the end-of-file help names printing
+// its result rather than only closing the list (REQ-072, RFC 0007 REQ-002).
+// The M1 edition keeps its unchanged completion and append action.
+#[test]
+fn m2_eof_help_consumes_a_value_returning_call() {
+    // A zero-parameter value call in a statement position: the closing edit
+    // alone would leave E1112, so no mechanical append is recorded and the
+    // help names the consuming statement.
+    let source = "fn one() -> Int { 1 }\nfn main() { one(";
+    let d = parse_m2(source).expect_err("M2 should reject the cut-off call");
+    assert_eq!(d.code, codes::E0201, "{}", d.help);
+    assert!(
+        d.help
+            .contains("print its `Int` result in a statement `print(one(...));`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        d.repairs().is_empty(),
+        "M2 withheld the append: {:?}",
+        d.repairs()
+    );
+    assert!(m2_error("fn one() -> Int { 1 }\nfn main() { print(one()); }").is_none());
+    // The M1 control keeps its append and short help unchanged.
+    let d = parse(&lex(source).expect("M1 lexes")).expect_err("M1 rejects the cut-off call");
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: "); }".to_string()
+        }]
+    );
+    assert!(
+        d.help
+            .contains("add `)` to close the argument list, because the call takes no arguments"),
+        "{}",
+        d.help
+    );
+    assert!(checks(&d.repairs()[0].apply(source)));
+
+    // A value callee that still owes an argument: the missing argument plus
+    // the closing and consuming step.
+    let source = "fn id(x: Int) -> Int { x }\nfn main() { id(1";
+    let d = parse_m2(source).expect_err("M2 should reject the cut-off call");
+    assert!(
+        d.help
+            .contains("print its `Int` result in a statement `print(id(...));`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        d.help
+            .contains("close the remaining open blocks or parentheses with `;` and `}`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        d.repairs().is_empty(),
+        "M2 withheld the append: {:?}",
+        d.repairs()
+    );
+    assert!(m2_error("fn id(x: Int) -> Int { x }\nfn main() { print(id(1)); }").is_none());
+
+    // A trailing comma on a value call in a statement position names the
+    // same consuming step.
+    let source = "fn id(x: Int) -> Int { x }\nfn main() { id(1,";
+    let d = parse_m2(source).expect_err("M2 should reject the trailing comma");
+    assert!(
+        d.help
+            .contains("print its `Int` result in a statement `print(id(...));`"),
+        "{}",
+        d.help
+    );
+    assert!(m2_error("fn id(x: Int) -> Int { x }\nfn main() { print(id(1)); }").is_none());
+
+    // A unit callee in the same position needs no consuming step; the append
+    // stays available under M2.
+    let source = "fn log() { }\nfn main() { log(";
+    let d = parse_m2(source).expect_err("M2 should reject the cut-off call");
+    assert!(!d.help.contains("print its"), "{}", d.help);
+    assert!(
+        !d.repairs().is_empty(),
+        "a unit call keeps the append under M2"
+    );
+
+    // A value call as the tail expression of `main`: the call stays the tail
+    // and printing it is named.
+    let d = parse_m2("fn one() -> Int { 1 }\nfn main() { one()")
+        .expect_err("M2 should reject the open block");
+    assert!(
+        d.help
+            .contains("print the call's `Int` result with `print(one(...))`"),
+        "{}",
+        d.help
+    );
+    assert!(m2_error("fn one() -> Int { 1 }\nfn main() { print(one()) }").is_none());
+    // The same tail inside a unit function.
+    let d = parse_m2("fn one() -> Int { 1 }\nfn helper() { one()")
+        .expect_err("M2 should reject the open block");
+    assert!(
+        d.help
+            .contains("print the call's `Int` result with `print(one(...))`"),
+        "{}",
+        d.help
+    );
+    // A value call as the tail of a value-returning function names printing
+    // it before the tail value.
+    let d = parse_m2("fn one() -> Int { 1 }\nfn f() -> Int { one()")
+        .expect_err("M2 should reject the open block");
+    assert!(
+        d.help
+            .contains("print its `Int` result in a statement `print(one(...));`"),
+        "{}",
+        d.help
+    );
+    // The M1 control keeps its existing wording.
+    let d = parse(&lex("fn one() -> Int { 1 }\nfn main() { one()").expect("M1 lexes"))
+        .expect_err("M1 rejects the open block");
+    assert!(
+        d.help
+            .contains("write `;` after the call and close the block with `}`"),
+        "{}",
+        d.help
+    );
+}

@@ -974,15 +974,16 @@ impl Checker<'_> {
         let params: Vec<HType> = declared.params.iter().map(|p| ast_type(p.ty)).collect();
         if params.len() != args.len() {
             let callee_return = function_return_type(declared);
-            return Err(wrong_argument_count(
-                callee_loc,
+            return Err(wrong_argument_count(WrongArgumentCall {
+                location: callee_loc,
                 name,
-                params.len(),
-                args.len(),
-                self.context,
+                expected: params.len(),
+                found: args.len(),
+                context: self.context,
                 callee_return,
-                self.parenthesised,
-            ));
+                parenthesised: self.parenthesised,
+                edition: self.edition,
+            }));
         }
         let callee_return = function_return_type(declared);
         let mut checked = Vec::with_capacity(args.len());

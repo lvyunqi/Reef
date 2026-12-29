@@ -6186,3 +6186,125 @@ fn m2_edition_makes_if_an_expression() {
         assert_eq!(d.code, codes::E0201, "{source:?}");
     }
 }
+
+// Under the M2 edition a discarded value is rejected with E1112, so an
+// E1103 whose fix would leave a value-returning call as a discarded
+// statement must name how to consume the result as well (REQ-072). The M1
+// edition keeps its shorter help, where a discarded statement accepts any
+// return type.
+#[test]
+fn m2_argument_count_help_names_consuming_a_value_result() {
+    // A discarded statement: fixing only the count would leave E1112.
+    let d = checked_m2("fn one(x: Int) -> Int { x }\nfn main() { one(); }")
+        .expect_err("M2 should reject the call with the wrong count");
+    assert_eq!(d.code, codes::E1103, "{}", d.help);
+    assert_eq!(d.location, Location::new(2, 13));
+    assert!(
+        d.help.contains("pass exactly 1 argument to `one`")
+            && d.help.contains("consume its `Int` result")
+            && d.help.contains("print it with `print(...)`"),
+        "{}",
+        d.help
+    );
+    assert!(checked_m2("fn one(x: Int) -> Int { x }\nfn main() { print(one(1)); }").is_ok());
+    assert!(
+        checked_m2("fn one(x: Int) -> Int { x }\nfn main() { let y = one(1); print(y); }").is_ok()
+    );
+    // A Bool result is named as such.
+    let d = checked_m2("fn flag(x: Int) -> Bool { x == 0 }\nfn main() { flag(); }")
+        .expect_err("M2 should reject the call with the wrong count");
+    assert_eq!(d.code, codes::E1103, "{}", d.help);
+    assert!(d.help.contains("consume its `Bool` result"), "{}", d.help);
+    // A unit callee needs no consuming step under M2 either.
+    let d = checked_m2("fn log(x: Int) { }\nfn main() { log(); }")
+        .expect_err("M2 should reject the call with the wrong count");
+    assert_eq!(d.code, codes::E1103, "{}", d.help);
+    assert!(!d.help.contains("consume its"), "{}", d.help);
+    // The M1 control keeps the count-only help and accepts the discarded
+    // value.
+    let d = err("fn one(x: Int) -> Int { x }\nfn main() { one(); }");
+    assert_eq!(d.code, codes::E1103);
+    assert_eq!(d.help, "pass exactly 1 argument to `one`.");
+    assert!(checked("fn one(x: Int) -> Int { x }\nfn main() { one(1); }").is_ok());
+
+    // A unit function tail: under M2 the value result cannot become a
+    // discarded tail statement, so the help names printing it.
+    let d = checked_m2("fn n(x: Int) -> Int { x }\nfn u() { n() }\nfn main() { }")
+        .expect_err("M2 should reject the call with the wrong count");
+    assert_eq!(d.code, codes::E1103, "{}", d.help);
+    assert!(
+        d.help.contains("pass exactly 1 argument to `n`")
+            && d.help
+                .contains("print its `Int` result in a statement `print(n(...));` instead")
+            && d.help.contains("cannot be a unit tail")
+            && d.help.contains("does not allow it to be discarded"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked_m2("fn n(x: Int) -> Int { x }\nfn u() { print(n(1)); }\nfn main() { }").is_ok()
+    );
+    // A `main` tail is the same position.
+    let d = checked_m2("fn n(x: Int) -> Int { x }\nfn main() { n() }")
+        .expect_err("M2 should reject the call with the wrong count");
+    assert_eq!(d.code, codes::E1103, "{}", d.help);
+    assert!(
+        d.help
+            .contains("print its `Int` result in a statement `print(n(...));` instead"),
+        "{}",
+        d.help
+    );
+    // The M1 control keeps its statement-move wording for the unit tail.
+    let d = err("fn n(x: Int) -> Int { x }\nfn u() { n() }\nfn main() { }");
+    assert_eq!(d.code, codes::E1103);
+    assert!(
+        d.help.contains(
+            "pass exactly 1 argument to `n` and call it as a statement `n(...);` instead"
+        ) && d.help.contains("cannot be a unit tail"),
+        "{}",
+        d.help
+    );
+    assert!(checked("fn n(x: Int) -> Int { x }\nfn u() { n(1); }\nfn main() { }").is_ok());
+
+    // A `return` operand in a unit function: the value-returning call
+    // cannot move to a bare statement under M2, so printing it is named.
+    let d = checked_m2("fn g(x: Int) -> Int { x }\nfn main() { return g(); }")
+        .expect_err("M2 should reject the call with the wrong count");
+    assert_eq!(d.code, codes::E1103, "{}", d.help);
+    assert!(
+        d.help.contains(
+            "print its `Int` result in a statement `print(g(...));` before a bare `return;`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(checked_m2("fn g(x: Int) -> Int { x }\nfn main() { print(g(1)); return; }").is_ok());
+    // A `return` operand of another type in a value function names printing
+    // first too.
+    let d =
+        checked_m2("fn g(x: Int) -> Bool { true }\nfn f() -> Int { return g(); }\nfn main() { }")
+            .expect_err("M2 should reject the call with the wrong count");
+    assert_eq!(d.code, codes::E1103, "{}", d.help);
+    assert!(
+        d.help.contains(
+            "print its `Bool` result in a statement first, then return a value of type `Int`"
+        ),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked_m2(
+            "fn g(x: Int) -> Bool { true }\nfn f() -> Int { print(g(1)); return 0; }\nfn main() { }"
+        )
+        .is_ok()
+    );
+    // The M1 control keeps the statement-move wording.
+    let d = err("fn g(x: Int) -> Int { x }\nfn main() { return g(); }");
+    assert_eq!(d.code, codes::E1103);
+    assert!(
+        d.help
+            .contains("call it as a statement `g(...);` before a bare `return;`"),
+        "{}",
+        d.help
+    );
+}

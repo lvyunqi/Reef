@@ -1692,15 +1692,29 @@ fn wrong_argument_operand_same(
     (help, names_sibling)
 }
 
-pub(super) fn wrong_argument_count(
-    location: &Location,
-    name: &str,
-    expected: usize,
-    found: usize,
-    context: Context,
-    callee_return: HType,
-    parenthesised: bool,
-) -> Diagnostic {
+/// The call facts one `E1103` at a wrong argument count is built from.
+pub(super) struct WrongArgumentCall<'a> {
+    pub(super) location: &'a Location,
+    pub(super) name: &'a str,
+    pub(super) expected: usize,
+    pub(super) found: usize,
+    pub(super) context: Context,
+    pub(super) callee_return: HType,
+    pub(super) parenthesised: bool,
+    pub(super) edition: Edition,
+}
+
+pub(super) fn wrong_argument_count(call: WrongArgumentCall<'_>) -> Diagnostic {
+    let WrongArgumentCall {
+        location,
+        name,
+        expected,
+        found,
+        context,
+        callee_return,
+        parenthesised,
+        edition,
+    } = call;
     let plural = if expected == 1 { "" } else { "s" };
     // Set by an arm whose help names replacing the other operand or both
     // operands of an enclosing comparison; later steps read the fact.
@@ -1718,7 +1732,7 @@ pub(super) fn wrong_argument_count(
             names_sibling = sibling;
             help
         }
-        _ => wrong_argument_count_help(name, expected, plural, callee_return, context),
+        _ => wrong_argument_count_help(name, expected, plural, callee_return, context, edition),
     };
     let help = if parenthesised {
         format!(
@@ -1743,24 +1757,44 @@ pub(super) fn wrong_argument_count(
 
 /// Help wording for a wrong argument count at a control-flow position
 /// (return, a function tail or a condition).
+///
+/// Under the M2 edition a statement cannot discard the non-unit result of a
+/// call (RFC 0007 REQ-002), so a step that would move a value-returning call
+/// to a statement instead names printing or binding its result.
 fn wrong_argument_count_control_help(
     name: &str,
     expected: usize,
     plural: &str,
     callee_return: HType,
     context: Context,
+    edition: Edition,
 ) -> Option<String> {
+    let m2_value = edition == Edition::M2 && callee_return != HType::Unit;
     match context {
         Context::Return(needed) => Some({
             if needed == HType::Unit {
                 // A unit function cannot return a call at all: after fixing
-                // the argument count, `return g();` would be E1105.
-                format!(
-                    "pass exactly {expected} argument{plural} to `{name}` and call it as a statement `{name}(...);` before a bare `return;`, because a unit function cannot return a value."
-                )
+                // the argument count, `return g();` would be E1105. Under M2
+                // a value-returning call also cannot stay a bare statement.
+                if m2_value {
+                    format!(
+                        "pass exactly {expected} argument{plural} to `{name}` and print its `{}` result in a statement `print({name}(...));` before a bare `return;`, because a unit function cannot return a value and the M2 edition does not allow its result to be discarded.",
+                        callee_return.name()
+                    )
+                } else {
+                    format!(
+                        "pass exactly {expected} argument{plural} to `{name}` and call it as a statement `{name}(...);` before a bare `return;`, because a unit function cannot return a value."
+                    )
+                }
             } else if callee_return == needed {
                 format!(
                     "pass exactly {expected} argument{plural} to `{name}` and return its `{}` result.",
+                    needed.name()
+                )
+            } else if m2_value {
+                format!(
+                    "pass exactly {expected} argument{plural} to `{name}` and print its `{}` result in a statement first, then return a value of type `{}`.",
+                    callee_return.name(),
                     needed.name()
                 )
             } else {
@@ -1772,10 +1806,23 @@ fn wrong_argument_count_control_help(
         }),
         Context::Tail(tail) => Some({
             if tail == HType::Unit {
-                format!("pass exactly {expected} argument{plural} to `{name}`.")
+                if m2_value {
+                    format!(
+                        "pass exactly {expected} argument{plural} to `{name}` and print its `{}` result in a statement first, because the M2 edition does not allow its result to be discarded.",
+                        callee_return.name()
+                    )
+                } else {
+                    format!("pass exactly {expected} argument{plural} to `{name}`.")
+                }
             } else if callee_return == tail {
                 format!(
                     "pass exactly {expected} argument{plural} to `{name}` and use its `{}` result as the tail value.",
+                    tail.name()
+                )
+            } else if m2_value {
+                format!(
+                    "pass exactly {expected} argument{plural} to `{name}` and print its `{}` result in a statement first, then give the function a tail value of type `{}`.",
+                    callee_return.name(),
                     tail.name()
                 )
             } else {
@@ -1815,7 +1862,9 @@ fn wrong_argument_count_value_help(
     plural: &str,
     callee_return: HType,
     context: Context,
+    edition: Edition,
 ) -> Option<String> {
+    let m2_value = edition == Edition::M2 && callee_return != HType::Unit;
     match context {
         Context::ExpectedInit(needed) if needed != HType::Unit => Some({
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
@@ -1883,32 +1932,69 @@ fn wrong_argument_count_value_help(
         // surrounding position: an operand with the wrong type would still
         // fail the operator after the count is fixed, and the outer position
         // still needs its edit.
-        Context::Expected(HType::Unit) => Some({
-            let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            if callee_return == HType::Unit {
-                format!("{call}.")
-            } else {
-                format!(
-                    "{call} and call it as a statement `{name}(...);` instead, because its `{}` result cannot be a unit tail.",
-                    callee_return.name()
-                )
-            }
-        }),
-        // A discarded statement accepts any return type, and a value
-        // position accepts any value type, so fixing the count is enough.
+        Context::Expected(HType::Unit) => Some(wrong_argument_unit_tail_help(
+            name,
+            expected,
+            plural,
+            callee_return,
+            m2_value,
+        )),
+        // A discarded statement accepts any return type under M1 (the M2
+        // discard rule adds its own step in `wrong_argument_count_help`),
+        // and a value position accepts any value type, so fixing the count
+        // is enough.
         _ => None,
     }
 }
 
+/// Help wording for a wrong argument count at a unit tail (`main`, a unit
+/// function, or a value `if` branch): under M2 a value-returning call cannot
+/// stay a statement either, so the step names printing the result.
+fn wrong_argument_unit_tail_help(
+    name: &str,
+    expected: usize,
+    plural: &str,
+    callee_return: HType,
+    m2_value: bool,
+) -> String {
+    let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+    if callee_return == HType::Unit {
+        format!("{call}.")
+    } else if m2_value {
+        format!(
+            "{call} and print its `{}` result in a statement `print({name}(...));` instead, because its result cannot be a unit tail and the M2 edition does not allow it to be discarded.",
+            callee_return.name()
+        )
+    } else {
+        format!(
+            "{call} and call it as a statement `{name}(...);` instead, because its `{}` result cannot be a unit tail.",
+            callee_return.name()
+        )
+    }
+}
+
 /// Help wording for a wrong argument count at any other position.
+///
+/// Under the M2 edition a discarded call whose result is a non-unit value is
+/// rejected after its argument count is fixed (RFC 0007 REQ-002), so the
+/// help names the discard edit too instead of only the count fix.
 fn wrong_argument_count_help(
     name: &str,
     expected: usize,
     plural: &str,
     callee_return: HType,
     context: Context,
+    edition: Edition,
 ) -> String {
-    wrong_argument_count_control_help(name, expected, plural, callee_return, context)
-        .or_else(|| wrong_argument_count_value_help(name, expected, plural, callee_return, context))
+    if edition == Edition::M2 && context == Context::Discarded && callee_return != HType::Unit {
+        return format!(
+            "pass exactly {expected} argument{plural} to `{name}` and consume its `{}` result: bind it with `let`, print it with `print(...)`, or remove the statement.",
+            callee_return.name()
+        );
+    }
+    wrong_argument_count_control_help(name, expected, plural, callee_return, context, edition)
+        .or_else(|| {
+            wrong_argument_count_value_help(name, expected, plural, callee_return, context, edition)
+        })
         .unwrap_or_else(|| format!("pass exactly {expected} argument{plural} to `{name}`."))
 }
