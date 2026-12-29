@@ -353,6 +353,110 @@ fn parameter_assignment_shadow() {
     assert!(!d.help.contains("shadows the parameter"), "{}", d.help);
 }
 
+// Under the M2 edition a `let` may not shadow a parameter (RFC 0007
+// REQ-005), so the M1 edit `let mut a = a;` would be rejected with E1009.
+// The E1106 help names an independent mutable local with a fresh name
+// instead, and applying that edit with the assignment target renamed passes
+// the M2 checker. The M1 edition keeps the shadowing wording unchanged.
+#[test]
+fn m2_parameter_assignment_names_a_fresh_local() {
+    // The reported example: the help names `remaining_mut`, not a shadow of
+    // `n`, and following the help passes the M2 checker.
+    let d = checked_m2("fn f(n: Int) -> Int { n = n - 1; n }\nfn main() { print(f(3)); }")
+        .expect_err("M2 should reject the assignment to the parameter");
+    assert_eq!(d.code, codes::E1106, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 23));
+    assert!(d.help.contains("`let mut n_mut = n;`"), "{}", d.help);
+    assert!(!d.help.contains("`let mut n = n;`"), "{}", d.help);
+    assert!(
+        d.help.contains("assign to `n_mut` instead of `n`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        d.reason
+            .contains("does not allow a `let` to shadow a parameter"),
+        "{}",
+        d.reason
+    );
+    let repaired = "fn f(n: Int) -> Int { let mut n_mut = n; n_mut = n_mut - 1; n_mut }\nfn main() { print(f(3)); }";
+    assert!(
+        checked_m2(repaired).is_ok(),
+        "the repaired program should pass M2: {:?}",
+        checked_m2(repaired).err()
+    );
+    // The M2 edit on a parameter in every position M1 handles.
+    for (source, local, repaired) in [
+        (
+            "fn f(a: Int) { a = 2; } fn main() { }",
+            "a_mut",
+            "fn f(a: Int) { let mut a_mut = a; a_mut = 2; } fn main() { }",
+        ),
+        (
+            "fn f(a: Int) { if a == 0 { a = 2; } } fn main() { }",
+            "a_mut",
+            "fn f(a: Int) { let mut a_mut = a; if a == 0 { a_mut = 2; } } fn main() { }",
+        ),
+        (
+            "fn f(a: Int) { while a > 0 { a = a - 1; } } fn main() { }",
+            "a_mut",
+            "fn f(a: Int) { let mut a_mut = a; while a > 0 { a_mut = a_mut - 1; } } fn main() { }",
+        ),
+    ] {
+        let d = checked_m2(source).expect_err("M2 should reject the parameter assignment");
+        assert_eq!(d.code, codes::E1106, "{source:?}");
+        assert!(
+            d.help.contains(&format!("`let mut {local} = a;`")),
+            "{source:?}: {}",
+            d.help
+        );
+        assert!(
+            checked_m2(repaired).is_ok(),
+            "the repaired M2 program should check: {repaired}: {:?}",
+            checked_m2(repaired).err()
+        );
+    }
+    // A name the function already mentions is skipped, so the suggested
+    // local never collides: `n_mut` is taken, so `n_mut2` is named.
+    let d = checked_m2(
+        "fn f(n: Int) -> Int { let n_mut = 1; n = n - 1; n + n_mut }\nfn main() { print(f(3)); }",
+    )
+    .expect_err("M2 should reject the parameter assignment");
+    assert_eq!(d.code, codes::E1106, "{}", d.help);
+    assert!(d.help.contains("`let mut n_mut2 = n;`"), "{}", d.help);
+    let repaired = "fn f(n: Int) -> Int { let mut n_mut2 = n; let n_mut = 1; n_mut2 = n_mut2 - 1; n_mut2 + n_mut }\nfn main() { print(f(3)); }";
+    assert!(
+        checked_m2(repaired).is_ok(),
+        "the repaired program should pass M2: {:?}",
+        checked_m2(repaired).err()
+    );
+    // The M1 edition keeps its shadowing wording and edit unchanged.
+    let d = err("fn f(n: Int) -> Int { n = n - 1; n }\nfn main() { print(f(3)); }");
+    assert_eq!(d.code, codes::E1106);
+    assert!(
+        d.help
+            .contains("`let mut n = n;` at the start of the function body"),
+        "{}",
+        d.help
+    );
+    assert!(
+        checked("fn f(n: Int) -> Int { let mut n = n; n = n - 1; n }\nfn main() { print(f(3)); }")
+            .is_ok()
+    );
+    // An assignment to a plain immutable binding under M2 keeps the M1 help:
+    // changing that binding to `let mut` does not shadow a parameter.
+    let d = checked_m2("fn main() { let a = 1; a = 2; }")
+        .expect_err("M2 rejects the immutable assignment");
+    assert_eq!(d.code, codes::E1106);
+    assert!(d.help.contains("`let mut a = ...;`"), "{}", d.help);
+    assert!(checked_m2("fn main() { let mut a = 1; a = 2; }").is_ok());
+    // A `let` that shadows the parameter is E1009 under M2 before the
+    // assignment to it is reached.
+    let d = checked_m2("fn f(a: Int) { let a = 1; a = 2; } fn main() { }")
+        .expect_err("M2 rejects the shadow");
+    assert_eq!(d.code, codes::E1009);
+}
+
 #[test]
 fn block_values_and_scopes() {
     assert!(checked("fn f() -> Int { 1 }\nfn main() { }").is_ok());
