@@ -253,6 +253,46 @@ fn edition_option_selects_a_profile() {
     } else {
         assert_driver_error(&semi_m1, "unsupported host");
     }
+
+    // The edition reaches the comparison rule too: `1 < 2 == true` builds
+    // under M1 as `(1 < 2) == true` and is rejected under M2 with E0206 at
+    // the second comparison operator.
+    let chained = write_source(
+        &dir,
+        "chained.rf",
+        "fn main() {\n    let x = 1 < 2 == true;\n    print(x);\n}\n",
+    );
+    let chained_m2 = reef(
+        &dir,
+        &["build", &chained, "--edition=m2", "-o", "chained.out"],
+    );
+    assert_eq!(
+        chained_m2.status, 1,
+        "M2 should reject a chained comparison"
+    );
+    assert!(
+        chained_m2.err().contains("error[E0206]"),
+        "{}",
+        chained_m2.err()
+    );
+    assert!(
+        chained_m2.err().contains("group the inner comparison"),
+        "{}",
+        chained_m2.err()
+    );
+    assert!(!dir.join("chained.out").exists());
+    let chained_m1 = reef(&dir, &["build", &chained, "-o", "chained.out"]);
+    if supported() {
+        assert_eq!(
+            chained_m1.status,
+            0,
+            "M1 keeps the left-associated comparison: {}",
+            chained_m1.err()
+        );
+        assert_eq!(run_program(&dir.join("chained.out")).out(), "true\n");
+    } else {
+        assert_driver_error(&chained_m1, "unsupported host");
+    }
 }
 
 /// Asserts that `run` built `output` successfully: on the supported host the

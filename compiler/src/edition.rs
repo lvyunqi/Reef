@@ -5,9 +5,10 @@
 //! the edition adopted by [RFC 0008](../../docs/rfcs/0008-m2-library-and-client.md).
 //! Profiles share every stage until an M2 rule with its own recorded decision
 //! changes one: today the parser accepts one trailing comma in a parameter or
-//! argument list under M2 (RFC 0007 REQ-006) and requires the semicolon on
+//! argument list under M2 (RFC 0007 REQ-006), requires the semicolon on
 //! `return`, `break` and `continue` directly before `}` (REQ-003), and
-//! every M1 input keeps its M1 diagnostics and output.
+//! rejects a comparison directly inside another comparison (REQ-004,
+//! `E0206`); every M1 input keeps its M1 diagnostics and output.
 
 /// The language profile a build runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

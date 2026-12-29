@@ -123,6 +123,18 @@ impl Parser<'_> {
                 break;
             }
             let op_loc = self.peek().location;
+            // The M2 edition rejects a comparison operator that is a direct
+            // operand of another comparison operator without grouping
+            // (RFC 0007 REQ-004): `a == b == c` and `a < b < c` need
+            // parentheses around the inner comparison. A parenthesised
+            // operand is an `ExprKind::Paren` and never reaches this check.
+            if self.edition == Edition::M2
+                && is_comparison_operator(op)
+                && let ExprKind::Binary { op: inner_op, .. } = &lhs.kind
+                && is_comparison_operator(*inner_op)
+            {
+                return Err(self.chained_comparison(op_loc));
+            }
             // The fold adds one level above the taller operand. The left
             // operand is complete, so its height counts toward the budget
             // here; the right operand is parsed one level deeper, where its

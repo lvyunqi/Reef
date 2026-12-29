@@ -84,11 +84,14 @@ block tail takes none. No automatic semicolon insertion and no line-based
 rule. The rule applies under `--edition=m2` only; M1 keeps accepting the
 omitted semicolon directly before `}`.
 
-**REQ-004 (draft).** A comparison operator MUST NOT be the direct operand of
-another comparison without explicit parentheses: `a == b == c`, `a < b < c`
-and `a < b == flag` are rejected, with a help that names the grouping or the
-`&&` form. A help that suggests duplicating an operand MUST NOT duplicate an
-expression with a call, because that would evaluate it twice.
+**REQ-004 (accepted for the M2 edition, 2026-12-29).** A comparison operator
+MUST NOT be the direct operand of another comparison without explicit
+parentheses: `a == b == c`, `a < b < c` and `a < b == flag` are rejected
+with `E0206` at the second comparison operator, with a help that names the
+grouping or the `&&` form. A help that suggests duplicating an operand MUST
+NOT duplicate an expression with a call, because that would evaluate it
+twice. The rule applies under `--edition=m2` only; the M1 edition keeps its
+left-associated comparisons and its `E1104` result for `a < b < c`.
 
 **REQ-005 (draft).** A `let` MUST NOT declare a name already bound in the
 same block or shadow a parameter; an inner block SHOULD warn when it shadows
@@ -271,9 +274,13 @@ names the RFCs that carry the accepted items (grammar, types, error
 handling, ownership).
 
 Accepted so far: REQ-003 (semicolon on `return`, `break` and
-`continue` before `}`) and REQ-006 (trailing comma) on 2026-12-29, under
+`continue` before `}`), REQ-004 (no chained comparison without
+parentheses, `E0206`) and REQ-006 (trailing comma) on 2026-12-29, under
 `--edition=m2` only, without a comment period because no external users
-depend on the project. REQ-003 rejects `return 1 }` under M2 with `E0201`
+depend on the project. REQ-004 rejects `a == b == c` under M2 with
+`E0206` at the second operator; `(a == b) == c` and `a == b && b == c`
+pass, and `tests/cli.rs::edition_option_selects_a_profile` pairs the two
+editions. REQ-003 rejects `return 1 }` under M2 with `E0201`
 at the `}` and its help names the insertion; the M1 edition keeps accepting
 it, and `tests/cli.rs::edition_option_selects_a_profile` pairs the two. The M2 edition accepts one trailing comma in a
 nonempty parameter list or call argument list; `f(,)` and a second trailing

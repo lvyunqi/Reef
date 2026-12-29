@@ -48,6 +48,9 @@ diagnostic_codes! {
     E0204,
     /// A function declares more parameters than the implementation limit.
     E0205,
+    /// A comparison operator is the direct operand of another comparison
+    /// operator without grouping (M2 edition).
+    E0206,
     /// Use of a variable name with no visible binding.
     E1001,
     /// Call of a name that is neither a declared function nor a visible

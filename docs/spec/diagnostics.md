@@ -357,7 +357,8 @@ introduced.
 
 ## Registry
 
-Codes in use in M1:
+Codes in use in the M1 specification; `E0206` is used only by the M2
+edition:
 
 | Code | Meaning | Reported at |
 | --- | --- | --- |
@@ -371,6 +372,7 @@ Codes in use in M1:
 | `E0203` | A `fn` definition appears inside a block | The `fn` keyword |
 | `E0204` | An expression, block, prefix operator, or binary fold nests past the implementation limit | The first token that would open the level past the limit |
 | `E0205` | A function declaration has more parameters than the implementation limit | The name of the first parameter past the limit |
+| `E0206` | A comparison operator is the direct operand of another comparison operator without parentheses (M2 edition only; see [`REQ-004`](../rfcs/0007-language-consistency-pass.md)) | The second comparison operator |
 | `E1001` | Use of a variable name with no visible binding (a declared function name is `E1008`, not `E1001`) | The name |
 | `E1002` | Call of a name that is neither a declared function nor a visible variable | The callee name |
 | `E1003` | Duplicate function name, or a function declared with the reserved builtin name `print` | The second function name, or the `print` name |
@@ -391,8 +393,10 @@ Codes in use in M1:
 | `E1110` | `break` or `continue` outside any loop | The keyword |
 | `E1111` | `print` is used where a value is required | The `print` keyword |
 
-Codes `E0106` to `E0199`, `E0206` to `E0999`, `E1112` to `E9999` are
-unassigned in M1 and reserved for future errors.
+Codes `E0106` to `E0199`, `E0207` to `E0999`, `E1112` to `E9999` are
+unassigned in M1 and reserved for future errors. `E0206` is used only
+under `--edition=m2`; the M1 edition keeps accepting `a == b == c` as two
+left-associated comparisons and rejecting `a < b < c` with `E1104`.
 
 **REQ-090.** In text output, a path that contains a backslash, a line feed
 (U+000A), or a carriage return (U+000D) is written with those characters as
