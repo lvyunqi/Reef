@@ -316,6 +316,93 @@ pub(super) struct ParamUses {
     pub(super) written: HashSet<String>,
 }
 
+/// Collects every name a block mentions or declares: variable reads, call
+/// callees, `let` bindings and assignment targets, including inside nested
+/// blocks and expressions. Used to choose a fresh local name for a help that
+/// must not collide with any name in the function.
+pub(super) fn collect_names(block: &ast::Block, names: &mut HashSet<String>) {
+    fn walk_expr(expr: &ast::Expr, names: &mut HashSet<String>) {
+        match &expr.kind {
+            ExprKind::Var { name, .. } => {
+                names.insert(name.clone());
+            }
+            ExprKind::Call { name, args, .. } => {
+                names.insert(name.clone());
+                for arg in args {
+                    walk_expr(arg, names);
+                }
+            }
+            ExprKind::Print { args, .. } => {
+                for arg in args {
+                    walk_expr(arg, names);
+                }
+            }
+            ExprKind::Paren(inner) => walk_expr(inner, names),
+            ExprKind::Unary { operand, .. } => walk_expr(operand, names),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                walk_expr(lhs, names);
+                walk_expr(rhs, names);
+            }
+            ExprKind::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, body) in branches {
+                    walk_expr(cond, names);
+                    collect_names(body, names);
+                }
+                if let Some(body) = else_block {
+                    collect_names(body, names);
+                }
+            }
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
+        }
+    }
+    fn walk_stmt(statement: &ast::Stmt, names: &mut HashSet<String>) {
+        match statement {
+            Stmt::Let { name, init, .. } => {
+                names.insert(name.clone());
+                walk_expr(init, names);
+            }
+            Stmt::Assign { name, value, .. } => {
+                names.insert(name.clone());
+                walk_expr(value, names);
+            }
+            Stmt::Expr { expr } => walk_expr(expr, names),
+            Stmt::Block(body) => collect_names(body, names),
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, body) in branches {
+                    walk_expr(cond, names);
+                    collect_names(body, names);
+                }
+                if let Some(body) = else_block {
+                    collect_names(body, names);
+                }
+            }
+            Stmt::While { cond, body } => {
+                walk_expr(cond, names);
+                collect_names(body, names);
+            }
+            Stmt::Loop { body } => collect_names(body, names),
+            Stmt::Return { value, .. } => {
+                if let Some(value) = value {
+                    walk_expr(value, names);
+                }
+            }
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        }
+    }
+    for statement in &block.statements {
+        walk_stmt(statement, names);
+    }
+    if let Some(tail) = &block.tail {
+        walk_expr(tail, names);
+    }
+}
+
 /// Collects the parameters a function body reads or writes while they are
 /// visible, so a signature-change help can name a replacement binding for
 /// each parameter the body still uses and make only the written ones

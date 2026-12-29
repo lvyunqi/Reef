@@ -1235,6 +1235,31 @@ pub(super) fn assign_to_immutable(location: &Location, name: &str, parameter: bo
     )
 }
 
+/// The M2 diagnostic for an assignment to a parameter (RFC 0007 REQ-005):
+/// the parameter itself can never be assigned, and a `let` that shadows it
+/// is `E1009`, so the edit declares an independent mutable local with a
+/// fresh name `local` at the start of the function body and assigns to that
+/// local instead. The name is chosen by the checker not to collide with any
+/// name in the function, so following the help does not produce another
+/// error (REQ-072).
+pub(super) fn assign_to_parameter_with_local(
+    location: &Location,
+    name: &str,
+    local: &str,
+) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1106,
+        *location,
+        format!("cannot assign to immutable variable `{name}`"),
+        format!(
+            "a parameter is immutable, and the M2 edition does not allow a `let` to shadow a parameter with `let mut {name} = {name};`."
+        ),
+        format!(
+            "declare a mutable local with a new name, `let mut {local} = {name};`, at the start of the function body, assign to `{local}` instead of `{name}`, and read `{local}` where the updated value is needed."
+        ),
+    )
+}
+
 pub(super) fn bare_return_in_value_function(
     location: &Location,
     return_type: HType,

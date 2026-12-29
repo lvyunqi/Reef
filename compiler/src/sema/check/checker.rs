@@ -91,6 +91,29 @@ impl Checker<'_> {
         None
     }
 
+    /// A local name for a help that must not collide with any name the
+    /// function uses or declares: `{name}_mut`, or the first numbered form
+    /// that is free.
+    fn fresh_local_name(&self, name: &str) -> String {
+        let mut names = HashSet::new();
+        collect_names(self.function_body, &mut names);
+        names.extend(self.names.keys().cloned());
+        for scope in &self.scopes {
+            names.extend(scope.keys().cloned());
+        }
+        let base = format!("{name}_mut");
+        if !names.contains(&base) {
+            return base;
+        }
+        for number in 2u32.. {
+            let candidate = format!("{base}{number}");
+            if !names.contains(&candidate) {
+                return candidate;
+            }
+        }
+        unreachable!("a fresh local name always exists")
+    }
+
     fn bind(&mut self, name: String, binding: Binding) {
         if let Some(scope) = self.scopes.last_mut() {
             scope.insert(name, binding);
@@ -222,6 +245,12 @@ impl Checker<'_> {
             });
         };
         if !binding.mutable {
+            if binding.parameter && self.edition == Edition::M2 {
+                // Under M2 a `let` may not shadow the parameter, so an
+                // independent mutable local with a fresh name is named.
+                let local = self.fresh_local_name(name);
+                return Err(assign_to_parameter_with_local(name_loc, name, &local));
+            }
             return Err(assign_to_immutable(name_loc, name, binding.parameter));
         }
         // The target name is written before its right-hand side is read.
