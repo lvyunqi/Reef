@@ -22,11 +22,15 @@ first line `usage: reef build <file.rf> [-o <output>] [--error-format=text|json]
 followed by `       reef --version` and `       reef --help`.
 `--edition=m1|m2` selects one language profile for the whole invocation:
 `m1` is the frozen M1 slice and is the default when the option is absent;
-`m2` selects the profile proposed by
-[RFC 0008](../rfcs/0008-m2-library-and-client.md). Until an M2 rule with its
-own recorded decision changes a stage, both profiles share the M1 front end
-and produce the same diagnostics and output. Any other value, a repeated
-option, or a bare `--edition` without `=value` is a usage error. Both exit with
+`m2` selects the M2 profile adopted by
+[RFC 0008](../rfcs/0008-m2-library-and-client.md). A stage keeps the M1 rule
+until an M2 rule has its own recorded decision: today the M2 edition accepts
+one trailing comma in a nonempty parameter list or call argument list
+([RFC 0007](../rfcs/0007-language-consistency-pass.md) `REQ-006`), so
+`fn f(a: Int,) {}` and `f(1,)` parse under `m2` and are rejected with
+`E0201` under `m1`; every other rule and every diagnostic is shared. Any
+other value, a repeated option, or a bare `--edition` without `=value` is a
+usage error. Both exit with
 status 0 when the text can be written; if standard output rejects the write or
 has an unusable descriptor or handle at the point the process starts (for
 example a descriptor opened read-only, a Windows handle that is 0, or a

@@ -431,13 +431,10 @@ fn compile(input: &str, output: &str, json: bool, edition: Edition) -> i32 {
 
 /// Runs the stages of the build pipeline in order and reports the outcome.
 ///
-/// The `Edition` argument is the profile selected for the whole invocation;
-/// today both profiles share the frozen M1 rules, so it changes no diagnostic
-/// or output until an M2 rule with its own recorded decision ships.
-fn pipeline(input: &str, output: &str, _edition: Edition) -> Outcome {
-    // Both profiles currently share the frozen M1 front end, so the selected
-    // edition changes no diagnostic or output yet; the command line has
-    // already rejected every value other than `m1` and `m2`.
+/// The `Edition` argument is the profile selected for the whole invocation:
+/// the parser reads it directly, and later stages keep the M1 rules until an
+/// M2 rule with its own recorded decision changes them.
+fn pipeline(input: &str, output: &str, edition: Edition) -> Outcome {
     guard_pipeline(|| {
         let source = match fs::read_to_string(input) {
             Ok(source) => source,
@@ -452,7 +449,7 @@ fn pipeline(input: &str, output: &str, _edition: Edition) -> Outcome {
             Ok(tokens) => tokens,
             Err(diagnostic) => return Outcome::Diagnostic(Box::new(diagnostic)),
         };
-        let program = match parser::parse(&tokens) {
+        let program = match parser::parse_with_edition(&tokens, edition) {
             Ok(program) => program,
             Err(diagnostic) => return Outcome::Diagnostic(Box::new(diagnostic)),
         };

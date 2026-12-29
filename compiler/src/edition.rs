@@ -2,10 +2,11 @@
 //!
 //! A build selects one explicit profile for the whole invocation. The M1
 //! profile is the frozen slice described by `docs/spec/`; the M2 profile is
-//! the edition proposed by [RFC 0008](../../docs/rfcs/0008-m2-library-and-client.md).
-//! Both profiles share the parser and checker until an M2 rule with its own
-//! recorded decision changes that stage, so selecting a profile currently
-//! changes no diagnostic or output.
+//! the edition adopted by [RFC 0008](../../docs/rfcs/0008-m2-library-and-client.md).
+//! Profiles share every stage until an M2 rule with its own recorded decision
+//! changes one: today the parser accepts one trailing comma in a parameter or
+//! argument list under M2 (RFC 0007 REQ-006), and every M1 input keeps its M1
+//! diagnostics and output.
 
 /// The language profile a build runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

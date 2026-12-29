@@ -10,6 +10,19 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 03, the first M2 language rule (RFC 0007 `REQ-006`, accepted
+  for the M2 edition on 2026-12-29): under `--edition=m2` the parser
+  accepts one trailing comma in a nonempty parameter list or call argument
+  list (`fn f(a: Int,) {}`, `f(1,)`, `print(1,)`), including the
+  declaration pre-scan the end-of-file completions read. The M1 edition
+  keeps rejecting the same sources with the unchanged `E0201` diagnostics;
+  an empty list (`f(,)`) and a second trailing comma stay rejected in both
+  editions. The CLI pipeline now passes the selected edition to the parser.
+  Tests pair each M2 acceptance with an M1 control, including a CLI build
+  that fails without the flag, fails with `--edition=m1` at the same
+  diagnostic and runs with `--edition=m2`. Docs: `docs/spec/cli.md`,
+  `docs/rfcs/0007-language-consistency-pass.md`, `docs/development/m2-delivery.md`.
+
 - M2 step 03, edition selection: `reef build` accepts
   `--edition=m1|m2`, one explicit language profile per invocation
   (`compiler/src/edition.rs`, `Edition::M1` default, `Edition::M2` for

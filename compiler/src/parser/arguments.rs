@@ -120,6 +120,12 @@ impl Parser<'_> {
                 if self.peek().kind == TokenKind::Eof {
                     return Err(self.trailing_comma_eof(args_len));
                 }
+                // The M2 edition accepts one trailing comma before `)`;
+                // the M1 edition keeps asking for the next argument.
+                if self.edition == Edition::M2 && self.peek().kind == TokenKind::RParen {
+                    self.bump();
+                    return Ok(false);
+                }
                 Ok(true)
             }
             TokenKind::RParen => {

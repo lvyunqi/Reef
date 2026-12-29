@@ -198,6 +198,31 @@ fn edition_option_selects_a_profile() {
         !dir.join("a.out").exists(),
         "a rejected option created a.out"
     );
+
+    // The edition reaches the parser: a trailing comma in a call argument
+    // list is rejected in the default M1 build and accepted with
+    // `--edition=m2`, and the same source stays rejected with `--edition=m1`.
+    let comma = write_source(&dir, "comma.rf", "fn main() {\n    print(1,);\n}\n");
+    let m1 = reef(&dir, &["build", &comma]);
+    assert_eq!(m1.status, 1, "M1 should reject a trailing comma");
+    assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
+    let m1_flag = reef(&dir, &["build", &comma, "--edition=m1"]);
+    assert_eq!(m1_flag.status, 1, "explicit M1 should reject it too");
+    assert_eq!(m1_flag.err(), m1.err());
+    let m2 = reef(&dir, &["build", &comma, "--edition=m2", "-o", "prog"]);
+    if supported() {
+        assert_eq!(
+            m2.status,
+            0,
+            "M2 should accept a trailing comma: {}",
+            m2.err()
+        );
+        assert_eq!(m2.out(), "");
+        assert_eq!(m2.err(), "");
+        assert_eq!(run_program(&dir.join("prog")).out(), "1\n");
+    } else {
+        assert_driver_error(&m2, "unsupported host");
+    }
 }
 
 /// Asserts that `run` built `output` successfully: on the supported host the

@@ -11,6 +11,19 @@ fn parse_err(source: &str) -> Diagnostic {
     parse(&tokens).expect_err("source should fail to parse")
 }
 
+/// Parses and checks `source` under the M2 edition, returning the first
+/// error when it is rejected.
+fn m2_error(source: &str) -> Option<Diagnostic> {
+    let tokens = match lex(source) {
+        Ok(tokens) => tokens,
+        Err(diagnostic) => return Some(diagnostic),
+    };
+    match parse_with_edition(&tokens, Edition::M2) {
+        Ok(program) => crate::sema::check(&program).err(),
+        Err(diagnostic) => Some(diagnostic),
+    }
+}
+
 /// Whether a completed source parses and passes the checker, so a test
 /// can show that a suggested end-of-file edit is legal end to end.
 fn checks(source: &str) -> bool {
@@ -4793,4 +4806,59 @@ fn enclosing_frame_steps_for_overfull_and_unit_calls() {
     assert!(checks(
         "fn u(x: Int) {} fn main() { u(1); u(0); u(0); let z: Bool = false; }"
     ));
+}
+
+// The M2 edition accepts one trailing comma in a nonempty parameter list and
+// in a call argument list, while the M1 edition keeps rejecting both with the
+// same E0201 a paired M1 control shows. A list that is empty or has a second
+// trailing comma stays rejected in both editions.
+#[test]
+fn m2_edition_accepts_one_trailing_comma_in_lists() {
+    // M2 accepts the trailing comma and the program checks.
+    for source in [
+        "fn f(a: Int,) -> Int { a }\nfn main() { print(f(1,)); }",
+        "fn take(x: Int, y: Bool,) { }\nfn main() { take(1, true,); }",
+        "fn main() { print(1,); }",
+        "fn main() { print(\"a\", 1,); }",
+    ] {
+        assert!(
+            m2_error(source).is_none(),
+            "M2 should accept {source:?}: {:?}",
+            m2_error(source)
+        );
+    }
+    // The same sources stay rejected in M1 at the same token, and the M1
+    // diagnostic text is unchanged.
+    for source in [
+        "fn f(a: Int,) -> Int { a }\nfn main() { print(f(1,)); }",
+        "fn take(x: Int, y: Bool,) { }\nfn main() { take(1, true,); }",
+        "fn main() { print(1,); }",
+    ] {
+        let d = parse_err(source);
+        assert_eq!(d.code, codes::E0201, "{source:?}: {}", d.help);
+        assert!(
+            d.help.contains("a parameter name") || d.help.contains("an expression"),
+            "{source:?}: {}",
+            d.help
+        );
+    }
+    // An empty list or a second trailing comma is rejected in both editions.
+    for source in [
+        "fn main() { print(,); }",
+        "fn f(a: Int,,) -> Int { a }\nfn main() { print(f(1,,)); }",
+        "fn main() { print(1,,); }",
+    ] {
+        let d = parse_err(source);
+        assert_eq!(d.code, codes::E0201, "{source:?}: {}", d.help);
+        assert_eq!(
+            m2_error(source).map(|error| error.code),
+            Some(codes::E0201),
+            "{source:?}"
+        );
+    }
+    // A list without a trailing comma is unchanged in M2.
+    assert_eq!(
+        m2_error("fn f(a: Int) -> Int { a }\nfn main() { print(f(1)); }").map(|error| error.code),
+        None
+    );
 }

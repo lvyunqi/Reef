@@ -93,9 +93,10 @@ same block or shadow a parameter; an inner block SHOULD warn when it shadows
 an outer binding. Reassignment requires `let mut`. Different functions may
 reuse names.
 
-**REQ-006 (draft).** Parameter lists and call argument lists accept a
-trailing comma; the same rule applies to future record, variant, array and
-`match` arm lists.
+**REQ-006 (accepted for the M2 edition, 2026-12-29).** Parameter lists and
+call argument lists accept one trailing comma; the same rule applies to
+future record, variant, array and `match` arm lists. The rule applies under
+`--edition=m2` only; M1 keeps rejecting a trailing comma with `E0201`.
 
 **REQ-007 (draft).** Integer types have fixed widths and named conversions:
 no implicit narrowing, no implicit signed/unsigned mixing, checked overflow
@@ -262,6 +263,17 @@ edit.
 
 ## Decision
 
-Pending. The owner decides each item separately or as a set, records the
-date and rationale here, and names the RFCs that carry the accepted items
-(grammar, types, error handling, ownership).
+Pending for REQ-001 to REQ-005 and REQ-007 to REQ-012. The owner decides
+each item separately or as a set, records the date and rationale here, and
+names the RFCs that carry the accepted items (grammar, types, error
+handling, ownership).
+
+Accepted so far: REQ-006 (trailing comma) on 2026-12-29, under
+`--edition=m2` only, without a comment period because no external users
+depend on the project. The M2 edition accepts one trailing comma in a
+nonempty parameter list or call argument list; `f(,)` and a second trailing
+comma stay rejected, and the M1 edition keeps its `E0201` diagnostics. The
+rule lives in the parser behind the edition, and
+`tests/cli.rs::edition_option_selects_a_profile` plus
+`parser::tests::m2_edition_accepts_one_trailing_comma_in_lists` pair the M2
+acceptance with the M1 control.
