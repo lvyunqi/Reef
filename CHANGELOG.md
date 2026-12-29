@@ -15,6 +15,19 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   functions at or over 100 lines (all `#[test]` functions in `link.rs`);
   no production function is at or over the threshold.
 
+- M2 step 03, the semicolon rule for the M2 edition (RFC 0007 `REQ-003`,
+  accepted for the M2 edition on 2026-12-29): under `--edition=m2`,
+  `return`, `break` and `continue` must end with `;` even directly
+  before `}`, so `fn f() -> Int { return 1 }` is rejected with `E0201`
+  at the closing brace and a help that names the insertion. The M1 edition
+  keeps accepting the omitted semicolon with unchanged diagnostics, and
+  every other statement keeps its existing rule in both editions. Tests
+  pair each M2 rejection with the M1 control and a CLI build of the same
+  source (`parser::tests::m2_edition_requires_semicolon_before_closing_brace`,
+  `tests/cli.rs::edition_option_selects_a_profile`). Docs:
+  `docs/spec/cli.md`, `docs/rfcs/0007-language-consistency-pass.md`,
+  `docs/development/m2-delivery.md`.
+
 - M2 step 03, the first M2 language rule (RFC 0007 `REQ-006`, accepted
   for the M2 edition on 2026-12-29): under `--edition=m2` the parser
   accepts one trailing comma in a nonempty parameter list or call argument

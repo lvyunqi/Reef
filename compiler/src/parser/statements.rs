@@ -345,11 +345,16 @@ impl Parser<'_> {
             });
         }
         if self.peek().kind == TokenKind::RBrace {
-            // Semicolon omitted directly before the closing brace.
-            return Ok(Stmt::Return {
-                kw_loc,
-                value: None,
-            });
+            // The M1 edition lets a semicolon be omitted directly before the
+            // closing brace; the M2 edition requires it on every simple
+            // statement (RFC 0007 REQ-003).
+            if self.edition == Edition::M1 {
+                return Ok(Stmt::Return {
+                    kw_loc,
+                    value: None,
+                });
+            }
+            return Err(self.missing_statement_semicolon("return"));
         }
         // The value of a `return` supplies the function's result itself, so
         // an end-of-file completion inside it closes the body without adding
@@ -389,7 +394,7 @@ impl Parser<'_> {
             self.open_closers.pop();
             return Err(diagnostic);
         }
-        let end = self.end_simple_statement();
+        let end = self.end_simple_statement("return");
         self.open_closers.pop();
         end?;
         Ok(Stmt::Return {
@@ -400,26 +405,43 @@ impl Parser<'_> {
 
     fn break_statement(&mut self) -> Result<Stmt, Diagnostic> {
         let kw_loc = self.expect(&TokenKind::Break, Expected::plain("`break`"))?;
-        self.end_simple_statement()?;
+        self.end_simple_statement("break")?;
         Ok(Stmt::Break { kw_loc })
     }
 
     fn continue_statement(&mut self) -> Result<Stmt, Diagnostic> {
         let kw_loc = self.expect(&TokenKind::Continue, Expected::plain("`continue`"))?;
-        self.end_simple_statement()?;
+        self.end_simple_statement("continue")?;
         Ok(Stmt::Continue { kw_loc })
     }
 
-    /// Accepts the `;` that ends `return`, `break`, or `continue`, or the
-    /// omitted semicolon directly before `}`.
-    fn end_simple_statement(&mut self) -> Result<(), Diagnostic> {
+    /// Accepts the `;` that ends `return`, `break`, or `continue`. The M1
+    /// edition also accepts an omitted semicolon directly before `}`; the M2
+    /// edition requires the semicolon there too (RFC 0007 REQ-003).
+    fn end_simple_statement(&mut self, keyword: &str) -> Result<(), Diagnostic> {
         match self.peek().kind {
             TokenKind::Semicolon => {
                 self.bump();
                 Ok(())
             }
-            TokenKind::RBrace => Ok(()),
+            TokenKind::RBrace if self.edition == Edition::M1 => Ok(()),
+            TokenKind::RBrace => Err(self.missing_statement_semicolon(keyword)),
             _ => Err(self.unexpected(Expected::naming("`;`", NamedCloser::Semicolon))),
         }
+    }
+
+    /// The M2 diagnostic for a `return`, `break` or `continue` whose
+    /// semicolon is omitted directly before `}`: the closing brace must
+    /// follow the `;` the M2 semicolon rule requires.
+    fn missing_statement_semicolon(&self, keyword: &str) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected `;`, found `}`",
+            "the grammar of Reef does not allow this token here.",
+            format!(
+                "write `;` after the `{keyword}` before the closing `}}`; the M2 edition requires a semicolon on every simple statement."
+            ),
+        )
     }
 }
