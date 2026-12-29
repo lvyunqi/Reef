@@ -14,8 +14,11 @@
 //! non-unit value discarded implicitly by an expression statement or a
 //! discarded block tail (REQ-002, `E1112`), rejects a value `if` without an
 //! `else` branch (REQ-001, `E1113`) and a value `if` branch whose type
-//! differs from the other value-producing branches (REQ-001, `E1114`); every
-//! M1 input keeps its M1 diagnostics and output.
+//! differs from the other value-producing branches (REQ-001, `E1114`), and
+//! accepts the explicit `discard expr;` statement that consumes a non-unit
+//! value on purpose (REQ-002, `E1105` for a unit expression, and `discard`
+//! is a reserved word there); every M1 input keeps its M1 diagnostics and
+//! output.
 
 /// The language profile a build runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

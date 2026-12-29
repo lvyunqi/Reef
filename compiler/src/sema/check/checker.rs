@@ -160,6 +160,7 @@ impl Checker<'_> {
                 }
                 Ok(hir::Stmt::Continue)
             }
+            Stmt::Discard { expr, .. } => Ok(hir::Stmt::Discard(self.discard_expression(expr)?)),
             Stmt::Expr { expr } => Ok(hir::Stmt::Expr(self.discarded(expr)?)),
             Stmt::Block(block) => Ok(hir::Stmt::Block(self.discard_block(block)?)),
         }
@@ -323,6 +324,33 @@ impl Checker<'_> {
                 Ok(hir::Stmt::Return { value: None })
             }
         }
+    }
+
+    /// Checks the expression of an M2 `discard` statement (RFC 0007
+    /// REQ-002): the expression is a value position, so its own errors come
+    /// first. A `print` inside the outer parentheses writes a line and
+    /// produces nothing, so it is E1111 with the statement step; any other
+    /// expression that produces unit is E1105 because there is no value to
+    /// consume.
+    fn discard_expression(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
+        let mut inner = expr;
+        while let ExprKind::Paren(next) = &inner.kind {
+            inner = next;
+        }
+        if let ExprKind::Print { kw_loc, args } = &inner.kind {
+            // Check the `print` arguments before rejecting its result type,
+            // matching the value-position ordering of `print`.
+            self.print_arguments(args)?;
+            return Err(discarded_print_value(*kw_loc, is_parenthesised(expr)));
+        }
+        let checked = self.value_in(expr, Context::Value)?;
+        if checked.ty == HType::Unit {
+            return Err(discarded_unit_value(
+                checked.location,
+                is_parenthesised(expr),
+            ));
+        }
+        Ok(checked)
     }
 
     /// Checks a block whose value is discarded.

@@ -6429,3 +6429,156 @@ fn m2_argument_count_help_names_consuming_a_value_result() {
         d.help
     );
 }
+
+// Under M2 the explicit `discard expr;` statement consumes a non-unit value
+// on purpose (RFC 0007 REQ-002). A value-producing expression is accepted,
+// the wrapped `if` is a value `if`, a unit call and `print` are rejected
+// (E1105 for a unit expression, E1111 for `print`), and the M1 edition keeps
+// `discard` an ordinary name.
+#[test]
+fn m2_edition_accepts_explicit_discard() {
+    for source in [
+        "fn one() -> Int { 1 }\nfn main() { discard one(); }",
+        "fn flag() -> Bool { true }\nfn main() { discard flag(); }",
+        "fn main() { discard 1; }",
+        "fn main() { discard 1 + 2; }",
+        "fn one() -> Int { 1 }\nfn main() { discard (one()); }",
+        "fn main() { let x = 1; discard x; }",
+        "fn main() { discard if true { 1 } else { 2 }; }",
+        "fn main() { if true { discard 1; } }",
+        "fn main() { while false { discard 1; } }",
+        "fn main() { loop { discard 1; break; } }",
+        "fn one() -> Int { 1 }\nfn main() { discard one(); discard one(); }",
+    ] {
+        assert!(
+            checked_m2(source).is_ok(),
+            "M2 should accept {source:?}: {:?}",
+            checked_m2(source)
+                .err()
+                .map(|d| (d.code, d.message, d.help))
+        );
+    }
+    // The lowered HIR keeps the discard statement and its value type.
+    let program = checked_m2("fn one() -> Int { 1 }\nfn main() { discard one(); }")
+        .expect("M2 should check the discard statement");
+    let hir::Stmt::Discard(expr) = &program.functions[1].body.statements[0] else {
+        panic!("expected a discard statement");
+    };
+    assert_eq!(expr.ty, HType::Int);
+
+    // The M1 control keeps `discard` an ordinary identifier: a call to a
+    // function named `discard` and a binding named `discard` check there.
+    assert!(checked("fn discard() {} fn main() { discard(); }").is_ok());
+    assert!(checked("fn main() { let discard = 1; print(discard); }").is_ok());
+    // Under M2 a function or binding named `discard` is a reserved word.
+    for source in [
+        "fn discard() {} fn main() { }",
+        "fn main() { let discard = 1; }",
+    ] {
+        let d = checked_m2(source).expect_err("M2 should reject discard as a name");
+        assert_eq!(d.code, codes::E0201, "{source:?}");
+        assert!(checked(source).is_ok(), "{source:?}");
+    }
+
+    // `discard` of a unit value has nothing to consume: E1105 at the start of
+    // the expression (the opening parenthesis when grouped), with a help that
+    // removes `discard` and, for a grouped call, the parentheses.
+    for (source, line, column, grouped) in [
+        ("fn g() { }\nfn main() { discard g(); }", 2, 21, false),
+        ("fn g() { }\nfn main() { discard (g()); }", 2, 21, true),
+    ] {
+        let d = checked_m2(source).expect_err("M2 should reject a unit discard");
+        assert_eq!(d.code, codes::E1105, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(line, column), "{source:?}");
+        assert!(
+            d.message.contains("expression produces no value"),
+            "{source:?}: {}",
+            d.message
+        );
+        assert!(
+            d.reason
+                .contains("there is no value for `discard` to consume"),
+            "{source:?}: {}",
+            d.reason
+        );
+        if grouped {
+            assert!(
+                d.help.contains("remove `discard` and the parentheses"),
+                "{}",
+                d.help
+            );
+        } else {
+            assert!(d.help.contains("remove `discard`"), "{}", d.help);
+        }
+        // The help's edit checks under M2: dropping `discard` (and the group)
+        // leaves a unit call as a statement.
+        let fixed = "fn g() { }\nfn main() { g(); }";
+        assert!(checked_m2(fixed).is_ok(), "{fixed}");
+    }
+    // `discard print(1);` is E1111 at the `print` keyword: `print` writes a
+    // line and produces no value to discard. A grouped `print` names the
+    // parentheses in the help.
+    let d = checked_m2("fn main() { discard print(1); }").expect_err("M2 rejects discarding print");
+    assert_eq!(d.code, codes::E1111, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 21));
+    assert!(
+        d.help
+            .contains("remove `discard` and run the `print(...);` as a statement"),
+        "{}",
+        d.help
+    );
+    let d = checked_m2("fn main() { discard (print(1)); }")
+        .expect_err("M2 rejects discarding a grouped print");
+    assert_eq!(d.code, codes::E1111, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 22));
+    assert!(
+        d.help.contains("and the parentheses around the `print`"),
+        "{}",
+        d.help
+    );
+    assert!(checked_m2("fn main() { print(1); }").is_ok());
+
+    // An expression with its own error reports that error before the
+    // discard rule, and a value `if` inside `discard` is checked as a value:
+    // its missing `else` (E1113), a branch of another type (E1114) and a
+    // branch that produces no value (E1105) still fire.
+    let d = checked_m2("fn main() { discard missing; }").expect_err("unknown name first");
+    assert_eq!(d.code, codes::E1001, "{}", d.help);
+    let d = checked_m2("fn main() { discard unknown(); }").expect_err("unknown callee first");
+    assert_eq!(d.code, codes::E1002, "{}", d.help);
+    let d = checked_m2("fn main() { discard if true { 1 }; }").expect_err("missing else");
+    assert_eq!(d.code, codes::E1113, "{}", d.help);
+    let d =
+        checked_m2("fn main() { discard if true { 1 } else { false }; }").expect_err("branch type");
+    assert_eq!(d.code, codes::E1114, "{}", d.help);
+    let d = checked_m2("fn g() { }\nfn main() { discard if true { 1 } else { g() }; }")
+        .expect_err("unit branch");
+    assert_eq!(d.code, codes::E1105, "{}", d.help);
+
+    // Under M2 the implicit-discard help and the E1103 help for a discarded
+    // call also name the explicit `discard expr;` statement.
+    let d =
+        checked_m2("fn one(x: Int) -> Int { x }\nfn main() { one(); }").expect_err("wrong count");
+    assert_eq!(d.code, codes::E1103, "{}", d.help);
+    assert!(
+        d.help.contains("discard it with `discard expr;`"),
+        "{}",
+        d.help
+    );
+    let d = checked_m2("fn one() -> Int { 1 }\nfn main() { one(); }").expect_err("discarded value");
+    assert_eq!(d.code, codes::E1112, "{}", d.help);
+    assert!(
+        d.help.contains("discard it with `discard expr;`"),
+        "{}",
+        d.help
+    );
+    // The M1 control keeps its wording without `discard`.
+    let d = err("fn one(x: Int) -> Int { x }\nfn main() { one(); }");
+    assert_eq!(d.code, codes::E1103, "{}", d.help);
+    assert!(
+        !d.help.contains("discard"),
+        "M1 help stays unchanged: {}",
+        d.help
+    );
+    assert!(checked("fn one() -> Int { 1 }\nfn main() { one(); }").is_ok());
+}

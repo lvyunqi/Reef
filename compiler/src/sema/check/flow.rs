@@ -89,6 +89,7 @@ impl SummaryWalk<'_> {
             Stmt::Let { init, .. } => self.consumed(init),
             Stmt::Assign { value, .. } => self.consumed(value),
             Stmt::Expr { expr } => self.discarded(expr),
+            Stmt::Discard { expr, .. } => self.consumed(expr),
             Stmt::Return { value, .. } => match value {
                 Some(value) => {
                     self.value_returns += 1;
@@ -231,7 +232,7 @@ fn statement_flow(statement: &Stmt) -> Flow {
     match statement {
         Stmt::Let { init, .. } => expr_flow(init),
         Stmt::Assign { value, .. } => expr_flow(value),
-        Stmt::Expr { expr } => expr_flow(expr),
+        Stmt::Expr { expr } | Stmt::Discard { expr, .. } => expr_flow(expr),
         Stmt::Return { .. } | Stmt::Continue { .. } => leaving,
         Stmt::Break { .. } => Flow {
             completes: false,
@@ -368,7 +369,7 @@ pub(super) fn collect_names(block: &ast::Block, names: &mut HashSet<String>) {
                 names.insert(name.clone());
                 walk_expr(value, names);
             }
-            Stmt::Expr { expr } => walk_expr(expr, names),
+            Stmt::Expr { expr } | Stmt::Discard { expr, .. } => walk_expr(expr, names),
             Stmt::Block(body) => collect_names(body, names),
             Stmt::If {
                 branches,
@@ -462,7 +463,9 @@ fn param_block(
                     param_expr(value, params, shadowed, uses);
                 }
             }
-            Stmt::Expr { expr } => param_expr(expr, params, shadowed, uses),
+            Stmt::Expr { expr } | Stmt::Discard { expr, .. } => {
+                param_expr(expr, params, shadowed, uses)
+            }
             Stmt::Break { .. } | Stmt::Continue { .. } => {}
         }
     }

@@ -32,8 +32,10 @@ rejects a comparison directly inside another comparison without parentheses
 position (REQ-001), while the checker rejects a duplicate binding in the
 same block and a `let` that shadows a parameter (REQ-005, `E1009`),
 rejects a non-unit value discarded implicitly by an expression statement or
-a discarded block tail (REQ-002, `E1112`; the explicit `discard` statement
-stays open), and checks a value `if` (REQ-001: a missing `else` is
+a discarded block tail and accepts the explicit `discard expr;` statement
+that consumes it (REQ-002, `E1112`; `E1105` for a unit expression,
+`E1111` for a `print`, and the reserved word `discard` is `E0201` as a
+name), and checks a value `if` (REQ-001: a missing `else` is
 `E1113` at the `if`, a branch of another type is `E1114` at its tail, a
 branch that produces no value is `E1105`; a `return`, `break` or
 `continue` branch joins no value, and a discarded `if` keeps the statement
@@ -102,8 +104,15 @@ implements this example and its three counterexamples: the parser parses
 continuing branches in one block parameter
 (`parser::tests::m2_edition_parses_if_expressions`,
 `sema::tests::m2_edition_makes_if_an_expression`,
-`tests/cli.rs::edition_option_selects_a_profile`); step 04 of the table
-stays open for the remaining scalar-branch work (explicit `discard`).
+`tests/cli.rs::edition_option_selects_a_profile`). The same slice also
+lands the explicit `discard expr;` statement: `discard` is a reserved
+word under M2, the statement is parsed and lowered to its own HIR node,
+code generation emits the expression and drops its result, and a unit
+expression is `E1105` while `print` is `E1111`
+(`parser::tests::m2_edition_parses_discard_statements`,
+`sema::tests::m2_edition_accepts_explicit_discard`,
+`tests/cli.rs::edition_option_selects_a_profile`); step 04 of the table is
+still open for the rest of the scalar-branch work.
 
 ## Decisions before public changes
 

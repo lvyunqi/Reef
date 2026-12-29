@@ -3475,3 +3475,67 @@ fn repaired_parameter_shadow_terminates() {
         .expect("the repaired program should finish");
     assert_ran(&run, 0, "0\n");
 }
+
+// M2 step 04, RFC 0007 REQ-002: under --edition=m2 the explicit `discard expr;`
+// statement evaluates its expression once, drops the value, and traps exactly
+// where the expression traps; the value is not printed and no later statement
+// runs after a trap. The M1 edition has no discard statement and rejects the
+// same source as syntax.
+#[test]
+fn m2_discard_statement_evaluates_and_drops_the_value() {
+    require_linux!();
+    let dir = TempDir::new("m2-discard");
+    let source = concat!(
+        "fn tick() -> Int {\n",
+        "    print(\"tick\");\n",
+        "    7\n",
+        "}\n",
+        "fn main() {\n",
+        "    discard tick();\n",
+        "    discard 1 + 2;\n",
+        "    print(\"done\");\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "discard.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(
+        built.status,
+        0,
+        "M2 should build the discard: {}",
+        built.err()
+    );
+    assert_eq!(built.out(), "");
+    assert_eq!(built.err(), "");
+    let run = run_program(&dir.join("prog"));
+    assert_ran(&run, 0, "tick\ndone\n");
+
+    // A trap inside the discarded expression ends the program before any
+    // later statement, with the trap reported at the division.
+    let trap_source = concat!(
+        "fn main() {\n",
+        "    let zero: Int = 0;\n",
+        "    discard 1 / zero;\n",
+        "    print(\"never\");\n",
+        "}\n",
+    );
+    let trap_input = write_source(&dir, "trap.rf", trap_source);
+    let trap_built = reef(&dir, &["build", &trap_input, "--edition=m2", "-o", "trap"]);
+    assert_eq!(
+        trap_built.status,
+        0,
+        "M2 should build: {}",
+        trap_built.err()
+    );
+    let trap_run = run_program(&dir.join("trap"));
+    assert_trapped(
+        &trap_run,
+        "",
+        "error: runtime trap: division by zero at trap.rf:3:15\n",
+    );
+
+    // The M1 control rejects the discard statement as syntax.
+    let m1 = reef(&dir, &["build", &input, "-o", "m1"]);
+    assert_eq!(m1.status, 1, "M1 should reject the discard statement");
+    assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
+    assert!(!dir.join("m1").exists());
+}

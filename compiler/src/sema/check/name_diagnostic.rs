@@ -1988,7 +1988,7 @@ fn wrong_argument_count_help(
 ) -> String {
     if edition == Edition::M2 && context == Context::Discarded && callee_return != HType::Unit {
         return format!(
-            "pass exactly {expected} argument{plural} to `{name}` and consume its `{}` result: bind it with `let`, print it with `print(...)`, or remove the statement.",
+            "pass exactly {expected} argument{plural} to `{name}` and consume its `{}` result: bind it with `let`, print it with `print(...)`, discard it with `discard expr;`, or remove the statement.",
             callee_return.name()
         );
     }

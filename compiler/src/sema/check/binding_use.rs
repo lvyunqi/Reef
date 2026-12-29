@@ -145,7 +145,7 @@ impl Walk<'_> {
                 ..
             } => self.let_statement(bound, init, ty.as_ref()),
             Stmt::Assign { name, value, .. } => self.assign_statement(name, value),
-            Stmt::Expr { expr } => self.expr(expr, Position::Free),
+            Stmt::Expr { expr } | Stmt::Discard { expr, .. } => self.expr(expr, Position::Free),
             Stmt::Block(body) => self.block(body),
             Stmt::If {
                 branches,
@@ -410,6 +410,11 @@ fn find_declaring<'a>(
             }
             Stmt::While { body, .. } | Stmt::Loop { body } => {
                 if let Some(found) = find_declaring(body, name, binding_init) {
+                    return Some(found);
+                }
+            }
+            Stmt::Expr { expr } | Stmt::Discard { expr, .. } => {
+                if let Some(found) = find_declaring_expr(expr, name, binding_init) {
                     return Some(found);
                 }
             }

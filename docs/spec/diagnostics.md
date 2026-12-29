@@ -392,14 +392,14 @@ and `E1114` are used only by the M2 edition:
 | `E1102` | `if` or `while` condition is not `Bool` | First token of the condition expression |
 | `E1103` | Call passes a different number of arguments than the declaration has parameters | The callee name |
 | `E1104` | Operator is applied to operands of the wrong type | The operator token |
-| `E1105` | An expression that produces no value (unit) is used where a value is required | The expression (for a value `if`, a branch's opening brace when the branch has no tail, or the unit tail expression when it has one) |
+| `E1105` | An expression that produces no value (unit) is used where a value is required (including the expression of an M2 `discard` statement) | The expression (for a value `if`, a branch's opening brace when the branch has no tail, or the unit tail expression when it has one; for a `discard` statement whose expression is unit or grouped) |
 | `E1106` | Assignment to an immutable binding or to a parameter | The assignment target name. An assignment to a plain `let` binding names `let mut`. An assignment to a parameter names a mutable local at the start of the function body, because a parameter list cannot declare `mut` and a per-iteration binding inside a loop would reset each pass: under M1 the local may shadow the parameter (`let mut a = a;`); under the M2 edition a `let` may not shadow a parameter (`E1009`), so the help names an independent mutable local with a fresh name (`let mut a_mut = a;`) and says to assign to that local instead. |
 | `E1107` | A value is missing: bare `return;` in a non-unit function, or a non-unit body with no tail that can complete normally | The `return` keyword, or the function name |
 | `E1108` | An argument of `print` is neither a string literal, an `Int`, nor a `Bool` | The argument expression |
 | `E1109` | A string literal appears anywhere other than directly as a `print` argument | The string literal |
 | `E1110` | `break` or `continue` outside any loop | The keyword |
-| `E1111` | `print` is used where a value is required | The `print` keyword |
-| `E1112` | A non-unit value is discarded implicitly by an expression statement or a discarded block tail (M2 edition only; see [`REQ-002`](../rfcs/0007-language-consistency-pass.md)) | The first token of the discarded expression, or its outermost parenthesis |
+| `E1111` | `print` is used where a value is required (including the expression of an M2 `discard` statement) | The `print` keyword |
+| `E1112` | A non-unit value is discarded implicitly by an expression statement or a discarded block tail (M2 edition only; see [`REQ-002`](../rfcs/0007-language-consistency-pass.md)); its help also names the explicit `discard expr;` statement | The first token of the discarded expression, or its outermost parenthesis |
 | `E1113` | An `if` used as a value is missing an `else` branch (M2 edition only; see [`REQ-001`](../rfcs/0007-language-consistency-pass.md)) | The `if` keyword |
 | `E1114` | A branch of an `if` used as a value produces a different type from the other value-producing branches (M2 edition only; see [`REQ-001`](../rfcs/0007-language-consistency-pass.md)) | The branch's tail expression, or the branch's opening `{` when it has no tail |
 
@@ -425,6 +425,23 @@ diagnostics and end-of-file completions that would otherwise move it to a
 statement name printing or binding its result instead (`E1103` at a
 statement, unit tail or unit `return` operand, and the completions of a
 value call cut off at end of file).
+
+Under `--edition=m2` the explicit discard statement `discard expr;` also
+exists ([`REQ-002`](../rfcs/0007-language-consistency-pass.md)): it is a
+simple statement, so it ends with `;` even directly before `}` (REQ-003),
+and `discard` is a reserved word there, so it cannot name a function, a
+parameter, a `let` binding or an assignment target (a name, or an
+expression or `print` argument, spelled `discard` is `E0201` at the word).
+The expression after `discard` is checked as a value position: its own
+errors come first, a non-unit value is consumed and discarded, a `print`
+expression is `E1111` (with a help that removes `discard` and, when
+grouped, the parentheses), and an expression of type `()` is `E1105`
+because there is no value to consume (with a help that removes `discard`,
+and the parentheses of a grouped call). A `discard` with no expression
+(`discard;` or `discard }`) is `E0201` at the next token, and a value `if`
+inside `discard` is checked as a value `if`, so a missing `else` is `E1113`
+there. The M1 edition keeps `discard` an ordinary identifier and has no
+discard statement.
 
 Under `--edition=m2` an `if` is also an expression ([`REQ-001`](../rfcs/0007-language-consistency-pass.md)):
 it may appear wherever a value is expected (a `let` initializer, an

@@ -1101,19 +1101,59 @@ pub(super) fn non_bool_condition(location: Location, keyword: &str, found: HType
 /// help names every legal edit; returning the value is named only when the
 /// enclosing function's return type is `found`, together with removing the
 /// function's tail when that return would leave the tail unreachable under
-/// the same M2 rule. The explicit `discard` statement named by REQ-002 is
-/// not implemented in this slice.
+/// the same M2 rule. Under M2 the help also names the explicit `discard`
+/// statement (`discard expr;`), which consumes the value on purpose.
 pub(super) fn discarded_value(location: Location, found: HType, return_type: HType) -> Diagnostic {
     let help = if return_type == found {
-        "bind the value with `let`, return it (removing the function's tail if that return would leave the tail unreachable), print it with `print(...)`, or remove the statement or tail expression."
+        "bind the value with `let`, print it with `print(...)`, discard it with `discard expr;`, return it (removing the function's tail if that return would leave the tail unreachable), or remove the statement or tail expression."
     } else {
-        "bind the value with `let`, print it with `print(...)`, or remove the statement or tail expression."
+        "bind the value with `let`, print it with `print(...)`, discard it with `discard expr;`, or remove the statement or tail expression."
     };
     Diagnostic::new(
         codes::E1112,
         location,
         format!("value of type `{}` is discarded here", found.name()),
         "the M2 edition does not allow a non-unit value to be discarded implicitly; an expression statement or a discarded block tail accepts only a unit value.",
+        help,
+    )
+}
+
+/// E1105 for a `discard` statement whose expression has type `()`
+/// (RFC 0007 REQ-002): there is no value to consume, so the statement is
+/// redundant or mistaken. The help removes `discard` so the expression runs
+/// as a statement, or asks for a value expression; a parenthesised call also
+/// drops its parentheses because a grouped call is not a statement (E0202).
+pub(super) fn discarded_unit_value(location: Location, parenthesised: bool) -> Diagnostic {
+    let help = if parenthesised {
+        "remove `discard` and the parentheses around the call and run it as a statement, or discard an expression that produces a value."
+    } else {
+        "remove `discard` and run the expression as a statement, or discard an expression that produces a value."
+    };
+    Diagnostic::new(
+        codes::E1105,
+        location,
+        "expression produces no value",
+        "the expression has type `()`, so there is no value for `discard` to consume.",
+        help,
+    )
+}
+
+/// E1111 for a `discard` statement whose expression is a `print` call
+/// (RFC 0007 REQ-002): a `print` writes a line and produces no value to
+/// consume, so the help tells the reader to drop `discard` first and run the
+/// `print` as a statement, rather than leaving a bare `print` inside the
+/// discarded expression.
+pub(super) fn discarded_print_value(location: Location, parenthesised: bool) -> Diagnostic {
+    let help = if parenthesised {
+        "remove `discard` and the parentheses around the `print`, run the `print(...);` as a statement, then discard a value-producing expression or remove the `discard` statement."
+    } else {
+        "remove `discard` and run the `print(...);` as a statement, or discard an expression that produces a value."
+    };
+    Diagnostic::new(
+        codes::E1111,
+        location,
+        "`print` cannot be used where a value is required",
+        "`print` writes a line and produces no value, so there is no value for `discard` to consume.",
         help,
     )
 }

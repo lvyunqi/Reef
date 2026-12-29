@@ -479,6 +479,110 @@ fn edition_option_selects_a_profile() {
         branch_type_m2.err()
     );
     assert!(!dir.join("branch_type.out").exists());
+
+    // The edition reaches the explicit discard statement too: under M2
+    // `discard one();` builds and prints 1, while M1 rejects the same
+    // source as syntax; a unit expression after `discard` is E1105 under
+    // M2, and a program naming a function `discard` builds under M1 and is
+    // rejected under M2 with E0201 at the reserved word.
+    let explicit = write_source(
+        &dir,
+        "explicit.rf",
+        "fn one() -> Int { 1 }\nfn main() {\n    discard one();\n    print(1);\n}\n",
+    );
+    let explicit_m2 = reef(
+        &dir,
+        &["build", &explicit, "--edition=m2", "-o", "explicit.out"],
+    );
+    if supported() {
+        assert_eq!(
+            explicit_m2.status,
+            0,
+            "M2 should build the explicit discard: {}",
+            explicit_m2.err()
+        );
+        assert_eq!(explicit_m2.out(), "");
+        assert_eq!(explicit_m2.err(), "");
+        assert_eq!(run_program(&dir.join("explicit.out")).out(), "1\n");
+    } else {
+        assert_driver_error(&explicit_m2, "unsupported host");
+    }
+    fs::remove_file(dir.join("explicit.out")).ok();
+    let explicit_m1 = reef(&dir, &["build", &explicit, "-o", "explicit.out"]);
+    assert_eq!(explicit_m1.status, 1, "M1 should reject discard statement");
+    assert!(
+        explicit_m1.err().contains("error[E0201]"),
+        "{}",
+        explicit_m1.err()
+    );
+    assert!(!dir.join("explicit.out").exists());
+
+    let discard_unit = write_source(
+        &dir,
+        "discard_unit.rf",
+        "fn g() { }\nfn main() {\n    discard g();\n}\n",
+    );
+    let discard_unit_m2 = reef(
+        &dir,
+        &[
+            "build",
+            &discard_unit,
+            "--edition=m2",
+            "-o",
+            "discard_unit.out",
+        ],
+    );
+    assert_eq!(discard_unit_m2.status, 1, "M2 should reject a unit discard");
+    assert!(
+        discard_unit_m2.err().contains("error[E1105]"),
+        "{}",
+        discard_unit_m2.err()
+    );
+    assert!(
+        discard_unit_m2
+            .err()
+            .contains("there is no value for `discard` to consume"),
+        "{}",
+        discard_unit_m2.err()
+    );
+    assert!(!dir.join("discard_unit.out").exists());
+
+    let reserved = write_source(
+        &dir,
+        "reserved.rf",
+        "fn discard() {}\nfn main() {\n    discard();\n}\n",
+    );
+    let reserved_m2 = reef(
+        &dir,
+        &["build", &reserved, "--edition=m2", "-o", "reserved.out"],
+    );
+    assert_eq!(
+        reserved_m2.status, 1,
+        "M2 should reject discard as a function name"
+    );
+    assert!(
+        reserved_m2.err().contains("error[E0201]"),
+        "{}",
+        reserved_m2.err()
+    );
+    assert!(
+        reserved_m2.err().contains("found reserved word `discard`"),
+        "{}",
+        reserved_m2.err()
+    );
+    assert!(!dir.join("reserved.out").exists());
+    let reserved_m1 = reef(&dir, &["build", &reserved, "-o", "reserved.out"]);
+    if supported() {
+        assert_eq!(
+            reserved_m1.status,
+            0,
+            "M1 keeps discard an ordinary name: {}",
+            reserved_m1.err()
+        );
+    } else {
+        assert_driver_error(&reserved_m1, "unsupported host");
+    }
+    fs::remove_file(dir.join("reserved.out")).ok();
 }
 
 /// Asserts that `run` built `output` successfully: on the supported host the

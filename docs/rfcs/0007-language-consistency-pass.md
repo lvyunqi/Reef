@@ -88,9 +88,11 @@ that return would leave the tail unreachable). The rule covers an
 expression statement, the discarded tail of an `if`, `while`, `loop` or
 bare block, and the tail of a function body that cannot complete normally.
 The rule applies under `--edition=m2` only; the M1 edition keeps
-accepting a discarded non-unit value. The explicit discard form MUST exist
-in a later slice and MUST NOT bypass a future `Result`-style must-use
-rule; it is not implemented yet.
+accepting a discarded non-unit value. The explicit `discard expr;`
+statement consumes a non-unit value on purpose in the M2 edition: it is a
+simple statement that ends with `;`, `discard` is a reserved word there, a
+`print` inside it is `E1111`, and a unit expression is `E1105`. It also
+MUST NOT bypass a future `Result`-style must-use rule.
 
 **REQ-003 (accepted for the M2 edition, 2026-12-29).** One semicolon rule
 covers statements: `let`, assignment, `return`, `break`, `continue` and
@@ -246,7 +248,9 @@ or the adopting RFC:
   position is rejected (`E1113`); branches of different types are rejected
   (`E1114`); a branch that always returns takes no part in the join.
 - REQ-002: a discarded value is rejected with a help that names the legal
-  fixes; a unit call as a statement passes.
+  fixes; a unit call as a statement passes; `discard expr;` consumes a
+  non-unit value, is a reserved word and rejects a unit expression with
+  `E1105`.
 - REQ-003: `return 1` without `;` before `}` is rejected with the insertion.
 - REQ-004: `a == b == c`, `a < b < c` and `a < b == flag` are rejected;
   the parenthesised form passes; a call operand is not duplicated in the help.
@@ -297,7 +301,8 @@ Accepted so far: REQ-001 (`if` as an expression: a value `if` needs an
 `E1114`; a non-value branch is `E1105`; a `return`, `break` or
 `continue` branch takes no part in the join; a discarded `if` stays a
 statement, and a semicolon after a bare statement `if` is `E0201`), REQ-002 (no implicit discard of a non-unit value,
-`E1112`; the explicit `discard` statement stays open), REQ-003
+`E1112`; the explicit `discard expr;` statement lands in the same edition,
+`E1105` for a unit expression and `E1111` for a `print`), REQ-003
 (semicolon on `return`, `break` and `continue` before `}`), REQ-004
 (no chained comparison without parentheses, `E0206`), REQ-005 (no
 duplicate binding in the same block and no parameter shadowing, `E1009`;
@@ -311,7 +316,15 @@ normally under M2 with `E1112` at the discarded expression; a unit call,
 removal and, only when the enclosing function returns that type, `return`
 with removing the function's tail when that return would leave the tail
 unreachable, and `tests/cli.rs::edition_option_selects_a_profile` pairs
-the two editions. REQ-001 parses `if` in every value position under M2,
+the two editions. The same edition adds the explicit `discard expr;`
+statement: `discard` is a reserved word there (a name, expression or
+`print` argument spelled `discard` is `E0201`), the statement ends with
+`;`, its expression is checked as a value (a unit expression is `E1105`
+and a `print` is `E1111`), and the implicit-discard and `E1103` helps
+also name `discard expr;`; the parser and checker tests
+(`parser::tests::m2_edition_parses_discard_statements`,
+`sema::tests::m2_edition_accepts_explicit_discard`) and
+`tests/cli.rs::edition_option_selects_a_profile` pair the editions. REQ-001 parses `if` in every value position under M2,
 checks a value `if` with a missing `else` as `E1113` at the `if`, a
 branch of another type as `E1114` at its tail, and a branch that produces
 no value as `E1105`; a branch that always returns adds no join value, and
