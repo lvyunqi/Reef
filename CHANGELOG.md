@@ -241,6 +241,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- Each recorded repair action now carries an applicability: `RepairAction::Append`
+  is `Applicability::MachineApplicable` (it only adds missing closing text)
+  while `RepairAction::Replace` is `Applicability::RequiresReview` (it rewrites
+  an expression and may drop a call's side effects even though the type
+  checker proved the replacement fits). No automated applier runs yet; the
+  classification keeps a future one from silently deleting behaviour
+  (`diag::tests::repair_applicability_distinguishes_append_from_replace`).
+  Design 0003 records the rule.
+
 - Recorded mechanical repair actions no longer survive a further help step:
   `Diagnostic::push_help`, `append_help` and `append_then_help` drop the
   actions recorded so far when a nonempty clause is appended, because the

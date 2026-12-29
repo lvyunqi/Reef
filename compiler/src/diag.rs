@@ -153,11 +153,35 @@ pub fn escape_text(text: &str) -> String {
     out
 }
 
+/// How safely a recorded repair action can be applied without review.
+///
+/// A type-checking pass only proves the edit satisfies the type rules; it
+/// does not prove the edit keeps the author's intent. An edit that only adds
+/// missing closing text cannot remove behaviour, while an edit that replaces
+/// an expression may drop a call's side effects (a print, a trap or a
+/// mutation), so it is offered for review rather than applied
+/// automatically.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Internal while M1 is frozen: only tests read the classification until an
+// applier or a public diagnostics interface exists.
+#[allow(dead_code)]
+pub(crate) enum Applicability {
+    /// The edit only appends missing text; applying it cannot remove code.
+    MachineApplicable,
+    /// The edit replaces source text and may change behaviour; it must be
+    /// reviewed before it is applied.
+    RequiresReview,
+}
+
 /// A mechanical edit a diagnostic offers on its source.
 ///
 /// Actions stay internal to the compiler while M1 is frozen: they are not
 /// rendered in the text or JSON forms. The help sentence and the action are
-/// built from the same completion data so they cannot disagree.
+/// built from the same completion data so they cannot disagree. Each action
+/// carries its [`Applicability`]: only an action that merely adds text is
+/// `MachineApplicable`; an action that replaces an expression is
+/// `RequiresReview`, because the compiler cannot prove the replaced
+/// expression had no side effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(dead_code)]
 pub(crate) enum RepairAction {
@@ -185,6 +209,24 @@ pub(crate) enum RepairAction {
         /// The text written in place of the range.
         text: String,
     },
+}
+
+impl RepairAction {
+    /// How safely this action can be applied without review.
+    ///
+    /// An `Append` only adds missing closing text, so it is
+    /// `MachineApplicable`. A `Replace` rewrites an expression and may
+    /// drop a call's side effects (printing, trapping, changing a binding),
+    /// so it is `RequiresReview` even though the type checker proved the
+    /// replacement type-correct.
+    // Internal while M1 is frozen, like `RepairAction` above.
+    #[allow(dead_code)]
+    pub(crate) fn applicability(&self) -> Applicability {
+        match self {
+            RepairAction::Append { .. } => Applicability::MachineApplicable,
+            RepairAction::Replace { .. } => Applicability::RequiresReview,
+        }
+    }
 }
 
 impl RepairAction {
@@ -568,6 +610,47 @@ mod tests {
         // An empty `then` clause leaves the action in place.
         let kept = single.append_then_help("");
         assert_eq!(kept.repairs(), &[replace]);
+    }
+
+    // A repair that only appends missing text is safe to apply without
+    // review; a repair that replaces source text may drop a call's side
+    // effects, so it is marked for review.
+    #[test]
+    fn repair_applicability_distinguishes_append_from_replace() {
+        let append = RepairAction::Append {
+            text: ")".to_string(),
+        };
+        let replace = RepairAction::Replace {
+            start: 0,
+            end: 4,
+            text: "0".to_string(),
+        };
+        assert_eq!(append.applicability(), Applicability::MachineApplicable);
+        assert_eq!(replace.applicability(), Applicability::RequiresReview);
+        // The recorded actions of a diagnostic carry the same classification:
+        // a single closing append stays machine-applicable.
+        let plain = Diagnostic::new(
+            codes::E0201,
+            Location::new(1, 1),
+            "expected `)`",
+            "the grammar of Reef does not allow this token here.",
+            "add `)` to close the argument list.",
+        )
+        .with_repair(append.clone());
+        assert!(
+            plain
+                .repairs()
+                .iter()
+                .all(|action| { action.applicability() == Applicability::MachineApplicable })
+        );
+        let replaced = plain.with_repair(replace.clone());
+        assert!(
+            replaced
+                .repairs()
+                .iter()
+                .any(|action| action.applicability() == Applicability::RequiresReview),
+            "a recorded Replace is marked for review"
+        );
     }
 
     #[test]

@@ -57,6 +57,14 @@ Prose-only guidance ("fix the spelling", "change the expected type or the
 annotation") stays prose; actions cover the mechanical, position-bearing
 edits where a test can apply them.
 
+Each action carries an applicability: `Append` (adding missing closing text)
+is `MachineApplicable`, while `Replace` (rewriting an expression) is
+`RequiresReview`, because the type checker proves the replacement fits the
+types but cannot prove the replaced expression had no side effects (a print,
+a trap, a mutation). An automated applier may apply only
+`MachineApplicable` actions; a `RequiresReview` action is a suggestion for a
+human or agent to check.
+
 A diagnostic carries either the complete mechanical repair or none. When a
 later help step is appended to a sentence that already named an edit
 (`push_help`, `append_help`, `append_then_help` with a nonempty clause),
