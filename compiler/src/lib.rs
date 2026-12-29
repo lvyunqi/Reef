@@ -25,3 +25,4 @@ pub mod lexer;
 pub mod link;
 pub mod parser;
 pub mod sema;
+pub mod source;

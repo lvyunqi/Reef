@@ -10,6 +10,17 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 01, source identity: `compiler/src/source.rs` adds `Span` (a
+  half-open `[start, end)` byte range) and `LineIndex` (the byte offset of
+  every line start, mapping an offset back to the same one-based line and
+  Unicode scalar column REQ-002 defines). `Token` in `compiler/src/lexer.rs`
+  now carries the `span` of the bytes it was lexed from, and the end-of-file
+  token has a zero-width span at the end of the source; `location` is
+  unchanged, so M1 diagnostics and trap columns keep their values for tabs,
+  CRLF, UTF-8 and end of file. New unit tests slice every token out of its
+  source and check the line index against the lexer's own locations on those
+  inputs.
+
 - `scripts/measure_complexity.py` and `docs/development/complexity.md`:
   a reproducible, observational baseline for source size and function
   length (files, lines, functions and the functions at or over 100 lines,
