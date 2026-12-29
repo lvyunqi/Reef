@@ -293,6 +293,48 @@ fn edition_option_selects_a_profile() {
     } else {
         assert_driver_error(&chained_m1, "unsupported host");
     }
+
+    // The edition reaches the checker's binding rule too: a `let` that
+    // reuses a name in the same block builds under M1 and is rejected under
+    // M2 with E1009 at the second name.
+    let duplicate = write_source(
+        &dir,
+        "duplicate.rf",
+        "fn main() {\n    let x = 1;\n    let x = 2;\n    print(x);\n}\n",
+    );
+    let duplicate_m2 = reef(
+        &dir,
+        &["build", &duplicate, "--edition=m2", "-o", "duplicate.out"],
+    );
+    assert_eq!(
+        duplicate_m2.status, 1,
+        "M2 should reject the duplicate binding"
+    );
+    assert!(
+        duplicate_m2.err().contains("error[E1009]"),
+        "{}",
+        duplicate_m2.err()
+    );
+    assert!(
+        duplicate_m2
+            .err()
+            .contains("is already declared in this block"),
+        "{}",
+        duplicate_m2.err()
+    );
+    assert!(!dir.join("duplicate.out").exists());
+    let duplicate_m1 = reef(&dir, &["build", &duplicate, "-o", "duplicate.out"]);
+    if supported() {
+        assert_eq!(
+            duplicate_m1.status,
+            0,
+            "M1 keeps accepting the rebinding: {}",
+            duplicate_m1.err()
+        );
+        assert_eq!(run_program(&dir.join("duplicate.out")).out(), "2\n");
+    } else {
+        assert_driver_error(&duplicate_m1, "unsupported host");
+    }
 }
 
 /// Asserts that `run` built `output` successfully: on the supported host the

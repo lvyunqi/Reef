@@ -432,8 +432,8 @@ fn compile(input: &str, output: &str, json: bool, edition: Edition) -> i32 {
 /// Runs the stages of the build pipeline in order and reports the outcome.
 ///
 /// The `Edition` argument is the profile selected for the whole invocation:
-/// the parser reads it directly, and later stages keep the M1 rules until an
-/// M2 rule with its own recorded decision changes them.
+/// the parser and the checker read it directly, and later stages keep the M1
+/// rules until an M2 rule with its own recorded decision changes them.
 fn pipeline(input: &str, output: &str, edition: Edition) -> Outcome {
     guard_pipeline(|| {
         let source = match fs::read_to_string(input) {
@@ -453,7 +453,7 @@ fn pipeline(input: &str, output: &str, edition: Edition) -> Outcome {
             Ok(program) => program,
             Err(diagnostic) => return Outcome::Diagnostic(Box::new(diagnostic)),
         };
-        let checked = match sema::check(&program) {
+        let checked = match sema::check_with_edition(&program, edition) {
             Ok(checked) => checked,
             Err(diagnostic) => return Outcome::Diagnostic(Box::new(diagnostic)),
         };

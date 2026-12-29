@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, BinOp, ExprKind, Stmt, Type, UnOp};
 use crate::diag::{Diagnostic, Location, codes};
+use crate::edition::Edition;
 use crate::hir::{self, HType};
 
 mod main_signature;
@@ -49,13 +50,25 @@ use flow::{BodySummary, body_summary};
 
 mod declaration_diagnostic;
 use declaration_diagnostic::{
-    duplicate_function, duplicate_param, missing_main, redeclare_print, too_many_parameters,
+    duplicate_binding, duplicate_function, duplicate_param, missing_main, redeclare_print,
+    shadowed_parameter, too_many_parameters,
 };
 
 pub use crate::ast::MAX_FUNCTION_PARAMETERS;
 
 /// Checks a parsed program and lowers it to the typed intermediate form.
 pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
+    check_with_edition(program, Edition::M1)
+}
+
+/// Checks a parsed program under one explicit language edition.
+///
+/// The M1 edition is [`check`]. The M2 edition also rejects a `let` whose
+/// name is already bound in the same block. Every other rule is shared.
+pub fn check_with_edition(
+    program: &ast::Program,
+    edition: Edition,
+) -> Result<hir::Program, Diagnostic> {
     let mut names: HashMap<String, usize> = HashMap::new();
     for (index, function) in program.functions.iter().enumerate() {
         if function.name == "print" {
@@ -90,7 +103,7 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
 
     let mut functions = Vec::with_capacity(program.functions.len());
     for function in program.functions.iter() {
-        functions.push(check_function(program, &names, function)?);
+        functions.push(check_function(program, &names, function, edition)?);
     }
     Ok(hir::Program { functions })
 }
@@ -240,12 +253,16 @@ struct Checker<'a> {
     /// Facts about the whole body, computed on first use and reused by every
     /// diagnostic that needs them, so a single error walks the body once.
     body: std::cell::OnceCell<BodySummary>,
+    /// The language edition the function is checked under; the M2 edition
+    /// rejects a duplicate binding in the same block.
+    edition: Edition,
 }
 
 fn check_function<'a>(
     program: &'a ast::Program,
     names: &'a HashMap<String, usize>,
     function: &'a ast::Function,
+    edition: Edition,
 ) -> Result<hir::Function, Diagnostic> {
     let mut seen = HashSet::new();
     for param in &function.params {
@@ -295,6 +312,7 @@ fn check_function<'a>(
         context: Context::Value,
         parenthesised: false,
         body: std::cell::OnceCell::new(),
+        edition,
     };
 
     // The function body's own block scope.
