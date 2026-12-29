@@ -492,6 +492,12 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- The end-of-file completion for a `print` keyword cut off before its `(`
+  now records its missing `()` plus the owed closers as an append action
+  through `print_keyword_plain_help()` and `Expected::opening()` (a literal
+  lead an append begins with). `append_completes_statement()` additionally
+  requires the pre-scan or the current declaration to name `main`, and
+  accepts a statement-position completion with no call frame.
 - The end-of-file completion for `print(` in a statement position now
   records its closing `)` and owed closers as an append action through
   `print_empty_list_help()` in `parser/argument_help.rs` (`print()` is a

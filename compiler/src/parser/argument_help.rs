@@ -855,21 +855,23 @@ impl Parser<'_> {
     /// before its `(`. A standalone statement only writes `()`; a condition
     /// names the move and the comparison; a value position names the move
     /// and the value; and inside another call's argument list the `print`
-    /// moves before the call and the slot takes its value.
-    pub(super) fn eof_print_keyword_help(&mut self) -> String {
+    /// moves before the call and the slot takes its value. The append action
+    /// is returned only by the standalone statement branch, when `()` plus
+    /// the owed closers complete the statement.
+    pub(super) fn eof_print_keyword_help(&mut self) -> (String, Option<RepairAction>) {
         if self.calls.is_empty() {
             if let Some(block) = self.condition_base() {
-                return self.eof_help_for(
-                    &self.open_closers[..block],Expected::plain("`{` to start a block"),
-                    "write `()` after `print`, write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
-                    &[Closer::Block],
+                return (
+                    self.eof_help_for(
+                        &self.open_closers[..block],
+                        Expected::plain("`{` to start a block"),
+                        "write `()` after `print`, write `;` and move the `print` statement before the condition, then replace the condition with a `Bool` comparison such as `0 < 1`",
+                        &[Closer::Block],
+                    ),
+                    None,
                 );
             }
-            return self.print_list_help(
-                Expected::plain("(` after `print`"),
-                "write `()` after `print`",
-                "write `()` after `print` to give an empty argument list",
-            );
+            return self.print_keyword_plain_help();
         }
         // A `print` inside another call's argument list cannot stay a value:
         // push a synthetic frame for the cut-off `print` so the enclosing-call
@@ -897,7 +899,28 @@ impl Parser<'_> {
             "write `()` after `print` to give an empty argument list",
         );
         self.calls.pop();
-        help
+        (help, None)
+    }
+
+    /// The completion for a `print` keyword cut off before its `(` in a
+    /// statement position: `print()` is a legal statement (REQ-060), so the
+    /// missing `()` and the owed closers are the whole edit. A value
+    /// position keeps its move step and stays prose-only, and so does a
+    /// completion whose statement-like marker is not directly below the
+    /// missing text (for example a parenthesised `print`).
+    fn print_keyword_plain_help(&self) -> (String, Option<RepairAction>) {
+        let what = Expected::opening("(` after `print`", "()");
+        let opener = "write `()` after `print`";
+        let plain = "write `()` after `print` to give an empty argument list";
+        if let Some(suffix) = self.print_move_step(opener) {
+            return (self.eof_help(what, &suffix, &[]), None);
+        }
+        let (text, repair) = self.eof_help_with_repair(what, plain, &[]);
+        if self.append_completes_statement() {
+            (text, repair)
+        } else {
+            (text, None)
+        }
     }
 
     /// The completion for a `print` whose argument list is cut off at end of
@@ -1533,15 +1556,29 @@ impl Parser<'_> {
     }
 
     /// Whether the completion's missing characters are the whole edit: the
-    /// innermost call is the statement-like expression itself (the closer
-    /// directly below its argument list is `Closer::Stmt`), its result fits
-    /// the position around it, and no enclosing call frame or condition is
-    /// open. Every other shape needs an edit beyond closing delimiters: a
-    /// unit-valued call initializing a `let`, feeding another call's
-    /// argument, standing in a condition, or sitting in a value-returning
-    /// function's tail is still rejected after the closers are appended.
+    /// program declares a `main` somewhere (the pre-scan sees one, or the
+    /// function being parsed is a `main` whose header was read), the
+    /// expression being completed is the statement-like one itself and no
+    /// enclosing call frame or condition is open. With one call frame open
+    /// that means the closer directly below its argument list is
+    /// `Closer::Stmt` and its result fits the position around it; with no
+    /// call frame (`print` cut off before its `(`) the marker is on top of
+    /// the open-closer stack. Every other shape needs an edit beyond closing
+    /// delimiters: a program still without `main`, a unit-valued call
+    /// initializing a `let`, feeding another call's argument, standing in a
+    /// condition, or sitting in a value-returning function's tail is still
+    /// rejected after the closers are appended.
     fn append_completes_statement(&self) -> bool {
-        if self.condition_base().is_some() || self.calls.len() != 1 {
+        if !self.declared.contains_key("main") && !self.function_is_main {
+            return false;
+        }
+        if self.condition_base().is_some() {
+            return false;
+        }
+        if self.calls.is_empty() {
+            return self.open_closers.last() == Some(&Closer::Stmt);
+        }
+        if self.calls.len() != 1 {
             return false;
         }
         let frame = &self.calls[0];
