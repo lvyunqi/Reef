@@ -269,6 +269,14 @@ pub enum ExprKind {
         /// Arguments in evaluation order.
         args: Vec<PrintArg>,
     },
+    /// A checked `if` expression (M2 edition) whose continuing branches
+    /// join into one value.
+    If {
+        /// Conditions paired with their blocks, in order.
+        branches: Vec<(Expr, Block)>,
+        /// The final `else` block, if present.
+        else_block: Option<Box<Block>>,
+    },
 }
 
 /// One argument of `print`.

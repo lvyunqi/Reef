@@ -23,17 +23,22 @@ as the lexer. Step 03 (edition and grammar) has begun: `lex_with_trivia()` retur
 tokens beside the whitespace runs and line comments between them, covering
 every byte of the source in source order, and `reef build --edition=m1|m2`
 selects one explicit profile per invocation (RFC 0008 accepted 2026-12-29;
-`m1` stays the default). Five M2 rules now change a stage: under
+`m1` stays the default). Six M2 rules now change a stage: under
 `--edition=m2` the parser accepts one trailing comma in a nonempty
 parameter or call argument list (RFC 0007 REQ-006), requires the semicolon
-on `return`, `break` and `continue` directly before `}` (REQ-003), and
+on `return`, `break` and `continue` directly before `}` (REQ-003),
 rejects a comparison directly inside another comparison without parentheses
-(REQ-004, `E0206`), while the checker rejects a duplicate binding in the
-same block and a `let` that shadows a parameter (REQ-005, `E1009`) and
+(REQ-004, `E0206`), and parses `if` as an expression in every value
+position (REQ-001), while the checker rejects a duplicate binding in the
+same block and a `let` that shadows a parameter (REQ-005, `E1009`),
 rejects a non-unit value discarded implicitly by an expression statement or
 a discarded block tail (REQ-002, `E1112`; the explicit `discard` statement
-stays open), all accepted 2026-12-29, each paired with an unchanged M1
-control; every other rule and diagnostic is shared. Step 02 (binding
+stays open), and checks a value `if` (REQ-001: a missing `else` is
+`E1113` at the `if`, a branch of another type is `E1114` at its tail, a
+branch that produces no value is `E1105`; a `return`, `break` or
+`continue` branch joins no value, and a discarded `if` keeps the statement
+rules), all accepted 2026-12-29, each paired with an unchanged M1 control;
+every other rule and diagnostic is shared. Step 02 (binding
 and repair facts) is implemented:
 `hir::Function` lists each resolved binding use with its `BindingId` and
 kind, a test counts the scope visits on repeated names, and
@@ -87,10 +92,18 @@ fn main() {
 ```
 
 Expect `0` and `10` on separate lines with status 0. Remove `else { 10 }`
-and require a missing-value path diagnostic. Change `10` to `false`
-and require a branch type error at that literal. Give one branch a
-`return` to verify that it creates no join value. Run the existing M1
-fixtures with no edition flag in the same job.
+and require a missing-value path diagnostic (`E1113`). Change `10` to
+`false` and require a branch type error at that literal (`E1114`). Give
+one branch a `return` to verify that it creates no join value. Run the
+existing M1 fixtures with no edition flag in the same job. The slice
+implements this example and its three counterexamples: the parser parses
+`if` in every value position under M2, the checker reports `E1113`,
+`E1114` and `E1105` for a value `if`, and code generation joins the
+continuing branches in one block parameter
+(`parser::tests::m2_edition_parses_if_expressions`,
+`sema::tests::m2_edition_makes_if_an_expression`,
+`tests/cli.rs::edition_option_selects_a_profile`); step 04 of the table
+stays open for the remaining scalar-branch work (explicit `discard`).
 
 ## Decisions before public changes
 

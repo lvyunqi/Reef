@@ -384,6 +384,101 @@ fn edition_option_selects_a_profile() {
     } else {
         assert_driver_error(&discarded_m1, "unsupported host");
     }
+
+    // The edition reaches the value `if` rule too: the delivery example
+    // parses and builds under M2 only, printing 0 then 10; M1 rejects the
+    // same source at the `if` as syntax. Under M2 the missing-else and
+    // branch-type counterexamples are rejected with E1113 and E1114.
+    let fee = write_source(
+        &dir,
+        "fee.rf",
+        "fn fee(vip: Bool) -> Int {\n    if vip { 0 } else { 10 }\n}\nfn main() {\n    print(fee(true));\n    print(fee(false));\n}\n",
+    );
+    let fee_m2 = reef(&dir, &["build", &fee, "--edition=m2", "-o", "fee.out"]);
+    if supported() {
+        assert_eq!(
+            fee_m2.status,
+            0,
+            "M2 should build the value if: {}",
+            fee_m2.err()
+        );
+        assert_eq!(fee_m2.out(), "");
+        assert_eq!(fee_m2.err(), "");
+        assert_eq!(run_program(&dir.join("fee.out")).out(), "0\n10\n");
+    } else {
+        assert_driver_error(&fee_m2, "unsupported host");
+    }
+    fs::remove_file(dir.join("fee.out")).ok();
+    // Under M1 the same source parses `if` as a statement, so `fee` has no
+    // tail value and the checker rejects it with E1107.
+    let fee_m1 = reef(&dir, &["build", &fee, "-o", "fee.out"]);
+    assert_eq!(fee_m1.status, 1, "M1 should reject if as a value");
+    assert!(fee_m1.err().contains("error[E1107]"), "{}", fee_m1.err());
+    assert!(!dir.join("fee.out").exists());
+
+    let missing_else = write_source(
+        &dir,
+        "missing_else.rf",
+        "fn main() {\n    let x = if true { 1 };\n    print(x);\n}\n",
+    );
+    let missing_else_m2 = reef(
+        &dir,
+        &[
+            "build",
+            &missing_else,
+            "--edition=m2",
+            "-o",
+            "missing_else.out",
+        ],
+    );
+    assert_eq!(
+        missing_else_m2.status, 1,
+        "M2 should reject a value if without else"
+    );
+    assert!(
+        missing_else_m2.err().contains("error[E1113]"),
+        "{}",
+        missing_else_m2.err()
+    );
+    assert!(
+        missing_else_m2.err().contains("missing an `else` branch"),
+        "{}",
+        missing_else_m2.err()
+    );
+    assert!(!dir.join("missing_else.out").exists());
+
+    let branch_type = write_source(
+        &dir,
+        "branch_type.rf",
+        "fn main() {\n    let x = if true { 1 } else { false };\n    print(x);\n}\n",
+    );
+    let branch_type_m2 = reef(
+        &dir,
+        &[
+            "build",
+            &branch_type,
+            "--edition=m2",
+            "-o",
+            "branch_type.out",
+        ],
+    );
+    assert_eq!(
+        branch_type_m2.status, 1,
+        "M2 should reject a branch of another type"
+    );
+    assert!(
+        branch_type_m2.err().contains("error[E1114]"),
+        "{}",
+        branch_type_m2.err()
+    );
+    assert!(
+        branch_type_m2
+            .err()
+            .contains("`if` branch has type `Bool`, expected `Int`"),
+        "{}",
+        branch_type_m2.err()
+    );
+    assert!(!dir.join("branch_type.out").exists());
 }
 
 /// Asserts that `run` built `output` successfully: on the supported host the

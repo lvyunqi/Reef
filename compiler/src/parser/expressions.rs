@@ -61,7 +61,7 @@ impl Parser<'_> {
         // charged: at the nesting bound an illegal token such as `=` or `;`
         // is a syntax error (E0201) at that token, not E0204, because it
         // would not open a level (REQ-041).
-        if !starts_expression(&self.peek().kind) {
+        if !starts_expression(&self.peek().kind, self.edition) {
             return Err(self.unexpected(Expected::plain("an expression")));
         }
         if self.depth >= MAX_NESTING_DEPTH {
@@ -80,7 +80,7 @@ impl Parser<'_> {
                 && (self.block_depth >= MAX_NESTING_DEPTH
                     || (self.block_depth > 0
                         && expression_levels <= 1
-                        && !starts_shallow_operand(&self.peek().kind)))
+                        && !starts_shallow_operand(&self.peek().kind, self.edition)))
             {
                 return Err(too_deep_block(location, self.block_depth));
             }
@@ -357,6 +357,9 @@ impl Parser<'_> {
             TokenKind::Print => self.primary_print(location, span.start),
             TokenKind::Ident(name) => self.primary_ident(location, span, name),
             TokenKind::LParen => self.primary_group(location, span.start),
+            TokenKind::If if self.edition == Edition::M2 => {
+                Ok((self.if_expression(location, span.start)?, 0))
+            }
             _ => Err(self.unexpected(Expected::plain("an expression"))),
         }
     }

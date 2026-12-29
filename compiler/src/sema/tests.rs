@@ -5692,3 +5692,393 @@ fn m2_edition_rejects_implicitly_discarded_values() {
     let d = checked_m2("fn main() { { missing } }");
     assert_eq!(d.err().map(|error| error.code), Some(codes::E1001));
 }
+
+// The M2 edition makes `if` an expression (RFC 0007 REQ-001): an `if` with
+// an `else` produces the value of a continuing branch, the surrounding
+// position or the first continuing branch fixes the branch type, a branch
+// that returns, breaks or continues takes no part in the join, and an `else`
+// is required in a value position (E1113). A branch of another type is
+// rejected with E1114 at the branch's tail expression; a branch that
+// produces no value is E1105 at the branch's opening brace or at the unit
+// expression. The M1 edition keeps `if` as a statement, so each M2 value `if`
+// is paired with an M1 control.
+#[test]
+fn m2_edition_makes_if_an_expression() {
+    // The delivery example: a value `if` returns the selected branch's tail.
+    let program = checked_m2(
+        "fn fee(vip: Bool) -> Int { if vip { 0 } else { 10 } }\nfn main() { print(fee(true)); }",
+    )
+    .expect("the delivery example checks under M2");
+    let fee = &program.functions[0];
+    assert_eq!(fee.return_type, HType::Int);
+    let tail = fee.body.tail.as_ref().expect("fee has a tail expression");
+    assert_eq!(tail.ty, HType::Int);
+    let hir::ExprKind::If {
+        branches,
+        else_block,
+    } = &tail.kind
+    else {
+        panic!("the fee tail is an if expression: {tail:?}");
+    };
+    assert_eq!(branches.len(), 1);
+    assert!(else_block.is_some());
+
+    // Every value position accepts a value `if`: let initializer,
+    // assignment, return operand, call argument, print argument, unary and
+    // binary operand, condition, and an `if` inside another `if` branch.
+    // These sources use `if` as a value, which the M1 parser rejects, so
+    // they are checked under M2 only; the M1 controls follow below.
+    for source in [
+        "fn main() { let x = if true { 1 } else { 2 }; print(x); }",
+        "fn main() { let mut x = 0; x = if true { 1 } else { 2 }; print(x); }",
+        "fn f() -> Int { return if true { 1 } else { 2 }; }\nfn main() { print(f()); }",
+        "fn take(x: Int) { }\nfn main() { take(if true { 1 } else { 2 }); }",
+        "fn main() { print(if true { 1 } else { 2 }); }",
+        "fn main() { let x = 1 + if true { 2 } else { 3 }; print(x); }",
+        "fn main() { let x = -if true { 2 } else { 3 }; print(x); }",
+        "fn main() { if if true { true } else { false } { print(1); } }",
+        "fn main() { let x = if true { if false { 1 } else { 2 } } else { 3 }; print(x); }",
+        // An `else if` chain joins every branch, and the final `else` block.
+        "fn f(n: Int) -> Int { if n < 0 { 0 - 1 } else if n == 0 { 0 } else { 1 } }\nfn main() { print(f(0)); }",
+        // The first continuing branch fixes the type when no position does.
+        "fn main() { let x = if true { 1 } else if false { 2 } else { 3 }; print(x); }",
+        "fn f() -> Bool { if true { false } else { true } }\nfn main() { print(f()); }",
+        // A branch block with statements before its tail value.
+        "fn f(b: Bool) -> Int { if b { let x = 2; x + 1 } else { 0 } }\nfn main() { print(f(true)); }",
+        // A parenthesised value `if` keeps its value.
+        "fn f(b: Bool) -> Int { (if b { 1 } else { 2 }) }\nfn main() { print(f(false)); }",
+        // A branch that always returns or leaves the loop joins no value, so
+        // the other branch fixes the type even through a `let` with no use.
+        "fn f(b: Bool) -> Int { if b { return 1; } else { 2 } }\nfn main() { print(f(false)); }",
+        "fn f(b: Bool) -> Int { let x = if b { return 1; } else { 2 }; x + 1 }\nfn main() { print(f(false)); }",
+        "fn f(b: Bool) -> Int { let x = if b { 2 } else { return 1; }; x + 1 }\nfn main() { print(f(false)); }",
+        "fn f() -> Int { let mut i = 0; loop { let x = if i == 0 { break; } else { 2 }; return x + i; } 0 }\nfn main() { print(f()); }",
+        "fn f() -> Int { loop { let x = if true { continue; } else { 2 }; return x; } }\nfn main() { print(f()); }",
+        // Both branches leaving is legal in a value position: no join value
+        // is produced and the function completes nothing.
+        "fn f(b: Bool) -> Int { let x = if b { return 1; } else { return 2; }; }\nfn main() { print(f(true)); }",
+    ] {
+        assert!(
+            checked_m2(source).is_ok(),
+            "M2 should accept {source:?}: {:?}",
+            checked_m2(source)
+                .err()
+                .map(|d| (d.code, d.message, d.help))
+        );
+    }
+    // Statement `if`s that both editions accept unchanged.
+    for source in [
+        "fn main() { if true { print(1); } }",
+        "fn main() { if true { print(1); } else { print(2); } }",
+        "fn main() { if true { return; } else { return; } }",
+        "fn main() { if true { print(1); } print(2); }",
+        "fn main() { let mut i = 0; loop { if i < 2 { i = i + 1; continue; } break; } }",
+        "fn main() { let mut i = 0; while i < 3 { if i == 1 { continue; } else { continue; } i = i + 1; } }",
+        "fn main() { let x = 1; if x == 1 { print(x); } }",
+    ] {
+        assert!(
+            checked_m2(source).is_ok(),
+            "M2 should accept {source:?}: {:?}",
+            checked_m2(source)
+                .err()
+                .map(|d| (d.code, d.message, d.help))
+        );
+        assert!(
+            checked(source).is_ok(),
+            "the M1 control should check {source:?}"
+        );
+    }
+
+    // A value `if` without an `else` is rejected under M2 at the `if` keyword
+    // with E1113, in every value position. When the surrounding position or
+    // a checked branch fixes the type, the help names it; otherwise it asks
+    // for an `else` branch that produces a value.
+    for (source, line, column, expected_type) in [
+        ("fn main() { let x = if true { 1 }; }", 1, 21, Some("Int")),
+        (
+            "fn main() { let x = if true { 1 } else if false { 2 }; }",
+            1,
+            21,
+            Some("Int"),
+        ),
+        ("fn main() { print(if true { 1 }); }", 1, 19, Some("Int")),
+        (
+            "fn main() { let x: Bool = if true { true }; }",
+            1,
+            27,
+            Some("Bool"),
+        ),
+        (
+            "fn f(b: Bool) -> Int { if b { 1 } }\nfn main() { }",
+            1,
+            24,
+            Some("Int"),
+        ),
+        (
+            "fn main() { let x = 1 + if true { 2 }; }",
+            1,
+            25,
+            Some("Int"),
+        ),
+        (
+            "fn main() { let x = if true { 1 } else if false { 2 } else if true { 3 }; }",
+            1,
+            21,
+            Some("Int"),
+        ),
+        ("fn main() { let x = if true { return; }; }", 1, 21, None),
+        (
+            "fn f(b: Bool) -> Int { let x = if b { return 1; }; x }\nfn main() { }",
+            1,
+            32,
+            None,
+        ),
+    ] {
+        let d = checked_m2(source).expect_err("M2 should reject the missing else");
+        assert_eq!(d.code, codes::E1113, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(line, column), "{source:?}");
+        assert!(
+            d.message.contains("missing an `else` branch"),
+            "{source:?}: {}",
+            d.message
+        );
+        match expected_type {
+            Some(ty) => assert!(
+                d.reason.contains(&format!("`{ty}`")) && d.help.contains(&format!("`{ty}`")),
+                "{source:?}: {} / {}",
+                d.reason,
+                d.help
+            ),
+            None => assert!(
+                d.help
+                    .contains("add an `else` branch that produces a value"),
+                "{source:?}: {}",
+                d.help
+            ),
+        }
+    }
+    // The M1 control: a statement `if` without `else` in a discarded
+    // position stays accepted (its non-unit branch tail is silently dropped
+    // there), while `if` in an initializer is a syntax error.
+    assert!(checked("fn main() { if true { 1 } }").is_ok());
+    assert_eq!(
+        checked("fn main() { let x = if true { 1 }; }")
+            .err()
+            .map(|d| d.code),
+        Some(codes::E0201)
+    );
+
+    // A value `if` whose every branch exits takes the type its position
+    // requires, so a `return` operand fits the function's return type.
+    for source in [
+        "fn f(b: Bool) -> Int { return if b { return 1; } else { return 2; }; }\nfn main() { }",
+        "fn f(b: Bool) -> Bool { return if b { return true; } else { return false; }; }\nfn main() { }",
+    ] {
+        assert!(
+            checked_m2(source).is_ok(),
+            "M2 should accept {source:?}: {:?}",
+            checked_m2(source)
+                .err()
+                .map(|d| (d.code, d.message, d.help))
+        );
+    }
+    // A value `if` whose every branch exits still needs an `else`: the
+    // missing path would complete normally.
+    let d = checked_m2("fn main() { let x = if true { return; }; }")
+        .expect_err("M2 should reject the missing else");
+    assert_eq!(d.code, codes::E1113, "{}", d.help);
+
+    // A branch whose tail has another type is E1114 at that tail expression.
+    for (source, line, column, found, expected, change_others) in [
+        (
+            "fn fee(vip: Bool) -> Int { if vip { 0 } else { false } }\nfn main() { }",
+            1,
+            48,
+            "Bool",
+            "Int",
+            false,
+        ),
+        (
+            "fn fee(vip: Bool) -> Int { if vip { false } else { 10 } }\nfn main() { }",
+            1,
+            37,
+            "Bool",
+            "Int",
+            false,
+        ),
+        (
+            "fn main() { let x = if true { 1 } else { false }; }",
+            1,
+            42,
+            "Bool",
+            "Int",
+            true,
+        ),
+        (
+            "fn main() { let x = if true { false } else { 1 }; }",
+            1,
+            46,
+            "Int",
+            "Bool",
+            true,
+        ),
+        (
+            "fn main() { let x = 1 + if true { 2 } else { true }; }",
+            1,
+            46,
+            "Bool",
+            "Int",
+            false,
+        ),
+        (
+            "fn main() { print(if true { 1 } else if false { true } else { 2 }); }",
+            1,
+            49,
+            "Bool",
+            "Int",
+            true,
+        ),
+    ] {
+        let d = checked_m2(source).expect_err("M2 should reject the branch type");
+        assert_eq!(d.code, codes::E1114, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(line, column), "{source:?}");
+        assert_eq!(
+            d.message,
+            format!("`if` branch has type `{found}`, expected `{expected}`"),
+            "{source:?}"
+        );
+        assert!(
+            d.reason.contains(
+                "every value-producing branch of an `if` used as a value must produce the same type"
+            ),
+            "{source:?}: {}",
+            d.reason
+        );
+        if change_others {
+            assert!(
+                d.help.contains("or change the other branches"),
+                "{source:?}: {}",
+                d.help
+            );
+        } else {
+            assert!(
+                d.help.contains("change this branch to produce"),
+                "{source:?}: {}",
+                d.help
+            );
+            assert!(!d.help.contains("other branches"), "{source:?}: {}", d.help);
+        }
+    }
+
+    // A continuing branch with no tail value, or whose tail is a unit call,
+    // is E1105: it produces no value for the join, at the opening brace or
+    // at the unit expression. The help names the branch type when one is
+    // known.
+    for (source, line, column, expected_type) in [
+        (
+            "fn main() { let x = if true { 1 } else { }; }",
+            1,
+            40,
+            Some("Int"),
+        ),
+        (
+            "fn main() { let x = if true { 1 } else { let y = 2; }; }",
+            1,
+            40,
+            Some("Int"),
+        ),
+        (
+            "fn g() { }\nfn main() { let x = if true { 1 } else { g() }; }",
+            2,
+            42,
+            Some("Int"),
+        ),
+        (
+            "fn g() { }\nfn main() { let x = if true { g() } else { 1 }; }",
+            2,
+            31,
+            None,
+        ),
+        (
+            "fn f() -> Bool { if true { } else { false } }\nfn main() { }",
+            1,
+            26,
+            Some("Bool"),
+        ),
+        ("fn main() { let x = if true { } else { 1 }; }", 1, 29, None),
+    ] {
+        let d = checked_m2(source).expect_err("M2 should reject the unit branch");
+        assert_eq!(d.code, codes::E1105, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(line, column), "{source:?}");
+        assert!(
+            d.message.contains("expression produces no value"),
+            "{source:?}: {}",
+            d.message
+        );
+        match expected_type {
+            Some(ty) => assert!(
+                d.help
+                    .contains(&format!("give the branch a tail expression of type `{ty}`")),
+                "{source:?}: {}",
+                d.help
+            ),
+            None => assert!(
+                d.help
+                    .contains("give the branch a tail expression that produces a value"),
+                "{source:?}: {}",
+                d.help
+            ),
+        }
+    }
+    // A `print` branch is rejected for its own result before the branch type
+    // is compared, in a typed and an untyped value position.
+    for (source, column) in [
+        ("fn main() { let x = if true { print(1) } else { 1 }; }", 31),
+        ("fn main() { let x = if true { 1 } else { print(1) }; }", 42),
+    ] {
+        let d = checked_m2(source).expect_err("M2 should reject a print branch");
+        assert_eq!(d.code, codes::E1111, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(1, column), "{source:?}");
+    }
+
+    // Under M2 an `if` used as a statement keeps the statement rules: no
+    // `else` is required, the branches are discarded, and a non-unit branch
+    // tail is E1112 while a unit branch passes.
+    let d = checked_m2("fn main() { if true { 1 } else { 2 } }")
+        .expect_err("M2 should reject the discarded value");
+    assert_eq!(d.code, codes::E1112, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 23));
+    let d = checked_m2("fn main() { if true { print(1); } else { 2 } }")
+        .expect_err("M2 should reject the discarded value");
+    assert_eq!(d.code, codes::E1112, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 42));
+    let d = checked_m2("fn main() { if true { 1 } }")
+        .expect_err("M2 should reject the discarded value");
+    assert_eq!(d.code, codes::E1112, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 23));
+    // A semicolon after a bare M2 `if` statement is rejected at that
+    // semicolon; the M1 control keeps rejecting it as a non-call statement.
+    let d =
+        checked_m2("fn main() { if true { print(1); }; }").expect_err("M2 rejects the semicolon");
+    assert_eq!(d.code, codes::E0201, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 34));
+    // An `if` expression in a value position whose branch has its own error
+    // reports that error first.
+    let d = checked_m2("fn main() { let x = if true { missing } else { 1 }; }")
+        .expect_err("M2 should reject the branch");
+    assert_eq!(d.code, codes::E1001);
+    let d = checked_m2("fn main() { let x = if 1 { 1 } else { 2 }; }")
+        .expect_err("M2 should reject the condition");
+    assert_eq!(d.code, codes::E1102);
+    let d = checked_m2("fn main() { let x = if true { 1 } else { 2 } else { 3 }; }")
+        .expect_err("M2 should reject the extra else");
+    assert_eq!(d.code, codes::E0201);
+    // The M1 control keeps rejecting `if` as a value as syntax.
+    for source in [
+        "fn main() { let x = if true { 1 } else { 2 }; }",
+        "fn main() { print(if true { 1 } else { 2 }); }",
+    ] {
+        let d = checked(source).expect_err("M1 should reject the value if");
+        assert_eq!(d.code, codes::E0201, "{source:?}");
+    }
+}

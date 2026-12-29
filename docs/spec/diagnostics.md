@@ -357,8 +357,8 @@ introduced.
 
 ## Registry
 
-Codes in use in the M1 specification; `E0206`, `E1009` and `E1112` are
-used only by the M2 edition:
+Codes in use in the M1 specification; `E0206`, `E1009`, `E1112`, `E1113`
+and `E1114` are used only by the M2 edition:
 
 | Code | Meaning | Reported at |
 | --- | --- | --- |
@@ -386,7 +386,7 @@ used only by the M2 edition:
 | `E1102` | `if` or `while` condition is not `Bool` | First token of the condition expression |
 | `E1103` | Call passes a different number of arguments than the declaration has parameters | The callee name |
 | `E1104` | Operator is applied to operands of the wrong type | The operator token |
-| `E1105` | An expression that produces no value (unit) is used where a value is required | The expression |
+| `E1105` | An expression that produces no value (unit) is used where a value is required | The expression (for a value `if`, a branch's opening brace when the branch has no tail, or the unit tail expression when it has one) |
 | `E1106` | Assignment to an immutable binding or to a parameter | The assignment target name. An assignment to a plain `let` binding names `let mut`; an assignment to a parameter names a mutable local that shadows it at the start of the function body (`let mut a = a;`), because a parameter list cannot declare `mut` and a per-iteration shadow inside a loop would reset each pass. |
 | `E1107` | A value is missing: bare `return;` in a non-unit function, or a non-unit body with no tail that can complete normally | The `return` keyword, or the function name |
 | `E1108` | An argument of `print` is neither a string literal, an `Int`, nor a `Bool` | The argument expression |
@@ -394,20 +394,43 @@ used only by the M2 edition:
 | `E1110` | `break` or `continue` outside any loop | The keyword |
 | `E1111` | `print` is used where a value is required | The `print` keyword |
 | `E1112` | A non-unit value is discarded implicitly by an expression statement or a discarded block tail (M2 edition only; see [`REQ-002`](../rfcs/0007-language-consistency-pass.md)) | The first token of the discarded expression, or its outermost parenthesis |
+| `E1113` | An `if` used as a value is missing an `else` branch (M2 edition only; see [`REQ-001`](../rfcs/0007-language-consistency-pass.md)) | The `if` keyword |
+| `E1114` | A branch of an `if` used as a value produces a different type from the other value-producing branches (M2 edition only; see [`REQ-001`](../rfcs/0007-language-consistency-pass.md)) | The branch's tail expression, or the branch's opening `{` when it has no tail |
 
 Codes `E0106` to `E0199`, `E0207` to `E0999`, `E1010` to `E1099`,
-`E1113` to `E9999` are unassigned in M1 and reserved for future errors.
-`E0206`, `E1009` and `E1112` are used only under `--edition=m2`. The
+`E1115` to `E9999` are unassigned in M1 and reserved for future errors.
+`E0206`, `E1009`, `E1112`, `E1113` and `E1114` are used only under
+`--edition=m2`. The
 M1 edition keeps accepting `a == b == c` as two left-associated
 comparisons and rejecting `a < b < c` with `E1104`, keeps accepting a
-`let` that hides a binding in the same block or a parameter, and keeps
+`let` that hides a binding in the same block or a parameter, keeps
 discarding a non-unit value in an expression statement or a discarded block
-tail. Under `--edition=m2` an expression statement or a discarded block
+tail, and keeps `if` a statement that cannot be used where a value is
+expected. Under `--edition=m2` an expression statement or a discarded block
 tail accepts only a unit value, and any other value is `E1112`: the
 unreachable tail of a function body that cannot complete normally is also
 a discarded position under M2, while a `return` statement, a value tail of
 a function body that can complete normally, and the operands of an operator
 are not discarded positions and keep their ordinary type rules.
+
+Under `--edition=m2` an `if` is also an expression ([`REQ-001`](../rfcs/0007-language-consistency-pass.md)):
+it may appear wherever a value is expected (a `let` initializer, an
+assignment value, a `return` operand, an argument, an operand, a condition,
+a branch tail or a block tail). Used as a value it needs an `else` branch;
+a missing `else` is `E1113` at the `if` keyword, and its help names the
+required branch type when the surrounding position or a checked branch
+fixes it. Every branch that can complete normally must produce the same
+type; a branch whose tail has another type is `E1114` at that tail
+expression, and a branch that produces no value (`()`) is `E1105` at its
+opening `{` when it has no tail or at the unit expression when it has one.
+A `return`, `break` or `continue` branch always exits and takes no part in
+the type; when every branch exits the `if` itself produces no value and
+its consumers see no join. An `if` used where the value is discarded (an
+expression statement, a discarded branch or tail, or a unit tail) stays a
+statement: no `else` is needed, each branch is checked with the discarded
+rules (so a non-unit branch tail is `E1112`), and a semicolon directly
+after a bare `if` statement is `E0201` at that semicolon because a
+block-like statement takes none.
 
 **REQ-090.** In text output, a path that contains a backslash, a line feed
 (U+000A), or a carriage return (U+000D) is written with those characters as

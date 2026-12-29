@@ -1118,6 +1118,101 @@ pub(super) fn discarded_value(location: Location, found: HType, return_type: HTy
     )
 }
 
+/// The M2 diagnostic for an `if` used as a value without an `else` branch
+/// (RFC 0007 REQ-001): the missing path produces no value while the position
+/// requires one (of `expected` when the type is known).
+pub(super) fn missing_if_value(location: Location, expected: Option<HType>) -> Diagnostic {
+    let (reason, help) = match expected {
+        Some(ty) => (
+            format!(
+                "an `if` without `else` produces no value when every condition is `false`, and this position requires a value of type `{}`.",
+                ty.name()
+            ),
+            format!(
+                "add an `else` branch that produces a value of type `{}`.",
+                ty.name()
+            ),
+        ),
+        None => (
+            "an `if` without `else` produces no value when every condition is `false`, and this position requires a value."
+                .to_string(),
+            "add an `else` branch that produces a value.".to_string(),
+        ),
+    };
+    Diagnostic::new(
+        codes::E1113,
+        location,
+        "`if` used as a value is missing an `else` branch",
+        reason,
+        help,
+    )
+}
+
+/// The M2 diagnostic for a branch of an `if` used as a value that produces
+/// no value (`()`): a completing branch without a tail expression, or a tail
+/// that is a unit call. The branch cannot join a value-typed `if`.
+pub(super) fn branch_unit_value(location: Location, expected: Option<HType>) -> Diagnostic {
+    let (reason, help) = match expected {
+        Some(ty) => (
+            format!(
+                "the branch produces no value, so it cannot produce the `{}` this `if` expression requires.",
+                ty.name()
+            ),
+            format!("give the branch a tail expression of type `{}`.", ty.name()),
+        ),
+        None => (
+            "the branch produces no value, so it cannot be used where the `if` expression needs a value."
+                .to_string(),
+            "give the branch a tail expression that produces a value.".to_string(),
+        ),
+    };
+    Diagnostic::new(
+        codes::E1105,
+        location,
+        "expression produces no value",
+        reason,
+        help,
+    )
+}
+
+/// The M2 diagnostic for a branch of an `if` used as a value whose type
+/// differs from the required branch type (RFC 0007 REQ-001). The location is
+/// the branch tail expression, or the branch block's opening brace when the
+/// branch has no tail. When the required type came from an earlier branch
+/// rather than the surrounding position, the help also names changing the
+/// other branches.
+pub(super) fn branch_type_mismatch(
+    location: Location,
+    expected: HType,
+    found: HType,
+    change_others: bool,
+) -> Diagnostic {
+    let help = if change_others {
+        format!(
+            "change this branch to produce `{}`, or change the other branches to produce `{}`.",
+            expected.name(),
+            found.name()
+        )
+    } else {
+        format!("change this branch to produce `{}`.", expected.name())
+    };
+    Diagnostic::new(
+        codes::E1114,
+        location,
+        format!(
+            "`if` branch has type `{}`, expected `{}`",
+            found.name(),
+            expected.name()
+        ),
+        format!(
+            "every value-producing branch of an `if` used as a value must produce the same type; this branch produces `{}` while `{}` is required.",
+            found.name(),
+            expected.name()
+        ),
+        help,
+    )
+}
+
 pub(super) fn assign_to_immutable(location: &Location, name: &str, parameter: bool) -> Diagnostic {
     let help = if parameter {
         // A parameter list cannot carry `mut`, so the edit shadows the

@@ -101,6 +101,11 @@ diagnostic_codes! {
     /// A non-unit value is discarded implicitly in a statement position (M2
     /// edition).
     E1112,
+    /// An `if` used as a value is missing an `else` branch (M2 edition).
+    E1113,
+    /// An `if` branch produces a different type from the other value-producing
+    /// branches (M2 edition).
+    E1114,
 }
 
 /// A one-based source location. Line and column count Unicode scalar values.

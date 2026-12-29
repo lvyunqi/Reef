@@ -282,4 +282,14 @@ pub enum ExprKind {
     /// A parenthesised expression. Kept in the tree so that rules about
     /// "directly an argument" remain syntactic.
     Paren(Box<Expr>),
+    /// An `if` expression used in a value position (M2 edition):
+    /// `if cond { ... } else { ... }`, with an optional `else` for a
+    /// statement-like use. The `else` block is boxed because a block holds
+    /// a tail expression.
+    If {
+        /// Conditions paired with their branch blocks, in order.
+        branches: Vec<(Expr, Block)>,
+        /// The final `else` block, if present.
+        else_block: Option<Box<Block>>,
+    },
 }
