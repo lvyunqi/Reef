@@ -42,7 +42,7 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
             "pass a token stream whose only end-of-file token is its last token.".to_string(),
         ));
     }
-    let (declared, main_declarations) = scan_function_signatures(tokens);
+    let scanned = scan_function_signatures(tokens);
     let mut parser = Parser {
         tokens,
         position: 0,
@@ -55,8 +55,9 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
         function_block_depth: 0,
         function_main_has_parameters: false,
         function_main_has_return_type: false,
-        declared,
-        main_declarations,
+        declared: scanned.declared,
+        main_declarations: scanned.main_declarations,
+        declarations_ok: scanned.declarations_ok,
         enclosing_results: Vec::new(),
         calls: Vec::new(),
         locals: Locals::default(),
@@ -199,41 +200,75 @@ struct FunctionSig {
     returns: Option<Type>,
 }
 
+/// What the pre-scan reads from the top-level `fn` declarations: every
+/// declaration's signature, how many of them declare `main`, and whether
+/// the declaration checks the checker runs before any body would pass.
+struct ProgramScan {
+    declared: std::collections::HashMap<String, FunctionSig>,
+    /// How many top-level declarations are named `main`.
+    main_declarations: usize,
+    /// Whether the scanned declarations pass the checker's declaration
+    /// phase: no `print` declaration (E1003), no repeated function name
+    /// (E1003), no parameter list over the limit (E0205) and no repeated
+    /// parameter name (E1004).
+    declarations_ok: bool,
+}
+
 /// Reads the top-level `fn` declarations of `tokens` into their signatures.
 ///
 /// Only the shape the grammar accepts at top level is read: `fn NAME (
 /// [param {, param}] ) [-> type] block`. A declaration that does not fit is
 /// skipped rather than trusted, so a malformed prefix can never supply a
 /// wrong arity to a completion.
-fn scan_function_signatures(
-    tokens: &[Token],
-) -> (std::collections::HashMap<String, FunctionSig>, usize) {
-    let mut map = std::collections::HashMap::new();
+fn scan_function_signatures(tokens: &[Token]) -> ProgramScan {
+    let mut declared = std::collections::HashMap::new();
     let mut main_declarations = 0usize;
+    let mut declarations_ok = true;
     let mut i = 0usize;
     while i < tokens.len() {
         if tokens[i].kind != TokenKind::Fn {
             i += 1;
             continue;
         }
-        if let Some((name, sig, next)) = scan_signature(tokens, i) {
-            if name == "main" {
+        if let Some(scanned) = scan_signature(tokens, i) {
+            if scanned.name == "main" {
                 main_declarations += 1;
             }
-            map.insert(name, sig);
+            if scanned.name == "print"
+                || declared.contains_key(&scanned.name)
+                || scanned.sig.params.len() > MAX_FUNCTION_PARAMETERS as usize
+                || scanned.duplicate_param
+            {
+                declarations_ok = false;
+            }
+            declared.insert(scanned.name, scanned.sig);
             // Skip the body so a `fn` inside it is never read as top level.
-            i = next;
+            i = scanned.next;
             continue;
         }
         i += 1;
     }
-    (map, main_declarations)
+    ProgramScan {
+        declared,
+        main_declarations,
+        declarations_ok,
+    }
+}
+
+/// One pre-scanned top-level declaration: its name, signature, whether its
+/// parameter list repeats a parameter name, and the token index after its
+/// body.
+struct ScannedSignature {
+    name: String,
+    sig: FunctionSig,
+    duplicate_param: bool,
+    next: usize,
 }
 
 /// Reads one `fn` declaration starting at the `fn` token at `start`:
-/// returns its name, signature and the token index after its body when the
-/// whole shape matches the grammar.
-fn scan_signature(tokens: &[Token], start: usize) -> Option<(String, FunctionSig, usize)> {
+/// returns its name, signature, repeated-parameter flag and the token index
+/// after its body when the whole shape matches the grammar.
+fn scan_signature(tokens: &[Token], start: usize) -> Option<ScannedSignature> {
     let name = match &tokens.get(start + 1).map(|token| &token.kind) {
         Some(TokenKind::Ident(name)) => Some(name.clone()),
         Some(TokenKind::Print) => Some("print".to_string()),
@@ -244,28 +279,42 @@ fn scan_signature(tokens: &[Token], start: usize) -> Option<(String, FunctionSig
         return None;
     }
     j += 1;
-    let params = scan_parameters(tokens, &mut j)?;
+    let (params, duplicate_param) = scan_parameters(tokens, &mut j)?;
     let returns = scan_return_type(tokens, &mut j)?;
     if tokens.get(j).map(|t| &t.kind) != Some(&TokenKind::LBrace) {
         return None;
     }
     let next = skip_block_body(tokens, j);
-    Some((name, FunctionSig { params, returns }, next))
+    Some(ScannedSignature {
+        name,
+        sig: FunctionSig { params, returns },
+        duplicate_param,
+        next,
+    })
 }
 
 /// Reads the parameter list after its opening `(` into the parameter types,
 /// leaving `j` after the closing `)`; `None` when a parameter does not fit.
-fn scan_parameters(tokens: &[Token], j: &mut usize) -> Option<Vec<Type>> {
+/// The flag reports whether two parameters share a name (E1004).
+fn scan_parameters(tokens: &[Token], j: &mut usize) -> Option<(Vec<Type>, bool)> {
     let mut params = Vec::new();
+    let mut duplicate_param = false;
     if tokens.get(*j).map(|t| &t.kind) == Some(&TokenKind::RParen) {
         *j += 1;
-        return Some(params);
+        return Some((params, duplicate_param));
     }
+    let mut seen = std::collections::HashSet::new();
     loop {
-        if !matches!(tokens.get(*j).map(|t| &t.kind), Some(TokenKind::Ident(_)))
-            || tokens.get(*j + 1).map(|t| &t.kind) != Some(&TokenKind::Colon)
-        {
-            return None;
+        let name = match tokens.get(*j).map(|t| &t.kind) {
+            Some(TokenKind::Ident(name))
+                if tokens.get(*j + 1).map(|t| &t.kind) == Some(&TokenKind::Colon) =>
+            {
+                name.as_str()
+            }
+            _ => return None,
+        };
+        if !seen.insert(name.to_string()) {
+            duplicate_param = true;
         }
         let ty = match tokens.get(*j + 2).map(|t| &t.kind) {
             Some(TokenKind::IntType) => Type::Int,
@@ -283,7 +332,7 @@ fn scan_parameters(tokens: &[Token], j: &mut usize) -> Option<Vec<Type>> {
             _ => return None,
         }
     }
-    Some(params)
+    Some((params, duplicate_param))
 }
 
 /// Reads an optional `-> type` return type, leaving `j` after it. The outer
@@ -471,6 +520,12 @@ struct Parser<'a> {
     /// program the checker accepts by appending closing delimiters, so an
     /// end-of-file append is only offered when exactly one legal one exists.
     main_declarations: usize,
+    /// Whether the pre-scanned declarations pass the checker's declaration
+    /// phase: no `print` declaration, no repeated function name, no
+    /// parameter list past the limit and no repeated parameter name. Those
+    /// checks run before any body, so a failure there keeps every end-of-file
+    /// append prose-only.
+    declarations_ok: bool,
     /// Result type, outer requirement, the length of `open_closers` and the
     /// call depth when each enclosing operator started its right operand,
     /// outermost first, so a group cut off at end of file knows what the

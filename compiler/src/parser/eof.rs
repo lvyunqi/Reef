@@ -1220,7 +1220,8 @@ impl Parser<'_> {
     /// appending the empty parameter list and body is the complete repair the
     /// help names; any other name still needs a `main` function elsewhere.
     /// The append is recorded only when the pre-scan has not already seen a
-    /// `main` declaration, because a second one would fail E1003.
+    /// `main` declaration (a second one would fail E1003) and found no
+    /// declaration error, because those fail before any body is checked.
     pub(super) fn function_signature_open_eof(&self, name: &str) -> Diagnostic {
         let diagnostic = Diagnostic::new(
             codes::E0201,
@@ -1236,7 +1237,7 @@ impl Parser<'_> {
                 )
             },
         );
-        if name == "main" && self.main_declarations == 0 {
+        if name == "main" && self.declarations_ok && self.main_declarations == 0 {
             diagnostic.with_repair(RepairAction::Append {
                 text: "() { }".to_string(),
             })
@@ -1292,8 +1293,9 @@ impl Parser<'_> {
     /// The end-of-file diagnostic for a parameter list cut off right after
     /// its opening `(`: the empty list closes and the body follows. For
     /// `main` the appended `)` and body complete the whole program, so the
-    /// diagnostic also records that append action, unless the pre-scan has
-    /// already seen a `main` declaration (a second one would fail E1003).
+    /// diagnostic also records that append action, unless the pre-scan saw a
+    /// declaration error or an already-seen `main` (a second one would fail
+    /// E1003).
     pub(super) fn empty_parameter_list_eof(&self, function_name: &str) -> Diagnostic {
         let help = if function_name == "main" {
             "write `)` to close the parameter list at the end of the file, then `{}` for the body; `main` takes no parameters."
@@ -1312,7 +1314,7 @@ impl Parser<'_> {
             "the grammar of Reef does not allow this token here.",
             help,
         );
-        if function_name == "main" && self.main_declarations == 0 {
+        if function_name == "main" && self.declarations_ok && self.main_declarations == 0 {
             diagnostic.with_repair(RepairAction::Append {
                 text: ") { }".to_string(),
             })
