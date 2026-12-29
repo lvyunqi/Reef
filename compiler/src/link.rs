@@ -1064,10 +1064,18 @@ fn check_loadable_segment(
         // mapped range) would be accepted even though the kernel
         // cannot start it.
         if p_flags & PF_X != 0 {
-            let in_range = p_vaddr
-                .checked_add(p_memsz)
-                .is_some_and(|end| e_entry >= p_vaddr && e_entry < end);
-            if in_range {
+            // The address range must not wrap around the 64-bit address space:
+            // a wrapping sum is below `p_vaddr`, so it can never contain the
+            // entry point, and reporting the overflow separately keeps the
+            // checked addition observable instead of collapsing into the
+            // missing-entry error.
+            let Some(end) = p_vaddr.checked_add(p_memsz) else {
+                return Err(
+                    "the linker output has an executable loadable segment whose address range overflows"
+                        .to_string(),
+                );
+            };
+            if e_entry >= p_vaddr && e_entry < end {
                 seen.entry_is_mapped = true;
             }
         }
@@ -1874,17 +1882,18 @@ mod tests {
         );
 
         // A single candidate segment whose p_vaddr + p_memsz overflows: the
-        // checked addition refuses it instead of wrapping into a range that
-        // appears to contain the entry. p_memsz is the largest
-        // value that still keeps p_filesz <= p_memsz, so only the addition
-        // can reject it.
+        // checked addition refuses it with its own message, which a wrapping
+        // addition could never produce (a wrapped sum is below p_vaddr, so it
+        // would be rejected as an entry point outside every segment instead).
+        // p_memsz is the largest value that still keeps p_filesz <= p_memsz,
+        // so only the addition can reject it.
         let mut overflow = valid.clone();
         overflow[ph + 40..ph + 48].copy_from_slice(&(u64::MAX - 0x40_0000 + 1).to_le_bytes());
         let overflow = write_elf_raw(&base, "entry-memsz-overflow", &overflow);
         let message =
             check_linked(&overflow).expect_err("an overflowing p_vaddr + p_memsz was accepted");
         assert!(
-            message.contains("entry point"),
+            message.contains("address range overflows"),
             "unexpected message: {message}"
         );
 
