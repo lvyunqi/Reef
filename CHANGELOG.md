@@ -15,6 +15,20 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   functions at or over 100 lines (all `#[test]` functions in `link.rs`);
   no production function is at or over the threshold.
 
+- M2 step 03, the comparison rule for the M2 edition (RFC 0007 `REQ-004`,
+  accepted for the M2 edition on 2026-12-29): under `--edition=m2`, a
+  comparison operator that is the direct operand of another comparison
+  operator without parentheses is rejected with the new diagnostic
+  `E0206` at the second comparison operator, and the help names the
+  parenthesised grouping or the `&&` form without duplicating a call
+  operand. `(a == b) == c` and `a == b && b == c` pass; the M1 edition
+  keeps its left-associated comparisons and rejects `a < b < c` with
+  `E1104`. `E0206` is registered in `docs/spec/diagnostics.md` and covered
+  by `parser::tests::m2_edition_rejects_chained_comparisons` and
+  `tests/cli.rs::edition_option_selects_a_profile`, with `docs/spec/cli.md`,
+  `docs/rfcs/0007-language-consistency-pass.md` and
+  `docs/development/m2-delivery.md` updated.
+
 - M2 step 03, the semicolon rule for the M2 edition (RFC 0007 `REQ-003`,
   accepted for the M2 edition on 2026-12-29): under `--edition=m2`,
   `return`, `break` and `continue` must end with `;` even directly

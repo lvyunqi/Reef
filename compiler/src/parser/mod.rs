@@ -1124,7 +1124,31 @@ fn binary_operator(kind: &TokenKind) -> Option<(BinOp, u8)> {
     Some((op, precedence))
 }
 
+/// Whether `op` is one of the comparison operators `==`, `!=`, `<`,
+/// `<=`, `>` or `>=`: the operators the M2 edition forbids as the direct
+/// operand of another comparison (RFC 0007 REQ-004).
+fn is_comparison_operator(op: BinOp) -> bool {
+    matches!(
+        op,
+        BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge
+    )
+}
+
 impl Parser<'_> {
+    /// The M2 diagnostic for a comparison operator that is the direct
+    /// operand of another comparison operator without parentheses. The
+    /// message is reported at the second operator, and the help names the
+    /// parenthesised grouping rather than duplicating an operand.
+    fn chained_comparison(&self, location: Location) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0206,
+            location,
+            "comparison operators cannot be chained without parentheses",
+            "a comparison operator cannot be the direct operand of another comparison operator in the M2 edition; add parentheses to choose which comparison happens first.",
+            "group the inner comparison in parentheses, such as `(a < b) == flag`, or write two `&&` comparisons, and do not duplicate an operand that has a call.",
+        )
+    }
+
     /// Name of the call whose argument list is being parsed, if any.
     fn current_callee(&self) -> Option<&str> {
         self.calls.last().map(|frame| frame.callee.as_str())

@@ -26,11 +26,14 @@ followed by `       reef --version` and `       reef --help`.
 [RFC 0008](../rfcs/0008-m2-library-and-client.md). A stage keeps the M1 rule
 until an M2 rule has its own recorded decision: today the M2 edition accepts
 one trailing comma in a nonempty parameter list or call argument list
-([RFC 0007](../rfcs/0007-language-consistency-pass.md) `REQ-006`) and
-requires the semicolon on `return`, `break` and `continue` directly
-before `}` (`REQ-003`), so `fn f(a: Int,) {}`, `f(1,)` and
-`return 1; }` are accepted under `m2` only, and `return 1 }` is rejected
-with `E0201` under `m2`; every other rule and every diagnostic is shared. Any
+([RFC 0007](../rfcs/0007-language-consistency-pass.md) `REQ-006`), requires
+the semicolon on `return`, `break` and `continue` directly before `}`
+(`REQ-003`) and rejects a comparison operator that is the direct operand of
+another comparison without parentheses (`REQ-004`, `E0206`), so
+`fn f(a: Int,) {}`, `f(1,)` and `return 1; }` are accepted under `m2`
+only, `return 1 }` is rejected with `E0201` under `m2`, and `a == b == c`
+is rejected with `E0206` under `m2`; every other rule and every diagnostic
+is shared. Any
 other value, a repeated option, or a bare `--edition` without `=value` is a
 usage error. Both exit with
 status 0 when the text can be written; if standard output rejects the write or

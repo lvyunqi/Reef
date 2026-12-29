@@ -4915,3 +4915,40 @@ fn m2_edition_requires_semicolon_before_closing_brace() {
     assert_eq!(m2.message, m1.message);
     assert_eq!(m2.location, m1.location);
 }
+// The M2 edition rejects a comparison operator that is the direct operand of
+// another comparison operator without parentheses (RFC 0007 REQ-004):
+// `a == b == c`, `a < b < c` and `a < b == flag` report E0206 at the second
+// comparison operator. Grouping the inner comparison, or joining two
+// comparisons with `&&`, is accepted; the M1 edition keeps both left-
+// associated comparisons and its E0205/E1104 behaviour unchanged.
+#[test]
+fn m2_edition_rejects_chained_comparisons() {
+    for (source, column) in [
+        ("fn main() { let x = 1 == 2 == 3; }", 28),
+        ("fn main() { let x = 1 < 2 < 3; }", 27),
+        ("fn main() { let x = 1 < 2 == true; }", 27),
+        ("fn main() { let x = true != false != true; }", 35),
+    ] {
+        let d = parse_m2(source).expect_err("M2 should reject the chained comparison");
+        assert_eq!(d.code, codes::E0206, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(1, column), "{source:?}");
+        assert!(
+            d.help.contains("group the inner comparison in parentheses"),
+            "{source:?}: {}",
+            d.help
+        );
+        // The M1 edition keeps its existing behaviour: it parses the source
+        // (and the checker may report its own type mismatch).
+        let m1 = parse(&lex(source).expect("M1 lexes"));
+        assert!(m1.is_ok(), "{source:?}");
+    }
+    // Grouping the inner comparison or using `&&` is accepted under M2.
+    for source in [
+        "fn main() { let x = (1 == 2) == true; }",
+        "fn main() { let x = (1 < 2) == true; }",
+        "fn main() { let x = 1 < 2 && 2 < 3; }",
+        "fn main() { let x = 1 == 1 && 2 == 2; }",
+    ] {
+        assert!(parse_m2(source).is_ok(), "{source:?}");
+    }
+}

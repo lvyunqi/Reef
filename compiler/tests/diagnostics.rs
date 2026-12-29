@@ -2761,7 +2761,7 @@ fn phase_order_decides_the_first_error() {
 #[test]
 fn every_registered_code_is_exercised() {
     let registry: &[&str] = codes::ALL;
-    assert_eq!(registry.len(), 29, "the M1 registry has 29 codes");
+    assert_eq!(registry.len(), 30, "the registry has 30 codes");
     let unique: HashSet<&str> = registry.iter().copied().collect();
     assert_eq!(unique.len(), registry.len(), "registry codes are unique");
     // The documented registry table in diagnostics.md must list exactly the
@@ -2784,8 +2784,8 @@ fn every_registered_code_is_exercised() {
     }
     assert_eq!(
         documented.len(),
-        29,
-        "diagnostics.md should document 29 codes: {documented:?}"
+        30,
+        "diagnostics.md should document 30 codes: {documented:?}"
     );
     let documented: HashSet<&str> = documented.into_iter().collect();
     let defined: HashSet<&str> = registry.iter().copied().collect();
@@ -2795,21 +2795,35 @@ fn every_registered_code_is_exercised() {
     );
     // `E0204` and `E0205` are exercised by their own diagnostic tests
     // instead of the corpus table: their sources are generated from the
-    // compiler's limits, which are not `const` data the table can hold. Build
-    // those generated programs with the real binary and record the code each
-    // reported, so deleting either test fails this coverage check instead of
+    // compiler's limits, which are not `const` data the table can hold.
+    // `E0206` is an M2-edition code that the M1 corpus cannot hold either.
+    // Build those generated programs with the real binary and record the code
+    // each reported, so deleting any test fails this coverage check instead of
     // passing on a hand-inserted constant.
     let mut covered: HashSet<String> = CASES.iter().map(|case| case.code.to_string()).collect();
     let dynamic_dir = TempDir::new("diag-dynamic-codes");
     let limit = reef::sema::MAX_FUNCTION_PARAMETERS as usize;
     let params: Vec<String> = (0..=limit).map(|i| format!("p{i}: Int")).collect();
     let over_params = format!("fn f({}) {{ }}\nfn main() {{ }}\n", params.join(", "));
-    for (name, source) in [
-        ("nesting.rf", nesting_limit_source()),
-        ("params.rf", over_params),
+    for (name, source, args) in [
+        (
+            "nesting.rf",
+            nesting_limit_source(),
+            &["build", "nesting.rf", "-o", "prog"][..],
+        ),
+        (
+            "params.rf",
+            over_params,
+            &["build", "params.rf", "-o", "prog"][..],
+        ),
+        (
+            "chained.rf",
+            "fn main() { let x = 1 < 2 < 3; }\n".to_string(),
+            &["build", "chained.rf", "--edition=m2", "-o", "prog"][..],
+        ),
     ] {
         write_source(&dynamic_dir, name, &source);
-        let run = reef(&dynamic_dir, &["build", name, "-o", "prog"]);
+        let run = reef(&dynamic_dir, args);
         assert_eq!(run.status, 1, "{name} should be rejected:\n{}", run.err());
         let code = reported_code(&run);
         assert!(
