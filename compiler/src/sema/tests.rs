@@ -5545,8 +5545,8 @@ fn m2_edition_rejects_duplicate_and_parameter_shadowing() {
     }
     for source in [
         "fn f(x: Int) -> Int { let x = x + 1; x }\nfn main() { let y = f(1); }",
-        "fn f(x: Int) { let x = 1; }\nfn main() { let y = f(1); }",
-        "fn f(x: Int) { { let x = 1; } }\nfn main() { let y = f(1); }",
+        "fn f(x: Int) { let x = 1; }\nfn main() { f(1); }",
+        "fn f(x: Int) { { let x = 1; } }\nfn main() { f(1); }",
     ] {
         let d = checked_m2(source).expect_err("M2 should reject the parameter shadow");
         assert_eq!(d.code, codes::E1009, "{source:?}: {}", d.help);
