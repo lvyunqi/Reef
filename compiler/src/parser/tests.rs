@@ -374,6 +374,60 @@ fn main_header_eof_records_append_repair() {
     }
 }
 
+// The checker runs its declaration checks before any body. A program whose
+// declarations already fail them cannot be made legal by closing the
+// statement at end of file, so the append stays prose-only: a repeated
+// function name or `print` declaration (E1003), a repeated parameter name
+// (E1004) and a parameter list past the limit (E0205). A clean declaration
+// set still records the append.
+#[test]
+fn append_requires_clean_declarations() {
+    for source in [
+        "fn f() {} fn f() {} fn main() { let v: Int = 1",
+        "fn print() {} fn main() { let v: Int = 1",
+        "fn f(a: Int, a: Int) {} fn main() { let v: Int = 1",
+        "fn zero() {} fn zero() {} fn main() { zero(",
+        "fn f() {} fn f() {} fn main() { print(",
+        "fn print() {} fn main() { print",
+        // The two header appends are withheld for the same reason.
+        "fn f() {} fn f() {} fn main",
+        "fn f() {} fn f() {} fn main(",
+        "fn print() {} fn main",
+        "fn print() {} fn main(",
+    ] {
+        assert!(
+            parse_err(source).repairs().is_empty(),
+            "{source} should not record an append: {:?}",
+            parse_err(source).repairs()
+        );
+    }
+
+    // A clean set of declarations still records the append.
+    let source = "fn f() {} fn main() { let v: Int = 1";
+    let d = parse_err(source);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: "; }".to_string()
+        }]
+    );
+    let repaired = d.repairs()[0].apply(source);
+    assert!(checks(&repaired), "{repaired}");
+
+    // One parameter past the limit is E0205 before any body; the append
+    // for a statement in `main` is withheld.
+    let limit = MAX_FUNCTION_PARAMETERS as usize;
+    let params = (0..=limit)
+        .map(|i| format!("p{i}: Int"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let source = format!("fn f({params}) {{}} fn main() {{ let v: Int = 1");
+    assert!(
+        parse_err(&source).repairs().is_empty(),
+        "an over-limit parameter list should not record an append"
+    );
+}
+
 // Applying a recorded append to a file that ends inside a line comment puts
 // the text on a line of its own, as the action's contract in `diag.rs` says:
 // writing it on the commented line would make it part of the comment instead

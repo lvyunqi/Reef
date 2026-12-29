@@ -1556,13 +1556,15 @@ impl Parser<'_> {
     }
 
     /// Whether the program's declaration-level checks would pass after the
-    /// append: exactly one top-level `main` was scanned, and its header
-    /// carries no parameters and no return type. The checker reports E1003
-    /// (duplicate `main`), E1005 (no `main`) and E1006 (illegal `main`
-    /// signature) before it looks at any body, so an appended statement in
-    /// another function cannot make such a program legal.
+    /// append: the pre-scan found no declaration error, exactly one top-level
+    /// `main` was scanned, and its header carries no parameters and no return
+    /// type. The checker reports E1003 (duplicate function or `print`
+    /// declaration), E1004 (duplicate parameter), E1005 (no `main`), E1006
+    /// (illegal `main` signature) and E0205 (too many parameters) before it
+    /// looks at any body, so an appended statement in another function cannot
+    /// make such a program legal.
     pub(super) fn program_declares_legal_main(&self) -> bool {
-        if self.main_declarations != 1 {
+        if !self.declarations_ok || self.main_declarations != 1 {
             return false;
         }
         self.declared

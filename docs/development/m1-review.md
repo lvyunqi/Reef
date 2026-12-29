@@ -506,6 +506,11 @@ revision.
   append on the same `program_declares_legal_main()` the call completions
   use, so `fn other() { let v: Int = 1` stays prose-only while the program
   has no legal `main` (and records `; }` once one is declared).
+  `program_declares_legal_main()` now also requires the pre-scan's
+  `declarations_ok`: a repeated function name or a `print` declaration
+  (E1003), a repeated parameter name (E1004) or a parameter list past the
+  limit (E0205) fails the checker's declaration phase, so every append stays
+  prose-only then too.
 - The end-of-file completion for `print(` in a statement position now
   records its closing `)` and owed closers as an append action through
   `print_empty_list_help()` in `parser/argument_help.rs` (`print()` is a

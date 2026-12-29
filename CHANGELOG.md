@@ -79,7 +79,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   declaration yet, since appending a second one would fail E1003. The generic
   expected-token completion in `eof_completion()` now gates its append on the
   same `program_declares_legal_main()`: `fn other() { let v: Int = 1` stays
-  prose-only until the program has one legal `main`.
+  prose-only until the program has one legal `main`. The same rule now also
+  covers the other declaration checks the checker runs before any body: a
+  repeated function name or a `print` declaration (E1003), a repeated
+  parameter name (E1004) and a parameter list past the limit (E0205) all
+  keep every end-of-file append prose-only.
 
 - A `RepairAction::Append` applier now writes the text on a new line when
   the file ends inside a `//` comment (`fn zero() {} fn main() { zero( //
