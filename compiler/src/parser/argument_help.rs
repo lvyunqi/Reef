@@ -1561,7 +1561,7 @@ impl Parser<'_> {
     /// (duplicate `main`), E1005 (no `main`) and E1006 (illegal `main`
     /// signature) before it looks at any body, so an appended statement in
     /// another function cannot make such a program legal.
-    fn program_declares_legal_main(&self) -> bool {
+    pub(super) fn program_declares_legal_main(&self) -> bool {
         if self.main_declarations != 1 {
             return false;
         }
