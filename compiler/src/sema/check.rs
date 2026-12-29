@@ -38,7 +38,7 @@ use diagnostic::{
 
 mod name_diagnostic;
 use name_diagnostic::{
-    function_as_assignment_target, function_return_type, function_used_as_value,
+    WrongArgumentCall, function_as_assignment_target, function_return_type, function_used_as_value,
     undefined_assignment_target, undefined_variable, unknown_callee, variable_called_as_function,
     wrong_argument_count,
 };

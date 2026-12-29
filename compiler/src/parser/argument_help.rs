@@ -1531,19 +1531,15 @@ impl Parser<'_> {
                 .map(|step| format!(", {}", step.text))
                 .unwrap_or_default()
         };
-        let steps_empty =
-            local.is_empty() && tail.is_empty() && operator.is_empty() && condition.is_empty();
-        let (sentence, accounted_parens) = if tail.is_empty() {
-            (
-                format!("{suffix}{local}{operator}{condition}"),
-                operator_parens,
-            )
-        } else {
-            (
-                format!("{suffix}{local}{tail}{operator}{condition}"),
-                named_parens + operator_parens,
-            )
-        };
+        let (sentence, accounted_parens, steps_empty) = self.outer_sentence(
+            suffix,
+            &local,
+            &tail,
+            &operator,
+            &condition,
+            named_parens,
+            operator_parens,
+        );
         let (text, repair) = self.eof_help_for_accounted_repair(
             &self.open_closers,
             what,
@@ -1553,6 +1549,89 @@ impl Parser<'_> {
         );
         let appends_to_a_statement = steps_empty && self.append_completes_statement();
         (text, if appends_to_a_statement { repair } else { None })
+    }
+
+    /// The final sentence of an enclosing-argument completion, its accounted
+    /// `)` count and whether any step was named. Under M2 a value-returning
+    /// call completed as a statement cannot have its result discarded, so
+    /// the consuming step is added when no other step applies and the append
+    /// action is withheld.
+    #[allow(clippy::too_many_arguments)]
+    fn outer_sentence(
+        &self,
+        suffix: &str,
+        local: &str,
+        tail: &str,
+        operator: &str,
+        condition: &str,
+        named_parens: usize,
+        operator_parens: usize,
+    ) -> (String, usize, bool) {
+        let discard =
+            if local.is_empty() && tail.is_empty() && operator.is_empty() && condition.is_empty() {
+                self.m2_discarded_statement_step()
+                    .map(|step| format!(", {step}"))
+                    .unwrap_or_default()
+            } else {
+                String::new()
+            };
+        let steps_empty = local.is_empty()
+            && tail.is_empty()
+            && operator.is_empty()
+            && condition.is_empty()
+            && discard.is_empty();
+        if tail.is_empty() {
+            (
+                format!("{suffix}{local}{operator}{condition}{discard}"),
+                operator_parens,
+                steps_empty,
+            )
+        } else {
+            (
+                format!("{suffix}{local}{tail}{operator}{condition}{discard}"),
+                named_parens + operator_parens,
+                steps_empty,
+            )
+        }
+    }
+
+    /// The extra step the M2 edition needs when a call whose result is
+    /// non-unit completes in a statement position: the M2 discard rule
+    /// (RFC 0007 REQ-002) rejects the implicit discard, so the completion must
+    /// name printing or binding the result and must not record a mechanical
+    /// append that alone would fail the checker.
+    fn m2_discarded_statement_step(&self) -> Option<String> {
+        if self.edition != Edition::M2 || self.condition_base().is_some() {
+            return None;
+        }
+        // A value-returning function's own tail is a value position, not a
+        // discarded statement, even though a call starts like a statement.
+        // A nested block inside such a function still discards its tail.
+        if self.function_returns_value && !self.function_is_main && self.function_block_depth <= 1 {
+            return None;
+        }
+        if self.calls.len() != 1 {
+            return None;
+        }
+        let frame = self.calls.last()?;
+        let sig = self.declared.get(&frame.callee)?;
+        let returns = sig.returns?;
+        let statement_like = frame
+            .paren_index
+            .checked_sub(1)
+            .and_then(|below| self.open_closers.get(below))
+            == Some(&Closer::Stmt);
+        if !statement_like {
+            return None;
+        }
+        let name = match returns {
+            Type::Int => "Int",
+            Type::Bool => "Bool",
+        };
+        Some(format!(
+            "then print its `{name}` result in a statement `print({}(...));` or bind it with `let`, because the M2 edition does not allow the value to be discarded",
+            frame.callee
+        ))
     }
 
     /// Whether the program's declaration-level checks would pass after the
@@ -1872,6 +1951,20 @@ impl Parser<'_> {
         } else {
             chain.tail
         };
+        let discard = if tail.is_empty()
+            && local_step.is_none()
+            && chain.condition_step.is_none()
+            && operator.is_empty()
+            && !moves.nested_print
+            && !moves.value_print
+            && !moves.nested_unit
+        {
+            self.m2_discarded_statement_step()
+                .map(|step| format!(", {step}"))
+                .unwrap_or_default()
+        } else {
+            String::new()
+        };
         let current_named = if moves.nested_print || moves.value_print || moves.nested_unit {
             // The move sentence above already names the `print` call's `)`:
             // one for a nested `print` and one for the value-position step.
@@ -1880,13 +1973,14 @@ impl Parser<'_> {
             || local_step.is_some()
             || chain.condition_step.is_some()
             || !operator.is_empty()
+            || !discard.is_empty()
         {
             suffix.push_str(", add `)` to close the argument list");
             1
         } else {
             0
         };
-        let suffix = format!("{suffix}{local}{tail}{operator}{condition}");
+        let suffix = format!("{suffix}{local}{tail}{operator}{condition}{discard}");
         if (moves_call(local_step) || chain.tail_terminal) && self.condition_base().is_some() {
             // The moved call replaces the condition, so the frames further
             // out are discarded with it: only the closers outside the

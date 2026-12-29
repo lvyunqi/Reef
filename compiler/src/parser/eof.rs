@@ -1811,19 +1811,61 @@ impl Parser<'_> {
             return self.value_tail_nested_help(inner, declared, sample);
         }
         if self.function_is_main {
-            return self.value_tail_main_help(grouped, is_print, is_call);
+            return self.value_tail_main_help(inner, grouped, is_print, is_call);
         }
         if self.function_returns_value {
             return self
                 .value_tail_return_help(inner, grouped, is_print, is_call, declared, sample);
         }
-        self.value_tail_unit_help(grouped, is_print, is_call)
+        self.value_tail_unit_help(inner, grouped, is_print, is_call)
+    }
+
+    /// Under the M2 edition a value-returning call completed as a statement
+    /// tail is rejected by the discard rule (RFC 0007 REQ-002), so the
+    /// completion names printing or binding its result instead. Returns the
+    /// call's name and its return type's source spelling when that applies.
+    fn m2_value_call_ending_as_statement(&self, inner: &Expr) -> Option<(String, &'static str)> {
+        if self.edition != Edition::M2 {
+            return None;
+        }
+        let ExprKind::Call { name, .. } = &inner.kind else {
+            return None;
+        };
+        let sig = self.declared.get(name)?;
+        let returns = sig.returns?;
+        let ty = match returns {
+            Type::Int => "Int",
+            Type::Bool => "Bool",
+        };
+        Some((name.clone(), ty))
     }
 
     /// The value-tail help for an expression in a block nested inside the
     /// function body, where the block's value is discarded.
     fn value_tail_nested_help(&self, inner: &Expr, declared: &str, sample: &str) -> String {
         let inner_blocks = self.function_block_depth as usize - 1;
+        // Under M2 the nested block's discarded tail rejects a value-returning
+        // call, so printing its result is named before the block closes.
+        if let Some((name, ty)) = self.m2_value_call_ending_as_statement(inner) {
+            if self.function_returns_value {
+                let inner_text = if inner_blocks == 1 {
+                    "close the inner block with `}`, then ".to_string()
+                } else {
+                    format!(
+                        "close {inner_blocks} inner blocks with {}, then ",
+                        close_braces(inner_blocks)
+                    )
+                };
+                return format!(
+                    "print the call's `{ty}` result in a statement `print({name}(...));` inside the nested block, then {inner_text}give the function a tail value of type `{declared}` (such as `{sample}`) and close the function body with `}}`."
+                );
+            }
+            return format!(
+                "print the call's `{ty}` result in a statement `print({name}(...));` inside the nested block, then close the inner block{} and the function body with {}; the M2 edition does not allow the result to be discarded.",
+                if inner_blocks > 1 { "s" } else { "" },
+                close_braces(inner_blocks + 1)
+            );
+        }
         if self.function_returns_value {
             let inner_text = if inner_blocks == 1 {
                 "close the inner block with `}`, then ".to_string()
@@ -1858,7 +1900,25 @@ impl Parser<'_> {
 
     /// The value-tail help for an expression in `main`, which returns no
     /// value.
-    fn value_tail_main_help(&self, grouped: bool, is_print: bool, is_call: bool) -> String {
+    fn value_tail_main_help(
+        &self,
+        inner: &Expr,
+        grouped: bool,
+        is_print: bool,
+        is_call: bool,
+    ) -> String {
+        // Under M2 a value-returning call cannot become a statement whose
+        // result is discarded, so the tail keeps the call but prints it.
+        if is_call && let Some((name, ty)) = self.m2_value_call_ending_as_statement(inner) {
+            if grouped {
+                return format!(
+                    "remove the parentheses around the call, print its `{ty}` result with `print({name}(...))` and close the block with `}}`; `main` has no return type and the M2 edition does not allow the result to be discarded."
+                );
+            }
+            return format!(
+                "print the call's `{ty}` result with `print({name}(...))` and close the block with `}}`; `main` has no return type and the M2 edition does not allow the result to be discarded."
+            );
+        }
         // A grouped `print` or call is a valid unit tail, but terminating
         // it as a statement means removing the parentheses first: a
         // parenthesised call is not a statement.
@@ -1902,6 +1962,16 @@ impl Parser<'_> {
         // needs either its value as the tail or a statement plus a tail
         // value.
         if is_call {
+            if let Some((name, ty)) = self.m2_value_call_ending_as_statement(inner) {
+                let grouped_lead = if grouped {
+                    "remove the parentheses around the call, "
+                } else {
+                    ""
+                };
+                return format!(
+                    "write `}}` to use the call's value as the function's tail only if it has type `{declared}`, or {grouped_lead}print its `{ty}` result in a statement `print({name}(...));` and add a tail value of type `{declared}` (such as `{sample}`) before the closing `}}`, because the M2 edition does not allow the result to be discarded."
+                );
+            }
             if grouped {
                 return format!(
                     "write `}}` to use the call's value as the function's tail only if it has type `{declared}`, or remove the parentheses around the call, write `;` after the call and add a tail value of type `{declared}` (such as `{sample}`) before the closing `}}`."
@@ -1943,7 +2013,25 @@ impl Parser<'_> {
     }
 
     /// The value-tail help for an expression in a unit function.
-    fn value_tail_unit_help(&self, grouped: bool, is_print: bool, is_call: bool) -> String {
+    fn value_tail_unit_help(
+        &self,
+        inner: &Expr,
+        grouped: bool,
+        is_print: bool,
+        is_call: bool,
+    ) -> String {
+        // Under M2 a value-returning call tail cannot become a statement
+        // whose result is discarded, so print its result instead.
+        if is_call && let Some((name, ty)) = self.m2_value_call_ending_as_statement(inner) {
+            if grouped {
+                return format!(
+                    "remove the parentheses around the call, print its `{ty}` result with `print({name}(...))` and close the block with `}}`; this function returns no value and the M2 edition does not allow the result to be discarded."
+                );
+            }
+            return format!(
+                "print the call's `{ty}` result with `print({name}(...))` and close the block with `}}`; this function returns no value and the M2 edition does not allow the result to be discarded."
+            );
+        }
         // A unit function tail with a value: discard the value and close the
         // block, or write `;` after a call.
         if grouped {

@@ -123,7 +123,13 @@ expression's own shape:
   initializer names the value that keeps the binding (typed or inferred),
   a unit tail names the complete value to print, a condition names a
   self-contained comparison such as `0 < 1`, and a parenthesised call
-  drops its parentheses first;
+  drops its parentheses first. Under `--edition=m2` a value-returning call
+  may not become a discarded statement at all (REQ-002), so the `E1103`
+  help for such a call names printing or binding its result instead of
+  moving it to a statement, and an end-of-file completion that closes a
+  value-returning call in a statement or unit-tail position names printing
+  its result too and withholds the mechanical append; the M1 edition keeps
+  its wording and append;
 - a help that changes a function's signature accounts for the rest of the
   body in the tested cases: removing a return type is offered only when no
   reachable tail, value return or recursive call conflicts, changing a
@@ -413,7 +419,12 @@ tail accepts only a unit value, and any other value is `E1112`: the
 unreachable tail of a function body that cannot complete normally is also
 a discarded position under M2, while a `return` statement, a value tail of
 a function body that can complete normally, and the operands of an operator
-are not discarded positions and keep their ordinary type rules.
+are not discarded positions and keep their ordinary type rules. Because a
+value-returning call can no longer stand as a discarded statement under M2,
+diagnostics and end-of-file completions that would otherwise move it to a
+statement name printing or binding its result instead (`E1103` at a
+statement, unit tail or unit `return` operand, and the completions of a
+value call cut off at end of file).
 
 Under `--edition=m2` an `if` is also an expression ([`REQ-001`](../rfcs/0007-language-consistency-pass.md)):
 it may appear wherever a value is expected (a `let` initializer, an

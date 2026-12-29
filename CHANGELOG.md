@@ -241,6 +241,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- Under `--edition=m2` the `E1103` help and the end-of-file completions
+  no longer move a value-returning call to a statement whose result would
+  be discarded with `E1112` (RFC 0007 `REQ-002`): the statement, unit tail,
+  unit `return` and unit-expected branches name printing or binding the
+  result, and the argument-list completions for a value-returning call in
+  those positions add that step and withhold the mechanical append. The M1
+  edition keeps its wording and append actions unchanged; tests pair the
+  M2 help with the M1 control (`sema::tests::m2_argument_count_help_names_consuming_a_value_result`,
+  `parser::tests::m2_eof_help_consumes_a_value_returning_call`).
+
 - The end-of-file append for a statement-position `zero(`, `print(` or
   `print` is now offered only when the program declares exactly one legal
   `main`. The pre-scan counts top-level `main` declarations, so a program
