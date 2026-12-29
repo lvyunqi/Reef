@@ -223,6 +223,36 @@ fn edition_option_selects_a_profile() {
     } else {
         assert_driver_error(&m2, "unsupported host");
     }
+
+    // The edition reaches the parser's semicolon rule too: `return 1 }`
+    // without the semicolon builds under M1 and is rejected under M2 at the
+    // closing brace.
+    let semi = write_source(
+        &dir,
+        "semi.rf",
+        "fn f() -> Int {\n    return 1\n}\nfn main() {\n    print(f());\n}\n",
+    );
+    let semi_m2 = reef(&dir, &["build", &semi, "--edition=m2", "-o", "semi.out"]);
+    assert_eq!(semi_m2.status, 1, "M2 should reject an omitted semicolon");
+    assert!(semi_m2.err().contains("error[E0201]"), "{}", semi_m2.err());
+    assert!(
+        semi_m2.err().contains("write `;` after the `return`"),
+        "{}",
+        semi_m2.err()
+    );
+    assert!(!dir.join("semi.out").exists());
+    let semi_m1 = reef(&dir, &["build", &semi, "-o", "semi.out"]);
+    if supported() {
+        assert_eq!(
+            semi_m1.status,
+            0,
+            "M1 keeps accepting the omitted semicolon: {}",
+            semi_m1.err()
+        );
+        assert_eq!(run_program(&dir.join("semi.out")).out(), "1\n");
+    } else {
+        assert_driver_error(&semi_m1, "unsupported host");
+    }
 }
 
 /// Asserts that `run` built `output` successfully: on the supported host the

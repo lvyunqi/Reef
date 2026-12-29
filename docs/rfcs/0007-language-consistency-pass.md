@@ -77,10 +77,12 @@ diagnostic whose help names the fix (bind it, return it, print it, or use
 the explicit discard form). An explicit discard form MUST exist and MUST NOT
 bypass a future `Result`-style must-use rule.
 
-**REQ-003 (draft).** One semicolon rule covers statements: `let`,
-assignment, `return`, `break`, `continue` and statement calls end with
-`;`; `if`, `while`, `loop` and blocks do not; a block tail takes none.
-No automatic semicolon insertion and no line-based rule.
+**REQ-003 (accepted for the M2 edition, 2026-12-29).** One semicolon rule
+covers statements: `let`, assignment, `return`, `break`, `continue` and
+statement calls end with `;`; `if`, `while`, `loop` and blocks do not; a
+block tail takes none. No automatic semicolon insertion and no line-based
+rule. The rule applies under `--edition=m2` only; M1 keeps accepting the
+omitted semicolon directly before `}`.
 
 **REQ-004 (draft).** A comparison operator MUST NOT be the direct operand of
 another comparison without explicit parentheses: `a == b == c`, `a < b < c`
@@ -268,9 +270,12 @@ each item separately or as a set, records the date and rationale here, and
 names the RFCs that carry the accepted items (grammar, types, error
 handling, ownership).
 
-Accepted so far: REQ-006 (trailing comma) on 2026-12-29, under
+Accepted so far: REQ-003 (semicolon on `return`, `break` and
+`continue` before `}`) and REQ-006 (trailing comma) on 2026-12-29, under
 `--edition=m2` only, without a comment period because no external users
-depend on the project. The M2 edition accepts one trailing comma in a
+depend on the project. REQ-003 rejects `return 1 }` under M2 with `E0201`
+at the `}` and its help names the insertion; the M1 edition keeps accepting
+it, and `tests/cli.rs::edition_option_selects_a_profile` pairs the two. The M2 edition accepts one trailing comma in a
 nonempty parameter list or call argument list; `f(,)` and a second trailing
 comma stay rejected, and the M1 edition keeps its `E0201` diagnostics. The
 rule lives in the parser behind the edition, and

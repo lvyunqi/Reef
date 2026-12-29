@@ -11,6 +11,12 @@ fn parse_err(source: &str) -> Diagnostic {
     parse(&tokens).expect_err("source should fail to parse")
 }
 
+/// Parses `source` under the M2 edition, without running the checker.
+fn parse_m2(source: &str) -> Result<Program, Diagnostic> {
+    let tokens = lex(source).expect("source should lex");
+    parse_with_edition(&tokens, Edition::M2)
+}
+
 /// Parses and checks `source` under the M2 edition, returning the first
 /// error when it is rejected.
 fn m2_error(source: &str) -> Option<Diagnostic> {
@@ -4861,4 +4867,51 @@ fn m2_edition_accepts_one_trailing_comma_in_lists() {
         m2_error("fn f(a: Int) -> Int { a }\nfn main() { print(f(1)); }").map(|error| error.code),
         None
     );
+}
+// The M2 edition requires the semicolon on `return`, `break` and
+// `continue` even directly before `}`; the M1 edition keeps accepting the
+// omitted semicolon. Each M2 rejection is paired with the same source under
+// M1, where it parses.
+#[test]
+fn m2_edition_requires_semicolon_before_closing_brace() {
+    for (source, keyword) in [
+        ("fn f() -> Int { return 1 }", "return"),
+        ("fn f() { return }", "return"),
+        ("fn f() { loop { break } }", "break"),
+        ("fn f() { loop { continue } }", "continue"),
+        ("fn main() { loop { break } }", "break"),
+    ] {
+        let d = parse_m2(source).expect_err("M2 should require the semicolon");
+        assert_eq!(d.code, codes::E0201, "{source:?}");
+        assert!(
+            d.message.contains("expected `;`"),
+            "{source:?}: {}",
+            d.message
+        );
+        assert!(
+            d.help.contains(&format!("write `;` after the `{keyword}`")),
+            "{source:?}: {}",
+            d.help
+        );
+        // The M1 control parses the same source unchanged.
+        assert!(parse(&lex(source).expect("M1 lexes")).is_ok(), "{source:?}");
+    }
+    // With the semicolon written, both editions accept the statement.
+    for source in [
+        "fn f() -> Int { return 1; }",
+        "fn f() { return; }",
+        "fn f() { loop { break; } }",
+        "fn f() { loop { continue; } }",
+    ] {
+        assert!(parse_m2(source).is_ok(), "{source:?}");
+        assert!(parse(&lex(source).expect("M1 lexes")).is_ok(), "{source:?}");
+    }
+    // A missing semicolon before another statement stays rejected in both
+    // editions with the unchanged M1 diagnostic text.
+    let source = "fn f() -> Int { return 1 let x = 2; }";
+    let m1 = parse(&lex(source).expect("M1 lexes")).expect_err("M1 rejects");
+    let m2 = parse_m2(source).expect_err("M2 rejects");
+    assert_eq!(m2.code, m1.code);
+    assert_eq!(m2.message, m1.message);
+    assert_eq!(m2.location, m1.location);
 }
