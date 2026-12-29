@@ -211,6 +211,9 @@ pub enum Stmt {
     Break,
     /// Continue the innermost loop.
     Continue,
+    /// An explicit discard statement (M2 edition): matches the expression's
+    /// value; the value is dropped and the expression's evaluation kept.
+    Discard(Expr),
     /// An expression statement whose value is discarded.
     Expr(Expr),
     /// A nested block used as a statement.

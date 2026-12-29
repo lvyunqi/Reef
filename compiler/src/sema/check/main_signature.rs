@@ -324,16 +324,13 @@ impl MainWalk<'_> {
                     self.program,
                 );
             }
-            Stmt::Expr { expr: inner } => {
-                // An expression statement discards the call's result.
-                visit_main_uses(
-                    inner,
-                    shape,
-                    None,
-                    &self.scope,
-                    self.functions,
-                    self.program,
-                );
+            Stmt::Expr { expr: inner } => self.discarded_use(inner, None, shape),
+            Stmt::Discard { expr: inner, .. } => {
+                // A `discard` consumes its expression's value: after `main`
+                // is declared without a return type the call would yield unit
+                // and the discard would be E1105, so such a call is named
+                // like a used result and replaced by a value.
+                self.discarded_use(inner, Some(MainUse::Expr(None)), shape);
             }
             Stmt::Block(body) => self.nested(body, shape),
             Stmt::If {
@@ -379,6 +376,25 @@ impl MainWalk<'_> {
             ),
             _ => {}
         }
+    }
+
+    /// Visits an expression whose statement value is discarded or consumed
+    /// by `discard`: `use_kind` is `None` for an expression statement and
+    /// `Some(MainUse::Expr(None))` for a `discard`.
+    fn discarded_use(
+        &mut self,
+        inner: &ast::Expr,
+        use_kind: Option<MainUse>,
+        shape: &mut MainCallShape,
+    ) {
+        visit_main_uses(
+            inner,
+            shape,
+            use_kind,
+            &self.scope,
+            self.functions,
+            self.program,
+        );
     }
 
     /// Walks a nested block whose tail value is discarded.
@@ -585,7 +601,9 @@ fn mentioned_names(block: &ast::Block, names: &mut std::collections::HashSet<Str
                 names.insert(name.clone());
                 walk_expr(value, names);
             }
-            Stmt::Expr { expr: inner } => walk_expr(inner, names),
+            Stmt::Expr { expr: inner } | Stmt::Discard { expr: inner, .. } => {
+                walk_expr(inner, names)
+            }
             Stmt::Block(body) => mentioned_names(body, names),
             Stmt::If {
                 branches,

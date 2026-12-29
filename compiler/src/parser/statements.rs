@@ -7,6 +7,13 @@
 use super::*;
 use crate::source::Span;
 
+/// One item produced while parsing a block body: a statement, or the
+/// block's tail expression.
+enum BlockItem {
+    Statement(Stmt),
+    Tail(Expr),
+}
+
 impl Parser<'_> {
     /// Parses a block. The opening brace is checked before the level is
     /// charged: at the nesting bound a token that is not a brace is an
@@ -71,6 +78,11 @@ impl Parser<'_> {
                 TokenKind::Return => statements.push(self.return_statement()?),
                 TokenKind::Break => statements.push(self.break_statement()?),
                 TokenKind::Continue => statements.push(self.continue_statement()?),
+                TokenKind::Ident(_)
+                    if self.at_m2_discard() && self.peek_at(1).kind != TokenKind::Eq =>
+                {
+                    statements.push(self.discard_statement()?)
+                }
                 TokenKind::LBrace => {
                     let nested = self.block()?;
                     statements.push(Stmt::Block(nested));
@@ -78,59 +90,13 @@ impl Parser<'_> {
                 TokenKind::Ident(_) if self.peek_at(1).kind == TokenKind::Eq => {
                     statements.push(self.assignment_statement()?);
                 }
-                _ => {
-                    // A block-level expression that starts as a `print` or a
-                    // call is a statement candidate; one that starts any
-                    // other way is the block's tail value. Recording which
-                    // one is being parsed lets an end-of-file error inside
-                    // it still name the statement's `;` and the function's
-                    // tail value where they are owed.
-                    let statement_like = matches!(self.peek().kind, TokenKind::Print)
-                        || (matches!(self.peek().kind, TokenKind::Ident(_))
-                            && self.peek_at(1).kind == TokenKind::LParen);
-                    self.open_closers.push(if statement_like {
-                        Closer::Stmt
-                    } else {
-                        Closer::TailExpr
-                    });
-                    let expr = self.expression();
-                    self.open_closers.pop();
-                    let expr = expr?;
-                    if self.peek().kind == TokenKind::Semicolon {
-                        // Under M2 a block-like `if` expression takes no
-                        // semicolon (RFC 0007 REQ-001): the semicolon itself
-                        // is rejected here, at that token.
-                        if self.edition == Edition::M2 && matches!(&expr.kind, ExprKind::If { .. })
-                        {
-                            return Err(self.unexpected(Expected::alternative(
-                                "`}` to close the block or another statement after the `if`",
-                            )));
-                        }
-                        self.bump();
-                        match &expr.kind {
-                            ExprKind::Call { .. } | ExprKind::Print { .. } => {
-                                statements.push(Stmt::Expr { expr });
-                            }
-                            _ => return Err(expression_statement(&expr)),
-                        }
-                    } else if self.peek().kind == TokenKind::RBrace {
+                _ => match self.block_expression_or_tail()? {
+                    BlockItem::Statement(stmt) => statements.push(stmt),
+                    BlockItem::Tail(expr) => {
                         tail = Some(expr);
-                        self.bump();
                         break;
-                    } else if self.peek().kind == TokenKind::Eof {
-                        return Err(self.value_tail_eof(&expr));
-                    } else if self.edition == Edition::M2
-                        && matches!(&expr.kind, ExprKind::If { .. })
-                    {
-                        // Under M2 an `if` without `else` used as a statement
-                        // needs no terminator; another statement follows it.
-                        statements.push(Stmt::Expr { expr });
-                    } else {
-                        return Err(self.unexpected(Expected::alternative(
-                            "`;` after the statement or `}` to close the block",
-                        )));
                     }
-                }
+                },
             }
         }
         Ok(Block {
@@ -138,6 +104,59 @@ impl Parser<'_> {
             statements,
             tail,
         })
+    }
+
+    /// Whether a block-level construct is a statement (a non-tail expression
+    /// followed by other code) or the block's tail value.
+    fn block_expression_or_tail(&mut self) -> Result<BlockItem, Diagnostic> {
+        // A block-level expression that starts as a `print` or a call is a
+        // statement candidate; one that starts any other way is the block's
+        // tail value. Recording which one is being parsed lets an end-of-file
+        // error inside it still name the statement's `;` and the function's
+        // tail value where they are owed.
+        let statement_like = matches!(self.peek().kind, TokenKind::Print)
+            || (matches!(self.peek().kind, TokenKind::Ident(_))
+                && self.peek_at(1).kind == TokenKind::LParen);
+        self.open_closers.push(if statement_like {
+            Closer::Stmt
+        } else {
+            Closer::TailExpr
+        });
+        let expr = self.expression();
+        self.open_closers.pop();
+        let expr = expr?;
+        if self.peek().kind == TokenKind::Semicolon {
+            // Under M2 a block-like `if` expression takes no semicolon
+            // (RFC 0007 REQ-001): the semicolon itself is rejected here, at
+            // that token.
+            if self.edition == Edition::M2 && matches!(&expr.kind, ExprKind::If { .. }) {
+                return Err(self.unexpected(Expected::alternative(
+                    "`}` to close the block or another statement after the `if`",
+                )));
+            }
+            self.bump();
+            match &expr.kind {
+                ExprKind::Call { .. } | ExprKind::Print { .. } => {
+                    return Ok(BlockItem::Statement(Stmt::Expr { expr }));
+                }
+                _ => return Err(expression_statement(&expr)),
+            }
+        }
+        if self.peek().kind == TokenKind::RBrace {
+            self.bump();
+            return Ok(BlockItem::Tail(expr));
+        }
+        if self.peek().kind == TokenKind::Eof {
+            return Err(self.value_tail_eof(&expr));
+        }
+        if self.edition == Edition::M2 && matches!(&expr.kind, ExprKind::If { .. }) {
+            // Under M2 an `if` without `else` used as a statement needs no
+            // terminator; another statement follows it.
+            return Ok(BlockItem::Statement(Stmt::Expr { expr }));
+        }
+        Err(self.unexpected(Expected::alternative(
+            "`;` after the statement or `}` to close the block",
+        )))
     }
 
     fn let_statement(&mut self) -> Result<Stmt, Diagnostic> {
@@ -470,6 +489,60 @@ impl Parser<'_> {
             kw_loc,
             value: Some(value),
         })
+    }
+
+    /// Parses an explicit `discard expr;` statement of the M2 edition
+    /// (RFC 0007 REQ-002): the expression's value is evaluated and dropped on
+    /// purpose. The statement is a simple statement, so it ends with `;`
+    /// even directly before `}` (REQ-003).
+    fn discard_statement(&mut self) -> Result<Stmt, Diagnostic> {
+        let kw_loc = self.peek().location;
+        self.bump();
+        // While the expression is parsed, the statement's `;` is still owed,
+        // so an end-of-file error inside it names the statement form.
+        self.open_closers.push(Closer::Semicolon);
+        if self.peek().kind == TokenKind::Eof {
+            // The statement's own `;` leaves the stack before the completion
+            // is built, so the helper names the expression and `;` once and
+            // the open blocks still close with `}`. No mechanical append is
+            // recorded: appending `; }` to `discard` would still be empty.
+            self.open_closers.pop();
+            return Err(self.discard_expression_eof());
+        }
+        if matches!(self.peek().kind, TokenKind::Semicolon | TokenKind::RBrace) {
+            let token = self.peek().clone();
+            self.open_closers.pop();
+            return Err(Diagnostic::new(
+                codes::E0201,
+                token.location,
+                format!(
+                    "expected an expression after `discard`, found {}",
+                    describe(&token.kind)
+                ),
+                "the grammar of Reef does not allow this token here.",
+                "write an expression after `discard`, such as `discard f();`, or remove the `discard` statement.",
+            ));
+        }
+        let expr = self.expression();
+        self.open_closers.pop();
+        let expr = expr?;
+        if self.peek().kind == TokenKind::Eof {
+            return Err(self.unexpected(Expected::naming(
+                "`;` after the `discard` statement",
+                NamedCloser::Semicolon,
+            )));
+        }
+        self.end_simple_statement("discard")?;
+        Ok(Stmt::Discard { kw_loc, expr })
+    }
+
+    /// Whether the current token is the reserved word `discard` under the M2
+    /// edition: an identifier whose spelling is `discard`, in a block
+    /// statement position. The M1 edition keeps `discard` an ordinary
+    /// identifier.
+    fn at_m2_discard(&self) -> bool {
+        self.edition == Edition::M2
+            && matches!(&self.peek().kind, TokenKind::Ident(name) if name == "discard")
     }
 
     fn break_statement(&mut self) -> Result<Stmt, Diagnostic> {

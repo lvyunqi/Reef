@@ -1153,6 +1153,23 @@ impl Parser<'_> {
         )
     }
 
+    /// The end-of-file diagnostic for an M2 `discard` cut off right after the
+    /// keyword (RFC 0007 REQ-002): the expression and the statement's `;`
+    /// are named together, and the open blocks still close with `}`.
+    pub(super) fn discard_expression_eof(&self) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected an expression after `discard`, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            self.eof_help(
+                Expected::plain(""),
+                "write an expression and `;` for the `discard` statement",
+                &[],
+            ),
+        )
+    }
+
     /// The end-of-file diagnostic for a `let` initializer: an annotated
     /// binding whose initializer has another type names the replacement,
     /// and a unit initializer names the statement move. `None` when the

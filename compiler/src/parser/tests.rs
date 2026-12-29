@@ -5210,3 +5210,136 @@ fn m2_eof_help_consumes_a_value_returning_call() {
         d.help
     );
 }
+
+// The M2 edition adds the explicit `discard expr;` statement and makes
+// `discard` a reserved word there (RFC 0007 REQ-002). A `discard` statement
+// ends with `;` even directly before `}` (REQ-003), `discard;` and `discard }`
+// request an expression, a value-returning call in the expression is kept,
+// and `discard` cannot name a function, parameter, binding or assignment
+// target. The M1 edition keeps `discard` an ordinary identifier.
+#[test]
+fn m2_edition_parses_discard_statements() {
+    // An explicit discard statement holds the expression it consumes.
+    let program = parse_m2("fn one() -> Int { 1 }\nfn main() { discard one(); }")
+        .expect("M2 should parse the discard statement");
+    let Stmt::Discard { expr, kw_loc } = &program.functions[1].body.statements[0] else {
+        panic!("expected a discard statement");
+    };
+    assert_eq!(*kw_loc, Location::new(2, 13));
+    assert!(matches!(&expr.kind, ExprKind::Call { name, .. } if name == "one"));
+    assert_eq!(expr.location, Location::new(2, 21));
+    assert!(program.functions[1].body.tail.is_none());
+
+    // Every expression form parses after `discard`.
+    for source in [
+        "fn one() -> Int { 1 }\nfn main() { discard one(); }",
+        "fn one() -> Int { 1 }\nfn main() { discard one() + 1; }",
+        "fn one() -> Int { 1 }\nfn main() { discard (one()); }",
+        "fn main() { let x = 1; discard x; }",
+        "fn main() { discard if true { 1 } else { 2 }; }",
+        "fn main() { discard -1; }",
+        "fn main() { if true { discard 1; } }",
+        "fn main() { while false { discard 1; } }",
+        "fn main() { loop { discard 1; break; } }",
+    ] {
+        assert!(parse_m2(source).is_ok(), "M2 should parse {source:?}");
+    }
+
+    // `discard;` and `discard }` request an expression after the keyword.
+    for (source, column) in [
+        ("fn main() { discard; }", 20),
+        ("fn main() { discard }", 21),
+    ] {
+        let d = parse_m2(source).expect_err("M2 should reject an empty discard");
+        assert_eq!(d.code, codes::E0201, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(1, column), "{source:?}");
+        assert!(
+            d.message.contains("expected an expression after `discard`"),
+            "{source:?}: {}",
+            d.message
+        );
+        assert!(
+            d.help.contains("write an expression after `discard`"),
+            "{source:?}: {}",
+            d.help
+        );
+    }
+    // A `discard` cut off right after the keyword names the expression and
+    // the statement's `;`, and still closes the open blocks.
+    let d = parse_m2("fn main() { discard").expect_err("M2 should reject the cut-off discard");
+    assert_eq!(d.code, codes::E0201);
+    assert!(d.message.contains("found end of file"), "{}", d.message);
+    assert!(
+        d.help
+            .contains("write an expression and `;` for the `discard` statement"),
+        "{}",
+        d.help
+    );
+    assert!(
+        d.help
+            .contains("close the remaining open blocks or parentheses with `}`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        d.repairs().is_empty(),
+        "the cut-off discard must not append: {:?}",
+        d.repairs()
+    );
+
+    // A `discard` statement is a simple statement: the `;` is required even
+    // directly before `}`, and another statement cannot follow without it.
+    for (source, column) in [
+        ("fn main() { discard one() }", 27),
+        ("fn main() { discard one() let x = 1; }", 27),
+    ] {
+        let d = parse_m2(source).expect_err("M2 should require the discard semicolon");
+        assert_eq!(d.code, codes::E0201, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(1, column), "{source:?}");
+        assert!(
+            d.message.contains("expected `;`"),
+            "{source:?}: {}",
+            d.message
+        );
+    }
+    // `discard` is a reserved word in M2: it cannot name a function, a
+    // parameter, a `let` binding or an assignment target, nor be read as an
+    // expression or passed as a `print` argument.
+    for (source, line, column) in [
+        ("fn discard() {}", 1, 4),
+        ("fn f(discard: Int) {}", 1, 6),
+        ("fn main() { let discard = 1; }", 1, 17),
+        ("fn main() { discard = 1; }", 1, 13),
+        ("fn main() { let x = discard; }", 1, 21),
+        ("fn main() { print(discard); }", 1, 19),
+    ] {
+        let d = parse_m2(source).expect_err("M2 should reject discard as a name");
+        assert_eq!(d.code, codes::E0201, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(line, column), "{source:?}");
+        assert!(
+            d.message.contains("found reserved word `discard`"),
+            "{source:?}: {}",
+            d.message
+        );
+        assert!(
+            d.reason
+                .contains("`discard` is a reserved word in the M2 edition"),
+            "{source:?}: {}",
+            d.reason
+        );
+        assert!(
+            d.help
+                .contains("rename the identifier to a name other than `discard`"),
+            "{source:?}: {}",
+            d.help
+        );
+        // The M1 control keeps `discard` an ordinary identifier.
+        assert!(parse(&lex(source).expect("M1 lexes")).is_ok(), "{source:?}");
+    }
+
+    // `discard` is not a keyword in M1: a function and a call named
+    // `discard` parse there unchanged.
+    let program = parse(&lex("fn discard() {} fn main() { discard(); }").expect("M1 lexes"))
+        .expect("M1 keeps discard an ordinary name");
+    assert_eq!(program.functions[0].name, "discard");
+}

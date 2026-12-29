@@ -403,6 +403,7 @@ fn collect_statement(statement: &hir::Stmt, called: &mut Vec<usize>) {
                 collect_expr(value, called);
             }
         }
+        hir::Stmt::Discard(expr) => collect_expr(expr, called),
         hir::Stmt::Expr(expr) => collect_expr(expr, called),
         hir::Stmt::Block(block) => collect_block(block, called),
         hir::Stmt::Break | hir::Stmt::Continue => {}
@@ -491,6 +492,7 @@ fn literals_in_statement(statement: &hir::Stmt, literals: &mut Vec<Vec<u8>>) {
                 literals_in_expr(value, literals);
             }
         }
+        hir::Stmt::Discard(expr) => literals_in_expr(expr, literals),
         hir::Stmt::Expr(expr) => literals_in_expr(expr, literals),
         hir::Stmt::Block(block) => literals_in_block(block, literals),
         hir::Stmt::Break | hir::Stmt::Continue => {}
@@ -609,6 +611,7 @@ fn traps_in_statement(statement: &hir::Stmt, file: &str, messages: &mut Vec<Stri
                 traps_in_expr(value, file, messages);
             }
         }
+        hir::Stmt::Discard(expr) => traps_in_expr(expr, file, messages),
         hir::Stmt::Expr(expr) => traps_in_expr(expr, file, messages),
         hir::Stmt::Block(block) => traps_in_block(block, file, messages),
         hir::Stmt::Break | hir::Stmt::Continue => {}
@@ -774,6 +777,7 @@ fn mark_assigned_statement(statement: &hir::Stmt, assigned: &mut [bool]) {
                 mark_assigned_expr(value, assigned);
             }
         }
+        hir::Stmt::Discard(expr) => mark_assigned_expr(expr, assigned),
         hir::Stmt::Expr(expr) => mark_assigned_expr(expr, assigned),
         hir::Stmt::Break | hir::Stmt::Continue => {}
     }
@@ -846,6 +850,7 @@ fn widest_print_statement(statement: &hir::Stmt, widest: &mut usize) {
                 widest_print_expr(value, widest);
             }
         }
+        hir::Stmt::Discard(expr) => widest_print_expr(expr, widest),
         hir::Stmt::Expr(expr) => widest_print_expr(expr, widest),
         hir::Stmt::Block(block) => widest_print_block(block, widest),
         hir::Stmt::Break | hir::Stmt::Continue => {}
@@ -981,6 +986,7 @@ fn widest_staging_statement(statement: &hir::Stmt, widest: &mut usize) {
                 widest_staging_expr(value, widest);
             }
         }
+        hir::Stmt::Discard(expr) => widest_staging_expr(expr, widest),
         hir::Stmt::Expr(expr) => widest_staging_expr(expr, widest),
         hir::Stmt::Block(block) => widest_staging_block(block, widest),
         hir::Stmt::Break | hir::Stmt::Continue => {}
@@ -1614,6 +1620,9 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 if let Some(target) = self.loops.last().copied() {
                     self.jump(target.continue_block);
                 }
+            }
+            hir::Stmt::Discard(expr) => {
+                let _ = self.expr(expr);
             }
             hir::Stmt::Expr(expr) => {
                 let _ = self.expr(expr);

@@ -144,6 +144,14 @@ pub enum Stmt {
         /// Location of the `continue` keyword.
         kw_loc: Location,
     },
+    /// `discard expr;` (M2 edition): explicitly discards the value of an
+    /// expression in a statement position (RFC 0007 REQ-002).
+    Discard {
+        /// Location of the `discard` keyword.
+        kw_loc: Location,
+        /// The discarded expression.
+        expr: Expr,
+    },
     /// An expression statement: `print(...);` or a call `f(...);`.
     Expr {
         /// The expression.

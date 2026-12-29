@@ -10,6 +10,28 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 04, the explicit `discard expr;` statement for the M2 edition
+  (RFC 0007 `REQ-002`, accepted for the M2 edition on 2026-12-29): under
+  `--edition=m2` `discard` is a reserved word, so it cannot name a
+  function, a parameter, a `let` binding or an assignment target, nor be
+  read as an expression or a `print` argument, and such a use is `E0201`
+  at the word. `discard expr;` is a simple statement, so it ends with `;`
+  even directly before `}`; its expression is checked as a value position,
+  so a non-unit value is evaluated and dropped, a `print` expression is
+  `E1111`, and a unit expression is `E1105` (with a help that removes
+  `discard`, and the parentheses of a grouped call). The implicit-discard
+  help (`E1112`) and the M2 discarded-call help (`E1103`) also name
+  `discard expr;`. Code generation emits the expression and drops its
+  result. The M1 edition keeps `discard` an ordinary identifier; every M2
+  check is paired with the M1 control, the CLI build and the e2e run
+  (`parser::tests::m2_edition_parses_discard_statements`,
+  `sema::tests::m2_edition_accepts_explicit_discard`,
+  `tests/cli.rs::edition_option_selects_a_profile`,
+  `tests/e2e.rs::m2_discard_statement_evaluates_and_drops_the_value`). Docs:
+  `docs/spec/diagnostics.md`, `docs/spec/cli.md`,
+  `docs/rfcs/0007-language-consistency-pass.md`,
+  `docs/development/m2-delivery.md`.
+
 - M2 step 04, `if` as an expression for the M2 edition (RFC 0007 `REQ-001`,
   accepted for the M2 edition on 2026-12-29): under `--edition=m2` the
   parser accepts `if cond { ... } else if ... { ... } else { ... }` in

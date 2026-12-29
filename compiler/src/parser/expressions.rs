@@ -355,6 +355,9 @@ impl Parser<'_> {
                 ))
             }
             TokenKind::Print => self.primary_print(location, span.start),
+            TokenKind::Ident(name) if self.edition == Edition::M2 && name == "discard" => {
+                Err(self.reserved_word(Expected::plain("an expression"), "discard"))
+            }
             TokenKind::Ident(name) => self.primary_ident(location, span, name),
             TokenKind::LParen => self.primary_group(location, span.start),
             TokenKind::If if self.edition == Edition::M2 => {

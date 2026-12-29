@@ -41,8 +41,10 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
 /// operator directly inside another comparison without parentheses
 /// (`a == b == c` is `E0206`), and parses `if` as an expression in every
 /// value position (`let x = if b { 1 } else { 2 };`, `if b { 1 } else { 2 }`
-/// as a block tail); every other M1 rule is unchanged, and the M1 edition
-/// keeps its M1 diagnostics.
+/// as a block tail), and, as a reserved word there, parses the explicit
+/// `discard expr;` statement (`discard` cannot name a function, parameter,
+/// binding or assignment target; a non-name use is `E0201`); every other M1
+/// rule is unchanged, and the M1 edition keeps its M1 diagnostics.
 pub fn parse_with_edition(tokens: &[Token], edition: Edition) -> Result<Program, Diagnostic> {
     if tokens.is_empty()
         || tokens.last().map(|token| &token.kind) != Some(&TokenKind::Eof)
@@ -688,6 +690,19 @@ impl Parser<'_> {
         }
     }
 
+    /// E0201 for a name that is a reserved word of the M2 edition (RFC 0007
+    /// REQ-002): `discard` names a statement keyword there, so it cannot be
+    /// used as a function, parameter, binding or assignment target name.
+    fn reserved_word(&self, what: Expected, word: &str) -> Diagnostic {
+        Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            format!("expected {}, found reserved word `{word}`", what.phrase),
+            format!("`{word}` is a reserved word in the M2 edition and cannot be used as a name."),
+            format!("rename the identifier to a name other than `{word}`."),
+        )
+    }
+
     /// Consumes a token of `kind`, or reports `expected <what>` at the current
     /// token.
     fn expect(&mut self, kind: &TokenKind, what: Expected) -> Result<Location, Diagnostic> {
@@ -944,6 +959,14 @@ impl Parser<'_> {
     }
 
     fn identifier(&mut self, what: Expected) -> Result<(String, Location), Diagnostic> {
+        // `discard` is a reserved word of the M2 edition (RFC 0007 REQ-002),
+        // so it cannot name a function, a parameter, a binding or an
+        // assignment target there; the M1 edition keeps it an ordinary name.
+        if self.edition == Edition::M2
+            && matches!(&self.peek().kind, TokenKind::Ident(name) if name == "discard")
+        {
+            return Err(self.reserved_word(what, "discard"));
+        }
         match &self.peek().kind {
             TokenKind::Ident(name) => {
                 let name = name.clone();
