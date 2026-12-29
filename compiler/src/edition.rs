@@ -8,7 +8,9 @@
 //! argument list under M2 (RFC 0007 REQ-006), requires the semicolon on
 //! `return`, `break` and `continue` directly before `}` (REQ-003), and
 //! rejects a comparison directly inside another comparison (REQ-004,
-//! `E0206`); every M1 input keeps its M1 diagnostics and output.
+//! `E0206`), while the checker rejects a duplicate binding in the same block
+//! and a `let` that shadows a parameter (REQ-005, `E1009`); every M1 input
+//! keeps its M1 diagnostics and output.
 
 /// The language profile a build runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

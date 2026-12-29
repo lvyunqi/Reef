@@ -152,6 +152,22 @@ impl Checker<'_> {
         ty: Option<Type>,
         init: &ast::Expr,
     ) -> Result<hir::Stmt, Diagnostic> {
+        // The M2 edition rejects a `let` whose name is already bound in this
+        // block and any `let` that shadows a parameter (RFC 0007 REQ-005).
+        // A local in an enclosing block may still be hidden by an inner
+        // block's local; M1 keeps allowing both.
+        if self.edition == Edition::M2 {
+            if self
+                .scopes
+                .last()
+                .is_some_and(|scope| scope.contains_key(name))
+            {
+                return Err(duplicate_binding(name_loc, name));
+            }
+            if self.lookup(name).is_some_and(|binding| binding.parameter) {
+                return Err(shadowed_parameter(name_loc, name));
+            }
+        }
         // The declaration is recorded at its name token, before the
         // initializer is checked, so the use list is in source order. The
         // binding itself is not in scope until after the initializer runs

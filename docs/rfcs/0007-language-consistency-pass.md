@@ -93,10 +93,13 @@ NOT duplicate an expression with a call, because that would evaluate it
 twice. The rule applies under `--edition=m2` only; the M1 edition keeps its
 left-associated comparisons and its `E1104` result for `a < b < c`.
 
-**REQ-005 (draft).** A `let` MUST NOT declare a name already bound in the
-same block or shadow a parameter; an inner block SHOULD warn when it shadows
-an outer binding. Reassignment requires `let mut`. Different functions may
-reuse names.
+**REQ-005 (accepted for the M2 edition, 2026-12-29).** A `let` MUST NOT
+declare a name already bound in the same block or shadow a parameter; an
+inner block SHOULD warn when it shadows an outer binding. Reassignment
+requires `let mut`. Different functions may reuse names. The rule applies
+under `--edition=m2` only, rejected with `E1009`; the M1 edition keeps
+accepting a `let` that hides a binding in the same block or a parameter.
+The inner-block warning is not implemented yet.
 
 **REQ-006 (accepted for the M2 edition, 2026-12-29).** Parameter lists and
 call argument lists accept one trailing comma; the same rule applies to
@@ -275,9 +278,11 @@ handling, ownership).
 
 Accepted so far: REQ-003 (semicolon on `return`, `break` and
 `continue` before `}`), REQ-004 (no chained comparison without
-parentheses, `E0206`) and REQ-006 (trailing comma) on 2026-12-29, under
-`--edition=m2` only, without a comment period because no external users
-depend on the project. REQ-004 rejects `a == b == c` under M2 with
+parentheses, `E0206`), REQ-005 (no duplicate binding in the same block and
+no parameter shadowing, `E1009`; the inner-block warning stays out of this
+slice) and REQ-006 (trailing comma) on 2026-12-29, under `--edition=m2`
+only, without a comment period because no external users depend on the
+project. REQ-004 rejects `a == b == c` under M2 with
 `E0206` at the second operator; `(a == b) == c` and `a == b && b == c`
 pass, and `tests/cli.rs::edition_option_selects_a_profile` pairs the two
 editions. REQ-003 rejects `return 1 }` under M2 with `E0201`

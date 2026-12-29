@@ -5511,3 +5511,63 @@ fn unary_operand_repair_replaces_the_operand_span() {
         );
     }
 }
+
+/// Checks `source` under the M2 edition after lexing and parsing it with
+/// the M2-aware entry points.
+fn checked_m2(source: &str) -> Result<hir::Program, Diagnostic> {
+    let tokens = lex(source)?;
+    let program = crate::parser::parse_with_edition(&tokens, crate::edition::Edition::M2)?;
+    check_with_edition(&program, crate::edition::Edition::M2)
+}
+
+// The M2 edition rejects a `let` that declares a name already bound in the
+// same block and a `let` that shadows a parameter (RFC 0007 REQ-005). An
+// inner block may still hide an outer local, and the M1 edition keeps
+// accepting both, so each M2 rejection is paired with the M1 control.
+#[test]
+fn m2_edition_rejects_duplicate_and_parameter_shadowing() {
+    for source in [
+        "fn main() { let x = 1; let x = 2; }",
+        "fn main() { let x = 1; let x = 2; let x = 3; }",
+        "fn main() { let x = 1; let x = x + 1; }",
+    ] {
+        let d = checked_m2(source).expect_err("M2 should reject the duplicate binding");
+        assert_eq!(d.code, codes::E1009, "{source:?}: {}", d.help);
+        assert!(
+            d.message.contains("is already declared in this block"),
+            "{source:?}: {}",
+            d.message
+        );
+        assert!(
+            checked(source).is_ok(),
+            "the M1 control should check: {source:?}"
+        );
+    }
+    for source in [
+        "fn f(x: Int) -> Int { let x = x + 1; x }\nfn main() { let y = f(1); }",
+        "fn f(x: Int) { let x = 1; }\nfn main() { let y = f(1); }",
+        "fn f(x: Int) { { let x = 1; } }\nfn main() { let y = f(1); }",
+    ] {
+        let d = checked_m2(source).expect_err("M2 should reject the parameter shadow");
+        assert_eq!(d.code, codes::E1009, "{source:?}: {}", d.help);
+        assert!(
+            d.message.contains("shadows a parameter"),
+            "{source:?}: {}",
+            d.message
+        );
+        assert!(
+            checked(source).is_ok(),
+            "the M1 control should check: {source:?}"
+        );
+    }
+    // An inner block may hide a local, and different functions may reuse a
+    // name.
+    for source in [
+        "fn main() { let x = 1; { let x = 2; } }",
+        "fn f() { let x = 1; } fn g() { let x = 2; } fn main() { let y = 1; }",
+        "fn main() { let x = 1; { let y = 2; } let z = 3; }",
+    ] {
+        assert!(checked_m2(source).is_ok(), "{source:?}");
+        assert!(checked(source).is_ok(), "{source:?}");
+    }
+}

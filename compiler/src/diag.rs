@@ -68,6 +68,9 @@ diagnostic_codes! {
     E1007,
     /// A function name is used as a value or assignment target.
     E1008,
+    /// A `let` declares a name already bound in the same block or shadows a
+    /// parameter (M2 edition).
+    E1009,
     /// Type mismatch where a value of a specific type is expected.
     E1101,
     /// `if` or `while` condition is not `Bool`.

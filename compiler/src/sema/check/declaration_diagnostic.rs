@@ -1,8 +1,9 @@
 //! Declaration diagnostics for the semantic checker.
 //!
 //! The builders here explain duplicate function and parameter names, a
-//! redeclared `print` builtin, a missing `main`, and a declaration with more
-//! parameters than the shared limit allows.
+//! redeclared `print` builtin, a missing `main`, a declaration with more
+//! parameters than the shared limit allows, and the M2 duplicate or
+//! parameter-shadowing `let`.
 
 //! Wording rules: `message` has no trailing period; `reason` and `help` are
 //! complete sentences ending with a period.
@@ -48,6 +49,30 @@ pub(super) fn duplicate_param(location: &Location, name: &str) -> Diagnostic {
         format!("parameter `{name}` is declared more than once"),
         "two parameters of one function cannot share a name, because a use of that name would be ambiguous.",
         "rename one of the parameters.",
+    )
+}
+
+/// The M2 diagnostic for a `let` whose name is already bound in the same
+/// block (RFC 0007 REQ-005).
+pub(super) fn duplicate_binding(location: &Location, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1009,
+        *location,
+        format!("variable `{name}` is already declared in this block"),
+        "the M2 edition does not allow a `let` to declare a name that is already bound in the same block.",
+        "rename the new binding, or change the earlier binding to `let mut` and assign to it when the value must change.",
+    )
+}
+
+/// The M2 diagnostic for a `let` that shadows a function parameter
+/// (RFC 0007 REQ-005).
+pub(super) fn shadowed_parameter(location: &Location, name: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1009,
+        *location,
+        format!("variable `{name}` shadows a parameter"),
+        "the M2 edition does not allow a `let` to shadow a parameter of the function.",
+        "rename the new binding so the parameter keeps its name.",
     )
 }
 

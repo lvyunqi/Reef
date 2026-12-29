@@ -381,6 +381,7 @@ edition:
 | `E1006` | `main` declares parameters or a return type | The `main` name |
 | `E1007` | A variable is called as if it were a function | The callee name |
 | `E1008` | A function name is used as a value or assignment target | The name |
+| `E1009` | A `let` declares a name already bound in the same block or shadows a function parameter (M2 edition only; see [`REQ-005`](../rfcs/0007-language-consistency-pass.md)) | The `let` name |
 | `E1101` | Type mismatch where a value of a specific type is expected | The offending expression |
 | `E1102` | `if` or `while` condition is not `Bool` | First token of the condition expression |
 | `E1103` | Call passes a different number of arguments than the declaration has parameters | The callee name |
@@ -393,10 +394,12 @@ edition:
 | `E1110` | `break` or `continue` outside any loop | The keyword |
 | `E1111` | `print` is used where a value is required | The `print` keyword |
 
-Codes `E0106` to `E0199`, `E0207` to `E0999`, `E1112` to `E9999` are
-unassigned in M1 and reserved for future errors. `E0206` is used only
-under `--edition=m2`; the M1 edition keeps accepting `a == b == c` as two
-left-associated comparisons and rejecting `a < b < c` with `E1104`.
+Codes `E0106` to `E0199`, `E0207` to `E0999`, `E1010` to `E1099`,
+`E1112` to `E9999` are unassigned in M1 and reserved for future errors.
+`E0206` and `E1009` are used only under `--edition=m2`; the M1 edition
+keeps accepting `a == b == c` as two left-associated comparisons and
+rejecting `a < b < c` with `E1104`, and keeps accepting a `let` that
+hides a binding in the same block or a parameter.
 
 **REQ-090.** In text output, a path that contains a backslash, a line feed
 (U+000A), or a carriage return (U+000D) is written with those characters as

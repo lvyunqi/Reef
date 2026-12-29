@@ -15,6 +15,21 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   functions at or over 100 lines (all `#[test]` functions in `link.rs`);
   no production function is at or over the threshold.
 
+- M2 step 03, the binding rule for the M2 edition (RFC 0007 `REQ-005`,
+  accepted for the M2 edition on 2026-12-29): under `--edition=m2`, the
+  checker rejects a `let` whose name is already bound in the same block and
+  a `let` that shadows a function parameter, both with the new diagnostic
+  `E1009` at the `let` name; a local in an inner block may still hide an
+  outer local, and different functions may reuse names. The M1 edition keeps
+  accepting both forms. `sema::check_with_edition` carries the selected
+  edition, and the driver pipeline passes it to the checker. Tests pair each
+  M2 rejection with the M1 control and a CLI build
+  (`sema::tests::m2_edition_rejects_duplicate_and_parameter_shadowing`,
+  `tests/cli.rs::edition_option_selects_a_profile`). Docs:
+  `docs/spec/diagnostics.md`, `docs/spec/cli.md`,
+  `docs/rfcs/0007-language-consistency-pass.md`,
+  `docs/development/m2-delivery.md`.
+
 - M2 step 03, the comparison rule for the M2 edition (RFC 0007 `REQ-004`,
   accepted for the M2 edition on 2026-12-29): under `--edition=m2`, a
   comparison operator that is the direct operand of another comparison
