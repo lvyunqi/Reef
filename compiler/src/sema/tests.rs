@@ -165,6 +165,89 @@ fn scopes_and_shadowing() {
     );
 }
 
+// Every resolved use of a binding records the binding it names and what the
+// use does. Two bindings with the same spelling in different scopes have
+// different ids, and each parameter, `let`, read and assignment is listed
+// once in source order.
+#[test]
+fn binding_uses_record_ids_kinds_and_locations() {
+    let program = ok(
+        "fn f(x: Int) -> Int { let x = x + 1; { let y = x; } let mut z = x; z = z + x; z }\nfn main() { }",
+    );
+    let function = &program.functions[0];
+    assert_eq!(function.binding_count, 4, "parameter plus three lets");
+    let uses = &function.uses;
+    let kinds: Vec<hir::BindingUseKind> = uses.iter().map(|u| u.kind).collect();
+    use hir::BindingUseKind::{Declare, Read, Write};
+    assert_eq!(
+        kinds,
+        vec![
+            // The parameter `x` is binding 0.
+            Declare,
+            // `let x = x + 1`: the new binding `x` is declared as binding 1
+            // at its name token, then the initializer reads the parameter.
+            Declare, Read,
+            // `let y = x`: declares `y` as binding 2, reads the shadowing
+            // `x` (binding 1).
+            Declare, Read,
+            // `let mut z = x`: declares `z` as binding 3, reads binding 1.
+            Declare, Read, // `z = z + x`: writes `z`, reads `z` then `x`.
+            Write, Read, Read, // The tail `z` reads `z`.
+            Read,
+        ]
+    );
+    let ids: Vec<u32> = uses.iter().map(|u| u.binding.0).collect();
+    assert_eq!(ids, vec![0, 1, 0, 2, 1, 3, 1, 3, 3, 1, 3]);
+    // The initializer of a shadowing let reads the old binding, not its own.
+    assert_ne!(ids[1], ids[2], "the shadowing let reads the parameter");
+    // Locations are one-based and each sits on the name it uses: the
+    // parameter's declaration at its own name, the shadowing declaration at
+    // the new name, and the initializer read at the old binding.
+    let text = "fn f(x: Int) -> Int { let x = x + 1; { let y = x; } let mut z = x; z = z + x; z }";
+    let at = |offset: usize| Location::new(1, offset as u64 + 1);
+    assert_eq!(uses[0].location, at(text.find("(x").unwrap() + 1));
+    assert_eq!(uses[1].location, at(text.find("let x").unwrap() + 4));
+    assert_eq!(uses[2].location, at(text.find("= x + 1").unwrap() + 2));
+}
+
+// Resolving a name walks the visible scopes from the innermost out, and each
+// reference resolves once. The number of scope entries visited over a body
+// grows with the number of references times the number of visible scopes,
+// not quadratically with the number of bindings: a program with 50, 100, 200
+// and 400 used bindings stays linear per reference.
+#[test]
+fn repeated_names_resolve_once_per_reference() {
+    let mut visits = Vec::new();
+    for count in [50usize, 100, 200, 400] {
+        let mut source = String::from("fn main() {\n");
+        for index in 0..count {
+            source.push_str(&format!("    let v{index} = {index};\n"));
+        }
+        for index in 0..count {
+            source.push_str(&format!("    print(v{index});\n"));
+        }
+        source.push('}');
+        reset_scope_visits();
+        assert!(
+            checked(&source).is_ok(),
+            "program with {count} bindings checks"
+        );
+        // One read per binding, each resolved against the visible scopes.
+        let total = scope_visits();
+        visits.push((count, total));
+    }
+    // Each doubling of the binding count at most doubles the visits (plus a
+    // small constant for the function body scope), so the walk stays linear.
+    for pair in visits.windows(2) {
+        let (small, small_visits) = pair[0];
+        let (large, large_visits) = pair[1];
+        assert!(
+            large_visits <= small_visits * 2 + 8,
+            "{small} bindings visited {small_visits} scopes, {large} visited {large_visits}"
+        );
+    }
+}
+
 #[test]
 fn name_resolution_errors() {
     let d = err("fn main() { let b = a; }");

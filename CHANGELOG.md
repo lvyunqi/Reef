@@ -10,6 +10,15 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 02, binding facts: `hir::Function` now carries `binding_count` and
+  `uses`, one `BindingUse` per resolved parameter, `let`, read and
+  assignment in source order. Each entry records the `BindingId` of the
+  declaration it resolves to (a shadowing `let` gets its own id, independent
+  of the codegen slot), whether the use declares, reads or writes the
+  binding, and the one-based location of the name. A test-only counter
+  confirms each reference resolves once and the scope visits stay linear in
+  the number of bindings (50, 100, 200 and 400 used bindings).
+
 - M2 step 01, source identity: `compiler/src/source.rs` adds `Span` (a
   half-open `[start, end)` byte range) and `LineIndex` (the byte offset of
   every line start, mapping an offset back to the same one-based line and

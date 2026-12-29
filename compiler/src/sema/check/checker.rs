@@ -6,6 +6,35 @@
 
 use super::*;
 
+// Test-only counters for the name-resolution walk: how many scope entries a
+// body visits while resolving names. A test reads them to confirm each
+// reference is resolved once and that the cost does not grow quadratically
+// with the number of bindings.
+#[cfg(test)]
+std::thread_local! {
+    pub(crate) static SCOPE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_scope_visits() {
+    SCOPE_VISITS.with(|visits| visits.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn scope_visits() -> usize {
+    SCOPE_VISITS.with(|visits| visits.get())
+}
+
+/// Counts the scope entries one name lookup visits.
+#[cfg(test)]
+fn note_scope_visits(scopes: usize) {
+    SCOPE_VISITS.with(|visits| visits.set(visits.get() + scopes));
+}
+
+/// Production builds keep no count.
+#[cfg(not(test))]
+fn note_scope_visits(_scopes: usize) {}
+
 impl Checker<'_> {
     fn push_scope(&mut self) {
         self.scopes.push(HashMap::new());
@@ -29,7 +58,31 @@ impl Checker<'_> {
         slot
     }
 
+    /// Assigns the identity of the next binding declared in this function.
+    /// Every declaration takes a new id, so a shadowing binding never
+    /// reuses the id of the one it hides.
+    fn allocate_binding(&mut self) -> hir::BindingId {
+        let id = hir::BindingId(self.next_binding);
+        self.next_binding += 1;
+        id
+    }
+
+    /// Records one resolved use of `binding` at `location`.
+    fn record_use(
+        &mut self,
+        binding: hir::BindingId,
+        kind: hir::BindingUseKind,
+        location: Location,
+    ) {
+        self.uses.push(hir::BindingUse {
+            binding,
+            kind,
+            location,
+        });
+    }
+
     fn lookup(&self, name: &str) -> Option<Binding> {
+        note_scope_visits(self.scopes.len());
         for scope in self.scopes.iter().rev() {
             if let Some(binding) = scope.get(name) {
                 return Some(*binding);
@@ -48,11 +101,12 @@ impl Checker<'_> {
         match statement {
             Stmt::Let {
                 name,
+                name_loc,
                 mutable,
                 ty,
                 init,
                 ..
-            } => self.let_statement(name, *mutable, *ty, init),
+            } => self.let_statement(name, name_loc, *mutable, *ty, init),
             Stmt::Assign {
                 name,
                 name_loc,
@@ -93,10 +147,18 @@ impl Checker<'_> {
     fn let_statement(
         &mut self,
         name: &str,
+        name_loc: &Location,
         mutable: bool,
         ty: Option<Type>,
         init: &ast::Expr,
     ) -> Result<hir::Stmt, Diagnostic> {
+        // The declaration is recorded at its name token, before the
+        // initializer is checked, so the use list is in source order. The
+        // binding itself is not in scope until after the initializer runs
+        // (REQ-023), so the initializer still resolves to any outer binding.
+        let slot = self.allocate_slot();
+        let id = self.allocate_binding();
+        self.record_use(id, hir::BindingUseKind::Declare, *name_loc);
         let (init, binding_type) = match ty {
             Some(annotation) => {
                 let annotation = ast_type(annotation);
@@ -115,12 +177,12 @@ impl Checker<'_> {
                 (checked, ty)
             }
         };
-        let slot = self.allocate_slot();
         self.bind(
             name.to_string(),
             Binding {
                 ty: binding_type,
                 slot,
+                id,
                 mutable,
                 parameter: false,
             },
@@ -146,6 +208,8 @@ impl Checker<'_> {
         if !binding.mutable {
             return Err(assign_to_immutable(name_loc, name, binding.parameter));
         }
+        // The target name is written before its right-hand side is read.
+        self.record_use(binding.id, hir::BindingUseKind::Write, *name_loc);
         let value = self.expected(value, binding.ty)?;
         Ok(hir::Stmt::Assign {
             slot: binding.slot,
@@ -1017,12 +1081,13 @@ impl Checker<'_> {
     /// Infers a variable reference: the visible binding, a function name
     /// used as a value, or an undefined name.
     fn infer_variable(
-        &self,
+        &mut self,
         location: Location,
         name: &str,
         name_loc: &Location,
     ) -> Result<hir::Expr, Diagnostic> {
         if let Some(binding) = self.lookup(name) {
+            self.record_use(binding.id, hir::BindingUseKind::Read, *name_loc);
             return Ok(hir::Expr {
                 kind: hir::ExprKind::Var(binding.slot),
                 ty: binding.ty,

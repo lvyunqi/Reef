@@ -5,6 +5,12 @@
 //! per function: parameters take the first slots, in declaration order, and
 //! each `let` allocates the next free slot. Shadowing therefore needs no
 //! special handling: the newest binding simply has a new slot.
+//!
+//! Beside the slots, each function lists its resolved binding uses: every
+//! parameter and `let` declaration, every read and every assignment, each
+//! with the `BindingId` it resolves to and the location of the name. A
+//! `BindingId` names the declaration itself and does not follow the slot
+//! numbering, so a shadowing binding has its own id.
 
 use crate::ast::{BinOp, Type, UnOp};
 use crate::diag::Location;
@@ -93,6 +99,40 @@ pub struct Program {
     pub functions: Vec<Function>,
 }
 
+/// Identifies one binding by its declaration site in a function, independent
+/// of the slot code generation allocates for it. Two bindings with the same
+/// spelling in different scopes have different ids, and a shadowing `let`
+/// gets a new id rather than reusing the one it hides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BindingId(
+    /// Zero-based index of the binding in its function: parameters first, in
+    /// declaration order, then each `let` in the order it is checked.
+    pub u32,
+);
+
+/// What one resolved use of a binding does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindingUseKind {
+    /// The declaration introducing the binding: a parameter or a `let`.
+    Declare,
+    /// A read of the binding's value.
+    Read,
+    /// An assignment to the binding.
+    Write,
+}
+
+/// One resolved use of a binding in a checked function: which binding it
+/// names, what the use does, and where the name sits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct BindingUse {
+    /// The binding this use resolves to.
+    pub binding: BindingId,
+    /// What the use does.
+    pub kind: BindingUseKind,
+    /// Location of the name at this use.
+    pub location: Location,
+}
+
 /// A checked function.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Function {
@@ -109,6 +149,12 @@ pub struct Function {
     /// Whether the body can complete normally, used by code generation to
     /// decide whether the final path needs a value.
     pub completes_normally: bool,
+    /// How many distinct bindings the function declares.
+    pub binding_count: u32,
+    /// Every resolved use of a binding in source order: each parameter and
+    /// `let` declaration, each read and each assignment. A use that failed to
+    /// resolve is reported as a diagnostic and has no entry.
+    pub uses: Vec<BindingUse>,
 }
 
 /// A checked block.
