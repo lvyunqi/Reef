@@ -1215,6 +1215,36 @@ pub(super) fn branch_unit_value(location: Location, expected: Option<HType>) -> 
     )
 }
 
+/// The M2 diagnostic for a block used as a value that produces no value
+/// (`()`): a completing block without a tail expression, or a tail that is a
+/// unit expression. The block cannot satisfy a value position.
+pub(super) fn block_unit_value(location: Location, expected: Option<HType>) -> Diagnostic {
+    let (reason, help) = match expected {
+        Some(ty) => (
+            format!(
+                "the block produces no value, so it cannot produce the `{}` this position requires.",
+                ty.name()
+            ),
+            format!(
+                "make the block's tail produce a value of type `{}`.",
+                ty.name()
+            ),
+        ),
+        None => (
+            "the block produces no value, so it cannot be used where a value is required."
+                .to_string(),
+            "make the block's tail produce a value.".to_string(),
+        ),
+    };
+    Diagnostic::new(
+        codes::E1105,
+        location,
+        "expression produces no value",
+        reason,
+        help,
+    )
+}
+
 /// The M2 diagnostic for a branch of an `if` used as a value whose type
 /// differs from the required branch type (RFC 0007 REQ-001). The location is
 /// the branch tail expression, or the branch block's opening brace when the

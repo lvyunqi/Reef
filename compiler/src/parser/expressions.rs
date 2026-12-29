@@ -363,6 +363,7 @@ impl Parser<'_> {
             TokenKind::If if self.edition == Edition::M2 => {
                 Ok((self.if_expression(location, span.start)?, 0))
             }
+            TokenKind::LBrace if self.edition == Edition::M2 => self.primary_block(location, span),
             _ => Err(self.unexpected(Expected::plain("an expression"))),
         }
     }
@@ -429,6 +430,26 @@ impl Parser<'_> {
                 0,
             ))
         }
+    }
+
+    /// Parses a block expression `{ ... tail }` in a value position under the
+    /// M2 edition (RFC 0007 REQ-001). The opening brace opens one nesting
+    /// level, which the block body accounts for, so the expression itself
+    /// adds none above it.
+    fn primary_block(
+        &mut self,
+        location: Location,
+        token_span: Span,
+    ) -> Result<(Expr, u32), Diagnostic> {
+        let block = self.block()?;
+        Ok((
+            Expr {
+                kind: ExprKind::Block(Box::new(block)),
+                location,
+                span: Span::new(token_span.start, self.last_end()),
+            },
+            0,
+        ))
     }
 
     /// Parses a parenthesised group: the inner expression runs with a group

@@ -300,4 +300,8 @@ pub enum ExprKind {
         /// The final `else` block, if present.
         else_block: Option<Box<Block>>,
     },
+    /// A block expression used in a value position (M2 edition, RFC 0007
+    /// REQ-001): `{ ... tail }` whose tail is the block's value. Boxed
+    /// because a block holds a tail expression.
+    Block(Box<Block>),
 }

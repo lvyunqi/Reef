@@ -345,6 +345,7 @@ impl Walk<'_> {
                     self.block_positioned(body, position);
                 }
             }
+            ExprKind::Block(body) => self.block_positioned(body, position),
             _ => {}
         }
     }
@@ -453,6 +454,7 @@ fn find_declaring_expr<'a>(
             }
             None
         }
+        ExprKind::Block(body) => find_declaring(body, name, binding_init),
         ExprKind::Paren(inner) => find_declaring_expr(inner, name, binding_init),
         ExprKind::Unary { operand, .. } => find_declaring_expr(operand, name, binding_init),
         ExprKind::Binary { lhs, rhs, .. } => find_declaring_expr(lhs, name, binding_init)

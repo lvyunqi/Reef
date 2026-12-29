@@ -10,6 +10,28 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 04, value blocks for the M2 edition (RFC 0007 `REQ-001`,
+  accepted for the M2 edition on 2026-12-29): under `--edition=m2` a block
+  `{ ... tail }` is an expression wherever a value is expected (a `let`
+  initializer, an assignment, a `return` operand, an argument, an operand,
+  a condition, a branch tail and a block tail). The checker requires a
+  value block to produce a value (a block without a tail or with a unit tail
+  is `E1105` at its opening `{` or at the unit tail, a tail of another type
+  is `E1101` at that tail), keeps the discarded rules for a block in a
+  discarded or unit-expected position (a non-unit tail is `E1112`), and
+  makes an expression that contains an always-exiting value `if` or block
+  never complete normally unless it is a skipped short-circuit right
+  operand. Code generation emits the block's statements and tail. The M1
+  edition keeps a block a statement and rejects it where a value is
+  expected; every M2 rule is paired with the M1 control and the CLI
+  (`parser::tests::m2_edition_parses_value_blocks`,
+  `sema::tests::m2_edition_checks_value_blocks`,
+  `sema::tests::m2_diverging_expressions_do_not_require_a_tail_value`,
+  `tests/cli.rs::edition_option_selects_a_profile`). Docs:
+  `docs/spec/diagnostics.md`, `docs/spec/cli.md`,
+  `docs/rfcs/0007-language-consistency-pass.md`,
+  `docs/development/m2-delivery.md`.
+
 - M2 step 04, the explicit `discard expr;` statement for the M2 edition
   (RFC 0007 `REQ-002`, accepted for the M2 edition on 2026-12-29): under
   `--edition=m2` `discard` is a reserved word, so it cannot name a

@@ -144,6 +144,7 @@ impl MainUseWalk<'_> {
                     self.block_uses(body, use_kind);
                 }
             }
+            ExprKind::Block(body) => self.block_uses(body, use_kind),
             _ => {}
         }
     }
@@ -591,6 +592,7 @@ fn mentioned_names(block: &ast::Block, names: &mut std::collections::HashSet<Str
                     mentioned_names(body, names);
                 }
             }
+            ExprKind::Block(body) => mentioned_names(body, names),
             _ => {}
         }
     }

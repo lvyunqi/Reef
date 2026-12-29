@@ -623,7 +623,7 @@ impl Parser<'_> {
             ExprKind::Paren(inner) => self.static_type(inner),
             ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
             ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
-            ExprKind::If { .. } => None,
+            ExprKind::If { .. } | ExprKind::Block(_) => None,
         }
     }
 

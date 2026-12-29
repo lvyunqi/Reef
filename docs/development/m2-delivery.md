@@ -28,8 +28,8 @@ selects one explicit profile per invocation (RFC 0008 accepted 2026-12-29;
 parameter or call argument list (RFC 0007 REQ-006), requires the semicolon
 on `return`, `break` and `continue` directly before `}` (REQ-003),
 rejects a comparison directly inside another comparison without parentheses
-(REQ-004, `E0206`), and parses `if` as an expression in every value
-position (REQ-001), while the checker rejects a duplicate binding in the
+(REQ-004, `E0206`), and parses `if` and blocks as expressions in every
+value position (REQ-001), while the checker rejects a duplicate binding in the
 same block and a `let` that shadows a parameter (REQ-005, `E1009`),
 rejects a non-unit value discarded implicitly by an expression statement or
 a discarded block tail and accepts the explicit `discard expr;` statement
@@ -38,8 +38,9 @@ that consumes it (REQ-002, `E1112`; `E1105` for a unit expression,
 name), and checks a value `if` (REQ-001: a missing `else` is
 `E1113` at the `if`, a branch of another type is `E1114` at its tail, a
 branch that produces no value is `E1105`; a `return`, `break` or
-`continue` branch joins no value, and a discarded `if` keeps the statement
-rules), all accepted 2026-12-29, each paired with an unchanged M1 control;
+`continue` branch joins no value, a discarded `if` keeps the statement
+rules, a value block produces its tail and a unit block is `E1105`), all
+accepted 2026-12-29, each paired with an unchanged M1 control;
 every other rule and diagnostic is shared. Step 02 (binding
 and repair facts) is implemented:
 `hir::Function` lists each resolved binding use with its `BindingId` and
@@ -104,6 +105,9 @@ implements this example and its three counterexamples: the parser parses
 continuing branches in one block parameter
 (`parser::tests::m2_edition_parses_if_expressions`,
 `sema::tests::m2_edition_makes_if_an_expression`,
+`parser::tests::m2_edition_parses_value_blocks`,
+`sema::tests::m2_edition_checks_value_blocks`,
+`sema::tests::m2_diverging_expressions_do_not_require_a_tail_value`,
 `tests/cli.rs::edition_option_selects_a_profile`). The same slice also
 lands the explicit `discard expr;` statement: `discard` is a reserved
 word under M2, the statement is parsed and lowered to its own HIR node,

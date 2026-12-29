@@ -74,8 +74,12 @@ missing `else` in value position is `E1113` at the `if` keyword, a
 branch whose tail has another type is `E1114` at that tail, and a branch
 that produces no value is `E1105` at its opening `{` or at its unit tail.
 The rule applies under `--edition=m2` only; the M1 edition keeps `if`
-a statement. Blocks follow the same value rule; `match` belongs to
-RFC 0006 and is not implemented yet.
+a statement. Blocks follow the same value rule: under M2 a block
+`{ ... tail }` is an expression in every value position, a value block
+that produces no value is `E1105` at its opening `{` or unit tail, and a
+block in a discarded or unit-expected position keeps the discarded rules
+(a non-unit tail is `E1112`); `match` belongs to RFC 0006 and is not
+implemented yet.
 
 **REQ-002 (accepted for the M2 edition, 2026-12-29).** A non-unit value
 MUST NOT be discarded implicitly. A statement position accepts a unit-typed

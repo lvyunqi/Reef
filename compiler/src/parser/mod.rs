@@ -41,7 +41,8 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
 /// operator directly inside another comparison without parentheses
 /// (`a == b == c` is `E0206`), and parses `if` as an expression in every
 /// value position (`let x = if b { 1 } else { 2 };`, `if b { 1 } else { 2 }`
-/// as a block tail), and, as a reserved word there, parses the explicit
+/// as a block tail) and parses a block `{ ... tail }` as an expression
+/// there (`let x = { 1 };`), and, as a reserved word there, parses the explicit
 /// `discard expr;` statement (`discard` cannot name a function, parameter,
 /// binding or assignment target; a non-name use is `E0201`); every other M1
 /// rule is unchanged, and the M1 edition keeps its M1 diagnostics.
@@ -1111,7 +1112,7 @@ fn starts_shallow_operand(kind: &TokenKind, edition: Edition) -> bool {
     matches!(
         kind,
         TokenKind::LParen | TokenKind::Print | TokenKind::Minus | TokenKind::Bang
-    ) || (edition == Edition::M2 && matches!(kind, TokenKind::If))
+    ) || (edition == Edition::M2 && matches!(kind, TokenKind::If | TokenKind::LBrace))
 }
 
 /// Returns whether `kind` can begin an expression: the tokens that may
@@ -1128,7 +1129,7 @@ fn starts_expression(kind: &TokenKind, edition: Edition) -> bool {
             | TokenKind::LParen
             | TokenKind::Minus
             | TokenKind::Bang
-    ) || (edition == Edition::M2 && matches!(kind, TokenKind::If))
+    ) || (edition == Edition::M2 && matches!(kind, TokenKind::If | TokenKind::LBrace))
 }
 
 /// Returns the binary operator for a token and its precedence level, where a
