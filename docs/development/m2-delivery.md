@@ -19,9 +19,12 @@ used `b3791e0` on the proposal branch. Check the newest head separately.
 This evidence establishes the comparison workload. Step 01 (source identity)
 is implemented: `Token` carries a UTF-8 byte `Span` and `source.rs` provides
 the `LineIndex` mapping offsets to the same one-based line and scalar column
-as the lexer. The remaining M2 steps below stay open; the illustrative
-[library](../design/m2/quantity.rf.txt) and [client](../design/m2/main.rf.txt)
-still require an M2 compiler.
+as the lexer. Step 02 (binding and repair facts) has begun: `hir::Function`
+lists each resolved binding use with its `BindingId` and kind, and a test
+counts the scope visits on repeated names; the conversions to structured
+repair actions stay open. The remaining M2 steps below stay open; the
+illustrative [library](../design/m2/quantity.rf.txt) and
+[client](../design/m2/main.rf.txt) still require an M2 compiler.
 
 ## Implementation order
 

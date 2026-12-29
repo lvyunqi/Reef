@@ -42,6 +42,8 @@ use name_diagnostic::{
 };
 
 mod checker;
+#[cfg(test)]
+pub(crate) use checker::{reset_scope_visits, scope_visits};
 mod flow;
 use flow::{BodySummary, body_summary};
 
@@ -98,6 +100,9 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
 struct Binding {
     ty: HType,
     slot: u32,
+    /// Identity of this binding among the function's declarations, assigned
+    /// once at its declaration and kept by every use that resolves to it.
+    id: hir::BindingId,
     mutable: bool,
     /// Whether the binding is a function parameter, so an assignment help
     /// names shadowing it with a mutable local instead of adding `mut` to
@@ -216,6 +221,11 @@ struct Checker<'a> {
     function_name: &'a str,
     scopes: Vec<HashMap<String, Binding>>,
     next_slot: u32,
+    /// The next `BindingId` to assign to a declaration.
+    next_binding: u32,
+    /// Every resolved use of a binding in source order, collected here and
+    /// stored on the checked function when its body finishes.
+    uses: Vec<hir::BindingUse>,
     loop_depth: u32,
     return_type: HType,
     /// Whether this is the entry function. `main` cannot declare a return
@@ -250,16 +260,24 @@ fn check_function<'a>(
     };
 
     let mut params = HashMap::new();
+    let mut declaration_uses = Vec::with_capacity(function.params.len());
     for (slot, param) in function.params.iter().enumerate() {
+        let id = hir::BindingId(slot as u32);
         params.insert(
             param.name.clone(),
             Binding {
                 ty: ast_type(param.ty),
                 slot: slot as u32,
+                id,
                 mutable: false,
                 parameter: true,
             },
         );
+        declaration_uses.push(hir::BindingUse {
+            binding: id,
+            kind: hir::BindingUseKind::Declare,
+            location: param.name_loc,
+        });
     }
 
     let mut checker = Checker {
@@ -269,6 +287,8 @@ fn check_function<'a>(
         function_name: &function.name,
         scopes: vec![params],
         next_slot: function.params.len() as u32,
+        next_binding: function.params.len() as u32,
+        uses: declaration_uses,
         loop_depth: 0,
         return_type,
         is_main: function.name == "main",
@@ -307,6 +327,8 @@ fn check_function<'a>(
         body: hir::Block { statements, tail },
         slot_count: checker.next_slot,
         completes_normally,
+        binding_count: checker.next_binding,
+        uses: checker.uses,
     })
 }
 
