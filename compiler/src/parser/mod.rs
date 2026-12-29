@@ -9,6 +9,7 @@ use crate::ast::{
     UnOp,
 };
 use crate::diag::{Diagnostic, Location, codes};
+use crate::edition::Edition;
 use crate::hir::HType;
 use crate::lexer::{Token, TokenKind, describe};
 
@@ -28,6 +29,15 @@ mod statements;
 /// silently truncated program, because this function is public and a library
 /// caller need not come through the lexer.
 pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
+    parse_with_edition(tokens, Edition::M1)
+}
+
+/// Parses a token stream under one explicit language edition.
+///
+/// The M1 edition is [`parse`]. The M2 edition accepts one trailing comma in
+/// a nonempty parameter list or call argument list (`fn f(a: Int,) {}`,
+/// `f(1,)`); every other M1 rule is unchanged, and so is every diagnostic.
+pub fn parse_with_edition(tokens: &[Token], edition: Edition) -> Result<Program, Diagnostic> {
     if tokens.is_empty()
         || tokens.last().map(|token| &token.kind) != Some(&TokenKind::Eof)
         || tokens[..tokens.len() - 1]
@@ -42,9 +52,10 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
             "pass a token stream whose only end-of-file token is its last token.".to_string(),
         ));
     }
-    let scanned = scan_function_signatures(tokens);
+    let scanned = scan_function_signatures(tokens, edition);
     let mut parser = Parser {
         tokens,
+        edition,
         position: 0,
         open_closers: Vec::new(),
         depth: 0,
@@ -220,7 +231,7 @@ struct ProgramScan {
 /// [param {, param}] ) [-> type] block`. A declaration that does not fit is
 /// skipped rather than trusted, so a malformed prefix can never supply a
 /// wrong arity to a completion.
-fn scan_function_signatures(tokens: &[Token]) -> ProgramScan {
+fn scan_function_signatures(tokens: &[Token], edition: Edition) -> ProgramScan {
     let mut declared = std::collections::HashMap::new();
     let mut main_declarations = 0usize;
     let mut declarations_ok = true;
@@ -230,7 +241,7 @@ fn scan_function_signatures(tokens: &[Token]) -> ProgramScan {
             i += 1;
             continue;
         }
-        if let Some(scanned) = scan_signature(tokens, i) {
+        if let Some(scanned) = scan_signature(tokens, i, edition) {
             if scanned.name == "main" {
                 main_declarations += 1;
             }
@@ -268,7 +279,7 @@ struct ScannedSignature {
 /// Reads one `fn` declaration starting at the `fn` token at `start`:
 /// returns its name, signature, repeated-parameter flag and the token index
 /// after its body when the whole shape matches the grammar.
-fn scan_signature(tokens: &[Token], start: usize) -> Option<ScannedSignature> {
+fn scan_signature(tokens: &[Token], start: usize, edition: Edition) -> Option<ScannedSignature> {
     let name = match &tokens.get(start + 1).map(|token| &token.kind) {
         Some(TokenKind::Ident(name)) => Some(name.clone()),
         Some(TokenKind::Print) => Some("print".to_string()),
@@ -279,7 +290,7 @@ fn scan_signature(tokens: &[Token], start: usize) -> Option<ScannedSignature> {
         return None;
     }
     j += 1;
-    let (params, duplicate_param) = scan_parameters(tokens, &mut j)?;
+    let (params, duplicate_param) = scan_parameters(tokens, &mut j, edition)?;
     let returns = scan_return_type(tokens, &mut j)?;
     if tokens.get(j).map(|t| &t.kind) != Some(&TokenKind::LBrace) {
         return None;
@@ -296,7 +307,7 @@ fn scan_signature(tokens: &[Token], start: usize) -> Option<ScannedSignature> {
 /// Reads the parameter list after its opening `(` into the parameter types,
 /// leaving `j` after the closing `)`; `None` when a parameter does not fit.
 /// The flag reports whether two parameters share a name (E1004).
-fn scan_parameters(tokens: &[Token], j: &mut usize) -> Option<(Vec<Type>, bool)> {
+fn scan_parameters(tokens: &[Token], j: &mut usize, edition: Edition) -> Option<(Vec<Type>, bool)> {
     let mut params = Vec::new();
     let mut duplicate_param = false;
     if tokens.get(*j).map(|t| &t.kind) == Some(&TokenKind::RParen) {
@@ -324,7 +335,16 @@ fn scan_parameters(tokens: &[Token], j: &mut usize) -> Option<(Vec<Type>, bool)>
         params.push(ty);
         *j += 3;
         match tokens.get(*j).map(|t| &t.kind) {
-            Some(TokenKind::Comma) => *j += 1,
+            Some(TokenKind::Comma) => {
+                *j += 1;
+                // The M2 edition accepts one trailing comma before `)`.
+                if edition == Edition::M2
+                    && tokens.get(*j).map(|t| &t.kind) == Some(&TokenKind::RParen)
+                {
+                    *j += 1;
+                    break;
+                }
+            }
             Some(TokenKind::RParen) => {
                 *j += 1;
                 break;
@@ -473,6 +493,9 @@ enum ConstraintOrigin {
 
 struct Parser<'a> {
     tokens: &'a [Token],
+    /// The language edition the source is parsed under; it decides whether
+    /// the M2 trailing-comma rule applies.
+    edition: Edition,
     position: usize,
     /// The closing tokens still owed at the current point, innermost last,
     /// together with markers for the enclosing constructs. Used to make the
@@ -793,20 +816,7 @@ impl Parser<'_> {
         }
         if self.peek().kind != TokenKind::RParen {
             loop {
-                if is_main && self.peek().kind == TokenKind::Eof {
-                    return Err(self.main_parameter_at_eof("a parameter name"));
-                }
-                if !is_main && self.peek().kind == TokenKind::Eof {
-                    if params.len() >= MAX_FUNCTION_PARAMETERS as usize {
-                        return Err(self.parameter_limit_at_eof(
-                            function_name,
-                            params.len(),
-                            false,
-                            "a parameter name",
-                        ));
-                    }
-                    return Err(self.parameter_name_eof(function_name, &params));
-                }
+                self.parameter_head_eof(function_name, is_main, &params)?;
                 let (param_name, param_loc) =
                     self.identifier(Expected::plain("a parameter name"))?;
                 // `main` takes no parameters, so a list that has already
@@ -868,6 +878,12 @@ impl Parser<'_> {
                 }
                 if self.peek().kind == TokenKind::Comma {
                     self.bump();
+                    // The M2 edition accepts one trailing comma before `)`;
+                    // the M1 edition keeps falling through to the parameter
+                    // name request at the `)`.
+                    if self.edition == Edition::M2 && self.peek().kind == TokenKind::RParen {
+                        break;
+                    }
                     continue;
                 }
                 break;
@@ -878,6 +894,33 @@ impl Parser<'_> {
             Expected::naming("`)` after the parameter list", NamedCloser::Paren),
         )?;
         Ok(params)
+    }
+
+    /// Reports the end-of-file diagnostic owed before the next parameter
+    /// name starts: `main` names the removal of the list, and any other
+    /// function names a fresh parameter name unless the list has reached the
+    /// limit. Returns `Ok(())` when the next token can start a parameter.
+    fn parameter_head_eof(
+        &self,
+        function_name: &str,
+        is_main: bool,
+        params: &[Param],
+    ) -> Result<(), Diagnostic> {
+        if self.peek().kind != TokenKind::Eof {
+            return Ok(());
+        }
+        if is_main {
+            return Err(self.main_parameter_at_eof("a parameter name"));
+        }
+        if params.len() >= MAX_FUNCTION_PARAMETERS as usize {
+            return Err(self.parameter_limit_at_eof(
+                function_name,
+                params.len(),
+                false,
+                "a parameter name",
+            ));
+        }
+        Err(self.parameter_name_eof(function_name, params))
     }
 
     fn type_name(&mut self) -> Result<Type, Diagnostic> {

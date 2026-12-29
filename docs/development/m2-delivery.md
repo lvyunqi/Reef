@@ -23,9 +23,11 @@ as the lexer. Step 03 (edition and grammar) has begun: `lex_with_trivia()` retur
 tokens beside the whitespace runs and line comments between them, covering
 every byte of the source in source order, and `reef build --edition=m1|m2`
 selects one explicit profile per invocation (RFC 0008 accepted 2026-12-29;
-`m1` stays the default and both profiles share the M1 front end until an M2
-rule with its own decision changes a stage). Step 02 (binding and repair
-facts) is implemented:
+`m1` stays the default). The first M2 rule changed a stage: under
+`--edition=m2` the parser accepts one trailing comma in a nonempty parameter
+or call argument list (RFC 0007 REQ-006, accepted 2026-12-29), paired with an
+unchanged M1 `E0201` control; every other rule is shared. Step 02 (binding
+and repair facts) is implemented:
 `hir::Function` lists each resolved binding use with its `BindingId` and
 kind, a test counts the scope visits on repeated names, and
 `ast::Expr` carries its byte `Span` beside the M1 location. Structured
