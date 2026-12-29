@@ -76,7 +76,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
   body is looked at, so closing the call could not make the program legal.
   The `fn main` and `fn main(` header appends follow the same rule from the
   other side: they are recorded only when the pre-scan has seen no `main`
-  declaration yet, since appending a second one would fail E1003.
+  declaration yet, since appending a second one would fail E1003. The generic
+  expected-token completion in `eof_completion()` now gates its append on the
+  same `program_declares_legal_main()`: `fn other() { let v: Int = 1` stays
+  prose-only until the program has one legal `main`.
 
 - A `RepairAction::Append` applier now writes the text on a new line when
   the file ends inside a `//` comment (`fn zero() {} fn main() { zero( //

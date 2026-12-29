@@ -82,6 +82,34 @@ fn expected_token_eof_records_append_repair() {
     // prose-only, because appending closing characters alone would not make
     // the declaration legal.
     assert!(parse_err("fn f(x: Int").repairs().is_empty());
+
+    // The generic completion records an append only when the declaration
+    // checks would pass after it: a program with no `main`, two of them, or
+    // one with parameters or a return type fails E1005/E1003/E1006 before any
+    // body is looked at, so closing the statement cannot complete it.
+    for source in [
+        "fn other() { let v: Int = 1",
+        "fn main() {} fn main() {} fn other() { let v: Int = 1",
+        "fn main(x: Int) {} fn other() { let v: Int = 1",
+        "fn main() -> Int { 0 } fn other() { let v: Int = 1",
+    ] {
+        assert!(
+            parse_err(source).repairs().is_empty(),
+            "{source} should not record an append: {:?}",
+            parse_err(source).repairs()
+        );
+    }
+    // A legal `main` declared before the cut-off function still counts.
+    let source = "fn main() {} fn other() { let v: Int = 1";
+    let d = parse_err(source);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: "; }".to_string()
+        }]
+    );
+    let repaired = d.repairs()[0].apply(source);
+    assert!(checks(&repaired), "{repaired}");
 }
 
 // A call cut off right after its opening `(` on a callee that declares no

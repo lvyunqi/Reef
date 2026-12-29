@@ -502,6 +502,10 @@ revision.
   `fn main(` header appends apply the same rule from the other side: they
   are recorded only when the pre-scan has seen no `main` declaration yet,
   because a second one would fail E1003.
+- The generic expected-token completion in `eof_completion()` gates its
+  append on the same `program_declares_legal_main()` the call completions
+  use, so `fn other() { let v: Int = 1` stays prose-only while the program
+  has no legal `main` (and records `; }` once one is declared).
 - The end-of-file completion for `print(` in a statement position now
   records its closing `)` and owed closers as an append action through
   `print_empty_list_help()` in `parser/argument_help.rs` (`print()` is a

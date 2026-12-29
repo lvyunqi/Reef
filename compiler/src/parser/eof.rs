@@ -199,6 +199,11 @@ impl Parser<'_> {
         }
         let illegal_main = self.function_main_has_parameters || self.function_main_has_return_type;
         let (owed, tail) = self.completion_owed(open, named, extra_owed, accounted_parens);
+        // An append is only offered when the declaration-level checks pass:
+        // a program with no `main`, two declarations of it, or one with
+        // parameters or a return type fails E1005/E1003/E1006 before any
+        // body is looked at, so closing delimiters cannot complete it.
+        let main_ok = self.program_declares_legal_main();
         // The append action mirrors the literal closer characters the help
         // sentence names: the message names one closer that the suffix writes
         // itself, and that closer is either absent from the open stack or the
@@ -212,6 +217,7 @@ impl Parser<'_> {
             && accounted_parens == 0
             && !tail
             && !illegal_main
+            && main_ok
             && !what.alternative
             && named_is_innermost;
         let mut repair = AppendRepair::start(what, trusted);
