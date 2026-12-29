@@ -11,7 +11,7 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 ### Added
 
 - The [source complexity baseline](docs/development/complexity.md) was
-  refreshed to `437a0ea`: 29 files, 22,761 lines, 707 functions, and 3
+  refreshed to `357a102`: 29 files, 22,888 lines, 713 functions, and 3
   functions at or over 100 lines (all `#[test]` functions in `link.rs`);
   no production function is at or over the threshold.
 
