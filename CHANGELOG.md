@@ -10,6 +10,11 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- The [source complexity baseline](docs/development/complexity.md) was
+  refreshed to `12136b5`: 28 files, 22,485 lines, 699 functions, and 3
+  functions at or over 100 lines (all `#[test]` functions in `link.rs`);
+  no production function is at or over the threshold.
+
 - M2 step 02, repair facts: the structured repair action set now includes
   `RepairAction::Replace { start, end, text }`, a half-open UTF-8 byte
   range replaced with text, and `ast::Expr` carries the `Span` from its
