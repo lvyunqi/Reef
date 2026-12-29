@@ -115,8 +115,10 @@ code generation emits the expression and drops its result, and a unit
 expression is `E1105` while `print` is `E1111`
 (`parser::tests::m2_edition_parses_discard_statements`,
 `sema::tests::m2_edition_accepts_explicit_discard`,
-`tests/cli.rs::edition_option_selects_a_profile`); step 04 of the table is
-still open for the rest of the scalar-branch work.
+`tests/cli.rs::edition_option_selects_a_profile`). The remaining
+scalar-branch evidence, single evaluation in the taken and skipped paths, is
+`tests/e2e.rs::m2_if_expression_evaluates_once_in_taken_and_skipped_paths`;
+step 04 of the table is complete.
 
 ## Decisions before public changes
 
