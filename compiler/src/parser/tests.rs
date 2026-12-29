@@ -528,8 +528,8 @@ fn append_repair_applies_after_a_trailing_comment() {
             text: "); }".to_string()
         }]
     );
-    let text = match &d.repairs()[0] {
-        crate::diag::RepairAction::Append { text } => text,
+    let crate::diag::RepairAction::Append { text } = &d.repairs()[0] else {
+        panic!("a zero-parameter call records an append");
     };
     // On the same line the append is swallowed by the comment.
     assert!(!checks(&format!("{source}{text}")));
