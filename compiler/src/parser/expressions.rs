@@ -5,6 +5,7 @@
 //! back into these methods through `pub(super)` visibility.
 
 use super::*;
+use crate::source::Span;
 
 impl Parser<'_> {
     /// Records the first operator-operand mismatch seen while the innermost
@@ -184,6 +185,7 @@ impl Parser<'_> {
             self.depth -= 1;
             let (rhs, rhs_height) = rhs?;
             let location = lhs.location;
+            let span = Span::new(lhs.span.start, rhs.span.end);
             lhs = Expr {
                 location,
                 kind: ExprKind::Binary {
@@ -192,6 +194,7 @@ impl Parser<'_> {
                     lhs: Box::new(lhs),
                     rhs: Box::new(rhs),
                 },
+                span,
             };
             lhs_height = 1 + lhs_height.max(rhs_height);
         }
@@ -217,15 +220,16 @@ impl Parser<'_> {
                 TokenKind::Bang => (UnOp::Not, self.peek().location),
                 _ => break,
             };
+            let op_start = self.peek().span.start;
             if let Err(diagnostic) = self.enter_nesting_at(op_loc) {
                 self.depth -= operators.len() as u32;
                 return Err(diagnostic);
             }
             self.bump();
-            operators.push((op, op_loc));
+            operators.push((op, op_loc, op_start));
         }
         let count = operators.len() as u32;
-        if let Some((op, _)) = operators.first() {
+        if let Some((op, _, _)) = operators.first() {
             let result = match op {
                 UnOp::Neg => HType::Int,
                 UnOp::Not => HType::Bool,
@@ -256,12 +260,12 @@ impl Parser<'_> {
             // is the last layer. The first layer whose operand does not fit
             // names the replacement (`!-true` names the `!` layer's `Bool`,
             // so `!false` fixes it).
-            for (index, (op, _)) in operators.iter().enumerate() {
+            for (index, (op, _, _)) in operators.iter().enumerate() {
                 // The operand requirement comes from the shared `HType` rule,
                 // so the walk carries no private operator table.
                 let required = HType::unary_result(*op);
                 let actual = match operators.get(index + 1) {
-                    Some((inner_op, _)) => Some(HType::unary_result(*inner_op)),
+                    Some((inner_op, _, _)) => Some(HType::unary_result(*inner_op)),
                     None => self.static_type(operand_expr),
                 };
                 if let Some(actual) = actual
@@ -274,7 +278,8 @@ impl Parser<'_> {
         }
         self.depth -= count;
         let (mut expr, operand_height) = result?;
-        for (op, op_loc) in operators.into_iter().rev() {
+        for (op, op_loc, op_start) in operators.into_iter().rev() {
+            let span = Span::new(op_start, expr.span.end);
             expr = Expr {
                 location: op_loc,
                 kind: ExprKind::Unary {
@@ -282,6 +287,7 @@ impl Parser<'_> {
                     op_loc,
                     operand: Box::new(expr),
                 },
+                span,
             };
         }
         Ok((expr, count + operand_height))
@@ -290,6 +296,7 @@ impl Parser<'_> {
     pub(super) fn primary(&mut self) -> Result<(Expr, u32), Diagnostic> {
         let token = self.peek().clone();
         let location = token.location;
+        let span = token.span;
         match token.kind {
             TokenKind::IntLit(value) => {
                 self.bump();
@@ -297,6 +304,7 @@ impl Parser<'_> {
                     Expr {
                         kind: ExprKind::Int(value),
                         location,
+                        span,
                     },
                     0,
                 ))
@@ -307,6 +315,7 @@ impl Parser<'_> {
                     Expr {
                         kind: ExprKind::Bool(true),
                         location,
+                        span,
                     },
                     0,
                 ))
@@ -317,6 +326,7 @@ impl Parser<'_> {
                     Expr {
                         kind: ExprKind::Bool(false),
                         location,
+                        span,
                     },
                     0,
                 ))
@@ -327,19 +337,24 @@ impl Parser<'_> {
                     Expr {
                         kind: ExprKind::Str(bytes),
                         location,
+                        span,
                     },
                     0,
                 ))
             }
-            TokenKind::Print => self.primary_print(location),
-            TokenKind::Ident(name) => self.primary_ident(location, name),
-            TokenKind::LParen => self.primary_group(location),
+            TokenKind::Print => self.primary_print(location, span.start),
+            TokenKind::Ident(name) => self.primary_ident(location, span, name),
+            TokenKind::LParen => self.primary_group(location, span.start),
             _ => Err(self.unexpected(Expected::plain("an expression"))),
         }
     }
 
     /// Parses a `print` expression starting at the `print` keyword token.
-    fn primary_print(&mut self, location: Location) -> Result<(Expr, u32), Diagnostic> {
+    fn primary_print(
+        &mut self,
+        location: Location,
+        start: usize,
+    ) -> Result<(Expr, u32), Diagnostic> {
         self.bump();
         if self.peek().kind == TokenKind::Eof {
             return Err(self.print_keyword_eof());
@@ -353,6 +368,7 @@ impl Parser<'_> {
                     args,
                 },
                 location,
+                span: Span::new(start, self.last_end()),
             },
             height,
         ))
@@ -363,6 +379,7 @@ impl Parser<'_> {
     fn primary_ident(
         &mut self,
         location: Location,
+        span: Span,
         name: String,
     ) -> Result<(Expr, u32), Diagnostic> {
         self.bump();
@@ -377,6 +394,7 @@ impl Parser<'_> {
                         callee_loc: location,
                         args,
                     },
+                    span: Span::new(span.start, self.last_end()),
                 },
                 height,
             ))
@@ -388,6 +406,7 @@ impl Parser<'_> {
                         name,
                         name_loc: location,
                     },
+                    span,
                 },
                 0,
             ))
@@ -397,7 +416,11 @@ impl Parser<'_> {
     /// Parses a parenthesised group: the inner expression runs with a group
     /// closer pushed, and the group's closing `)` is consumed before the
     /// closer is popped.
-    fn primary_group(&mut self, location: Location) -> Result<(Expr, u32), Diagnostic> {
+    fn primary_group(
+        &mut self,
+        location: Location,
+        start: usize,
+    ) -> Result<(Expr, u32), Diagnostic> {
         self.bump();
         self.open_closers.push(Closer::GroupParen);
         let parsed = self.expression_at(location, true);
@@ -428,6 +451,7 @@ impl Parser<'_> {
             Expr {
                 location,
                 kind: ExprKind::Paren(Box::new(inner)),
+                span: Span::new(start, self.last_end()),
             },
             1 + inner_height,
         ))

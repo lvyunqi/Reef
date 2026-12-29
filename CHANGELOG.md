@@ -10,6 +10,21 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 02, repair facts: the structured repair action set now includes
+  `RepairAction::Replace { start, end, text }`, a half-open UTF-8 byte
+  range replaced with text, and `ast::Expr` carries the `Span` from its
+  first token to the end of its last token. Two diagnostics record their
+  mechanical edits from the same computation as their help sentence, and
+  tests apply the recorded actions and recheck the program: the
+  end-of-file `let` initializer whose literal type differs from the
+  annotation records the initializer replacement over `init.span` plus the
+  `;` and closer append derived from the same owed-closer walk that
+  renders the sentence (withheld when the shared tail and declaration
+  rules refuse to append), and a unary operator whose operand has the
+  wrong type records the literal replacement over the operand's span when
+  the sentence names only that edit. Actions stay internal and out of the
+  rendered text and JSON; every M1 diagnostic is unchanged.
+
 - M2 step 02, binding facts: `hir::Function` now carries `binding_count` and
   `uses`, one `BindingUse` per resolved parameter, `let`, read and
   assignment in source order. Each entry records the `BindingId` of the

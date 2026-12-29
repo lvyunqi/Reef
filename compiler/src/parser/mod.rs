@@ -612,6 +612,16 @@ impl Parser<'_> {
         &self.tokens[index]
     }
 
+    /// The end byte of the last consumed token, which is where the expression
+    /// just parsed ends: input truncated after that token is not included.
+    fn last_end(&self) -> usize {
+        if self.position == 0 {
+            0
+        } else {
+            self.tokens[self.position - 1].span.end
+        }
+    }
+
     /// Reports `expected <what>` at the current token.
     ///
     /// At the end of the file there is no unexpected token to remove, so the

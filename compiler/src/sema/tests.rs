@@ -5424,3 +5424,90 @@ fn help_composition_reads_structured_facts() {
     assert_eq!(d.code, codes::E1104);
     assert!(d.sibling_operand, "{:?}", d);
 }
+
+// A unary operator whose operand has the wrong type records the literal
+// replacement its help names as a structured Replace over the operand's
+// byte span: the operand expression is substituted and the program the
+// checker then accepts. A parenthesised operand is replaced as a whole,
+// group included, so its precedence is kept. Sentences that also move a
+// call to a statement or print the result stay prose-only, and so does an
+// operand whose surrounding position rejects the operator's own result.
+#[test]
+fn unary_operand_repair_replaces_the_operand_span() {
+    let source = "fn main() { let x = -true; }";
+    let d = err(source);
+    assert_eq!(d.code, codes::E1104);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Replace {
+            start: 21,
+            end: 25,
+            text: "0".to_string(),
+        }]
+    );
+    let repaired = d.repairs()[0].apply(source);
+    assert_eq!(repaired, "fn main() { let x = -0; }");
+    assert!(checked(&repaired).is_ok(), "{repaired}");
+
+    let source = "fn main() { let x = !1; }";
+    let d = err(source);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Replace {
+            start: 21,
+            end: 22,
+            text: "false".to_string(),
+        }]
+    );
+    let repaired = d.repairs()[0].apply(source);
+    assert_eq!(repaired, "fn main() { let x = !false; }");
+    assert!(checked(&repaired).is_ok(), "{repaired}");
+
+    // The span is the whole operand expression, including its parentheses.
+    let source = "fn main() { let x = -(1 < 2); }";
+    let d = err(source);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Replace {
+            start: 21,
+            end: 28,
+            text: "0".to_string(),
+        }]
+    );
+    let repaired = d.repairs()[0].apply(source);
+    assert_eq!(repaired, "fn main() { let x = -0; }");
+    assert!(checked(&repaired).is_ok(), "{repaired}");
+
+    // A parenthesised operand is replaced as a whole, group included, so
+    // the replacement keeps the operand's precedence.
+    let source = "fn main() { let x = !(-1); }";
+    let d = err(source);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Replace {
+            start: 21,
+            end: 25,
+            text: "false".to_string(),
+        }]
+    );
+    let repaired = d.repairs()[0].apply(source);
+    assert_eq!(repaired, "fn main() { let x = !false; }");
+    assert!(checked(&repaired).is_ok(), "{repaired}");
+
+    // A unit operand needs the call moved to a statement and a value
+    // supplied, and an operator whose own result cannot satisfy the
+    // surrounding position needs a different replacement type: both stay
+    // prose-only because one literal edit would not make the program legal.
+    for source in [
+        "fn g() { }\nfn main() { let x = -g(); }",
+        "fn main() { let x: Int = !1; }",
+        "fn main() { !1 }",
+        "fn main() { return !1; }",
+    ] {
+        assert!(
+            err(source).repairs().is_empty(),
+            "{source} should not record an action: {:?}",
+            err(source).repairs()
+        );
+    }
+}

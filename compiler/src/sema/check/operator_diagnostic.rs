@@ -5,6 +5,8 @@
 //! expression at the surrounding position.
 
 use super::*;
+use crate::diag::RepairAction;
+use crate::source::Span;
 
 /// Lowercases the first character of `text`, for a sentence embedded after
 /// a prefix such as "remove the parentheses around the call and ".
@@ -22,13 +24,15 @@ pub(super) fn bad_unary_operand(
     operand: HType,
     context: Context,
     operand_wrapped: bool,
+    operand_span: Span,
 ) -> Diagnostic {
     let (symbol, wanted) = match op {
         UnOp::Neg => ("-", "Int"),
         UnOp::Not => ("!", "Bool"),
     };
-    let help = unary_operand_help(op, symbol, wanted, operand, context, operand_wrapped);
-    Diagnostic::new(
+    let (help, replacement) =
+        unary_operand_help(op, symbol, wanted, operand, context, operand_wrapped);
+    let diagnostic = Diagnostic::new(
         codes::E1104,
         location,
         format!(
@@ -37,7 +41,20 @@ pub(super) fn bad_unary_operand(
         ),
         format!("the `{symbol}` operator requires an operand of type `{wanted}`."),
         help,
-    )
+    );
+    // When the sentence names replacing the operand with a literal of the
+    // operator's operand type, the replacement is recorded as a structured
+    // action over the operand's own byte span, so applying it substitutes
+    // exactly that operand and leaves the rest of the expression alone.
+    if let Some(text) = replacement {
+        diagnostic.with_repair(RepairAction::Replace {
+            start: operand_span.start,
+            end: operand_span.end,
+            text: text.to_string(),
+        })
+    } else {
+        diagnostic
+    }
 }
 
 /// The enclosing operator's step and wanted operand type when a unary
@@ -60,7 +77,11 @@ fn unary_cut_step(context: Context) -> Option<(String, Option<HType>)> {
     Some((step.clause().to_string(), enclosing_wanted))
 }
 
-/// The help sentence for a unary operator whose operand does not fit.
+/// The help sentence for a unary operator whose operand does not fit,
+/// together with the literal that replaces the operand when the sentence
+/// names that single mechanical edit. A sentence that also moves a call to
+/// a statement, prints the result or asks for another expression returns
+/// `None`, so the diagnostic stays prose-only.
 fn unary_operand_help(
     op: UnOp,
     symbol: &'static str,
@@ -68,54 +89,17 @@ fn unary_operand_help(
     operand: HType,
     context: Context,
     operand_wrapped: bool,
-) -> String {
+) -> (String, Option<&'static str>) {
     let wanted_ty = HType::unary_result(op);
-    let required = required_type(context);
     let unit_position = matches!(
         context,
         Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
     );
     let condition = context == Context::Condition;
-    // The enclosing operator's required operand type, when this expression
-    // is an operand of a cut: replacing the whole operator expression must
-    // produce that type, not the outer operator's result.
-    let cut_step = unary_cut_step(context);
-    let unit_return = context == Context::Return(HType::Unit);
-    // No operator in M1 accepts a unit operand, so the generic "use an
-    // operator that accepts ()" advice would always fail again; a unit
-    // operand comes from a call or print that belongs in its own statement.
-    // When the operator's own result cannot satisfy the surrounding
-    // position (`if -true {}`, `fn main() { !1 }`), fixing the operand would
-    // still fail there, so the help names the type the position needs or
-    // the print step.
-    if let Some((step, enclosing_wanted)) = cut_step {
-        return unary_cut_help(UnaryCut {
-            symbol,
-            wanted,
-            wanted_ty,
-            operand,
-            operand_wrapped,
-            step,
-            enclosing_wanted,
-        });
-    }
-    if unit_return {
-        return format!(
-            "change the operand to `{wanted}`, print the result in a statement, and write `return;` without a value."
-        );
-    }
-    if unit_position {
-        return format!(
-            "change the operand to `{wanted}` and print the result in a statement, because the block's value must be `()`."
-        );
-    }
-    if required.is_some_and(|needed| needed != wanted_ty) {
-        if wanted_ty == HType::Bool {
-            return "`!` produces a `Bool`, but an `Int` value is required here, so write an `Int` expression instead."
-                .to_string();
-        }
-        return "`-` produces an `Int`, but a `Bool` value is required here, so write a `Bool` expression instead, such as a comparison `0 < 1`."
-            .to_string();
+    if let Some(help) =
+        unary_operand_position_help(symbol, wanted, wanted_ty, operand, context, operand_wrapped)
+    {
+        return (help, None);
     }
     if operand == HType::Unit {
         let unwrap = if operand_wrapped {
@@ -128,23 +112,113 @@ fn unary_operand_help(
             "replace the `()` operand with an expression of type `{wanted}`, or {unwrap}call the function as a separate statement first and use a value such as `{value}` as the operand"
         );
         if condition {
-            return format!("{base}, then write a `Bool` condition such as `0 < 1`.");
-        }
-        if unit_position {
-            return format!(
-                "{base}, then print the result in a statement, because the block's value must be `()`."
+            return (
+                format!("{base}, then write a `Bool` condition such as `0 < 1`."),
+                None,
             );
         }
-        return format!("{base}.");
+        if unit_position {
+            return (
+                format!(
+                    "{base}, then print the result in a statement, because the block's value must be `()`."
+                ),
+                None,
+            );
+        }
+        return (format!("{base}."), None);
     }
+    // The replacement is recorded only when the surrounding position
+    // already accepts the operator's own result type: a position that
+    // places no requirement (`Value`, `Init`) or one that requires exactly
+    // `wanted_ty`. A comparison whose sibling is unit or whose type is
+    // still unknown needs another edit beside this one, so one literal
+    // replacement would not make the program check and the diagnostic
+    // stays prose-only.
+    let position_fits = match required_type(context) {
+        Some(needed) => needed == wanted_ty,
+        None => matches!(context, Context::Value | Context::Init),
+    };
+    let replacement = position_fits.then_some(sample_value(wanted_ty));
     if op == UnOp::Neg && operand == HType::Bool {
         // A Bool operand of `-` is usually a comparison; there is no
         // operator that accepts a Bool here, so the help names the Int
-        // value to negate instead.
-        return "replace the operand with the `Int` value to negate, such as a variable or a literal, because a `Bool` has no negated form."
-            .to_string();
+        // value to negate instead. The replacement is the Int literal the
+        // operand becomes, so the action matches the sentence's edit.
+        return (
+            "replace the operand with the `Int` value to negate, such as a variable or a literal, because a `Bool` has no negated form."
+                .to_string(),
+            replacement,
+        );
     }
-    format!("change the operand to `{wanted}`, because `{symbol}` is defined only on `{wanted}`.")
+    (
+        format!(
+            "change the operand to `{wanted}`, because `{symbol}` is defined only on `{wanted}`."
+        ),
+        replacement,
+    )
+}
+
+/// The help for a unary operand decided before the operand's own type is
+/// considered: an enclosing cut, a unit `return` or tail, or an operator
+/// result that cannot satisfy the surrounding position. `None` when the
+/// operand's own type decides the sentence instead.
+fn unary_operand_position_help(
+    symbol: &'static str,
+    wanted: &'static str,
+    wanted_ty: HType,
+    operand: HType,
+    context: Context,
+    operand_wrapped: bool,
+) -> Option<String> {
+    let required = required_type(context);
+    let unit_position = matches!(
+        context,
+        Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
+    );
+    // The enclosing operator's required operand type, when this expression
+    // is an operand of a cut: replacing the whole operator expression must
+    // produce that type, not the outer operator's result.
+    if let Some((step, enclosing_wanted)) = unary_cut_step(context) {
+        return Some(unary_cut_help(UnaryCut {
+            symbol,
+            wanted,
+            wanted_ty,
+            operand,
+            operand_wrapped,
+            step,
+            enclosing_wanted,
+        }));
+    }
+    // No operator in M1 accepts a unit operand, so the generic "use an
+    // operator that accepts ()" advice would always fail again; a unit
+    // operand comes from a call or print that belongs in its own statement.
+    // When the operator's own result cannot satisfy the surrounding
+    // position (`if -true {}`, `fn main() { !1 }`), fixing the operand would
+    // still fail there, so the help names the type the position needs or
+    // the print step.
+    if context == Context::Return(HType::Unit) {
+        return Some(format!(
+            "change the operand to `{wanted}`, print the result in a statement, and write `return;` without a value."
+        ));
+    }
+    if unit_position {
+        return Some(format!(
+            "change the operand to `{wanted}` and print the result in a statement, because the block's value must be `()`."
+        ));
+    }
+    if required.is_some_and(|needed| needed != wanted_ty) {
+        if wanted_ty == HType::Bool {
+            return Some(
+                "`!` produces a `Bool`, but an `Int` value is required here, so write an `Int` expression instead."
+                    .to_string(),
+            );
+        }
+        return Some(
+            "`-` produces an `Int`, but a `Bool` value is required here, so write a `Bool` expression instead, such as a comparison `0 < 1`."
+                .to_string(),
+        );
+    }
+    None
 }
 
 /// The inputs of `unary_cut_help()`.

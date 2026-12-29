@@ -204,6 +204,92 @@ fn zero_parameter_call_append_needs_a_statement_position() {
     }
 }
 
+// A `let` initializer whose literal type differs from the annotation at
+// end of file records the two edits its sentence names as structured
+// actions: the initializer is replaced with the sample literal over the
+// initializer's byte span, and the owed `;` and closers are appended.
+// Applying both in order completes the program; a completion the shared
+// tail and declaration rules refuse to append records no action, because
+// replacing the initializer alone would still leave the program rejected.
+#[test]
+fn let_initializer_mismatch_eof_records_replace_and_append() {
+    let source = "fn main() { let x: Bool = 1";
+    let d = parse_err(source);
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(
+        d.repairs(),
+        &[
+            crate::diag::RepairAction::Replace {
+                start: 26,
+                end: 27,
+                text: "false".to_string(),
+            },
+            crate::diag::RepairAction::Append {
+                text: "; }".to_string(),
+            },
+        ]
+    );
+    let replaced = d.repairs()[0].apply(source);
+    assert_eq!(replaced, "fn main() { let x: Bool = false");
+    let repaired = d.repairs()[1].apply(&replaced);
+    assert_eq!(repaired, "fn main() { let x: Bool = false; }");
+    assert!(checks(&repaired), "{repaired}");
+
+    let source = "fn main() { let x: Int = true";
+    let d = parse_err(source);
+    assert_eq!(
+        d.repairs(),
+        &[
+            crate::diag::RepairAction::Replace {
+                start: 25,
+                end: 29,
+                text: "0".to_string(),
+            },
+            crate::diag::RepairAction::Append {
+                text: "; }".to_string(),
+            },
+        ]
+    );
+    let repaired = d.repairs()[1].apply(&d.repairs()[0].apply(source));
+    assert_eq!(repaired, "fn main() { let x: Int = 0; }");
+    assert!(checks(&repaired), "{repaired}");
+
+    // CRLF source: the offsets stay byte offsets into the original text.
+    let source = "fn main() {\r\n    let x: Bool = 1";
+    let d = parse_err(source);
+    assert_eq!(
+        d.repairs(),
+        &[
+            crate::diag::RepairAction::Replace {
+                start: 31,
+                end: 32,
+                text: "false".to_string(),
+            },
+            crate::diag::RepairAction::Append {
+                text: "; }".to_string(),
+            },
+        ]
+    );
+    let repaired = d.repairs()[1].apply(&d.repairs()[0].apply(source));
+    assert!(checks(&repaired), "{repaired}");
+
+    // A value-returning body still owes its tail value, and an illegal
+    // `main` fails the declaration checks: neither append completes the
+    // program, so the replacement is withheld as well.
+    for source in [
+        "fn main() {} fn f() -> Int { let x: Bool = 1",
+        "fn main(x: Int) {} fn other() { let x: Bool = 1",
+        "fn main() -> Int { 0 } fn other() { let x: Bool = 1",
+        "fn main() {} fn main() {} fn other() { let x: Bool = 1",
+    ] {
+        assert!(
+            parse_err(source).repairs().is_empty(),
+            "{source} should not record an action: {:?}",
+            parse_err(source).repairs()
+        );
+    }
+}
+
 // A `print(` cut off right after its opening `(` in a statement position
 // records the same append as a zero-parameter call: `print()` is already a
 // legal statement (REQ-060), so the missing `)` and the owed closers are the
@@ -442,8 +528,8 @@ fn append_repair_applies_after_a_trailing_comment() {
             text: "); }".to_string()
         }]
     );
-    let text = match &d.repairs()[0] {
-        crate::diag::RepairAction::Append { text } => text,
+    let crate::diag::RepairAction::Append { text } = &d.repairs()[0] else {
+        panic!("a zero-parameter call records an append");
     };
     // On the same line the append is swallowed by the comment.
     assert!(!checks(&format!("{source}{text}")));
