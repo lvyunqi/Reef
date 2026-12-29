@@ -10,6 +10,27 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 03, the discard rule for the M2 edition (RFC 0007 `REQ-002`,
+  accepted for the M2 edition on 2026-12-29): under `--edition=m2`, the
+  checker rejects a non-unit value discarded implicitly by an expression
+  statement, by the discarded tail of an `if`, `while`, `loop` or bare
+  block, or by the tail of a function body that cannot complete normally,
+  with the new diagnostic `E1112` at the first token of the discarded
+  expression (its outermost parenthesis when it is parenthesised). The help
+  names the legal fixes — bind it with `let`, print it with `print(...)`,
+  remove it, or return it when the enclosing function returns the discarded
+  type (removing the function's tail if that return would leave it
+  unreachable). A unit call, `print` and a unit tail stay accepted; the M1
+  edition keeps discarding the value. The explicit `discard` statement
+  named by `REQ-002` stays open for a later slice. Tests pair each M2
+  rejection with the M1 control, the CLI build and a dynamic diagnostic
+  probe (`sema::tests::m2_edition_rejects_implicitly_discarded_values`,
+  `tests/cli.rs::edition_option_selects_a_profile`,
+  `tests/diagnostics.rs::every_registered_code_is_exercised`). Docs:
+  `docs/spec/diagnostics.md`, `docs/spec/cli.md`,
+  `docs/rfcs/0007-language-consistency-pass.md`,
+  `docs/development/m2-delivery.md`.
+
 - The [source complexity baseline](docs/development/complexity.md) was
   refreshed to `357a102`: 29 files, 22,888 lines, 713 functions, and 3
   functions at or over 100 lines (all `#[test]` functions in `link.rs`);

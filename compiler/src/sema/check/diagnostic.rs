@@ -1095,6 +1095,29 @@ pub(super) fn non_bool_condition(location: Location, keyword: &str, found: HType
     )
 }
 
+/// The M2 diagnostic for a discarded position that produces a non-unit
+/// value instead of a unit result (RFC 0007 REQ-002): an expression
+/// statement or a discarded block tail produces `found`, not `()`. The
+/// help names every legal edit; returning the value is named only when the
+/// enclosing function's return type is `found`, together with removing the
+/// function's tail when that return would leave the tail unreachable under
+/// the same M2 rule. The explicit `discard` statement named by REQ-002 is
+/// not implemented in this slice.
+pub(super) fn discarded_value(location: Location, found: HType, return_type: HType) -> Diagnostic {
+    let help = if return_type == found {
+        "bind the value with `let`, return it (removing the function's tail if that return would leave the tail unreachable), print it with `print(...)`, or remove the statement or tail expression."
+    } else {
+        "bind the value with `let`, print it with `print(...)`, or remove the statement or tail expression."
+    };
+    Diagnostic::new(
+        codes::E1112,
+        location,
+        format!("value of type `{}` is discarded here", found.name()),
+        "the M2 edition does not allow a non-unit value to be discarded implicitly; an expression statement or a discarded block tail accepts only a unit value.",
+        help,
+    )
+}
+
 pub(super) fn assign_to_immutable(location: &Location, name: &str, parameter: bool) -> Diagnostic {
     let help = if parameter {
         // A parameter list cannot carry `mut`, so the edit shadows the

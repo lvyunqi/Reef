@@ -27,7 +27,7 @@ use operator_diagnostic::{
 };
 mod diagnostic;
 use diagnostic::{
-    assign_to_immutable, bare_return_in_value_function, is_parenthesised,
+    assign_to_immutable, bare_return_in_value_function, discarded_value, is_parenthesised,
     loop_control_outside_loop, missing_value_at_name, non_bool_condition, operand_article,
     print_where_value, print_where_value_in, string_outside_print, type_article, type_mismatch,
     type_mismatch_in_main, type_mismatch_in_main_return, type_mismatch_in_unit_return,
@@ -64,7 +64,9 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
 /// Checks a parsed program under one explicit language edition.
 ///
 /// The M1 edition is [`check`]. The M2 edition also rejects a `let` whose
-/// name is already bound in the same block. Every other rule is shared.
+/// name is already bound in the same block or shadows a parameter, and a
+/// non-unit value discarded implicitly by an expression statement or a
+/// discarded block tail. Every other rule is shared.
 pub fn check_with_edition(
     program: &ast::Program,
     edition: Edition,
@@ -254,7 +256,8 @@ struct Checker<'a> {
     /// diagnostic that needs them, so a single error walks the body once.
     body: std::cell::OnceCell<BodySummary>,
     /// The language edition the function is checked under; the M2 edition
-    /// rejects a duplicate binding in the same block.
+    /// rejects a duplicate binding in the same block, a parameter shadow and
+    /// an implicitly discarded non-unit value.
     edition: Edition,
 }
 

@@ -357,8 +357,8 @@ introduced.
 
 ## Registry
 
-Codes in use in the M1 specification; `E0206` is used only by the M2
-edition:
+Codes in use in the M1 specification; `E0206`, `E1009` and `E1112` are
+used only by the M2 edition:
 
 | Code | Meaning | Reported at |
 | --- | --- | --- |
@@ -393,13 +393,21 @@ edition:
 | `E1109` | A string literal appears anywhere other than directly as a `print` argument | The string literal |
 | `E1110` | `break` or `continue` outside any loop | The keyword |
 | `E1111` | `print` is used where a value is required | The `print` keyword |
+| `E1112` | A non-unit value is discarded implicitly by an expression statement or a discarded block tail (M2 edition only; see [`REQ-002`](../rfcs/0007-language-consistency-pass.md)) | The first token of the discarded expression, or its outermost parenthesis |
 
 Codes `E0106` to `E0199`, `E0207` to `E0999`, `E1010` to `E1099`,
-`E1112` to `E9999` are unassigned in M1 and reserved for future errors.
-`E0206` and `E1009` are used only under `--edition=m2`; the M1 edition
-keeps accepting `a == b == c` as two left-associated comparisons and
-rejecting `a < b < c` with `E1104`, and keeps accepting a `let` that
-hides a binding in the same block or a parameter.
+`E1113` to `E9999` are unassigned in M1 and reserved for future errors.
+`E0206`, `E1009` and `E1112` are used only under `--edition=m2`. The
+M1 edition keeps accepting `a == b == c` as two left-associated
+comparisons and rejecting `a < b < c` with `E1104`, keeps accepting a
+`let` that hides a binding in the same block or a parameter, and keeps
+discarding a non-unit value in an expression statement or a discarded block
+tail. Under `--edition=m2` an expression statement or a discarded block
+tail accepts only a unit value, and any other value is `E1112`: the
+unreachable tail of a function body that cannot complete normally is also
+a discarded position under M2, while a `return` statement, a value tail of
+a function body that can complete normally, and the operands of an operator
+are not discarded positions and keep their ordinary type rules.
 
 **REQ-090.** In text output, a path that contains a backslash, a line feed
 (U+000A), or a carriage return (U+000D) is written with those characters as
