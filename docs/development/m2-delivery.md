@@ -19,11 +19,17 @@ used `b3791e0` on the proposal branch. Check the newest head separately.
 This evidence establishes the comparison workload. Step 01 (source identity)
 is implemented: `Token` carries a UTF-8 byte `Span` and `source.rs` provides
 the `LineIndex` mapping offsets to the same one-based line and scalar column
-as the lexer. Step 02 (binding and repair facts) has begun: `hir::Function`
-lists each resolved binding use with its `BindingId` and kind, and a test
-counts the scope visits on repeated names; the conversions to structured
-repair actions stay open. The remaining M2 steps below stay open; the
-illustrative [library](../design/m2/quantity.rf.txt) and
+as the lexer. Step 02 (binding and repair facts) is implemented:
+`hir::Function` lists each resolved binding use with its `BindingId` and
+kind, a test counts the scope visits on repeated names, and
+`ast::Expr` carries its byte `Span` beside the M1 location. Structured
+repair actions now cover `Append` and `Replace`: one end-of-file repair
+(the `let` initializer whose literal type differs from the annotation
+records the replacement and the owed `;` append) and one nested operand
+repair (a unary operator's wrong-type operand records its literal
+replacement) are recorded from the same data as their help sentences,
+applied by tests, and rechecked. The remaining M2 steps below stay open;
+the illustrative [library](../design/m2/quantity.rf.txt) and
 [client](../design/m2/main.rf.txt) still require an M2 compiler.
 
 ## Implementation order

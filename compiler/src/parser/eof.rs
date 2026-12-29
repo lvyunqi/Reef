@@ -79,6 +79,23 @@ impl AppendRepair {
     fn finish(self) -> Option<RepairAction> {
         self.append.map(|text| RepairAction::Append { text })
     }
+
+    /// The literal text that appends `lead` followed by every closer in
+    /// `owed` (innermost first) under the same character rules as `push`,
+    /// or `None` when an owed entry is not a plain closing delimiter. Used
+    /// where the sentence's own suffix already names the innermost closer
+    /// (a `let` initializer's `;`) and no named closer starts the
+    /// accumulator, so the append action still comes from the same
+    /// owed-closer walk that renders the sentence.
+    fn closing_text(lead: &str, owed: &[Closer]) -> Option<String> {
+        let mut repair = Self {
+            append: Some(lead.to_string()),
+        };
+        for closer in owed {
+            repair.push(*closer);
+        }
+        repair.append
+    }
 }
 
 impl Parser<'_> {
@@ -1154,19 +1171,47 @@ impl Parser<'_> {
                     Type::Int => "0",
                     Type::Bool => "false",
                 };
-                return Some(Diagnostic::new(
+                // The sentence names two edits: the initializer is replaced
+                // with the sample value, and the owed `;` and closers follow
+                // at the end of the file. The append comes from the same owed
+                // closer walk that renders the sentence, so the two actions
+                // cannot disagree with it; a completion the shared tail and
+                // declaration rules refuse to append (a value-returning body
+                // still owes its tail, an illegal `main` fails the
+                // declaration checks) records no action, because the
+                // replacement alone would leave the program rejected.
+                let suffix = format!(
+                    "replace the initializer with a value of type `{declared}` (such as `{sample}`) and write `;` after the `let` initializer"
+                );
+                // The initializer's own `;` has already been popped from
+                // the closer stack, so the suffix names it and the append
+                // starts with that character; only the enclosing closers
+                // below it come from the shared owed-closer walk.
+                let (owed, tail) = self.completion_owed(&self.open_closers, None, &[], 0);
+                let illegal_main =
+                    self.function_main_has_parameters || self.function_main_has_return_type;
+                let append = if !tail && !illegal_main && self.program_declares_legal_main() {
+                    AppendRepair::closing_text(";", &owed)
+                } else {
+                    None
+                };
+                let diagnostic = Diagnostic::new(
                     codes::E0201,
                     self.peek().location,
                     "expected `;` after the `let` initializer, found end of file",
                     "the grammar of Reef does not allow this token here.",
-                    self.eof_help(
-                        Expected::plain(""),
-                        &format!(
-                            "replace the initializer with a value of type `{declared}` (such as `{sample}`) and write `;` after the `let` initializer"
-                        ),
-                        &[],
-                    ),
-                ));
+                    self.eof_help(Expected::plain(""), &suffix, &[]),
+                );
+                return Some(match append {
+                    Some(text) => diagnostic
+                        .with_repair(RepairAction::Replace {
+                            start: init.span.start,
+                            end: init.span.end,
+                            text: sample.to_string(),
+                        })
+                        .with_repair(RepairAction::Append { text }),
+                    None => diagnostic,
+                });
             }
         }
         // A unit initializer (a `print` or a call that returns nothing)

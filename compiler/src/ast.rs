@@ -6,6 +6,7 @@
 //! specification reports errors at them.
 
 use crate::diag::Location;
+use crate::source::Span;
 
 /// The largest number of parameters one function declaration may have
 /// (REQ-042).
@@ -213,13 +214,17 @@ impl BinOp {
     }
 }
 
-/// An expression with its start location.
+/// An expression with its start location and the bytes it was parsed from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Expr {
     /// The expression form.
     pub kind: ExprKind,
     /// Location of the expression's first token.
     pub location: Location,
+    /// The half-open byte span the expression covers, from its first token to
+    /// the end of its last token, so a repair action can replace exactly this
+    /// expression in the source text.
+    pub span: Span,
 }
 
 /// The different expression forms.

@@ -1149,6 +1149,9 @@ impl Checker<'_> {
         // position rejects an outer result, the operand carries that
         // outer mismatch through as well.
         let operand_wrapped = is_parenthesised(operand);
+        // The operand's byte span is kept before the expression is lowered,
+        // so a diagnostic that replaces the operand can name its exact range.
+        let operand_span = operand.span;
         let operand_context = unary_operand_context(self.context, op, wanted, result);
         let operand = self.value_in(operand, operand_context)?;
         if operand.ty != wanted {
@@ -1158,6 +1161,7 @@ impl Checker<'_> {
                 operand.ty,
                 self.context,
                 operand_wrapped,
+                operand_span,
             ));
         }
         Ok(hir::Expr {

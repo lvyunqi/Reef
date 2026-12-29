@@ -157,6 +157,20 @@ pub(crate) enum RepairAction {
     /// block comments, and a line break can only separate tokens or end a
     /// comment, so the extra line never changes what the text means.
     Append { text: String },
+    /// Replace the half-open byte range `[start, end)` with `text`.
+    ///
+    /// Both offsets are UTF-8 character boundaries in the source the
+    /// diagnostic was raised on; the range is the span of one expression, so
+    /// replacing it substitutes that expression without touching its
+    /// neighbours.
+    Replace {
+        /// Byte offset of the first byte of the range.
+        start: usize,
+        /// Byte offset one past the last byte of the range.
+        end: usize,
+        /// The text written in place of the range.
+        text: String,
+    },
 }
 
 impl RepairAction {
@@ -175,6 +189,17 @@ impl RepairAction {
                 } else {
                     format!("{source}{text}")
                 }
+            }
+            RepairAction::Replace { start, end, text } => {
+                assert!(
+                    start <= end && *end <= source.len(),
+                    "range is within the source"
+                );
+                assert!(
+                    source.is_char_boundary(*start) && source.is_char_boundary(*end),
+                    "range is on UTF-8 character boundaries"
+                );
+                format!("{}{text}{}", &source[..*start], &source[*end..])
             }
         }
     }
