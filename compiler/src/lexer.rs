@@ -199,8 +199,13 @@ pub fn describe(kind: &TokenKind) -> String {
 ///
 /// Returns the first lexical error. Line and column numbers count Unicode
 /// scalar values; line feeds increment the line and reset the column.
+///
+/// The ordinary compilation path does not keep the whitespace and comments:
+/// skipping them still validates the characters (an unterminated string is
+/// reported in the same order), but no trivia item is allocated. Use
+/// [`lex_with_trivia`] when the text between the tokens is needed.
 pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
-    lex_with_trivia(source).map(|lexed| lexed.tokens)
+    lex_core(source, false).map(|lexed| lexed.tokens)
 }
 
 /// Lexes `source` into tokens together with the whitespace and line comments
@@ -211,6 +216,14 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
 /// the original source from the two lists. Like `lex`, it reports the first
 /// lexical error and stops there.
 pub fn lex_with_trivia(source: &str) -> Result<Lexed, Diagnostic> {
+    lex_core(source, true)
+}
+
+/// The shared lexer loop. `collect_trivia` decides whether the whitespace and
+/// comment spans are recorded: `lex` passes `false` so the ordinary build
+/// allocates no trivia list, while `lex_with_trivia` keeps every span. Both
+/// modes produce the same token list and the same first error.
+fn lex_core(source: &str, collect_trivia: bool) -> Result<Lexed, Diagnostic> {
     let mut lexer = Lexer {
         chars: source.chars().collect(),
         index: 0,
@@ -221,7 +234,11 @@ pub fn lex_with_trivia(source: &str) -> Result<Lexed, Diagnostic> {
     let mut tokens = Vec::new();
     let mut trivia = Vec::new();
     loop {
-        lexer.skip_trivia(&mut trivia);
+        if collect_trivia {
+            lexer.skip_trivia(&mut trivia);
+        } else {
+            lexer.skip_trivia_only();
+        }
         let location = lexer.location();
         let start = lexer.byte;
         let Some(ch) = lexer.peek(0) else {
@@ -304,6 +321,31 @@ impl Lexer {
                         kind: TriviaKind::LineComment,
                         span: Span::new(start, self.byte),
                     });
+                }
+                _ => return,
+            }
+        }
+    }
+
+    /// Skips whitespace and line comments without recording them, for the
+    /// ordinary `lex` path. The same characters are consumed as in
+    /// `skip_trivia`, so the token positions and errors are identical, but no
+    /// trivia item is allocated.
+    fn skip_trivia_only(&mut self) {
+        loop {
+            match self.peek(0) {
+                Some(' ' | '\t' | '\r' | '\n') => {
+                    while matches!(self.peek(0), Some(' ' | '\t' | '\r' | '\n')) {
+                        self.bump();
+                    }
+                }
+                Some('/') if self.peek(1) == Some('/') => {
+                    while let Some(ch) = self.peek(0) {
+                        if ch == '\n' {
+                            break;
+                        }
+                        self.bump();
+                    }
                 }
                 _ => return,
             }

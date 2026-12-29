@@ -241,6 +241,13 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- Ordinary compilation no longer allocates the trivia list: `lex` now runs the
+  shared lexer loop in a tokens-only mode (`skip_trivia_only`) that consumes
+  the same whitespace and line comments without recording them, so token
+  positions and the first lexical error are unchanged while the normal build
+  path allocates no `Trivia` items. `lex_with_trivia` keeps the full
+  whitespace and comment list for a formatter.
+
 - Under `--edition=m2` the `E1103` help and the end-of-file completions
   no longer move a value-returning call to a statement whose result would
   be discarded with `E1112` (RFC 0007 `REQ-002`): the statement, unit tail,
