@@ -3539,3 +3539,90 @@ fn m2_discard_statement_evaluates_and_drops_the_value() {
     assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
     assert!(!dir.join("m1").exists());
 }
+
+// M2 step 04, RFC 0007 REQ-001: a value `if` evaluates its condition once and
+// evaluates only the selected branch's tail. The condition and a branch each
+// print a side effect so a duplicate or misplaced evaluation is visible, the
+// skipped branch's effect never runs (even a trap), and the selected value
+// joins into the initializer. The M1 edition rejects `if` as a value as
+// syntax.
+#[test]
+fn m2_if_expression_evaluates_once_in_taken_and_skipped_paths() {
+    require_linux!();
+    let dir = TempDir::new("m2-if-eval");
+    let source = concat!(
+        "fn cond(tag: Int) -> Bool {\n",
+        "    print(\"cond\", tag);\n",
+        "    tag > 0\n",
+        "}\n",
+        "fn branch(tag: Int) -> Int {\n",
+        "    print(\"branch\", tag);\n",
+        "    tag * 10\n",
+        "}\n",
+        "fn main() {\n",
+        "    let taken = if cond(1) { branch(2) } else { branch(3) };\n",
+        "    print(taken);\n",
+        "    let skipped = if cond(0) { branch(2) } else { branch(3) };\n",
+        "    print(skipped);\n",
+        "    let mut i = 0;\n",
+        "    let nested = if cond(1) { if cond(0) { branch(4) } else { branch(5) } } else { branch(6) };\n",
+        "    print(nested);\n",
+        "    i = i + 1;\n",
+        "    print(i);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "if_eval.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(
+        built.status,
+        0,
+        "M2 should build the value if: {}",
+        built.err()
+    );
+    assert_eq!(built.out(), "");
+    assert_eq!(built.err(), "");
+    let run = run_program(&dir.join("prog"));
+    assert_ran(
+        &run,
+        0,
+        concat!(
+            "cond1\nbranch2\n20\n",
+            "cond0\nbranch3\n30\n",
+            "cond1\ncond0\nbranch5\n50\n",
+            "1\n",
+        ),
+    );
+
+    // A trap in the skipped branch does not run; the selected branch's value
+    // is used, and a trap in the taken branch stops before later statements.
+    let trap_source = concat!(
+        "fn main() {\n",
+        "    let zero: Int = 0;\n",
+        "    let safe = if true { 5 } else { 1 / zero };\n",
+        "    print(safe);\n",
+        "    let boom = if false { 5 } else { 1 / zero };\n",
+        "    print(boom);\n",
+        "    print(\"never\");\n",
+        "}\n",
+    );
+    let trap_input = write_source(&dir, "if_trap.rf", trap_source);
+    let trap_built = reef(&dir, &["build", &trap_input, "--edition=m2", "-o", "trap"]);
+    assert_eq!(
+        trap_built.status,
+        0,
+        "M2 should build the value if: {}",
+        trap_built.err()
+    );
+    let trap_run = run_program(&dir.join("trap"));
+    assert_trapped(
+        &trap_run,
+        "5\n",
+        "error: runtime trap: division by zero at if_trap.rf:5:40\n",
+    );
+
+    // The M1 control rejects the value `if` as syntax at the `if`.
+    let m1 = reef(&dir, &["build", &input, "-o", "m1"]);
+    assert_eq!(m1.status, 1, "M1 should reject if as a value");
+    assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
+    assert!(!dir.join("m1").exists());
+}
