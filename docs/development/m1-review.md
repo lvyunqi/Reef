@@ -492,6 +492,11 @@ revision.
 - `name_use_in()`'s nested `Walk`/`Position`/`position_for`/`find_declaring`
   moved to module level in `sema/check/binding_use.rs`, leaving the entry
   point a 27-line setup and call (pure move, behavior unchanged).
+- The end-of-file completion for `print(` in a statement position now
+  records its closing `)` and owed closers as an append action through
+  `print_empty_list_help()` in `parser/argument_help.rs` (`print()` is a
+  legal statement per REQ-060); a value position, a condition, an enclosing
+  call and a value-returning body stay prose-only.
 - The append action's contract now covers a file that ends inside a `//`
   comment: `RepairAction::apply()` in `diag.rs` puts the appended text on a
   new line when a scan that skips string literals finds the file ends in a

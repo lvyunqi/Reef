@@ -927,11 +927,34 @@ impl Parser<'_> {
         self.eof_help(what, plain, &[])
     }
 
+    /// The completion for a `print(` cut off right after its opening `(`
+    /// in a single call frame outside a condition, with the append action
+    /// when closing the list completes the statement: `print()` is already
+    /// a legal statement (REQ-060), so the missing `)` and the owed closers
+    /// are the whole edit. A value position keeps its move step and stays
+    /// prose-only, and so does a completion the shared tail logic refuses to
+    /// append (a value-returning function body still owes its tail value).
+    fn print_empty_list_help(&self) -> (String, Option<RepairAction>) {
+        let what = Expected::naming("`)`", NamedCloser::Paren);
+        let opener = "add `)` to close the `print` call";
+        let plain = "add `)` to close the argument list";
+        if let Some(suffix) = self.print_move_step(opener) {
+            return (self.eof_help(what, &suffix, &[]), None);
+        }
+        let (text, repair) = self.eof_help_with_repair(what, plain, &[]);
+        if self.append_completes_statement() {
+            (text, repair)
+        } else {
+            (text, None)
+        }
+    }
+
     /// The end-of-file help for a call cut off right after its opening `(`:
     /// a zero-parameter callee closes the list, a declared callee names the
     /// remaining arguments, and an unknown callee keeps the expression
-    /// request. The append action is returned only by the zero-parameter
-    /// branch, and only when its whole completion is the named `)` plus
+    /// request. The append action is returned only by the zero-parameter and
+    /// `print` branches (a statement-position `print(` closes into the legal
+    /// `print()`), and only when its whole completion is the named `)` plus
     /// plain closers: a call that owes a parameter, or one that needs a
     /// position step, stays prose-only because an append alone would not make
     /// it legal.
@@ -944,6 +967,9 @@ impl Parser<'_> {
             // already a valid `print()` statement; in a value position or
             // inside another call the shared completion still names the
             // move to a statement and the value the position needs.
+            if self.condition_base().is_none() && self.calls.len() == 1 {
+                return self.print_empty_list_help();
+            }
             return (self.eof_argument_list_help(0), None);
         }
         let Some(sig) = self.declared.get(callee) else {

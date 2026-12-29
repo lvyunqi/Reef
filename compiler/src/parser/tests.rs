@@ -167,6 +167,58 @@ fn zero_parameter_call_append_needs_a_statement_position() {
     }
 }
 
+// A `print(` cut off right after its opening `(` in a statement position
+// records the same append as a zero-parameter call: `print()` is already a
+// legal statement (REQ-060), so the missing `)` and the owed closers are the
+// whole edit. A value position, a condition and a value-returning body keep
+// their own edits and stay prose-only.
+#[test]
+fn print_empty_list_eof_records_append_repair() {
+    let source = "fn main() { print(";
+    let d = parse_err(source);
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: "); }".to_string()
+        }]
+    );
+    let repaired = d.repairs()[0].apply(source);
+    assert_eq!(repaired, "fn main() { print(); }");
+    assert!(checks(&repaired), "{repaired}");
+
+    // A nested block owes one more brace.
+    let source = "fn main() { { print(";
+    let d = parse_err(source);
+    assert_eq!(
+        d.repairs(),
+        &[crate::diag::RepairAction::Append {
+            text: "); } }".to_string()
+        }]
+    );
+    let repaired = d.repairs()[0].apply(source);
+    assert!(checks(&repaired), "{repaired}");
+
+    for source in [
+        // A value position moves the `print` before the binding.
+        "fn main() { let x: Int = print(",
+        "fn main() { let x = print(",
+        "fn main() { print(1 + print(",
+        // A condition names the move and the comparison.
+        "fn main() { if print(",
+        // A value-returning body still owes its tail value.
+        "fn f() -> Int { print(",
+        // An enclosing call demands a value in its slot.
+        "fn take(x: Int) {} fn main() { take(print(",
+    ] {
+        assert!(
+            parse_err(source).repairs().is_empty(),
+            "{source} should not record an append: {:?}",
+            parse_err(source).repairs()
+        );
+    }
+}
+
 // A `main` header cut off at end of file records the append that completes
 // the declaration, and applying it yields a program the checker accepts. A
 // `fn` cut off before any name and a non-`main` name record no action,
