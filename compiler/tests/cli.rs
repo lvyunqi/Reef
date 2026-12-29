@@ -335,6 +335,55 @@ fn edition_option_selects_a_profile() {
     } else {
         assert_driver_error(&duplicate_m1, "unsupported host");
     }
+
+    // The edition reaches the checker's discard rule too: a call to a
+    // value-returning function used as a statement builds under M1 and is
+    // rejected under M2 with E1112 at the call.
+    let discarded = write_source(
+        &dir,
+        "discarded.rf",
+        "fn one() -> Int { 1 }\nfn main() {\n    one();\n    print(1);\n}\n",
+    );
+    let discarded_m2 = reef(
+        &dir,
+        &["build", &discarded, "--edition=m2", "-o", "discarded.out"],
+    );
+    assert_eq!(
+        discarded_m2.status, 1,
+        "M2 should reject the discarded value"
+    );
+    assert!(
+        discarded_m2.err().contains("error[E1112]"),
+        "{}",
+        discarded_m2.err()
+    );
+    assert!(
+        discarded_m2
+            .err()
+            .contains("value of type `Int` is discarded here"),
+        "{}",
+        discarded_m2.err()
+    );
+    assert!(
+        discarded_m2
+            .err()
+            .contains("bind the value with `let`, print it with `print(...)`"),
+        "{}",
+        discarded_m2.err()
+    );
+    assert!(!dir.join("discarded.out").exists());
+    let discarded_m1 = reef(&dir, &["build", &discarded, "-o", "discarded.out"]);
+    if supported() {
+        assert_eq!(
+            discarded_m1.status,
+            0,
+            "M1 keeps accepting the discarded value: {}",
+            discarded_m1.err()
+        );
+        assert_eq!(run_program(&dir.join("discarded.out")).out(), "1\n");
+    } else {
+        assert_driver_error(&discarded_m1, "unsupported host");
+    }
 }
 
 /// Asserts that `run` built `output` successfully: on the supported host the

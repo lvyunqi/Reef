@@ -2761,7 +2761,7 @@ fn phase_order_decides_the_first_error() {
 #[test]
 fn every_registered_code_is_exercised() {
     let registry: &[&str] = codes::ALL;
-    assert_eq!(registry.len(), 31, "the registry has 31 codes");
+    assert_eq!(registry.len(), 32, "the registry has 32 codes");
     let unique: HashSet<&str> = registry.iter().copied().collect();
     assert_eq!(unique.len(), registry.len(), "registry codes are unique");
     // The documented registry table in diagnostics.md must list exactly the
@@ -2784,8 +2784,8 @@ fn every_registered_code_is_exercised() {
     }
     assert_eq!(
         documented.len(),
-        31,
-        "diagnostics.md should document 31 codes: {documented:?}"
+        32,
+        "diagnostics.md should document 32 codes: {documented:?}"
     );
     let documented: HashSet<&str> = documented.into_iter().collect();
     let defined: HashSet<&str> = registry.iter().copied().collect();
@@ -2796,8 +2796,8 @@ fn every_registered_code_is_exercised() {
     // `E0204` and `E0205` are exercised by their own diagnostic tests
     // instead of the corpus table: their sources are generated from the
     // compiler's limits, which are not `const` data the table can hold.
-    // `E0206` and `E1009` are M2-edition codes that the M1 corpus cannot
-    // hold either. Build those generated programs with the real binary and
+    // `E0206`, `E1009` and `E1112` are M2-edition codes that the M1 corpus
+    // cannot hold either. Build those generated programs with the real binary and
     // record the code each reported, so deleting any test fails this coverage
     // check instead of passing on a hand-inserted constant.
     let mut covered: HashSet<String> = CASES.iter().map(|case| case.code.to_string()).collect();
@@ -2825,6 +2825,11 @@ fn every_registered_code_is_exercised() {
             "duplicate.rf",
             "fn main() { let x = 1; let x = 2; }\n".to_string(),
             &["build", "duplicate.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "discarded.rf",
+            "fn one() -> Int { 1 }\nfn main() { one(); }\n".to_string(),
+            &["build", "discarded.rf", "--edition=m2", "-o", "prog"][..],
         ),
     ] {
         write_source(&dynamic_dir, name, &source);

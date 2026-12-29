@@ -29,12 +29,15 @@ one trailing comma in a nonempty parameter list or call argument list
 ([RFC 0007](../rfcs/0007-language-consistency-pass.md) `REQ-006`), requires
 the semicolon on `return`, `break` and `continue` directly before `}`
 (`REQ-003`), rejects a comparison operator that is the direct operand of
-another comparison without parentheses (`REQ-004`, `E0206`), and rejects a
+another comparison without parentheses (`REQ-004`, `E0206`), rejects a
 `let` whose name is already bound in the same block or shadows a parameter
-(`REQ-005`, `E1009`), so `fn f(a: Int,) {}`, `f(1,)` and `return 1; }`
-are accepted under `m2` only, while `return 1 }` (`E0201`),
-`a == b == c` (`E0206`) and `let x = 1; let x = 2;` (`E1009`) are
-rejected only under `m2`; every other rule and every diagnostic is shared. Any
+(`REQ-005`, `E1009`), and rejects a non-unit value discarded implicitly by
+an expression statement or a discarded block tail (`REQ-002`, `E1112`),
+so `fn f(a: Int,) {}`, `f(1,)` and `return 1; }` are accepted under `m2`
+only, while `return 1 }` (`E0201`), `a == b == c` (`E0206`),
+`let x = 1; let x = 2;` (`E1009`) and `one();` where `one` returns
+`Int` (`E1112`) are rejected only under `m2`; every other rule and every
+diagnostic is shared. Any
 other value, a repeated option, or a bare `--edition` without `=value` is a
 usage error. Both exit with
 status 0 when the text can be written; if standard output rejects the write or

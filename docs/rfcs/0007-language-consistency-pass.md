@@ -70,12 +70,20 @@ accepted or rejected separately; a later RFC may split them.
 `return`, `break` and `continue` MAY exit early. An `if` without `else`
 stays a statement. `match` and blocks follow the same value rule.
 
-**REQ-002 (draft).** A non-unit value MUST NOT be discarded implicitly. A
-statement position accepts a unit-typed expression (a call to a function
-that returns nothing, `print`); a value-typed expression there is a
-diagnostic whose help names the fix (bind it, return it, print it, or use
-the explicit discard form). An explicit discard form MUST exist and MUST NOT
-bypass a future `Result`-style must-use rule.
+**REQ-002 (accepted for the M2 edition, 2026-12-29).** A non-unit value
+MUST NOT be discarded implicitly. A statement position accepts a unit-typed
+expression (a call to a function that returns nothing, `print`); a
+value-typed expression there is rejected with `E1112` at the first token
+of the discarded expression, with a help that names the legal fixes: bind
+it with `let`, print it, remove it, or, when the enclosing function
+returns the discarded type, return it (removing the function's tail if
+that return would leave the tail unreachable). The rule covers an
+expression statement, the discarded tail of an `if`, `while`, `loop` or
+bare block, and the tail of a function body that cannot complete normally.
+The rule applies under `--edition=m2` only; the M1 edition keeps
+accepting a discarded non-unit value. The explicit discard form MUST exist
+in a later slice and MUST NOT bypass a future `Result`-style must-use
+rule; it is not implemented yet.
 
 **REQ-003 (accepted for the M2 edition, 2026-12-29).** One semicolon rule
 covers statements: `let`, assignment, `return`, `break`, `continue` and
@@ -229,8 +237,8 @@ or the adopting RFC:
 
 - REQ-001: `if` as a value with both branches; a missing `else` in value
   position is rejected; branches of different types are rejected.
-- REQ-002: a discarded value is rejected with a help that binds, returns or
-  discards it; a unit call as a statement passes.
+- REQ-002: a discarded value is rejected with a help that names the legal
+  fixes; a unit call as a statement passes.
 - REQ-003: `return 1` without `;` before `}` is rejected with the insertion.
 - REQ-004: `a == b == c`, `a < b < c` and `a < b == flag` are rejected;
   the parenthesised form passes; a call operand is not duplicated in the help.
@@ -271,18 +279,27 @@ edit.
 
 ## Decision
 
-Pending for REQ-001 to REQ-005 and REQ-007 to REQ-012. The owner decides
-each item separately or as a set, records the date and rationale here, and
-names the RFCs that carry the accepted items (grammar, types, error
-handling, ownership).
+Pending for REQ-001 and REQ-007 to REQ-012. The owner decides each item
+separately or as a set, records the date and rationale here, and names
+the RFCs that carry the accepted items (grammar, types, error handling,
+ownership).
 
-Accepted so far: REQ-003 (semicolon on `return`, `break` and
-`continue` before `}`), REQ-004 (no chained comparison without
-parentheses, `E0206`), REQ-005 (no duplicate binding in the same block and
-no parameter shadowing, `E1009`; the inner-block warning stays out of this
-slice) and REQ-006 (trailing comma) on 2026-12-29, under `--edition=m2`
-only, without a comment period because no external users depend on the
-project. REQ-004 rejects `a == b == c` under M2 with
+Accepted so far: REQ-002 (no implicit discard of a non-unit value,
+`E1112`; the explicit `discard` statement stays open), REQ-003
+(semicolon on `return`, `break` and `continue` before `}`), REQ-004
+(no chained comparison without parentheses, `E0206`), REQ-005 (no
+duplicate binding in the same block and no parameter shadowing, `E1009`;
+the inner-block warning stays out of this slice) and REQ-006 (trailing
+comma) on 2026-12-29, under `--edition=m2` only, without a comment
+period because no external users depend on the project. REQ-002 rejects a
+non-unit value discarded by an expression statement or a discarded block
+tail and the unreachable tail of a function body that cannot complete
+normally under M2 with `E1112` at the discarded expression; a unit call,
+`print` and a unit tail pass, the help names `let`, `print(...)`,
+removal and, only when the enclosing function returns that type, `return`
+with removing the function's tail when that return would leave the tail
+unreachable, and `tests/cli.rs::edition_option_selects_a_profile` pairs
+the two editions. REQ-004 rejects `a == b == c` under M2 with
 `E0206` at the second operator; `(a == b) == c` and `a == b && b == c`
 pass, and `tests/cli.rs::edition_option_selects_a_profile` pairs the two
 editions. REQ-003 rejects `return 1 }` under M2 with `E0201`

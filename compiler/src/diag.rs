@@ -98,6 +98,9 @@ diagnostic_codes! {
     E1110,
     /// `print` is used where a value is required.
     E1111,
+    /// A non-unit value is discarded implicitly in a statement position (M2
+    /// edition).
+    E1112,
 }
 
 /// A one-based source location. Line and column count Unicode scalar values.

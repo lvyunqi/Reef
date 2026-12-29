@@ -391,9 +391,10 @@ impl Checker<'_> {
     /// Checks an expression whose value is discarded: an expression statement,
     /// or the tail of a block whose value is dropped. `print` is valid here
     /// ([io.md](../../docs/spec/io.md) REQ-060), and any other expression is
-    /// checked for its own errors while its type is ignored. A parenthesised
-    /// group is transparent to this context, so a `print` written in a group
-    /// keeps the same validity.
+    /// checked for its own errors; the M2 edition rejects a non-unit result
+    /// (RFC 0007 REQ-002). A parenthesised group is transparent to this
+    /// context, so a `print` written in a group keeps the same validity and a
+    /// grouped value is reported at the outermost group.
     pub(super) fn discarded(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
         match &expr.kind {
             ExprKind::Print { kw_loc, args } => {
@@ -404,12 +405,30 @@ impl Checker<'_> {
                     location: *kw_loc,
                 })
             }
-            ExprKind::Paren(inner) => {
-                let mut checked = self.discarded(inner)?;
-                checked.location = expr.location;
+            ExprKind::Paren(inner) => match self.discarded(inner) {
+                Ok(mut checked) => {
+                    checked.location = expr.location;
+                    Ok(checked)
+                }
+                Err(mut diagnostic) => {
+                    // The discarded value is the whole group, so a non-unit
+                    // result is reported at the opening parenthesis of the
+                    // outermost group, not inside it.
+                    if diagnostic.code == codes::E1112 {
+                        diagnostic.location = expr.location;
+                    }
+                    Err(diagnostic)
+                }
+            },
+            _ => {
+                let checked = self.infer_in(expr, Context::Discarded)?;
+                // The M2 edition rejects an implicitly discarded non-unit
+                // value. A unit-returning call keeps the statement position.
+                if self.edition == Edition::M2 && checked.ty != HType::Unit {
+                    return Err(discarded_value(expr.location, checked.ty, self.return_type));
+                }
                 Ok(checked)
             }
-            _ => self.infer_in(expr, Context::Discarded),
         }
     }
 

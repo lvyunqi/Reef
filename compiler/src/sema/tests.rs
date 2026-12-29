@@ -5571,3 +5571,124 @@ fn m2_edition_rejects_duplicate_and_parameter_shadowing() {
         assert!(checked(source).is_ok(), "{source:?}");
     }
 }
+// The M2 edition rejects a non-unit value discarded implicitly by an
+// expression statement or a discarded block tail (RFC 0007 REQ-002). Each
+// M2 rejection is paired with the M1 edition, which keeps accepting the
+// same source; a unit call, `print` and a unit block tail stay accepted in
+// both editions. A non-unit value is reported at the first token of the
+// discarded expression, with the outermost group when it is parenthesised.
+#[test]
+fn m2_edition_rejects_implicitly_discarded_values() {
+    for (source, line, column) in [
+        ("fn one() -> Int { 1 }\nfn main() { one(); }", 2, 13),
+        ("fn b() -> Bool { true }\nfn main() { b(); }", 2, 13),
+        ("fn main() { { 1 } }", 1, 15),
+        ("fn main() { { (1) } }", 1, 15),
+        ("fn main() { { ((1)) } }", 1, 15),
+        ("fn one() -> Int { 1 }\nfn main() { { one() } }", 2, 15),
+        ("fn one() -> Int { 1 }\nfn main() { { (one()) } }", 2, 15),
+        ("fn main() { if true { 1 } }", 1, 23),
+        ("fn main() { while false { true } }", 1, 27),
+        ("fn main() { loop { 1 } }", 1, 20),
+        (
+            "fn shipping_fee(vip: Bool) -> Int { if vip { 0 } 10 }\nfn main() { }",
+            1,
+            46,
+        ),
+        ("fn f() -> Int { return 1; 2 }\nfn main() { }", 1, 27),
+    ] {
+        let d = checked_m2(source).expect_err("M2 should reject the discarded value");
+        assert_eq!(d.code, codes::E1112, "{source:?}: {}", d.help);
+        assert_eq!(d.location, Location::new(line, column), "{source:?}");
+        assert!(
+            d.message.contains("value of type") && d.message.contains("is discarded here"),
+            "{source:?}: {}",
+            d.message
+        );
+        assert!(
+            d.help.contains("bind the value with `let`"),
+            "{source:?}: {}",
+            d.help
+        );
+        // The M1 control keeps accepting the discarded value.
+        assert!(checked(source).is_ok(), "{source:?}");
+    }
+    // "return it" is named only when the enclosing function returns the
+    // discarded type; printing and removing the value are always legal.
+    for (source, returns_it) in [
+        (
+            "fn one() -> Int { 1 }\nfn f() -> Int { one(); 0 }\nfn main() { print(f()); }",
+            true,
+        ),
+        (
+            "fn b() -> Bool { true }\nfn f() -> Bool { b(); true }\nfn main() { print(f()); }",
+            true,
+        ),
+        (
+            "fn b() -> Bool { true }\nfn f() -> Int { b(); 0 }\nfn main() { print(f()); }",
+            false,
+        ),
+    ] {
+        let d = checked_m2(source).expect_err("M2 should reject the discarded value");
+        assert_eq!(d.code, codes::E1112, "{source:?}: {}", d.help);
+        assert_eq!(
+            d.help.contains("return it"),
+            returns_it,
+            "{source:?}: {}",
+            d.help
+        );
+        if returns_it {
+            // Following `return it` in a function with a tail leaves that
+            // tail unreachable, where the same M2 rule rejects a non-unit
+            // value, so the help names removing the tail too (REQ-072).
+            assert!(
+                d.help.contains("removing the function's tail"),
+                "{source:?}: {}",
+                d.help
+            );
+        }
+        // `return it` is named only where `return` is legal too: the M1
+        // control keeps accepting the source.
+        assert!(checked(source).is_ok(), "{source:?}");
+    }
+    for source in [
+        "fn f() { }\nfn main() { f(); }",
+        "fn main() { print(1); }",
+        "fn main() { { print(1); } }",
+        "fn main() { if true { print(1); } }",
+        "fn main() { while false { print(1); } }",
+        "fn main() { loop { break; } }",
+        "fn main() { let x = 1; print(x); }",
+        "fn one() -> Int { 1 }\nfn main() { let x = one(); print(x); }",
+        "fn one() -> Int { 1 }\nfn main() { print(one()); }",
+        // A unit tail, including an unreachable one, stays accepted; a
+        // `return` with no remaining tail is the edit the help describes.
+        "fn f() -> Int { return 1; print(1) }\nfn main() { print(f()); }",
+        "fn g() { }\nfn f() -> Int { return 1; g() }\nfn main() { print(f()); }",
+        "fn one() -> Int { 1 }\nfn f() -> Int { return one(); }\nfn main() { print(f()); }",
+        "fn b() -> Bool { true }\nfn f() -> Bool { return b(); }\nfn main() { print(f()); }",
+    ] {
+        assert!(checked_m2(source).is_ok(), "{source:?}");
+        assert!(checked(source).is_ok(), "{source:?}");
+    }
+    // An unreachable tail is still a discarded position: a non-unit value
+    // there is rejected under M2 and accepted under M1, and an expression
+    // with its own error reports that error first.
+    for source in [
+        "fn f() -> Int { return 1; 2 }\nfn main() { }",
+        "fn one() -> Int { 1 }\nfn f() -> Int { return one(); 0 }\nfn main() { print(f()); }",
+        "fn b() -> Bool { true }\nfn f() -> Bool { return b(); true }\nfn main() { print(f()); }",
+    ] {
+        let d = checked_m2(source).expect_err("M2 should reject the unreachable tail value");
+        assert_eq!(d.code, codes::E1112, "{source:?}: {}", d.help);
+        assert!(checked(source).is_ok(), "{source:?}");
+    }
+    let d = checked_m2("fn f() -> Int { return 1; missing }\nfn main() { }");
+    assert_eq!(d.err().map(|error| error.code), Some(codes::E1001));
+    // An expression that has its own error reports that error first in both
+    // editions: `unknown()` is E1002 and `missing` is E1001, not E1112.
+    let d = checked_m2("fn main() { unknown(); }");
+    assert_eq!(d.err().map(|error| error.code), Some(codes::E1002));
+    let d = checked_m2("fn main() { { missing } }");
+    assert_eq!(d.err().map(|error| error.code), Some(codes::E1001));
+}
