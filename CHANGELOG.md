@@ -1939,6 +1939,11 @@ states the new limits and the cleanup rule.
   an enclosing call and a value-returning body keep their own steps and stay
   prose-only; rendered help is unchanged.
 
+- `docs/development/complexity.md`: refreshed the baseline to `6ec6bfa`
+  (27 files, 21,958 lines, 681 functions, 3 functions at or over 100 lines,
+  all `#[test]` functions in `link.rs`; no production function remains at or
+  over the threshold).
+
 - `docs/development/complexity.md`: refreshed the baseline to `9955622`
   (27 files, 21,860 lines, 680 functions, 3 functions at or over 100 lines,
   all `#[test]` functions in `link.rs`; no production function remains at or
