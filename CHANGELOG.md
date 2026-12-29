@@ -68,6 +68,16 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Fixed
 
+- The end-of-file append for a statement-position `zero(`, `print(` or
+  `print` is now offered only when the program declares exactly one legal
+  `main`. The pre-scan counts top-level `main` declarations, so a program
+  with two of them (E1003), one with parameters or a return type (E1006), or
+  none (E1005) stays prose-only: those declaration checks fail before any
+  body is looked at, so closing the call could not make the program legal.
+  The `fn main` and `fn main(` header appends follow the same rule from the
+  other side: they are recorded only when the pre-scan has seen no `main`
+  declaration yet, since appending a second one would fail E1003.
+
 - A `RepairAction::Append` applier now writes the text on a new line when
   the file ends inside a `//` comment (`fn zero() {} fn main() { zero( //
   note`), where text appended on the commented line would become part of
