@@ -387,7 +387,7 @@ impl<'a> Specializer<'a> {
         call_loc: Location,
     ) -> Result<usize, Diagnostic> {
         if !is_copy_substitution(concrete, self.records, self.functions) {
-            return Err(non_copy_substitution(&tloc, concrete));
+            return Err(non_copy_substitution(&call_loc, concrete));
         }
         let key = (template_idx, concrete.display());
         if let Some(&existing) = self.keys.get(&key) {
