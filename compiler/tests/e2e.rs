@@ -3799,11 +3799,21 @@ fn m2_records_pass_and_return_through_aot() {
     let run = run_program(&dir.join("prog"));
     assert_ran(&run, 0, "4:3\n3:4\n4:14\n2:6\n32\n");
 
-    // The M1 control rejects the record declaration as syntax.
+    // The M1 control rejects `.` in `pair.rf` as E0101 during lexing, and
+    // rejects a dot-free record declaration as syntax with E0201.
     let m1 = reef(&dir, &["build", &input, "-o", "m1"]);
-    assert_eq!(m1.status, 1, "M1 should reject the record declaration");
-    assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
+    assert_eq!(m1.status, 1, "M1 should reject the record program");
+    assert!(m1.err().contains("error[E0101]"), "{}", m1.err());
     assert!(!dir.join("m1").exists());
+    let decl_only = write_source(
+        &dir,
+        "decl_only.rf",
+        "record Pair { left: Int, right: Int }\nfn main() { }\n",
+    );
+    let m1_decl = reef(&dir, &["build", &decl_only, "-o", "m1_decl"]);
+    assert_eq!(m1_decl.status, 1, "M1 should reject record syntax");
+    assert!(m1_decl.err().contains("error[E0201]"), "{}", m1_decl.err());
+    assert!(!dir.join("m1_decl").exists());
 }
 
 // M2 step 05, RFC 0006 REQ-006: field values are evaluated once in written
