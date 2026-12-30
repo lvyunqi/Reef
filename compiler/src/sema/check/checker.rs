@@ -425,14 +425,6 @@ impl Checker<'_> {
         let rmode = result_mode_for_context(context);
         self.infer_with_use(expr, context, rmode, expr.location)
     }
-
-    /// Checks `expr` by inference in `context` and restores the previous
-    /// context afterwards.
-    fn infer_in(&mut self, expr: &ast::Expr, context: Context) -> Result<hir::Expr, Diagnostic> {
-        let rmode = result_mode_for_context(context);
-        self.infer_with_use(expr, context, rmode, expr.location)
-    }
-
     /// Core expression entry: evaluates `expr` under `context` and `rmode`,
     /// and applies the `Result` must-use rule (`E1130`/`E1131`) once at the
     /// outermost result-producing position. Transparent forwarders

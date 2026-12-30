@@ -357,10 +357,6 @@ impl Parser<'_> {
         Ok((expr, base_height + charged))
     }
 
-    fn last_token_was_question(&self) -> bool {
-        self.position > 0 && self.tokens[self.position - 1].kind == TokenKind::Question
-    }
-
     pub(super) fn primary(&mut self) -> Result<(Expr, u32), Diagnostic> {
         let token = self.peek().clone();
         let location = token.location;
