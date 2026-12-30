@@ -4,7 +4,7 @@
 //! module. Shares `Specializer::infer_template_call` for calls to other
 //! generic templates so symbolic `T` consistency matches instantiation.
 
-use super::super::diagnostic::{non_bool_condition, string_outside_print, type_mismatch};
+use super::super::diagnostic::{non_bool_condition, string_outside_print};
 use super::super::name_diagnostic::undefined_assignment_target;
 use super::*;
 

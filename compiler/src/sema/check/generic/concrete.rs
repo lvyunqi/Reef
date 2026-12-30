@@ -112,7 +112,7 @@ impl<'a> Specializer<'a> {
                 }
             }
             HType::Int | HType::Bool | HType::Unit | HType::Variant(_) => {
-                return Err(field_access_non_record(*name_loc, name, ht));
+                return Err(field_access_non_record(name_loc, name, ht));
             }
         }
         Ok(())
