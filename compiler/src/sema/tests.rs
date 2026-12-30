@@ -6834,6 +6834,46 @@ fn many_int_fields(name: &str, count: usize) -> String {
     format!("record {name} {{\n{}}}\n", fields.concat())
 }
 
+#[test]
+fn repeated_compilations_intern_identical_type_layouts() {
+    // P2-05: compiling the same source repeatedly must reuse interned layout
+    // nodes instead of Box::leak-ing a fresh RecordType / VariantType per run.
+    let src = concat!(
+        "record Inner { a: Int }\n",
+        "record Outer { inner: Inner, opt: Option<Int>, maybe_inner: Option<Inner> }\n",
+        "variant Choice { Empty, One(Inner), Two(Outer) }\n",
+        "fn keep(o: Outer, c: Choice, n: Option<Option<Int>>) -> Option<Outer> { Option::Some(o) }\n",
+        "fn main() { }\n",
+    );
+    let first = ok_m2(src);
+    for _ in 0..5 {
+        let next = ok_m2(src);
+        for (i, f) in first.functions.iter().enumerate() {
+            let g = &next.functions[i];
+            for (a, b) in f.param_types.iter().zip(&g.param_types) {
+                assert_eq!(
+                    htype_layout_ptr(*a),
+                    htype_layout_ptr(*b),
+                    "parameter layout pointer must be interned, not leaked per compilation"
+                );
+            }
+            assert_eq!(
+                htype_layout_ptr(f.return_type),
+                htype_layout_ptr(g.return_type),
+                "return layout pointer must be interned"
+            );
+        }
+    }
+}
+
+fn htype_layout_ptr(ty: HType) -> usize {
+    match ty {
+        HType::Int | HType::Bool | HType::Unit => 0,
+        HType::Record(r) => r as *const hir::RecordType as usize,
+        HType::Variant(v) => v as *const hir::VariantType as usize,
+    }
+}
+
 /// The record type of the first parameter of function 0 in `program`.
 fn first_param_record(program: &hir::Program) -> &'static hir::RecordType {
     match program.functions[0].param_types[0] {
