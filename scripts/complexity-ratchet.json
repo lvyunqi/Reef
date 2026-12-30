@@ -2,7 +2,6 @@
   "file_line_threshold": 2000,
   "large_files": {
     "link.rs": 2618,
-    "parser/argument_help.rs": 2002,
     "parser/eof.rs": 2087,
     "sema/check/name_diagnostic.rs": 2109
   },
