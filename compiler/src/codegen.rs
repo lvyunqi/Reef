@@ -2905,6 +2905,96 @@ mod tests {
     }
 
     #[test]
+    fn diverging_non_unit_functions_do_not_lower_bare_return_to_returning_zero() {
+        // Item 4 of the review's correctness plan: if HIR ever reaches the
+        // backend with `Stmt::Return { value: None }` or an open non-unit
+        // function exit, the backend must trap rather than silently returning
+        // `0` (or returning from a record-returning function without
+        // initializing the sret buffer).
+        //
+        // Compare the object code emitted for `Stmt::Return { value: None }`
+        // against a function that explicitly returns literal `0` with
+        // identical `completes_normally: false` metadata: on the buggy
+        // backend both lower to the exact same `iconst(0); return_` sequence.
+        let make_fn = |name: &str, explicit_zero: bool, return_type: HType| {
+            let value = if explicit_zero {
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Int(0),
+                    ty: HType::Int,
+                    location: Location::start(),
+                })
+            } else {
+                None
+            };
+            hir::Function {
+                name: name.to_string(),
+                param_types: if return_type != HType::Int && return_type != HType::Bool {
+                    vec![HType::Int]
+                } else {
+                    Vec::new()
+                },
+                return_type,
+                body: hir::Block {
+                    statements: vec![hir::Stmt::Return { value }],
+                    tail: None,
+                },
+                slot_count: 0,
+                completes_normally: false,
+                binding_count: 0,
+                uses: Vec::new(),
+            }
+        };
+        let build_pair = |return_type: HType| {
+            let main_fn = hir::Function {
+                name: "main".to_string(),
+                param_types: Vec::new(),
+                return_type: HType::Unit,
+                body: hir::Block {
+                    statements: Vec::new(),
+                    tail: None,
+                },
+                slot_count: 0,
+                completes_normally: true,
+                binding_count: 0,
+                uses: Vec::new(),
+            };
+            let bare = hir::Program {
+                functions: vec![make_fn("f", false, return_type), main_fn.clone()],
+            };
+            let zero = hir::Program {
+                functions: vec![make_fn("f", true, return_type), main_fn],
+            };
+            let bare_obj = generate(&bare, "same.rf").expect("bare generates");
+            let zero_obj = generate(&zero, "same.rf").expect("zero generates");
+            assert_ne!(
+                bare_obj, zero_obj,
+                "a bare return in a non-unit function must not emit the exact same machine code as returning an explicit zero ({return_type:?})"
+            );
+        };
+        build_pair(HType::Int);
+        build_pair(HType::Bool);
+    }
+
+    #[test]
+    fn real_diverging_non_unit_sources_check_and_generate_cleanly() {
+        for src in [
+            "fn f() -> Int { loop {} }\nfn main() { print(f()); }\n",
+            "fn f() -> Bool { loop { continue; } }\nfn main() { print(f()); }\n",
+            "fn f(b: Bool) -> Int { if b { return 1; } loop {} }\nfn main() { print(f(true)); }\n",
+            "fn f(b: Bool) -> Int { let x = if b { loop {} } else { 7 }; x }\nfn main() { print(f(false)); }\n",
+        ] {
+            let program = checked_m2(src);
+            let f = program.functions.iter().find(|f| f.name == "f").unwrap();
+            assert!(
+                !f.completes_normally,
+                "fixture diverges on open exits: {src}"
+            );
+            let bytes = generate(&program, "diverge.rf").expect("codegen succeeds");
+            assert!(!bytes.is_empty());
+        }
+    }
+
+    #[test]
     fn only_assigned_slots_declare_cranelift_variables() {
         let program = checked(concat!(
             "fn f(a: Int) -> Int {\n",
