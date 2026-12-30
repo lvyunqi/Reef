@@ -216,6 +216,9 @@ diagnostic_codes! {
     /// Generic monomorphization exceeds `MAX_GENERIC_INSTANCES` (1024)
     /// distinct instances in one program (M2 edition).
     E1140,
+    /// A `Str` view is stored in a `let` binding, field, payload or return
+    /// slot, or wrapped in `Option`/`Result` (M2 edition).
+    E1141,
 }
 
 /// A one-based source location. Line and column count Unicode scalar values.

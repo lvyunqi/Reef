@@ -2777,7 +2777,7 @@ fn over_generic_instances_source() -> String {
 #[test]
 fn every_registered_code_is_exercised() {
     let registry: &[&str] = codes::ALL;
-    assert_eq!(registry.len(), 72, "the registry has 72 codes");
+    assert_eq!(registry.len(), 73, "the registry has 73 codes");
     let unique: HashSet<&str> = registry.iter().copied().collect();
     assert_eq!(unique.len(), registry.len(), "registry codes are unique");
     // The documented registry table in diagnostics.md must list exactly the
@@ -2800,8 +2800,8 @@ fn every_registered_code_is_exercised() {
     }
     assert_eq!(
         documented.len(),
-        72,
-        "diagnostics.md should document 72 codes: {documented:?}"
+        73,
+        "diagnostics.md should document 73 codes: {documented:?}"
     );
     let documented: HashSet<&str> = documented.into_iter().collect();
     let defined: HashSet<&str> = registry.iter().copied().collect();
@@ -3108,6 +3108,11 @@ fn every_registered_code_is_exercised() {
             "bound_instance_limit.rf",
             over_generic_instances_source(),
             &["build", "bound_instance_limit.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "str_view_let.rf",
+            "fn main() { let s = \"abc\"; }\n".to_string(),
+            &["build", "str_view_let.rf", "--edition=m2", "-o", "prog"][..],
         ),
     ] {
         write_source(&dynamic_dir, name, &source);

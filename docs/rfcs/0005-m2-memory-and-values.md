@@ -114,3 +114,67 @@ is planned.
 
 Pending. The owner records Accepted or Rejected with a date and rationale,
 and names the follow-up RFCs (types, borrowing syntax, result values).
+
+## Decision (M2 step 09a static `Str` views)
+
+Accepted for `--edition=m2` on 2026-12-30 as the first text slice of
+`docs/development/m2-delivery.md` step 09 and narrowed by
+`docs/design/m2/ownership.md`. This records only one non-owning, nonescaping
+slice; it does not accept ownership transfer, `move`/`take`/`inout`, heap
+owners (`String`, `ByteBuffer`, `Vec`, `Bytes`), allocation, decoding or
+arrays, and the overall status of this RFC stays Draft/Pending:
+
+- `Str` is a built-in UTF-8 view type under `--edition=m2` (written `Str` in
+  parameter types; `String`, `Bytes`, `ByteBuffer` are not added). In M1,
+  `Str` is not a type and string literals keep their M1 `print`-only role.
+- A string literal `"..."` is a `Str` expression in every M2 expression
+  position that accepts a `Str` (its bytes are valid UTF-8 because the lexer
+  builds literals from decoded source scalars plus ASCII escapes, and
+  embedded NUL `\0` is ordinary data). Its backing bytes are static
+  read-only data living for the whole program, so reading a `Str` never
+  outlives its backing storage.
+- Nonescaping view boundary: `Str` is accepted in function parameter types,
+  intrinsic argument positions and `print` arguments. A `Str` value may not
+  be stored in a `let` binding (annotated `Str` or inferred), assigned,
+  returned from a function (`-> Str` or `return`/`tail` of `Str`), placed in
+  a record field, variant payload, `Option<Str>` or `Result<Str, E>` (or used
+  as `E`), nor used as the `T` substitution of `<T: Copy>` (that stays
+  `E1137`). Violations are `E1141` located at the `Str` type token, the
+  binding name for an inferred `let`, or the offending `Str`-producing
+  expression in a storage/return position. Passing a `Str` through several
+  nested calls and returning a scalar (`Int`, `Bool`) computed from it is
+  legal.
+- Compiler-known intrinsics, active under `--edition=m2` only when no
+  user function of that name is declared at top level:
+  `byte_len(s: Str) -> Int`, `byte_at(s: Str, i: Int) -> Int`,
+  `is_boundary(s: Str, i: Int) -> Bool` and `sub_str(s: Str, lo: Int, hi: Int) -> Str`.
+  Non-intrinsic-position calls use ordinary parameter count/type diagnostics
+  (`E1002`/`E1101`) and `Str` results from `sub_str` follow the same
+  nonescaping rules as literals.
+- Traps (not `Result` errors; no unwinding; status 70 with the M1 single-line
+  trap envelope `error: runtime trap: <cause> at <file>:<line>:<col>`):
+  `byte_at` checks `0 <= i < byte_len(s)` before any byte load and traps
+  `index out of bounds` at the `byte_at` identifier; `sub_str` first checks
+  `0 <= lo <= hi <= byte_len(s)` and traps `index out of bounds` at the
+  `sub_str` identifier, then checks that `lo` and `hi` are UTF-8 scalar
+  boundaries and traps `invalid text boundary` at the `sub_str` identifier.
+  `is_boundary(s, i)` never traps: it returns `false` outside
+  `0..=byte_len(s)`, `true` at `0` and `byte_len(s)`, and otherwise `true`
+  exactly when byte `i` is not a continuation byte (`byte & 0xC0 != 0x80`).
+- `print` accepts `Str` expressions alongside `Int`, `Bool` and literal
+  arguments (retaining left-to-right argument evaluation, exact byte
+  output with embedded NULs, one trailing LF, and M1 write-error rules).
+  `Str` supports no arithmetic, comparison (including `==`/`!=`), boolean
+  operators, `if`/`while` truthiness or `match` scrutinee (ordinary operator
+  or target diagnostics apply). Registry grows from 72 to 73 codes (`E1141`,
+  M2-only); M1 `CASES` stays 143.
+
+### Acceptance record (M2 step 09a)
+
+Evidence lives in `parser::tests::m2_parses_str_parameter_types_only`,
+`sema::tests::m2_str_views_and_intrinsics_type_check`,
+`sema::tests::m2_str_view_nonstorage_boundary_is_enforced`,
+`tests/quantity/mod.rs::str_view_quantity_contract_v1` (single-file
+`parse_quantity(text: Str)` from `docs/design/m2/quantity.rf.txt` run on all
+27 `cases.tsv` rows), `tests/e2e.rs::m2_str_views_utf8_boundaries_and_traps_through_aot`
+and `tests/diagnostics.rs::every_registered_code_is_exercised`.

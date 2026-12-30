@@ -4414,3 +4414,117 @@ fn m2_bounded_choose_matches_concrete_functions_through_aot() {
     assert_eq!(m1.status, 1, "M1 must reject generic syntax");
     assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
 }
+
+#[test]
+fn m2_str_views_utf8_boundaries_and_traps_through_aot() {
+    require_linux!();
+    let dir = TempDir::new("m2-str-views-aot");
+    let source = concat!(
+        "fn count(s: Str) -> Int { byte_len(s) }\n",
+        "fn probe(s: Str, i: Int) -> Bool { is_boundary(s, i) }\n",
+        "fn slice_of(s: Str, lo: Int, hi: Int) -> Int { byte_len(sub_str(s, lo, hi)) }\n",
+        "fn main() {\n",
+        "    let len = count(\"a量\");\n",
+        "    print(\"len:\", len);\n",
+        "    print(byte_at(\"a量\", 0), byte_at(\"a量\", 1), byte_at(\"a量\", 2), byte_at(\"a量\", 3));\n",
+        "    print(probe(\"a量\", -1), probe(\"a量\", 0), probe(\"a量\", 1), probe(\"a量\", 2), probe(\"a量\", 3), probe(\"a量\", 4), probe(\"a量\", 5));\n",
+        "    print(sub_str(\"a量\", 1, 4));\n",
+        "    print(\"[\", sub_str(\"a量\", 0, 0), \"]\");\n",
+        "    print(sub_str(sub_str(\"a量z\", 0, 4), 1, 4));\n",
+        "    print(\"x\0y\");\n",
+        "    print(slice_of(\"hello\", 1, 4));\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "str_ok.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "str_ok"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    let run = run_program(&dir.join("str_ok"));
+    assert_eq!(run.status, 0, "status: {}, err: {}", run.status, run.err());
+    assert_eq!(run.err(), "");
+    let mut expected = Vec::new();
+    expected.extend_from_slice(b"len:4\n97 233 135 143\nfalse true true false false true false\n\xe9\x87\x8f\n[]\n\xe9\x87\x8f\nx\0y\n3\n");
+    assert_eq!(
+        run.stdout.as_slice(),
+        &expected[..],
+        "stdout bytes mismatch"
+    );
+
+    // Trap cases: exact trap cause, location of the primary token and status 70.
+    let traps = [
+        (
+            "byte_at(s, i)",
+            "byte_at",
+            "fn byte_at_wrap(s: Str, i: Int) -> Int { byte_at(s, i) }\nfn main() { print(byte_at_wrap(\"abc\", 3)); }\n",
+            "index out of bounds",
+        ),
+        (
+            "byte_at negative",
+            "byte_at",
+            "fn main() { print(byte_at(\"abc\", 0 - 1)); }\n",
+            "index out of bounds",
+        ),
+        (
+            "sub_str range",
+            "sub_str",
+            "fn main() { print(sub_str(\"abc\", 2, 1)); }\n",
+            "index out of bounds",
+        ),
+        (
+            "sub_str hi past end",
+            "sub_str",
+            "fn main() { print(sub_str(\"abc\", 0, 4)); }\n",
+            "index out of bounds",
+        ),
+        (
+            "sub_str mid scalar lo",
+            "sub_str",
+            "fn main() { print(sub_str(\"a量\", 2, 4)); }\n",
+            "invalid text boundary",
+        ),
+        (
+            "sub_str mid scalar hi",
+            "sub_str",
+            "fn main() { print(sub_str(\"a量\", 0, 3)); }\n",
+            "invalid text boundary",
+        ),
+        (
+            "empty slice bounds check before load",
+            "byte_at",
+            "fn main() { print(byte_at(sub_str(\"abc\", 0, 0), 0)); }\n",
+            "index out of bounds",
+        ),
+    ];
+    for (idx, (_label, token, src, cause)) in traps.iter().enumerate() {
+        let name = format!("trap_{idx}.rf");
+        let p = write_source(&dir, &name, src);
+        let exe = format!("trap_{idx}");
+        let built = reef(&dir, &["build", &p, "--edition=m2", "-o", &exe]);
+        assert_eq!(built.status, 0, "trap case {idx} build: {}", built.err());
+        let run = run_program(&dir.join(&exe));
+        assert_eq!(run.status, 70, "case {idx} expected status 70: {run:?}");
+        assert_eq!(
+            run.stdout.as_slice(),
+            b"" as &[u8],
+            "trap case {idx} stdout must be empty"
+        );
+        let col = src.find(token).unwrap() as u64 + 1;
+        // Find line/col of first occurrence of token:
+        let before = &src[..src.find(token).unwrap()];
+        let line = before.bytes().filter(|&b| b == b'\n').count() as u64 + 1;
+        let last_nl = before.rfind('\n').map(|i| i + 1).unwrap_or(0);
+        let col = (src[last_nl..src.find(token).unwrap()].chars().count() + 1) as u64;
+        let _ = col;
+        let expected_err = format!("error: runtime trap: {cause} at {name}:{line}:{col}\n");
+        assert_eq!(
+            run.stderr.as_slice(),
+            expected_err.as_bytes(),
+            "case {idx} stderr mismatch"
+        );
+    }
+
+    // M1 rejects `Str` type syntax and keeps literals out of values.
+    let m1_src = write_source(&dir, "m1_str.rf", "fn f(s: Str) {}\nfn main() {}\n");
+    let m1 = reef(&dir, &["build", &m1_src, "--edition=m1", "-o", "m1_str"]);
+    assert_eq!(m1.status, 1, "M1 must reject Str parameter type");
+    assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
+}

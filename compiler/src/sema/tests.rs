@@ -8202,3 +8202,113 @@ fn m2_generic_inference_sees_rewritten_calls_in_match_and_nested_calls() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn m2_str_views_and_intrinsics_type_check() {
+    let src = concat!(
+        "fn measure(text: Str, needle: Str) -> Int {\n",
+        "    print(text);\n",
+        "    if is_boundary(text, 0) {\n",
+        "        return byte_len(text) + byte_at(text, 0) + byte_len(sub_str(needle, 0, byte_len(needle)));\n",
+        "    }\n",
+        "    0\n",
+        "}\n",
+        "fn main() {\n",
+        "    print(measure(\"a量\", \"xyz\"));\n",
+        "    print(sub_str(\"abc\", 1, 3));\n",
+        "    print(byte_at(sub_str(\"123\", 0, 3), 1));\n",
+        "    let n = byte_len(\"hello\");\n",
+        "    print(n);\n",
+        "}\n",
+    );
+    let program = checked_m2(src).expect("Str intrinsics and parameter types check under M2");
+    assert_eq!(program.functions.len(), 2);
+
+    // User-declared function with an intrinsic name takes precedence.
+    let shadow = concat!(
+        "fn byte_len(x: Int) -> Int { x + 1 }\n",
+        "fn main() { print(byte_len(5)); }\n",
+    );
+    checked_m2(shadow).expect("declared byte_len function shadows intrinsic");
+
+    // Argument type and count errors use ordinary codes.
+    assert_eq!(
+        err_m2("fn main() { print(byte_len(1)); }\n").code,
+        codes::E1101
+    );
+    assert_eq!(
+        err_m2("fn main() { print(byte_at(\"ab\", true)); }\n").code,
+        codes::E1101
+    );
+    assert_eq!(
+        err_m2("fn main() { print(is_boundary(true, 0)); }\n").code,
+        codes::E1101
+    );
+    assert_eq!(
+        err_m2("fn main() { print(sub_str(\"ab\", 0)); }\n").code,
+        codes::E1002
+    );
+
+    // Str has no arithmetic, equality, boolean truthiness or match target.
+    assert!(err_m2("fn main() { print(\"a\" + \"b\"); }\n").code != codes::E1137);
+    assert_ne!(
+        err_m2("fn main() { print(\"a\" == \"b\"); }\n").code,
+        codes::E1141
+    );
+    assert_ne!(
+        err_m2("fn main() { if \"a\" { print(1); } }\n").code,
+        codes::E1141
+    );
+    assert_ne!(
+        err_m2("fn main() { match \"a\" { _ => { print(1); } } }\n").code,
+        codes::E1141
+    );
+
+    // Str does not satisfy Copy for bounded generics (E1137, not E1141).
+    let gen_src = "fn id<T: Copy>(x: T) -> T { x }\nfn main() { print(id(\"x\")); }\n";
+    let d = err_m2(gen_src);
+    assert_eq!(d.code, codes::E1137, "{d:?}");
+
+    // M1 rejects Str parameter type and non-print literal as before.
+    let m1_tokens = crate::lexer::lex("fn f(s: Str) {}\nfn main() {}\n").unwrap();
+    assert!(crate::parser::parse(&m1_tokens).is_err());
+}
+
+#[test]
+fn m2_str_view_nonstorage_boundary_is_enforced() {
+    // Annotated let: error at the `Str` type token.
+    let d = err_m2("fn main() { let s: Str = \"a\"; }\n");
+    assert_eq!(d.code, codes::E1141, "{d:?}");
+    assert_eq!(d.location, Location::new(1, 20));
+
+    // Inferred let: error at the binding name.
+    let d = err_m2("fn main() { let s = \"a\"; }\n");
+    assert_eq!(d.code, codes::E1141, "{d:?}");
+    assert_eq!(d.location, Location::new(1, 18));
+
+    // Inferred let from sub_str and assignment to a non-Str binding.
+    assert_eq!(
+        err_m2("fn main() { let s = sub_str(\"abc\", 0, 1); }\n").code,
+        codes::E1141
+    );
+    // Assigning Int is fine; assigning a Str parameter into Int fails with ordinary E1101.
+    assert_eq!(
+        err_m2("fn f(s: Str) { let mut n = 1; n = s; }\nfn main() {}\n").code,
+        codes::E1101
+    );
+
+    for src in [
+        "record R { s: Str }\nfn main() {}\n",
+        "variant V { A(Str) }\nfn main() {}\n",
+        "fn f(x: Option<Str>) {}\nfn main() {}\n",
+        "fn f(x: Result<Str, E>) -> Int { 1 }\nvariant E { Bad }\nfn main() {}\n",
+        "fn f() -> Str { \"a\" }\nfn main() {}\n",
+        "fn f(s: Str) -> Str { s }\nfn main() {}\n",
+        "fn f(s: Str) { return s; }\nfn main() {}\n",
+        "fn f(s: Str) { let x: Int = 1; discard s; }\nfn main() {}\n",
+        "variant E { Bad }\nfn f() -> Result<Str, E> { Result::Ok(\"a\") }\nfn main() {}\n",
+    ] {
+        let d = err_m2(src);
+        assert_eq!(d.code, codes::E1141, "expected E1141 for {src}: {d:?}");
+    }
+}

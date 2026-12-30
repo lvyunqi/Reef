@@ -442,11 +442,12 @@ than `Int` or `Bool`):
 | `E1138` | A generic call cannot uniquely infer its type parameter from argument positions (M2 edition only; RFC 0006 step 10 decision) | The generic call or the argument whose type cannot supply a unique substitution |
 | `E1139` | A generic call's arguments disagree on the concrete substitution or `Option` shape of a type parameter (M2 edition only; RFC 0006 step 10 decision) | The conflicting argument expression |
 | `E1140` | Generic monomorphization exceeds `MAX_GENERIC_INSTANCES` (1024) distinct instances in one program (M2 edition only; RFC 0006 step 10 decision) | The generic call that requests the 1025th distinct instance |
+| `E1141` | A `Str` view is stored in a `let` binding, record field, variant payload, `Option`/`Result` element or function return slot (M2 edition only; RFC 0005 step 09a decision) | The `Str` type token for annotations/types, the binding name for an unannotated `let` initializer producing `Str`, or the `Str`-producing expression in a return position |
 
 Codes `E0106` to `E0199`, `E0207` to `E0999` and `E1022` to `E1099` are
-unassigned in M1 and reserved for future errors; `E1141` to `E9999` are also
+unassigned in M1 and reserved for future errors; `E1142` to `E9999` are also
 unassigned.
-`E0206`, `E1009` to `E1021` and `E1112` to `E1140` are used only under
+`E0206`, `E1009` to `E1021` and `E1112` to `E1141` are used only under
 `--edition=m2`, and `E1108` becomes reachable there for record and variant values.
 Under that edition the `E1106` help for an assignment to a
 parameter also differs, naming an independent mutable local with a fresh

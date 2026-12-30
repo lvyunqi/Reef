@@ -5910,3 +5910,16 @@ fn m2_generic_function_syntax_rejects_bad_bounds_and_arity() {
         assert_eq!(d.code, codes::E0201, "for {src}: {d:?}");
     }
 }
+
+#[test]
+fn m2_parses_str_parameter_types_only() {
+    let src =
+        "fn parse(text: Str) -> Int { byte_len(text) }\nfn main() { print(parse(\"42\")); }\n";
+    let tokens = lex_with_edition(src, Edition::M2).expect("lexes in M2");
+    let program = parse_with_edition(&tokens, Edition::M2).expect("Str parameter parses in M2");
+    assert!(matches!(program.functions[0].params[0].ty, Type::Str(_)));
+
+    // M1 rejects `Str` in type position with E0201 and keeps `<` / literals unchanged.
+    let m1_err = parse_err("fn parse(text: Str) -> Int { 1 }\nfn main() {}\n");
+    assert_eq!(m1_err.code, codes::E0201);
+}
