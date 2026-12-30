@@ -649,7 +649,7 @@ impl<'a> Specializer<'a> {
             }
         };
         let idx = self.instances.len();
-        self.instances.push((template_idx, concrete, mangled));
+        self.instances.push((template_idx, ht, mangled));
         self.keys.insert(key, idx);
         self.queue.push_back(idx);
         Ok(idx)
