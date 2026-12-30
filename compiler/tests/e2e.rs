@@ -4169,3 +4169,49 @@ fn m2_nested_prints_do_not_clobber_outer_arguments() {
         "9\n12\n2021\n40\n103050\n3\n24\n15\nfalse\ntruetrue\n",
     );
 }
+
+// P1-05 regression: M1 allows ordinary functions named `Option` and `Result`
+// and compiles and executes them to native code.
+#[test]
+fn m1_functions_named_option_and_result_build_and_run() {
+    require_linux!();
+    let dir = TempDir::new("m1-option-result-fn");
+    let source = "fn Option() -> Int { 42 }\nfn Result() -> Int { Option() + 1 }\nfn main() { print(Result()); }\n";
+    let input = write_source(&dir, "builtin_names.rf", source);
+    let built = reef(&dir, &["build", &input, "-o", "prog"]);
+    assert_eq!(
+        built.status,
+        0,
+        "M1 must accept fn Option/Result: {}",
+        built.err()
+    );
+    let run = run_program(&dir.join("prog"));
+    assert_ran(&run, 0, "43\n");
+}
+
+// P1-03 regression: a program where `return if ... { break; }` can leave a
+// non-unit function without a return value must fail to build and leave no
+// executable behind.
+#[test]
+fn m2_break_in_return_operand_is_rejected_and_produces_no_binary() {
+    require_linux!();
+    let dir = TempDir::new("m2-return-break-reject");
+    let source = concat!(
+        "fn f(stop: Bool) -> Int {\n",
+        "    loop {\n",
+        "        return if stop { break; } else { 7 };\n",
+        "    }\n",
+        "}\n",
+        "fn main() { print(f(true)); }\n",
+    );
+    let input = write_source(&dir, "ret_break.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(
+        built.status,
+        1,
+        "expected E1107 rejection, stderr: {}",
+        built.err()
+    );
+    assert!(built.err().contains("error[E1107]"), "{}", built.err());
+    assert!(!dir.join("prog").exists());
+}

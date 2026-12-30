@@ -110,7 +110,7 @@ pub fn check_with_edition(
     // Record declarations are checked next: their names share one namespace
     // with the functions, and their fields and layout must be finite before
     // any signature or body names them.
-    let records = build_records(program, &names)?;
+    let records = build_records(program, &names, edition)?;
 
     let Some(&main_index) = names.get("main") else {
         return Err(missing_main());
