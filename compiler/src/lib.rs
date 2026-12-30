@@ -22,6 +22,7 @@ pub mod diag;
 pub mod driver;
 pub mod edition;
 pub mod hir;
+mod intern;
 pub mod lexer;
 pub mod link;
 pub mod parser;

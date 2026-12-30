@@ -3,7 +3,14 @@
 Normative requirements in this document use identifiers `REQ-020` to
 `REQ-039`, and `REQ-042`. Arithmetic, printing, and diagnostics are specified
 in their own documents; this document defines the type system, names, bindings,
-control flow, and functions.
+control flow, and functions. These requirements describe the M1 edition.
+Under `--edition=m2`, RFC 0006
+([`REQ-001`](../rfcs/0006-m2-records-variants-matching.md),
+[`REQ-006`](../rfcs/0006-m2-records-variants-matching.md) and
+[`REQ-007`](../rfcs/0006-m2-records-variants-matching.md)) adds nominal record
+types with named construction, field projection, left-to-right field
+evaluation and value copying alongside these rules; the M2 record rules and
+their codes are stated in [diagnostics.md](diagnostics.md).
 
 ## Types
 

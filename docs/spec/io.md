@@ -17,7 +17,11 @@ accepted; any other argument whose type is neither `Int` nor `Bool` is error
 than directly as an argument of `print` is error `E1109` at the literal; a
 parenthesised string is not "directly" an argument, so `print(("x"))` is
 `E1109` at the string. A variable of a non-string type is an ordinary
-expression and is accepted when its type is `Int` or `Bool`.
+expression and is accepted when its type is `Int` or `Bool`. Under the
+M2 edition a record value is the remaining case of "neither a string
+literal, an `Int`, nor a `Bool`": `print(record_value)` is `E1108`
+at the start of the argument, and records have no automatic printing
+(RFC 0006 [`REQ-001`](../rfcs/0006-m2-records-variants-matching.md)).
 
 **REQ-061.** `print` evaluates its arguments from left to right. A string
 literal is not evaluated; it contributes its text. Each `Int` argument is

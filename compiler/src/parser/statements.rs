@@ -159,7 +159,7 @@ impl Parser<'_> {
                 } else {
                     &expr.kind
                 },
-                ExprKind::Call { .. } | ExprKind::Print { .. }
+                ExprKind::Call { .. } | ExprKind::Construct { .. } | ExprKind::Print { .. }
             );
             if call_statement {
                 return Ok(BlockItem::Statement(Stmt::Expr { expr }));
@@ -217,10 +217,7 @@ impl Parser<'_> {
         // end-of-file error inside it lists `;` before the enclosing `}`
         // (`fn main() { let n = (1` needs `);}`).
         self.open_closers.push(Closer::Semicolon);
-        let initializer_requirement = ty.map(|annotation| match annotation {
-            Type::Int => HType::Int,
-            Type::Bool => HType::Bool,
-        });
+        let initializer_requirement = ty.and_then(|annotation| self.hint_type(annotation));
         // The initializer always needs a non-unit value, even without an
         // annotation: an unannotated `let` pushes `required: None` so a
         // `print` or unit call cut off at end of file still names moving the
@@ -246,10 +243,7 @@ impl Parser<'_> {
         // register the binding now; the enclosing block restores the
         // previous scope when it ends.
         if let Some(binding_type) = ty
-            .map(|annotation| match annotation {
-                Type::Int => HType::Int,
-                Type::Bool => HType::Bool,
-            })
+            .and_then(|annotation| self.hint_type(annotation))
             .or_else(|| self.static_type(&init))
         {
             self.locals.push(name.clone(), binding_type);
@@ -275,6 +269,9 @@ impl Parser<'_> {
             TokenKind::BoolType => {
                 self.bump();
                 Ok(Type::Bool)
+            }
+            TokenKind::Ident(_) if self.edition == Edition::M2 => {
+                self.record_type_name(Expected::plain("a type"))
             }
             TokenKind::Eof if !self.function_is_main => Err(self.return_type_eof()),
             _ => {

@@ -44,7 +44,17 @@ treats parentheses as grouping only (REQ-011: `(print(1));` and `(g());`
 are statements, `print(("x"))` accepts the grouped string argument, a
 block-like `if` or block keeps its statement rule and semicolon rejection
 through outer parentheses, and a non-call statement stays `E0202`), all
-accepted 2026-12-29 and 2026-12-30, each paired with an unchanged M1
+accepted 2026-12-29 and 2026-12-30, and adds records (RFC 0006 REQ-001,
+REQ-006, REQ-007, accepted for the M2 edition on 2026-12-30: top-level
+`record Name { field: Type, ... }` declarations with `record` a reserved
+word and `.` lexed under M2 only, named construction
+`Point(x: 1, y: 2)` checked in declaration order, read-only field
+projections `p.x`, inline layout of `Int`, `Bool` and nested records,
+whole-record value copy on `let`, assignment and call/return through
+caller-owned storage, `E1010` to `E1014` for declaration/layout errors
+and `E1115` to `E1121` for construction and projection errors, with
+`E1101` for a same-shaped impostor and `E1108` for `print` of a
+record), each paired with an unchanged M1
 control; every other rule and diagnostic is shared. Step 02 (binding
 and repair facts) is implemented:
 `hir::Function` lists each resolved binding use with its `BindingId` and
@@ -112,7 +122,17 @@ continuing branches in one block parameter
 `parser::tests::m2_edition_parses_value_blocks`,
 `sema::tests::m2_edition_checks_value_blocks`,
 `sema::tests::m2_diverging_expressions_do_not_require_a_tail_value`,
-`tests/cli.rs::edition_option_selects_a_profile`). The same slice also
+`tests/cli.rs::edition_option_selects_a_profile`). Step 05 (records) is
+implemented: nominal record declarations, field-order-checked named
+construction and read-only projections, acyclic inline layout, value copy
+of scalar-only records, passing and returning a two-field record through
+AOT, same-shaped impostor rejection (`E1101`) and cycle rejection
+(`E1013`) all land together
+(`sema::tests::m2_records_resolve_nominal_types_and_layout`,
+`sema::tests::m2_record_construction_checks_fields`,
+`sema::tests::m2_record_cycles_are_rejected`,
+`tests/e2e.rs::m2_records_pass_and_return_through_aot`,
+`tests/e2e.rs::m2_nested_records_evaluate_fields_left_to_right`). The same slice also
 lands the explicit `discard expr;` statement: `discard` is a reserved
 word under M2, the statement is parsed and lowered to its own HIR node,
 code generation emits the expression and drops its result, and a unit
@@ -130,7 +150,7 @@ step 04 of the table is complete.
 | --- | --- | --- |
 | Workload and compatibility | RFC 0008, default edition and transition policy | 03 and milestone acceptance |
 | Source syntax | Per-item decisions on [0007](../rfcs/0007-language-consistency-pass.md), grammar delta and migration examples | 03, 04 and formatter |
-| Values and failure | Reconcile [0006](../rfcs/0006-m2-records-variants-matching.md) with nominal construction, closed patterns, result consumption, propagation and bounds | 05, 06, 08 and 10 |
+| Values and failure | Reconcile [0006](../rfcs/0006-m2-records-variants-matching.md) with nominal construction, closed patterns, result consumption, propagation and bounds (the record slice REQ-001/REQ-006/REQ-007 is recorded as accepted for the M2 edition on 2026-12-30 in RFC 0006; closed sums remain for 06, 08) | 06, 08 and 10 (05 decided) |
 | Ownership and runtime | Reconcile [0005](../rfcs/0005-m2-memory-and-values.md) with explicit transfer, loans, cleanup, UTF-8 and traps | Public parts of 07 through 09 |
 | Module and tooling contracts | Module resolution, edition option, diagnostics, query schema, formatter, tests and persistent cache | Public parts of 03 and 11 through 14 |
 

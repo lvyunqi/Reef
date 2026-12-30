@@ -10,6 +10,52 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 05, nominal records for the M2 edition (RFC 0006 `REQ-001`,
+  `REQ-006` and `REQ-007` for records, accepted for the M2 edition on
+  2026-12-30): under `--edition=m2`, `record Name { field: Type, ... }`
+  declares a nominal record type whose fields are `Int`, `Bool` or other
+  declared records; values are constructed by naming fields in declaration
+  order (`Name(x: 1, y: 2)`, one trailing comma allowed) and read with
+  `base.field`. Layout is inline in declaration order with natural 8-byte
+  alignment; scalar-only records copy by value on `let`, whole-record
+  assignment, argument passing and return (through a caller-owned hidden
+  destination pointer). A record name shares the function namespace
+  (`E1010`), unknown types are `E1011`, duplicate fields `E1012`,
+  recursive layouts `E1013`, and field/size limits `E1014`. Construction
+  and projection errors are `E1115` (missing fields), `E1116` (field out
+  of order), `E1117` (unknown field), `E1118` (duplicate field),
+  `E1119` (field access on a non-record), `E1120` (positional record
+  arguments or named function arguments) and `E1121` (record type name
+  used as a value). Same-shaped records with different names mismatch as
+  `E1101`; records have no operators (`E1104`) and cannot be printed
+  (`E1108`, now reachable under M2 and exercised by the binary; still
+  unreachable in M1). `record` is a reserved word under M2 and `.` is
+  lexed as a token only under M2 (via `lexer::lex_with_edition`); the M1
+  edition is unchanged (`record` is an ordinary identifier, `.` is
+  `E0101`, record syntax is `E0201`, and `E1108` is unreachable).
+  Paired tests: `lexer::tests::m2_edition_lexes_dot_and_m1_rejects_it`,
+  `parser::tests::m2_edition_parses_record_declarations`,
+  `parser::tests::m2_edition_parses_record_construction_and_fields`,
+  `sema::tests::m2_records_resolve_nominal_types_and_layout`,
+  `sema::tests::m2_record_declaration_errors_are_reported`,
+  `sema::tests::m2_record_cycles_are_rejected`,
+  `sema::tests::m2_record_field_limit_is_enforced`,
+  `sema::tests::m2_record_size_limit_is_enforced`,
+  `sema::tests::m2_record_construction_checks_fields`,
+  `sema::tests::m2_record_field_access_and_print_are_checked`,
+  `sema::tests::m2_record_operators_and_type_names_are_checked`,
+  `sema::tests::m2_record_values_copy_and_assign_as_a_whole`,
+  `tests/cli.rs::edition_option_selects_a_profile`,
+  `tests/diagnostics.rs::every_registered_code_is_exercised`, and
+  `tests/e2e.rs::m2_records_pass_and_return_through_aot`,
+  `m2_nested_records_evaluate_fields_left_to_right`,
+  `m2_records_flow_through_loops_ifs_and_returns`,
+  `m2_record_traps_stop_field_evaluation_in_order`. Docs:
+  `docs/spec/diagnostics.md`, `docs/spec/lexical.md`, `docs/spec/io.md`,
+  `docs/spec/semantics.md`, `docs/spec/conformance.md`,
+  `docs/spec/cli.md`, `docs/rfcs/0006-m2-records-variants-matching.md`,
+  `docs/development/m2-delivery.md`.
+
 - M2 step 04, the grouping rule for the M2 edition (RFC 0007 `REQ-011`,
   accepted for the M2 edition on 2026-12-30): under `--edition=m2`
   parentheses affect grouping only, never validity. A parenthesised `print`

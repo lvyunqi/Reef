@@ -351,28 +351,57 @@ fn unit_operand_cut_help(
     }
 }
 
-/// Returns "an `Int` expression" or "a `Bool` expression" for an operand
-/// help phrase.
+/// The article for a type name: `an` before a vowel, `a` otherwise, from
+/// the leading letter of a record name.
+fn name_article(name: &str) -> &'static str {
+    match name.chars().next().map(|ch| ch.to_ascii_lowercase()) {
+        Some('a' | 'e' | 'i' | 'o' | 'u') => "an",
+        _ => "a",
+    }
+}
+
+/// Returns "an `Int` expression", "a `Bool` expression" or the matching
+/// phrase for a record operand.
 pub(super) fn operand_article(ty: HType) -> String {
     match ty {
         HType::Int => "an `Int` expression".to_string(),
         HType::Bool => "a `Bool` expression".to_string(),
         HType::Unit => "a value".to_string(),
+        HType::Record(record) => {
+            format!("{} `{}` expression", name_article(record.name), record.name)
+        }
     }
 }
 
 /// Returns "a `Bool`" or "an `Int`" for a type placeholder followed by a noun.
 ///
-/// The article depends on the type name, not on the noun after it: every
-/// type name in M1 starts with a vowel or a consonant that fixes the
-/// article, so a template that hard-codes "a `{}`" reads "a `Int`" or
-/// "an `Bool`".
+/// The article depends on the type name, not on the noun after it, so a
+/// template that hard-codes "a `{}`" never reads "a `Int`" or "an `Bool`".
 pub(super) fn type_article(ty: HType) -> String {
     match ty {
         HType::Int => "an `Int`".to_string(),
         HType::Bool => "a `Bool`".to_string(),
         HType::Unit => "a `()`".to_string(),
+        HType::Record(record) => {
+            format!("{} `{}`", name_article(record.name), record.name)
+        }
     }
+}
+
+/// E1108: a `print` argument is neither a string literal, an `Int` nor a
+/// `Bool`. In M1 no expression reaches this check; under the M2 edition a
+/// record value does.
+pub(super) fn print_argument_type(location: Location, ty: HType) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1108,
+        location,
+        format!(
+            "an argument of `print` must be a string literal, an `Int`, or a `Bool`, found `{}`",
+            ty.name()
+        ),
+        "Reef has no automatic printing for records, and `print` accepts only a string literal, an `Int`, or a `Bool` argument.",
+        "print a string, an `Int`, or a `Bool` instead, or print a field of the record separately.",
+    )
 }
 
 pub(super) fn print_where_value_in(
@@ -1104,7 +1133,15 @@ pub(super) fn non_bool_condition(location: Location, keyword: &str, found: HType
 /// the same M2 rule. Under M2 the help also names the explicit `discard`
 /// statement (`discard expr;`), which consumes the value on purpose.
 pub(super) fn discarded_value(location: Location, found: HType, return_type: HType) -> Diagnostic {
-    let help = if return_type == found {
+    // A record value cannot be passed to `print` (E1108), so its help never
+    // offers printing it.
+    let help = if matches!(found, HType::Record(_)) {
+        if return_type == found {
+            "bind the value with `let`, discard it with `discard expr;`, return it (removing the function's tail if that return would leave the tail unreachable), or remove the statement or tail expression."
+        } else {
+            "bind the value with `let`, discard it with `discard expr;`, or remove the statement or tail expression."
+        }
+    } else if return_type == found {
         "bind the value with `let`, print it with `print(...)`, discard it with `discard expr;`, return it (removing the function's tail if that return would leave the tail unreachable), or remove the statement or tail expression."
     } else {
         "bind the value with `let`, print it with `print(...)`, discard it with `discard expr;`, or remove the statement or tail expression."

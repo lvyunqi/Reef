@@ -181,10 +181,9 @@ pub(super) fn undefined_assignment_target(location: &Location, name: &str) -> Di
 }
 
 /// Returns the type a call to `function` produces.
-pub(super) fn function_return_type(function: &ast::Function) -> HType {
+pub(super) fn function_return_type(function: &ast::Function, records: &RecordTable) -> HType {
     match function.return_type {
-        Some(Type::Int) => HType::Int,
-        Some(Type::Bool) => HType::Bool,
+        Some(ty) => ast_type(ty, records),
         None => HType::Unit,
     }
 }
@@ -361,6 +360,14 @@ fn function_value_condition(name: &str, function_type: HType) -> (String, bool, 
             ),
             false,
             true,
+        ),
+        HType::Record(record) => (
+            format!(
+                "call the function as `{name}(...)`, then compare a field of its `{}` result to get a `Bool`, or write a `Bool` condition such as `0 < 1`.",
+                record.name
+            ),
+            false,
+            false,
         ),
     }
 }

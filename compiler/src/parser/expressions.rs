@@ -259,7 +259,7 @@ impl Parser<'_> {
                 origin: ConstraintOrigin::Operand,
             });
         }
-        let result = self.primary();
+        let result = self.postfix();
         if !operators.is_empty() {
             self.constraints.pop();
             self.enclosing_results.pop();
@@ -303,6 +303,44 @@ impl Parser<'_> {
             };
         }
         Ok((expr, count + operand_height))
+    }
+
+    /// Parses a primary expression followed by any `.field` projections of
+    /// the M2 edition. Each projection adds one nesting level above its base,
+    /// so a chain is bounded by the same limit as any other expression.
+    fn postfix(&mut self) -> Result<(Expr, u32), Diagnostic> {
+        let (mut expr, base_height) = self.primary()?;
+        let mut charged = 0u32;
+        while self.edition == Edition::M2 && self.peek().kind == TokenKind::Dot {
+            let dot_loc = self.peek().location;
+            if let Err(diagnostic) = self.enter_nesting_at(dot_loc) {
+                self.depth -= charged;
+                return Err(diagnostic);
+            }
+            charged += 1;
+            self.bump();
+            let (name, name_loc) = match self.identifier(Expected::plain("a field name after `.`"))
+            {
+                Ok(found) => found,
+                Err(diagnostic) => {
+                    self.depth -= charged;
+                    return Err(diagnostic);
+                }
+            };
+            let location = expr.location;
+            let span = Span::new(expr.span.start, self.last_end());
+            expr = Expr {
+                location,
+                kind: ExprKind::Field {
+                    base: Box::new(expr),
+                    name,
+                    name_loc,
+                },
+                span,
+            };
+        }
+        self.depth -= charged;
+        Ok((expr, base_height + charged))
     }
 
     pub(super) fn primary(&mut self) -> Result<(Expr, u32), Diagnostic> {
@@ -355,8 +393,10 @@ impl Parser<'_> {
                 ))
             }
             TokenKind::Print => self.primary_print(location, span.start),
-            TokenKind::Ident(name) if self.edition == Edition::M2 && name == "discard" => {
-                Err(self.reserved_word(Expected::plain("an expression"), "discard"))
+            TokenKind::Ident(name)
+                if self.edition == Edition::M2 && (name == "discard" || name == "record") =>
+            {
+                Err(self.reserved_word(Expected::plain("an expression"), &name))
             }
             TokenKind::Ident(name) => self.primary_ident(location, span, name),
             TokenKind::LParen => self.primary_group(location, span.start),
@@ -379,7 +419,7 @@ impl Parser<'_> {
             return Err(self.print_keyword_eof());
         }
         self.expect(&TokenKind::LParen, Expected::plain("`(` after `print`"))?;
-        let (args, height) = self.arguments("print")?;
+        let (args, _, height) = self.arguments("print")?;
         Ok((
             Expr {
                 kind: ExprKind::Print {
@@ -404,7 +444,26 @@ impl Parser<'_> {
         self.bump();
         if self.peek().kind == TokenKind::LParen {
             self.bump();
-            let (args, height) = self.arguments(&name)?;
+            if self.edition == Edition::M2
+                && matches!(&self.peek().kind, TokenKind::Ident(_))
+                && self.peek_at(1).kind == TokenKind::Colon
+            {
+                let (fields, close_loc, height) = self.named_arguments(&name)?;
+                return Ok((
+                    Expr {
+                        location,
+                        kind: ExprKind::Construct {
+                            name,
+                            name_loc: location,
+                            fields,
+                            close_loc,
+                        },
+                        span: Span::new(span.start, self.last_end()),
+                    },
+                    height,
+                ));
+            }
+            let (args, close_loc, height) = self.arguments(&name)?;
             Ok((
                 Expr {
                     location,
@@ -412,6 +471,7 @@ impl Parser<'_> {
                         name,
                         callee_loc: location,
                         args,
+                        close_loc,
                     },
                     span: Span::new(span.start, self.last_end()),
                 },

@@ -12,7 +12,7 @@
 //! `BindingId` names the declaration itself and does not follow the slot
 //! numbering, so a shadowing binding has its own id.
 
-use crate::ast::{BinOp, Type, UnOp};
+use crate::ast::{BinOp, UnOp};
 use crate::diag::Location;
 
 /// A type in the intermediate representation. `Unit` is the type of a block
@@ -25,6 +25,42 @@ pub enum HType {
     Bool,
     /// The type of expressions that produce no value.
     Unit,
+    /// A nominal record type, carrying its resolved declaration and layout.
+    Record(&'static RecordType),
+}
+
+/// One field of a nominal record type: its name, type and byte offset within
+/// the record value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordField {
+    /// The declared field name.
+    pub name: &'static str,
+    /// The field's type.
+    pub ty: HType,
+    /// The field's byte offset within the record value.
+    pub offset: u32,
+}
+
+/// A resolved nominal record type: its name, fields, computed layout and a
+/// sample constructor for diagnostic help.
+///
+/// The checker builds one value per declared record and shares it by
+/// `'static` reference through every type and expression that names it, so
+/// `Copy` types carry the full declaration without a lookup table. Two
+/// records are equal only when their names and layouts agree, which keeps
+/// same-shaped records distinct.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordType {
+    /// The declared record name.
+    pub name: &'static str,
+    /// Fields in declaration order.
+    pub fields: &'static [RecordField],
+    /// Total size of one record value in bytes, including any padding.
+    pub size: u32,
+    /// Alignment of a record value in bytes.
+    pub align: u32,
+    /// A sample constructor of this type, such as `Point(x: 0, y: 0)`.
+    pub sample: &'static str,
 }
 
 impl HType {
@@ -34,15 +70,7 @@ impl HType {
             HType::Int => "Int",
             HType::Bool => "Bool",
             HType::Unit => "()",
-        }
-    }
-
-    /// The type a declared return type denotes, with no declaration as unit.
-    pub fn from_declared(returns: Option<Type>) -> Self {
-        match returns {
-            Some(Type::Int) => HType::Int,
-            Some(Type::Bool) => HType::Bool,
-            None => HType::Unit,
+            HType::Record(record) => record.name,
         }
     }
 
@@ -283,6 +311,20 @@ pub enum ExprKind {
     /// A checked block expression (M2 edition): its statements run in their
     /// own scope and its tail expression is the block's value.
     Block(Box<Block>),
+    /// A record construction (M2 edition): field values in declaration order.
+    Construct {
+        /// The constructed record type and its layout.
+        record: &'static RecordType,
+        /// Field values in declaration order.
+        args: Vec<Expr>,
+    },
+    /// A field projection of a record value (M2 edition).
+    Field {
+        /// The record value.
+        base: Box<Expr>,
+        /// Byte offset of the field within the record.
+        offset: u32,
+    },
 }
 
 /// One argument of `print`.

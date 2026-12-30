@@ -432,8 +432,9 @@ fn compile(input: &str, output: &str, json: bool, edition: Edition) -> i32 {
 /// Runs the stages of the build pipeline in order and reports the outcome.
 ///
 /// The `Edition` argument is the profile selected for the whole invocation:
-/// the parser and the checker read it directly, and later stages keep the M1
-/// rules until an M2 rule with its own recorded decision changes them.
+/// the lexer, the parser and the checker read it directly, and later stages
+/// keep the M1 rules until an M2 rule with its own recorded decision changes
+/// them.
 fn pipeline(input: &str, output: &str, edition: Edition) -> Outcome {
     guard_pipeline(|| {
         let source = match fs::read_to_string(input) {
@@ -445,7 +446,7 @@ fn pipeline(input: &str, output: &str, edition: Edition) -> Outcome {
                 ));
             }
         };
-        let tokens = match lexer::lex(&source) {
+        let tokens = match lexer::lex_with_edition(&source, edition) {
             Ok(tokens) => tokens,
             Err(diagnostic) => return Outcome::Diagnostic(Box::new(diagnostic)),
         };

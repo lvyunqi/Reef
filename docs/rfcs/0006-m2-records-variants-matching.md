@@ -32,10 +32,21 @@ grammar is decided by a later RFC.
 
 ## Scope and non-goals
 
-**REQ-001 (draft).** A record is a named product of named fields. Two records
-with the same fields but different names are different types. Fields are
-immutable unless declared with a mutable marker at the binding site, not on
-the type.
+**REQ-001 (records accepted for the M2 edition on 2026-12-30; variants, if
+present, are step 06).** A record is a named product of named fields, declared
+at the top level as `record Name { field: Type, ... }` where `Type` is
+`Int`, `Bool` or a declared record name. Two records with the same fields
+but different names are different types. Fields are immutable projections
+(`base.field`): a field is never assigned directly, and a binding holding a
+record value is mutable only when declared `let mut`, and then only the whole
+record can be reassigned (`p = other;`). A record is constructed by naming
+every field in declaration order (`Name(x: 1, y: 2)`); positional arguments,
+omitted fields, repeated fields and fields written out of order are
+rejected. A declaration list and a field list accept one trailing comma
+(RFC 0007 `REQ-006`). Record names share one namespace with function
+names (`E1010`), `record` is a reserved word under M2, and `.` is the
+field-access token under M2; under M1 `record` stays an ordinary
+identifier and `.` stays `E0101`, and no M1 diagnostic changes.
 **REQ-002 (draft).** A variant is a named closed sum of named cases; each
 case carries either no payload or one payload of a type. The case set is
 fixed where the variant is declared.
@@ -46,11 +57,20 @@ value. Matching on a closed variant or on `Bool` MUST be exhaustive; the
 compiler rejects a `match` that misses a case and lists every missing case.
 **REQ-005 (draft).** An arm that can never be selected is rejected, so a
 stale branch cannot stay behind after a variant changes.
-**REQ-006 (draft).** The scrutinee is evaluated exactly once. Sub-expressions
-of a matched value and of a record construction are evaluated left to right,
-as M1 expressions are (REQ-015, REQ-016).
-**REQ-007 (draft).** A type whose fields are all scalars (`Int`, `Bool`, `()`)
-is copyable; any type that contains a heap value moves according to RFC 0005.
+**REQ-006 (record part accepted for the M2 edition on 2026-12-30; scrutinee
+part pending step 06).** The scrutinee is evaluated exactly once.
+Sub-expressions of a matched value and of a record construction are
+evaluated left to right, as M1 expressions are (REQ-015, REQ-016). For a
+record constructor, its field values are evaluated once each in the order
+written in the source, which must equal declaration order.
+**REQ-007 (scalar records accepted for the M2 edition on 2026-12-30; the heap
+move rule belongs to RFC 0005 and step 07).** A type whose fields are all
+scalars (`Int`, `Bool`) or records of such scalars is copyable: binding it
+with `let`, assigning a whole record to a `mut` binding, passing it as an
+argument and returning it copy its value into the target's storage, so
+mutating one binding never changes a copy. Any type that contains a heap
+value moves according to RFC 0005 (step 07); heap types are not part of this
+slice.
 
 Non-goals for this RFC: syntax spelling (grammar RFC), generics and
 parameterized types, visibility and modules, recursion through heap boxes,
@@ -157,5 +177,57 @@ behavior and diagnostics. No migration is planned.
 
 ## Decision
 
-Pending. The owner records Accepted or Rejected with a date and rationale,
-and names the grammar RFC that fixes the spelling.
+Pending overall. The owner instructed on 2026-12-30 not to hold M2 work for
+the 7-day RFC comment period, so each slice records its accepted items
+explicitly rather than flipping the whole RFC to Accepted before variants,
+`Option` and `match` land.
+
+- **Records accepted for the M2 edition on 2026-12-30.** REQ-001 for
+  records, REQ-006 for record construction evaluation order and REQ-007 for
+  scalar-only records are adopted for `--edition=m2` by step 05 of
+  `docs/development/m2-delivery.md`. Spelling follows
+  `docs/design/m2/language.md` (M2 profile): `record Name { field: Type, ... }`,
+  named construction `Name(field: value, ...)` with named-only record
+  construction, postfix `.field` field access, one trailing comma in field
+  lists and constructor field lists, and `record` as a reserved word of the
+  M2 edition. Layout and calling convention follow
+  `docs/design/m2/compiler.md`: fields are stored inline in declaration
+  order with natural alignment (8 bytes for `Int`, `Bool` and records),
+  scalars pass directly, and a record passes via caller storage and returns
+  via a caller-owned hidden destination pointer. Recursive layouts are
+  rejected (`E1013`), as are layouts exceeding 1024 fields or 65536 bytes
+  (`E1014`). Records have no automatic operators, equality, condition
+  conversion or printing (`E1108` for `print`).
+- **Remaining open.** REQ-002 to REQ-005 (closed variants, `Option`,
+  `match` exhaustiveness and unreachable arms) belong to step 06; the
+  heap-value half of REQ-007 belongs to RFC 0005 and step 07; visibility
+  (`pub`) and modules belong to step 11.
+
+## Acceptance record (M2 step 05)
+
+- `parser::tests::m2_edition_parses_record_declarations`,
+  `parser::tests::m2_edition_parses_record_construction_and_fields` and
+  `lexer::tests::m2_edition_lexes_dot_and_m1_rejects_it`: grammar and M1
+  controls (`E0201`, `E0101`, `record` ordinary name in M1).
+- `sema::tests::m2_records_resolve_nominal_types_and_layout`,
+  `m2_record_declaration_errors_are_reported`,
+  `m2_record_cycles_are_rejected`, `m2_record_field_limit_is_enforced`,
+  `m2_record_size_limit_is_enforced`,
+  `m2_record_construction_checks_fields`,
+  `m2_record_field_access_and_print_are_checked`,
+  `m2_record_operators_and_type_names_are_checked` and
+  `m2_record_values_copy_and_assign_as_a_whole`: nominal types, field
+  order, cycles, limits and every record code (`E1010` to `E1014`,
+  `E1115` to `E1121`, plus `E1101` for same-shaped impostors and
+  `E1108` for `print` of a record).
+- `tests/cli.rs::edition_option_selects_a_profile` and
+  `tests/e2e.rs::m2_records_pass_and_return_through_aot`,
+  `m2_nested_records_evaluate_fields_left_to_right`,
+  `m2_records_flow_through_loops_ifs_and_returns` and
+  `m2_record_traps_stop_field_evaluation_in_order`: AOT pass/return of a
+  two-field record, copy semantics, left-to-right field evaluation and
+  trap ordering.
+- `tests/diagnostics.rs::every_registered_code_is_exercised`: every new
+  code is exercised through the binary under `--edition=m2` (and `E1108`
+  is now covered, while still unreachable in M1; the gap note in
+  `docs/spec/conformance.md` is updated).

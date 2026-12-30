@@ -17,7 +17,7 @@ use cranelift::prelude::*;
 
 use crate::ast::{BinOp, UnOp};
 use crate::diag::Location;
-use crate::hir::{self, HType};
+use crate::hir::{self, HType, RecordType};
 
 /// Largest stack buffer the compiler will use to format one `print` line.
 ///
@@ -347,13 +347,17 @@ fn define_main_wrapper(
 
 /// Builds the machine signature of a Reef function.
 ///
-/// Every Reef value travels as `i64`; a unit return has no return value.
+/// Every Reef value travels as `i64`; a unit return has no return value, and
+/// a record result is written into a hidden destination pointer the caller
+/// passes as one extra argument after the declared parameters.
 fn function_signature(function: &hir::Function) -> Signature {
     let mut signature = Signature::new(CallConv::SystemV);
     for _ in &function.param_types {
         signature.params.push(AbiParam::new(types::I64));
     }
-    if function.return_type != HType::Unit {
+    if matches!(function.return_type, HType::Record(_)) {
+        signature.params.push(AbiParam::new(types::I64));
+    } else if function.return_type != HType::Unit {
         signature.returns.push(AbiParam::new(types::I64));
     }
     signature
@@ -444,6 +448,12 @@ fn collect_expr(expr: &hir::Expr, called: &mut Vec<usize>) {
             }
         }
         hir::ExprKind::Block(block) => collect_block(block, called),
+        hir::ExprKind::Construct { args, .. } => {
+            for arg in args {
+                collect_expr(arg, called);
+            }
+        }
+        hir::ExprKind::Field { base, .. } => collect_expr(base, called),
     }
 }
 
@@ -534,6 +544,12 @@ fn literals_in_expr(expr: &hir::Expr, literals: &mut Vec<Vec<u8>>) {
             }
         }
         hir::ExprKind::Block(block) => literals_in_block(block, literals),
+        hir::ExprKind::Construct { args, .. } => {
+            for arg in args {
+                literals_in_expr(arg, literals);
+            }
+        }
+        hir::ExprKind::Field { base, .. } => literals_in_expr(base, literals),
     }
 }
 
@@ -677,6 +693,12 @@ fn traps_in_expr(expr: &hir::Expr, file: &str, messages: &mut Vec<String>) {
             }
         }
         hir::ExprKind::Block(block) => traps_in_block(block, file, messages),
+        hir::ExprKind::Construct { args, .. } => {
+            for arg in args {
+                traps_in_expr(arg, file, messages);
+            }
+        }
+        hir::ExprKind::Field { base, .. } => traps_in_expr(base, file, messages),
     }
 }
 
@@ -748,6 +770,12 @@ fn mark_assigned_expr(expr: &hir::Expr, assigned: &mut [bool]) {
             }
         }
         hir::ExprKind::Int(_) | hir::ExprKind::Bool(_) | hir::ExprKind::Var(_) => {}
+        hir::ExprKind::Construct { args, .. } => {
+            for arg in args {
+                mark_assigned_expr(arg, assigned);
+            }
+        }
+        hir::ExprKind::Field { base, .. } => mark_assigned_expr(base, assigned),
     }
 }
 
@@ -895,6 +923,12 @@ fn widest_print_expr(expr: &hir::Expr, widest: &mut usize) {
             }
         }
         hir::ExprKind::Block(block) => widest_print_block(block, widest),
+        hir::ExprKind::Construct { args, .. } => {
+            for arg in args {
+                widest_print_expr(arg, widest);
+            }
+        }
+        hir::ExprKind::Field { base, .. } => widest_print_expr(base, widest),
     }
 }
 
@@ -909,6 +943,7 @@ fn print_line_width(args: &[hir::PrintArg]) -> usize {
                 HType::Int => PRINT_INT_WIDTH,
                 HType::Bool => PRINT_BOOL_WIDTH,
                 HType::Unit => 0,
+                HType::Record(_) => 0,
             },
         };
         width = width.saturating_add(added);
@@ -1036,6 +1071,12 @@ fn widest_staging_expr(expr: &hir::Expr, widest: &mut usize) {
             }
         }
         hir::ExprKind::Block(block) => widest_staging_block(block, widest),
+        hir::ExprKind::Construct { args, .. } => {
+            for arg in args {
+                widest_staging_expr(arg, widest);
+            }
+        }
+        hir::ExprKind::Field { base, .. } => widest_staging_expr(base, widest),
     }
 }
 
@@ -1283,7 +1324,8 @@ fn emit_function(
             });
         }
         let param_values: Vec<Value> = b.block_params(entry).to_vec();
-        for (position, value) in param_values.iter().enumerate() {
+        let declared_params = function.param_types.len();
+        for (position, value) in param_values.iter().take(declared_params).enumerate() {
             if let Some(slot) = slots.get(position).copied() {
                 match slot {
                     Slot::Value(_) => slots[position] = Slot::Value(Some(*value)),
@@ -1291,6 +1333,13 @@ fn emit_function(
                 }
             }
         }
+        let return_record = match function.return_type {
+            HType::Record(record) => Some(RecordReturn {
+                size: record.size,
+                dest: param_values[declared_params],
+            }),
+            _ => None,
+        };
         let temps = Temps {
             and_tmp: b.declare_var(types::I64),
             or_tmp: b.declare_var(types::I64),
@@ -1308,7 +1357,8 @@ fn emit_function(
             temps,
             loops: Vec::new(),
             terminated: false,
-            returns_value: function.return_type != HType::Unit,
+            returns_value: matches!(function.return_type, HType::Int | HType::Bool),
+            return_record,
             print_buffer: None,
             print_buffer_size: widest_print_line(function).max(1),
             int_scratch: None,
@@ -1415,6 +1465,14 @@ enum Slot {
     Variable(Variable),
 }
 
+/// The hidden destination of a record-returning function: the returned
+/// record's size and the destination pointer the caller supplied.
+#[derive(Clone, Copy)]
+struct RecordReturn {
+    size: u32,
+    dest: Value,
+}
+
 /// State for emitting one Reef function.
 struct FunctionGen<'a, 'f> {
     b: FunctionBuilder<'a>,
@@ -1427,6 +1485,9 @@ struct FunctionGen<'a, 'f> {
     loops: Vec<LoopTargets>,
     terminated: bool,
     returns_value: bool,
+    /// The hidden destination of a record-returning function, absent for
+    /// every other function.
+    return_record: Option<RecordReturn>,
     /// The `print` buffer, shared by every `print` site in the function and
     /// created on first use. It is sized to the function's widest `print` line,
     /// capped at `PRINT_BUFFER_SIZE`.
@@ -1530,7 +1591,16 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         for statement in &function.body.statements {
             self.statement(statement);
         }
-        if self.returns_value {
+        if let Some(return_record) = self.return_record {
+            if !self.terminated {
+                if let Some(tail) = &function.body.tail {
+                    let source = self.expr(tail);
+                    self.copy_bytes(return_record.dest, source, return_record.size);
+                }
+                self.b.ins().return_(&[]);
+                self.terminated = true;
+            }
+        } else if self.returns_value {
             if !self.terminated {
                 let value = match &function.body.tail {
                     Some(tail) => self.expr(tail),
@@ -1590,11 +1660,31 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         match statement {
             hir::Stmt::Let { slot, init } => {
                 let value = self.expr(init);
+                let value = match init.ty {
+                    HType::Record(record) => {
+                        // A record binding owns its own storage: copy the
+                        // initializer's bytes into a fresh slot and keep the
+                        // address as the binding's value.
+                        let dest = self.record_slot(record);
+                        self.copy_bytes(dest, value, record.size);
+                        dest
+                    }
+                    _ => value,
+                };
                 self.define_slot(*slot, value);
             }
             hir::Stmt::Assign { slot, value } => {
-                let value = self.expr(value);
-                self.define_slot(*slot, value);
+                let checked = self.expr(value);
+                match value.ty {
+                    HType::Record(record) => {
+                        // Assigning a record replaces the bytes in the
+                        // binding's own storage, so other bindings copied
+                        // from it keep their values.
+                        let dest = self.read_slot(*slot);
+                        self.copy_bytes(dest, checked, record.size);
+                    }
+                    _ => self.define_slot(*slot, checked),
+                }
             }
             hir::Stmt::If {
                 branches,
@@ -1603,7 +1693,13 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
             hir::Stmt::While { cond, body } => self.while_statement(cond, body),
             hir::Stmt::Loop { body } => self.loop_statement(body),
             hir::Stmt::Return { value } => {
-                if self.returns_value {
+                if let Some(return_record) = self.return_record {
+                    if let Some(value) = value {
+                        let source = self.expr(value);
+                        self.copy_bytes(return_record.dest, source, return_record.size);
+                    }
+                    self.b.ins().return_(&[]);
+                } else if self.returns_value {
                     let value = match value {
                         Some(value) => self.expr(value),
                         None => self.iconst(0),
@@ -1717,29 +1813,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 self.b.ins().iconst(types::I64, value)
             }
             hir::ExprKind::Var(slot) => self.read_slot(*slot),
-            hir::ExprKind::Call { function, args } => {
-                let mut values = Vec::with_capacity(args.len());
-                for arg in args {
-                    values.push(self.expr(arg));
-                }
-                let reference = *self
-                    .func_refs
-                    .get(function)
-                    .expect("callee reference is declared");
-                let call = self.b.ins().call(reference, &values);
-                let result = {
-                    let results = self.b.inst_results(call);
-                    if results.is_empty() {
-                        None
-                    } else {
-                        Some(results[0])
-                    }
-                };
-                match result {
-                    Some(value) => value,
-                    None => self.iconst(0),
-                }
-            }
+            hir::ExprKind::Call { function, args } => self.call(*function, args, expr.ty),
             hir::ExprKind::Binary {
                 op,
                 op_location,
@@ -1757,7 +1831,112 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 else_block,
             } => self.if_expression(branches, else_block.as_deref(), expr.ty),
             hir::ExprKind::Block(block) => self.block_expression(block),
+            hir::ExprKind::Construct { record, args } => self.construct(record, args),
+            hir::ExprKind::Field { base, offset } => self.field(base, *offset, expr.ty),
         }
+    }
+
+    /// Emits a call: arguments are evaluated from left to right. A
+    /// record-returning callee also receives the address of a fresh stack
+    /// destination, and the expression's value is that address.
+    fn call(&mut self, function: usize, args: &[hir::Expr], ty: HType) -> Value {
+        let mut values = Vec::with_capacity(args.len() + 1);
+        for arg in args {
+            values.push(self.expr(arg));
+        }
+        let dest = match ty {
+            HType::Record(record) => Some(self.record_slot(record)),
+            _ => None,
+        };
+        if let Some(dest) = dest {
+            values.push(dest);
+        }
+        let reference = *self
+            .func_refs
+            .get(function)
+            .expect("callee reference is declared");
+        let call = self.b.ins().call(reference, &values);
+        if let Some(dest) = dest {
+            return dest;
+        }
+        let result = {
+            let results = self.b.inst_results(call);
+            if results.is_empty() {
+                None
+            } else {
+                Some(results[0])
+            }
+        };
+        match result {
+            Some(value) => value,
+            None => self.iconst(0),
+        }
+    }
+
+    /// Emits a record construction: field values are evaluated from left to
+    /// right in declaration order, then stored into a fresh stack slot (by
+    /// `memcpy` for nested records, by word store for scalars).
+    fn construct(&mut self, record: &'static RecordType, args: &[hir::Expr]) -> Value {
+        let mut values = Vec::with_capacity(args.len());
+        for arg in args {
+            values.push(self.expr(arg));
+        }
+        let dest = self.record_slot(record);
+        for (field, value) in record.fields.iter().zip(values.iter()) {
+            match field.ty {
+                HType::Record(inner) => {
+                    let field_dest = self.record_address(dest, field.offset);
+                    self.copy_bytes(field_dest, *value, inner.size);
+                }
+                _ => {
+                    self.b
+                        .ins()
+                        .store(MemFlagsData::trusted(), *value, dest, field.offset as i32);
+                }
+            }
+        }
+        dest
+    }
+
+    /// Emits a field projection: the value of a scalar field, or the address
+    /// of a nested record field.
+    fn field(&mut self, base: &hir::Expr, offset: u32, ty: HType) -> Value {
+        let base_ptr = self.expr(base);
+        match ty {
+            HType::Record(_) => self.record_address(base_ptr, offset),
+            _ => self
+                .b
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), base_ptr, offset as i32),
+        }
+    }
+
+    /// Creates a stack slot for one record value, aligned to 8 bytes, and
+    /// returns its address as an `I64` pointer.
+    fn record_slot(&mut self, record: &'static RecordType) -> Value {
+        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            record.size,
+            3,
+        ));
+        self.b.ins().stack_addr(types::I64, slot, 0i32)
+    }
+
+    /// Returns the address of the field at `offset` bytes inside the record
+    /// storage at `base`.
+    fn record_address(&mut self, base: Value, offset: u32) -> Value {
+        if offset == 0 {
+            return base;
+        }
+        let offset_value = self.iconst(i64::from(offset));
+        self.b.ins().iadd(base, offset_value)
+    }
+
+    /// Copies `bytes` bytes from `source` to `dest` with one `memcpy` call.
+    fn copy_bytes(&mut self, dest: Value, source: Value, bytes: u32) {
+        let count = self.iconst(i64::from(bytes));
+        let call = self.b.ins().call(self.memcpy_ref, &[dest, source, count]);
+        let _ = self.b.inst_results(call);
     }
 
     /// Emits a block expression: its statements run in source order and its
@@ -2097,7 +2276,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                             }
                             self.print_int(base, value);
                         }
-                        HType::Unit => {}
+                        HType::Unit | HType::Record(_) => {}
                     }
                 }
             }

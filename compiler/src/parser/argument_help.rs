@@ -184,10 +184,7 @@ impl Parser<'_> {
         }
         let samples: Vec<&str> = sig.params[given..]
             .iter()
-            .map(|ty| match ty {
-                Type::Int => "0",
-                Type::Bool => "false",
-            })
+            .map(|ty| self.type_sample(*ty))
             .collect();
         samples.join(", ")
     }
@@ -202,8 +199,10 @@ impl Parser<'_> {
             .declared
             .get(callee)
             .and_then(|sig| sig.params.get(given))
+            .copied()
         {
             Some(Type::Bool) => "false",
+            Some(ty @ Type::Record(..)) => self.type_sample(ty),
             _ => "0",
         }
     }
@@ -371,10 +370,7 @@ impl Parser<'_> {
         }
         let mut missing = Vec::new();
         for ty in sig.params.iter().skip(index + 1) {
-            missing.push(match ty {
-                Type::Int => "0",
-                Type::Bool => "false",
-            });
+            missing.push(self.type_sample(*ty));
         }
         // The open argument is the frame's `index + 1`-th: past the
         // declared arity the completion must drop an argument, not
@@ -543,6 +539,7 @@ impl Parser<'_> {
                 HType::Int => ("Int", "0"),
                 HType::Bool => ("Bool", "false"),
                 HType::Unit => ("", ""),
+                HType::Record(record) => (record.name, record.sample),
             });
             match (typed, constraint.origin) {
                 (Some((declared, sample)), ConstraintOrigin::ReturnValue) => Some(format!(
@@ -700,6 +697,7 @@ impl Parser<'_> {
         let (declared, sample) = match constraint.required {
             Some(HType::Int) => ("Int", "0"),
             Some(HType::Bool) => ("Bool", "false"),
+            Some(HType::Record(record)) => (record.name, record.sample),
             _ => ("", ""),
         };
         let (noun, call, before) = if is_print {
@@ -805,9 +803,8 @@ impl Parser<'_> {
             let Some(Some(actual)) = frame.arg_types.get(index) else {
                 continue;
             };
-            let expected = match ty {
-                Type::Int => HType::Int,
-                Type::Bool => HType::Bool,
+            let Some(expected) = self.hint_type(*ty) else {
+                continue;
             };
             if *actual != expected {
                 return Some((index, expected));
@@ -830,11 +827,10 @@ impl Parser<'_> {
         let Some(sig) = self.declared.get(&frame.callee) else {
             return fallback;
         };
-        match sig.params.get(index) {
-            Some(Type::Int) => HType::Int,
-            Some(Type::Bool) => HType::Bool,
-            None => fallback,
-        }
+        sig.params
+            .get(index)
+            .and_then(|ty| self.hint_type(*ty))
+            .unwrap_or(fallback)
     }
 
     /// The first operator-operand mismatch among the arguments parsed so far,
@@ -1019,10 +1015,7 @@ impl Parser<'_> {
         // first one takes no leading comma because no argument is written.
         let mut missing = Vec::new();
         for ty in &sig.params {
-            missing.push(match ty {
-                Type::Int => "0",
-                Type::Bool => "false",
-            });
+            missing.push(self.type_sample(*ty));
         }
         let base = format!(
             "add `{}` for the parameter{} and `)` to close the argument list",
@@ -1069,10 +1062,7 @@ impl Parser<'_> {
         }
         let mut missing = Vec::new();
         for ty in &sig.params[given..] {
-            missing.push(match ty {
-                Type::Int => "0",
-                Type::Bool => "false",
-            });
+            missing.push(self.type_sample(*ty));
         }
         let args = if missing.is_empty() {
             String::new()
@@ -1145,10 +1135,7 @@ impl Parser<'_> {
         }
         let mut missing = Vec::new();
         for ty in sig.params.iter().skip(given) {
-            missing.push(match ty {
-                Type::Int => "0",
-                Type::Bool => "false",
-            });
+            missing.push(self.type_sample(*ty));
         }
         let close = if missing.is_empty() {
             "add `)`".to_string()
@@ -1226,10 +1213,7 @@ impl Parser<'_> {
         if given < sig.params.len() {
             let mut missing = Vec::new();
             for ty in &sig.params[given..] {
-                missing.push(match ty {
-                    Type::Int => "0",
-                    Type::Bool => "false",
-                });
+                missing.push(self.type_sample(*ty));
             }
             parts.push(format!(
                 "add `, {}` for the remaining parameter{} and `)` to close the argument list",
@@ -1386,15 +1370,27 @@ impl Parser<'_> {
     pub(super) fn slot_value_of(&self, frame: usize) -> String {
         let index = self.calls.get(frame).and_then(|frame| frame.argument_index);
         let name = self.calls.get(frame).map(|frame| frame.callee.as_str());
+        let param_ty = match (name, index) {
+            (Some(name), Some(index)) => self
+                .declared
+                .get(name)
+                .and_then(|sig| sig.params.get(index))
+                .copied(),
+            _ => None,
+        };
+        if let Some(ty @ Type::Record(..)) = param_ty {
+            return format!(
+                "pass a value of type `{}` such as `{}` instead",
+                ty.name(),
+                self.type_sample(ty)
+            );
+        }
         let slot = match (name, index) {
             (Some(name), Some(index)) => self
                 .declared
                 .get(name)
                 .and_then(|sig| sig.params.get(index))
-                .map(|ty| match ty {
-                    Type::Int => HType::Int,
-                    Type::Bool => HType::Bool,
-                }),
+                .and_then(|ty| self.hint_type(*ty)),
             _ => None,
         };
         match slot {
@@ -1624,10 +1620,7 @@ impl Parser<'_> {
         if !statement_like {
             return None;
         }
-        let name = match returns {
-            Type::Int => "Int",
-            Type::Bool => "Bool",
-        };
+        let name = returns.name();
         Some(format!(
             "then print its `{name}` result in a statement `print({}(...));` or bind it with `let`, because the M2 edition does not allow the value to be discarded",
             frame.callee
