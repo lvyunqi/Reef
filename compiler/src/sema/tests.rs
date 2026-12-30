@@ -8629,6 +8629,104 @@ fn generic_calls_share_non_param_and_arity_checks_with_plain_calls() {
 }
 
 #[test]
+fn uncalled_templates_reject_concrete_errors_matching_plain_functions() {
+    let cases = [
+        (
+            "fn plain() -> Int { true }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) -> Int { true }\nfn main() {}\n",
+            codes::E1101,
+        ),
+        (
+            "fn plain() -> Int { let y: Int = true; y }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) -> Int { let y: Int = true; y }\nfn main() {}\n",
+            codes::E1101,
+        ),
+        (
+            "fn plain() -> Int { -true }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) -> Int { -true }\nfn main() {}\n",
+            codes::E1104,
+        ),
+        (
+            "fn plain() -> Int { 1 + true }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) -> Int { 1 + true }\nfn main() {}\n",
+            codes::E1104,
+        ),
+        (
+            "fn plain() -> Bool { 1 == true }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) -> Bool { 1 == true }\nfn main() {}\n",
+            codes::E1104,
+        ),
+        (
+            "fn plain() { let s = \"bad\"; }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { let s = \"bad\"; }\nfn main() {}\n",
+            codes::E1109,
+        ),
+        (
+            "fn takes(v: Int) -> Int { v }\nfn plain() -> Int { takes(true) }\nfn main() {}\n",
+            "fn takes(v: Int) -> Int { v }\nfn f<T: Copy>(x: T) -> Int { takes(true) }\nfn main() {}\n",
+            codes::E1101,
+        ),
+        (
+            "fn takes(v: Int) -> Int { v }\nfn plain() -> Int { takes(1, 2) }\nfn main() {}\n",
+            "fn takes(v: Int) -> Int { v }\nfn f<T: Copy>(x: T) -> Int { takes(1, 2) }\nfn main() {}\n",
+            codes::E1103,
+        ),
+        (
+            "fn plain() -> Int { missing_fn(1) }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) -> Int { missing_fn(1) }\nfn main() {}\n",
+            codes::E1002,
+        ),
+        (
+            "record P { a: Int }\nfn plain(p: P) -> Int { p.b }\nfn main() {}\n",
+            "record P { a: Int }\nfn f<T: Copy>(x: T, p: P) -> Int { p.b }\nfn main() {}\n",
+            codes::E1117,
+        ),
+        (
+            "fn plain() -> Int { (1).a }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) -> Int { (1).a }\nfn main() {}\n",
+            codes::E1119,
+        ),
+        (
+            "record P { a: Int, b: Int }\nfn plain() -> P { P(a: 1) }\nfn main() {}\n",
+            "record P { a: Int, b: Int }\nfn f<T: Copy>(x: T) -> P { P(a: 1) }\nfn main() {}\n",
+            codes::E1115,
+        ),
+        (
+            "record P { a: Int }\nfn plain() -> P { P(a: true) }\nfn main() {}\n",
+            "record P { a: Int }\nfn f<T: Copy>(x: T) -> P { P(a: true) }\nfn main() {}\n",
+            codes::E1101,
+        ),
+    ];
+    for (plain_src, gen_src, want_code) in cases {
+        let d_plain = err_m2(plain_src);
+        assert_eq!(
+            d_plain.code, want_code,
+            "plain control must produce {want_code} for {plain_src}: {d_plain:?}"
+        );
+        let d_gen = err_m2(gen_src);
+        assert_eq!(
+            d_gen.code, want_code,
+            "uncalled template must produce {want_code} for {gen_src}: {d_gen:?}"
+        );
+    }
+}
+
+#[test]
+fn uncalled_templates_still_accept_valid_symbolic_and_concrete_mixtures() {
+    let valid = concat!(
+        "record P { a: Int }\n",
+        "fn add(a: Int, b: Int) -> Int { a + b }\n",
+        "fn f<T: Copy>(x: T, p: P, b: Bool) -> Int {\n",
+        "    let n: Int = p.a + 1;\n",
+        "    print(\"ok\", n);\n",
+        "    if b { add(n, 2) } else { 0 }\n",
+        "}\n",
+        "fn main() {}\n",
+    );
+    checked_m2(valid).expect("concrete checks inside uncalled template must not reject valid code");
+}
+
+#[test]
 fn hir_calls_use_function_id_boundary_not_name_strings() {
     let program = checked_m2(
         "fn add(a: Int, b: Int) -> Int { a + b }\nfn main() { print(add(2, 3)); print(add(4, 5)); }\n",

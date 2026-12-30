@@ -17,12 +17,16 @@ use crate::edition::Edition;
 use crate::hir::{HType, TypeId};
 use crate::intern;
 
+#[path = "generic/bound.rs"]
+mod bound;
+#[path = "generic/concrete.rs"]
+mod concrete;
+
+use super::check_binary_operand_types;
 use super::checker::case_qualifier_matches;
 use super::declaration_diagnostic::{
     duplicate_function, missing_main, redeclare_print, too_many_parameters,
 };
-mod bound;
-
 use super::diagnostic::type_mismatch;
 use super::main_signature::bad_main_signature;
 use super::name_diagnostic::{
