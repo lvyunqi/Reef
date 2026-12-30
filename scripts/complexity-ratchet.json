@@ -1,7 +1,5 @@
 {
   "file_line_threshold": 2000,
-  "large_files": {
-    "sema/check/name_diagnostic.rs": 2109
-  },
+  "large_files": {},
   "allowed_long_functions": {}
 }
