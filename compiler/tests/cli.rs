@@ -699,7 +699,7 @@ fn edition_option_selects_a_profile() {
         "records.rf",
         concat!(
             "record Pair { left: Int, right: Int }\n",
-            "fn swap(p: Pair) -> Pair { Pair(right: p.left, left: p.right) }\n",
+            "fn swap(p: Pair) -> Pair { Pair(left: p.right, right: p.left) }\n",
             "fn main() {\n",
             "    let p = Pair(left: 3, right: 4);\n",
             "    let q = swap(p);\n",
