@@ -7849,7 +7849,7 @@ fn m2_result_type_argument_and_layout_errors() {
     ] {
         let full = format!("{prelude}{body}");
         let d = err_m2(&full);
-        assert_eq!(d.code, *expected_code, "for {full:?} got {d:?}");
+        assert_eq!(d.code, expected_code, "for {full:?} got {d:?}");
     }
 
     for (src, expected_code) in [
@@ -7864,11 +7864,13 @@ fn m2_result_type_argument_and_layout_errors() {
         ("record Result { x: Int }\nfn main() {}\n", codes::E1016),
         ("variant Result { A }\nfn main() {}\n", codes::E1016),
     ] {
-        let toks = crate::lexer::lex_with_edition(src, Edition::M2).expect("lexes");
-        let prog = crate::parser::parse_with_edition(&toks, Edition::M2).unwrap_or_else(|d| {
-            panic!("expected {expected_code} from sema but parser gave {d:?}: {src}")
-        });
-        let d = crate::sema::check_with_edition(&prog, Edition::M2).expect_err("must fail in sema");
+        let toks = crate::lexer::lex_with_edition(src, crate::edition::Edition::M2).expect("lexes");
+        let prog = crate::parser::parse_with_edition(&toks, crate::edition::Edition::M2)
+            .unwrap_or_else(|d| {
+                panic!("expected {expected_code} from sema but parser gave {d:?}: {src}")
+            });
+        let d = crate::sema::check_with_edition(&prog, crate::edition::Edition::M2)
+            .expect_err("must fail in sema");
         assert_eq!(d.code, expected_code, "{src}");
     }
 }

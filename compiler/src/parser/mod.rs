@@ -1424,7 +1424,9 @@ impl Parser<'_> {
                     depth -= 1;
                 }
                 TokenKind::Semicolon | TokenKind::RBrace if depth == 0 => return,
-                _ => self.bump(),
+                _ => {
+                    self.bump();
+                }
             }
         }
     }
