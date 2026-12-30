@@ -7,7 +7,7 @@
 //! every condition and body.
 
 use super::super::diagnostic::{
-    branch_type_mismatch, branch_unit_value, discarded_value, is_parenthesised, missing_if_value,
+    branch_type_mismatch, branch_unit_value, discarded_value, missing_if_value,
 };
 use super::super::flow::block_completes;
 use super::bound::bound_body_op;
@@ -122,7 +122,7 @@ impl<'a> Specializer<'a> {
         }
         match *branch_ht {
             Some(expected) if expected != ht => {
-                return Err(branch_type_mismatch(&tail.location, expected, ht, true));
+                return Err(branch_type_mismatch(tail.location, expected, ht, true));
             }
             None => *branch_ht = Some(ht),
             Some(_) => {}
