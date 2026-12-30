@@ -369,6 +369,36 @@ struct Checker<'a> {
     result_outer_loc: Location,
 }
 
+fn build_function_params(
+    function: &ast::Function,
+    records: &RecordTable,
+    names: &HashMap<String, usize>,
+    edition: Edition,
+) -> Result<(HashMap<String, Binding>, Vec<hir::BindingUse>), Diagnostic> {
+    let mut params = HashMap::new();
+    let mut declaration_uses = Vec::with_capacity(function.params.len());
+    for (slot, param) in function.params.iter().enumerate() {
+        let id = hir::BindingId(slot as u32);
+        let ty = resolve_type(param.ty, records, names, edition)?;
+        params.insert(
+            param.name.clone(),
+            Binding {
+                ty,
+                slot: slot as u32,
+                id,
+                mutable: false,
+                parameter: true,
+            },
+        );
+        declaration_uses.push(hir::BindingUse {
+            binding: id,
+            kind: hir::BindingUseKind::Declare,
+            location: param.name_loc,
+        });
+    }
+    Ok((params, declaration_uses))
+}
+
 fn check_function<'a>(
     program: &'a ast::Program,
     names: &'a HashMap<String, usize>,
