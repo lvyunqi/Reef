@@ -255,7 +255,7 @@ impl Parser<'_> {
     /// whether the list still owes an argument or the comma goes, the
     /// argument and operator fixes, the moves, and the closers still open.
     /// The caller closes the call's frame and reports the diagnostic.
-    pub(super) fn eof_trailing_comma_help(&self, args_len: usize) -> String {
+    pub(in crate::parser) fn eof_trailing_comma_help(&self, args_len: usize) -> String {
         let (mut suffix, moves) = self.trailing_comma_suffix(args_len);
         let chain = self.trailing_comma_chain(&moves);
         let local_step = chain.local_step;
