@@ -417,7 +417,7 @@ fn check_function<'a>(
         None => HType::Unit,
     };
 
-    let (mut params, mut declaration_uses) =
+    let (params, declaration_uses) =
         build_function_params(function, records, names, edition)?;
 
     let mut checker = Checker {
