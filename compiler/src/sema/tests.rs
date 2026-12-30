@@ -8776,20 +8776,9 @@ fn uncalled_templates_share_match_coverage_and_pattern_checks() {
     // Positive controls: exhaustive Option<T>, Bool, Int and variant matches in uncalled templates.
     let ok = concat!(
         "variant V { A(Int), B }\n",
-        "fn f<T: Copy>(o: Option<T>, b: Bool, n: Int, v: V) -> T {\n",
-        "    let _a = match b { true => { 1 }, false => { 0 } };\n",
-        "    let _b = match n { 0 => { 1 }, _ => { 2 } };\n",
-        "    match v { V::A(n) => { print(n); }, V::B => {} }\n",
-        "    match o { Option::Some(x) => { x }, Option::None => { loop {} } }\n",
-        "}\n",
-        "fn main() {}\n",
-    );
-    // Replace loop{} tail (T expected) with an explicit Option<T> fallback parameter instead.
-    let ok = concat!(
-        "variant V { A(Int), B }\n",
         "fn f<T: Copy>(o: Option<T>, d: T, b: Bool, n: Int, v: V) -> T {\n",
-        "    let _a = match b { true => { 1 }, false => { 0 } };\n",
-        "    let _b = match n { 0 => { 1 }, _ => { 2 } };\n",
+        "    let a1 = match b { true => { 1 }, false => { 0 } };\n",
+        "    let b1 = match n { 0 => { 1 }, _ => { 2 } };\n",
         "    match v { V::A(n) => { print(n); }, V::B => {} }\n",
         "    match o { Option::Some(x) => { x }, Option::None => { d } }\n",
         "}\n",
