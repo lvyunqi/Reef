@@ -3596,22 +3596,18 @@ fn test_reference<'a>(root: &Path, token: &'a str) -> TestReference<'a> {
             base.join(module).join("tests.rs"),
             base.join(module).join("mod.rs"),
         ];
-        let mut fallback = candidates[0].clone();
-        for candidate in candidates {
-            if let Ok(text) = fs::read_to_string(&candidate) {
-                if declares_test(&text, name) {
-                    return TestReference {
-                        file: candidate,
-                        name,
-                    };
-                }
-                if fallback == candidates[0] && candidate != candidates[0] {
-                    fallback = candidate;
-                }
+        for candidate in &candidates {
+            if let Ok(text) = fs::read_to_string(candidate)
+                && declares_test(&text, name)
+            {
+                return TestReference {
+                    file: candidate.clone(),
+                    name,
+                };
             }
         }
         return TestReference {
-            file: fallback,
+            file: candidates[0].clone(),
             name,
         };
     }
