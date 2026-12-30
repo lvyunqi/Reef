@@ -8788,6 +8788,72 @@ fn uncalled_templates_share_match_coverage_and_pattern_checks() {
 }
 
 #[test]
+fn uncalled_templates_share_statement_discard_and_loop_rules() {
+    let cases = [
+        (
+            "fn plain() { break; }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { break; }\nfn main() {}\n",
+            codes::E1110,
+        ),
+        (
+            "fn plain() { continue; }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { continue; }\nfn main() {}\n",
+            codes::E1110,
+        ),
+        (
+            "fn plain() { if true { break; } }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { if true { break; } }\nfn main() {}\n",
+            codes::E1110,
+        ),
+        (
+            "fn plain() { discard print(1); }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { discard print(1); }\nfn main() {}\n",
+            codes::E1111,
+        ),
+        (
+            "fn u() {} fn plain() { discard u(); }\nfn main() {}\n",
+            "fn u() {} fn f<T: Copy>(x: T) { discard u(); }\nfn main() {}\n",
+            codes::E1105,
+        ),
+        (
+            "fn v() -> Int { 1 } fn plain() { v(); }\nfn main() {}\n",
+            "fn v() -> Int { 1 } fn f<T: Copy>(x: T) { v(); }\nfn main() {}\n",
+            codes::E1112,
+        ),
+    ];
+    for (plain_src, gen_src, want_code) in cases {
+        let d_plain = err_m2(plain_src);
+        assert_eq!(
+            d_plain.code, want_code,
+            "plain control must produce {want_code}: {d_plain:?}"
+        );
+        let d_gen = err_m2(gen_src);
+        assert_eq!(
+            d_gen.code, want_code,
+            "uncalled template must produce {want_code} for {gen_src}: {d_gen:?}"
+        );
+    }
+
+    // Positive controls: loop break/continue inside loop (also inside nested blocks and value ifs),
+    // explicit discard of non-unit calls, implicit discard of unit calls.
+    let ok = concat!(
+        "fn v() -> Int { 1 }\n",
+        "fn u() {}\n",
+        "fn f<T: Copy>(x: T) {\n",
+        "    loop {\n",
+        "        if true { continue; }\n",
+        "        { break; }\n",
+        "    }\n",
+        "    while false { break; }\n",
+        "    discard v();\n",
+        "    u();\n",
+        "}\n",
+        "fn main() {}\n",
+    );
+    checked_m2(ok).expect("legal loop and discard statements in uncalled templates pass");
+}
+
+#[test]
 fn hir_calls_use_function_id_boundary_not_name_strings() {
     let program = checked_m2(
         "fn add(a: Int, b: Int) -> Int { a + b }\nfn main() { print(add(2, 3)); print(add(4, 5)); }\n",
