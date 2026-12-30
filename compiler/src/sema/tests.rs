@@ -7912,3 +7912,36 @@ fn m2_aggregate_call_helps_do_not_suggest_printing_aggregates() {
         d.help
     );
 }
+
+#[test]
+fn m2_result_return_and_tail_forward_through_value_blocks_and_groups() {
+    let prelude = concat!(
+        "variant ParseError { InvalidDigit, OutOfRange }\n",
+        "fn parse(b: Bool) -> Result<Int, ParseError> { if b { Result::Ok(3) } else { Result::Err(ParseError::InvalidDigit) } }\n",
+    );
+    for body in [
+        "fn f() -> Result<Int, ParseError> { return { Result::Ok(1) }; }",
+        "fn f() -> Result<Int, ParseError> { return { let x = 1; { Result::Ok(x) } }; }",
+        "fn f(b: Bool) -> Result<Int, ParseError> { return { if b { Result::Ok(2) } else { Result::Err(ParseError::OutOfRange) } }; }",
+        "fn f() -> Result<Int, ParseError> { return (Result::Ok(4)); }",
+        "fn f() -> Result<Int, ParseError> { return ({ Result::Ok(5) }); }",
+        "fn f(b: Bool) -> Result<Int, ParseError> { return (if b { Result::Ok(6) } else { Result::Err(ParseError::OutOfRange) }); }",
+        "fn f() -> Result<Int, ParseError> { ({ Result::Ok(7) }) }",
+        "fn f(b: Bool) -> Result<Int, ParseError> { (if b { Result::Ok(8) } else { Result::Err(ParseError::OutOfRange) }) }",
+        "fn f(b: Bool) -> Result<Int, ParseError> { (match b { true => { Result::Ok(9) }, false => { Result::Err(ParseError::InvalidDigit) } }) }",
+        "fn f(b: Bool) -> Result<Int, ParseError> { return { let v = parse(b)?; Result::Ok(v + 1) }; }",
+        "fn f(b: Bool) -> Result<Int, ParseError> { { let v = parse(b)?; Result::Ok(v + 2) } }",
+    ] {
+        let src = format!("{prelude}{body}\nfn main() {{}}\n");
+        checked_m2(&src).unwrap_or_else(|d| {
+            panic!(
+                "expected return/block Result forwarding to check, got {} {} (help: {})\n{src}",
+                d.code, d.message, d.help
+            )
+        });
+    }
+
+    let bad = format!("{prelude}fn g() -> Int {{ return {{ Result::Ok(1) }}; }}\nfn main() {{}}\n");
+    let d = err_m2(&bad);
+    assert_eq!(d.code, codes::E1135, "{bad}: {d:?}");
+}
