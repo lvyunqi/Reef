@@ -8538,3 +8538,38 @@ fn type_id_identity_matches_layout_equality_across_compilations() {
     assert_eq!(hir::TypeId::of(HType::Int), hir::TypeId::of(HType::Int));
     assert_ne!(hir::TypeId::of(HType::Int), hir::TypeId::of(HType::Bool));
 }
+
+#[test]
+fn operand_rules_express_exact_and_same_comparable_without_unit_sentinel() {
+    use hir::OperandRule;
+    for op in [
+        crate::ast::BinOp::Add,
+        crate::ast::BinOp::Sub,
+        crate::ast::BinOp::Mul,
+        crate::ast::BinOp::Div,
+        crate::ast::BinOp::Rem,
+        crate::ast::BinOp::Lt,
+        crate::ast::BinOp::Le,
+        crate::ast::BinOp::Gt,
+        crate::ast::BinOp::Ge,
+    ] {
+        assert_eq!(
+            HType::binary_operand_rule(op),
+            OperandRule::Exact(HType::Int),
+            "{op:?}"
+        );
+    }
+    for op in [crate::ast::BinOp::And, crate::ast::BinOp::Or] {
+        assert_eq!(
+            HType::binary_operand_rule(op),
+            OperandRule::Exact(HType::Bool),
+            "{op:?}"
+        );
+    }
+    for op in [crate::ast::BinOp::Eq, crate::ast::BinOp::Ne] {
+        assert_eq!(HType::binary_operand_rule(op), OperandRule::SameComparable);
+        assert_eq!(HType::binary_operand_rule(op).exact_type(), None);
+    }
+    assert_eq!(HType::unary_operand(crate::ast::UnOp::Neg), HType::Int);
+    assert_eq!(HType::unary_operand(crate::ast::UnOp::Not), HType::Bool);
+}

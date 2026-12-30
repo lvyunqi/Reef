@@ -202,9 +202,21 @@ impl HType {
         }
     }
 
-    /// The type an operator requires of each operand: `-`, arithmetic and
-    /// ordering need `Int`, `!` and `&&`/`||` need `Bool`.
-    pub fn binary_operand(op: BinOp) -> Self {
+    /// The operand type a unary operator requires: `-` needs `Int` and `!`
+    /// needs `Bool`.
+    pub fn unary_operand(op: UnOp) -> Self {
+        match op {
+            UnOp::Neg => HType::Int,
+            UnOp::Not => HType::Bool,
+        }
+    }
+
+    /// The operand rule of a binary operator, replacing the historical
+    /// `HType::Unit` sentinel with an explicit rule:
+    /// - arithmetic and ordering: `Exact(Int)`
+    /// - logical `&&`/`||`: `Exact(Bool)`
+    /// - equality `==`/`!=`: `SameComparable` (two equal `Int` or `Bool` operands)
+    pub fn binary_operand_rule(op: BinOp) -> OperandRule {
         match op {
             BinOp::Add
             | BinOp::Sub
@@ -214,11 +226,31 @@ impl HType {
             | BinOp::Lt
             | BinOp::Le
             | BinOp::Gt
-            | BinOp::Ge => HType::Int,
-            BinOp::And | BinOp::Or => HType::Bool,
-            // Equality accepts two operands of the same type, so neither
-            // side is forced from the operator alone.
-            BinOp::Eq | BinOp::Ne => HType::Unit,
+            | BinOp::Ge => OperandRule::Exact(HType::Int),
+            BinOp::And | BinOp::Or => OperandRule::Exact(HType::Bool),
+            BinOp::Eq | BinOp::Ne => OperandRule::SameComparable,
+        }
+    }
+}
+
+/// Operand type rule of a binary operator, shared by the parser, name-use
+/// analysis and the semantic checker (`docs/design/m2/compiler.md` step 4).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OperandRule {
+    /// Both operands must have exactly this type.
+    Exact(HType),
+    /// Both operands must have the same scalar value type (`Int` or `Bool`);
+    /// the type comes from the operands, not a fixed operator constant.
+    SameComparable,
+}
+
+impl OperandRule {
+    /// Returns the fixed operand `HType` for `Exact` rules, or `None` for
+    /// `SameComparable` where the operand types come from the operands.
+    pub fn exact_type(self) -> Option<HType> {
+        match self {
+            OperandRule::Exact(ty) => Some(ty),
+            OperandRule::SameComparable => None,
         }
     }
 }

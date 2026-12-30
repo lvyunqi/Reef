@@ -90,7 +90,7 @@ fn unary_operand_help(
     context: Context,
     operand_wrapped: bool,
 ) -> (String, Option<&'static str>) {
-    let wanted_ty = HType::unary_result(op);
+    let wanted_ty = HType::unary_operand(op);
     let unit_position = matches!(
         context,
         Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
@@ -593,14 +593,14 @@ fn value_alternative(
 /// `!=` either value type fits, so the non-unit sibling is named when it is
 /// a value type and the operand is otherwise unconstrained.
 fn statement_operand_type(op: BinOp, lhs: HType, rhs: HType) -> Option<HType> {
-    match HType::binary_operand(op) {
-        // `Eq`/`Ne` accept either value type, so the non-unit sibling names
-        // the operand type when one side is unit.
-        HType::Unit => match (lhs, rhs) {
+    match HType::binary_operand_rule(op) {
+        crate::hir::OperandRule::Exact(required) => Some(required),
+        // `SameComparable` (`Eq`/`Ne`) accepts either scalar value type, so
+        // the non-unit sibling names the operand type when one side is unit.
+        crate::hir::OperandRule::SameComparable => match (lhs, rhs) {
             (HType::Unit, other) | (other, HType::Unit) if other != HType::Unit => Some(other),
             _ => None,
         },
-        required => Some(required),
     }
 }
 

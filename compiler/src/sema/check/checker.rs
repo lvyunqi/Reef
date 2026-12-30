@@ -1216,10 +1216,12 @@ impl Checker<'_> {
                 (lhs, rhs)
             }
             _ => {
-                // Every non-equality operator names one operand type,
-                // read from the shared `HType` rule so this check and
-                // the parser cannot disagree.
-                let wanted = HType::binary_operand(op);
+                // Every non-equality operator names one fixed operand type
+                // via `OperandRule::Exact`, read from the shared `HType`
+                // rule so this check and the parser cannot disagree.
+                let wanted = HType::binary_operand_rule(op)
+                    .exact_type()
+                    .expect("non-equality operator has an Exact operand rule");
                 let lhs_context = operand_context(self.context, op, wanted, result_type);
                 let lhs = match self.value_in(lhs, lhs_context) {
                     Ok(lhs) => lhs,
@@ -1526,7 +1528,7 @@ impl Checker<'_> {
         op_loc: Location,
         operand: &ast::Expr,
     ) -> Result<hir::Expr, Diagnostic> {
-        let (wanted, result) = (HType::unary_result(op), HType::unary_result(op));
+        let (wanted, result) = (HType::unary_operand(op), HType::unary_result(op));
         // The operand is checked with the operator's requirement as
         // its context, so a name-resolution help does not suggest an
         // edit the operator would reject (REQ-072); the type error

@@ -65,7 +65,7 @@ pub(super) fn syntactic_type(
         ast::ExprKind::Int(_) => Some(HType::Int),
         ast::ExprKind::Bool(_) => Some(HType::Bool),
         ast::ExprKind::Paren(inner) => syntactic_type(inner, locals, functions, program, records),
-        ast::ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
+        ast::ExprKind::Unary { op, .. } => Some(HType::unary_operand(*op)),
         ast::ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
         ast::ExprKind::Var { name, .. } => locals.lookup(name),
         ast::ExprKind::Call { name, .. } => functions.get(name.as_str()).and_then(|&index| {
@@ -268,7 +268,7 @@ impl MainUseWalk<'_> {
     /// Visits the operand of a unary operator, which requires the operator's
     /// result type.
     fn unary_uses(&mut self, op: UnOp, operand: &ast::Expr) {
-        let ty = Some(HType::unary_result(op));
+        let ty = Some(HType::unary_operand(op));
         self.visit(operand, Some(MainUse::Expr(ty)));
     }
 
@@ -297,7 +297,7 @@ impl MainUseWalk<'_> {
             self.visit(lhs, Some(MainUse::Expr(rhs_type)));
             self.visit(rhs, Some(MainUse::Expr(lhs_type)));
         } else {
-            let ty = Some(HType::binary_operand(op));
+            let ty = HType::binary_operand_rule(op).exact_type();
             self.visit(lhs, Some(MainUse::Expr(ty)));
             self.visit(rhs, Some(MainUse::Expr(ty)));
         }

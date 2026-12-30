@@ -649,13 +649,12 @@ fn check_binary_operand_types(
     rhs_wrapped: bool,
     context: Context,
 ) -> Result<HType, Diagnostic> {
-    let operands_match = match HType::binary_operand(op) {
-        HType::Int | HType::Bool => lhs == rhs && lhs == HType::binary_operand(op),
-        // Equality accepts two operands of the same comparison type.
-        HType::Unit => lhs == rhs && matches!(lhs, HType::Int | HType::Bool),
-        // Records have no operators; a record operand is rejected below
-        // with a record-specific diagnostic.
-        HType::Record(_) | HType::Variant(_) => false,
+    let operands_match = match HType::binary_operand_rule(op) {
+        crate::hir::OperandRule::Exact(wanted) => lhs == rhs && lhs == wanted,
+        // Equality accepts two scalar operands of the same comparison type.
+        crate::hir::OperandRule::SameComparable => {
+            lhs == rhs && matches!(lhs, HType::Int | HType::Bool)
+        }
     };
     if !operands_match {
         return Err(bad_binary_operands(

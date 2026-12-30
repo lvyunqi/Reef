@@ -450,16 +450,15 @@ impl Parser<'_> {
     /// `Bool`, and `==`/`!=` take the left operand's own type, leaving the
     /// choice open when that type is not known from syntax.
     pub(super) fn binary_rhs_constraint(&self, op: BinOp, lhs: &Expr) -> Option<HType> {
-        // The operand rule comes from `HType::binary_operand`; `Eq`/`Ne`
-        // report `Unit` there because either value type fits, so those two
-        // take the left operand's own syntactic type.
-        match HType::binary_operand(op) {
-            HType::Unit => match self.static_type(lhs) {
-                Some(HType::Int) => Some(HType::Int),
-                Some(HType::Bool) => Some(HType::Bool),
+        // The operand rule comes from `HType::binary_operand_rule`;
+        // `SameComparable` (`Eq`/`Ne`) takes the left operand's own scalar
+        // type when it is known from syntax.
+        match HType::binary_operand_rule(op) {
+            crate::hir::OperandRule::Exact(required) => Some(required),
+            crate::hir::OperandRule::SameComparable => match self.static_type(lhs) {
+                Some(t @ (HType::Int | HType::Bool)) => Some(t),
                 _ => None,
             },
-            required => Some(required),
         }
     }
 
