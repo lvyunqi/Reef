@@ -1507,7 +1507,11 @@ fn nested_scope_and_multiple_question_marks_cleanup_only_on_failure_paths() {
             .filter_map(|b| match b.term {
                 Terminator::Branch { t, f }
                     if is_result_eval(b.id)
-                        && g.blocks[t].term != Terminator::Return
+                        && t != f
+                        && g.blocks[f]
+                            .ops
+                            .iter()
+                            .all(|op| matches!(op, ResourceOp::LeaveScope { .. }))
                         && g.blocks[f].term == Terminator::Return =>
                 {
                     Some(f)
