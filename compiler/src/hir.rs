@@ -13,11 +13,13 @@
 //! numbering, so a shadowing binding has its own id.
 
 use crate::ast::{BinOp, UnOp};
+use std::hash::Hash as _;
+
 use crate::diag::Location;
 
 /// A type in the intermediate representation. `Unit` is the type of a block
 /// or statement that produces no value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy)]
 pub enum HType {
     /// The 64-bit signed integer type.
     Int,
@@ -30,6 +32,43 @@ pub enum HType {
     /// A nominal closed variant type (or built-in `Option<T>`), carrying its
     /// resolved declaration and layout (M2 edition).
     Variant(&'static VariantType),
+}
+
+// Nominal `RecordType` and `VariantType` values are interned canonically
+// (`intern_record_layout` / `intern_variant_layout`), so pointer identity is
+// semantic equality. Comparing pointers avoids walking shared layout DAGs
+// exponentially and keeps `HashMap<HType, _>` lookups constant time.
+impl PartialEq for HType {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (HType::Int, HType::Int) | (HType::Bool, HType::Bool) | (HType::Unit, HType::Unit) => {
+                true
+            }
+            (HType::Record(a), HType::Record(b)) => std::ptr::eq(*a, *b),
+            (HType::Variant(a), HType::Variant(b)) => std::ptr::eq(*a, *b),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for HType {}
+
+impl std::hash::Hash for HType {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            HType::Int => 0_u8.hash(state),
+            HType::Bool => 1_u8.hash(state),
+            HType::Unit => 2_u8.hash(state),
+            HType::Record(r) => {
+                3_u8.hash(state);
+                std::ptr::from_ref(*r).hash(state);
+            }
+            HType::Variant(v) => {
+                4_u8.hash(state);
+                std::ptr::from_ref(*v).hash(state);
+            }
+        }
+    }
 }
 
 /// One case of a resolved closed variant: its name, zero-based tag and
