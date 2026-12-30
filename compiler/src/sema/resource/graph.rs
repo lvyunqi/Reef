@@ -339,7 +339,7 @@ impl GraphBuilder {
             hir::Stmt::If {
                 branches,
                 else_block,
-            } => self.lower_if(branches, else_block.as_deref(), assigned),
+            } => self.lower_if(branches, else_block.as_ref(), assigned),
             hir::Stmt::While { cond, body } => self.lower_while(cond, body, assigned),
             hir::Stmt::Loop { body } => self.lower_loop(body, assigned),
             hir::Stmt::Return { value } => {

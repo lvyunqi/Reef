@@ -114,6 +114,25 @@ impl TraceOutcome {
     }
 }
 
+pub(crate) struct RunConfig {
+    /// Sequence of booleans consumed by `Terminator::Branch` (true = `t`).
+    pub branches: Vec<bool>,
+    /// Maximum block steps before aborting an infinite loop.
+    pub max_steps: usize,
+    /// Initial `AllocId` counter.
+    pub first_alloc: AllocId,
+}
+
+impl Default for RunConfig {
+    fn default() -> Self {
+        Self {
+            branches: Vec::new(),
+            max_steps: 10_000,
+            first_alloc: 1,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum SlotValue {
     Uninit,

@@ -888,7 +888,7 @@ fn independent_verifier_catches_tampered_cleanup_and_layout_and_leaks() {
     b.leave_scopes_above(0);
     b.terminate(Terminator::Return);
     let g = b.build(0);
-    let mut facts = analyze_graph(&g).expect("valid graph");
+    let facts = analyze_graph(&g).expect("valid graph");
     verify_resource_plan(&g, &facts).expect("baseline passes");
 
     // Tamper 1: drop the cleanup release entry -> verifier rejects.
@@ -928,7 +928,7 @@ fn independent_verifier_catches_tampered_cleanup_and_layout_and_leaks() {
         loc(1, 9),
     );
     b2.terminate(Terminator::Return);
-    let mut g2 = b2.build(0);
+    let g2 = b2.build(0);
     let f2 = analyze_graph(&g2).expect("graph without LeaveScope analyzes (Move state)");
     // Since no LeaveScope was emitted, in_states marks local Live (declared)
     // and Return leaks it. Force out_states/in_states check via verifier:
