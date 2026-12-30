@@ -1251,7 +1251,8 @@ impl Checker<'_> {
                 .map(|param| sample_value(ast_type(param.ty, self.records)))
                 .collect();
             let call = format!("{name}({})", samples.join(", "));
-            return Err(named_function(name_loc, name, &call));
+            let location = fields.first().map_or(*name_loc, |field| field.name_loc);
+            return Err(named_function(&location, name, &call));
         }
         let Some(record) = self.records.get(name) else {
             if let Some(binding) = self.lookup(name) {

@@ -7190,7 +7190,11 @@ fn m2_record_field_access_and_print_are_checked() {
         d.help
     );
 
-    let d = err_m2("record Point { x: Int }\nfn main() {\n    let p = Point(x: 1);\n    p;\n}\n");
+    // A call statement whose result is a record is discarded implicitly;
+    // the help must not suggest `print` for a record.
+    let d = err_m2(
+        "record Point { x: Int }\nfn make() -> Point { Point(x: 1) }\nfn main() {\n    make();\n}\n",
+    );
     assert_eq!(d.code, codes::E1112, "{}", d.help);
     assert_eq!(d.location, Location::new(4, 5));
     assert!(
@@ -7199,6 +7203,11 @@ fn m2_record_field_access_and_print_are_checked() {
         d.help
     );
     assert!(d.help.contains("discard expr;"), "{}", d.help);
+    // A discarded block tail that is a record is also E1112 without `print`.
+    let d =
+        err_m2("record Point { x: Int }\nfn main() {\n    let p = Point(x: 1);\n    { p };\n}\n");
+    assert_eq!(d.code, codes::E1112, "{}", d.help);
+    assert!(!d.help.contains("print"), "{}", d.help);
 }
 
 // M2 step 05: records have no automatic operators or equality (E1104), a
