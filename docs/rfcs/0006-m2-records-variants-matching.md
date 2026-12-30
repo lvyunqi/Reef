@@ -392,3 +392,25 @@ parameterized types" non-goal above is narrowed **only** for this one form:
   stays at 143. Multi-parameter generics, non-`Copy` bounds, generic record or
   variant declarations, trait resolution and explicit call-site `<...>`
   remain non-goals.
+
+## Acceptance record (M2 step 10)
+
+- `parser::tests::m2_edition_parses_copy_bounded_generic_functions` and
+  `m2_generic_function_syntax_rejects_bad_bounds_and_arity`: M2 `<T: Copy>`
+  syntax and M1 `E0201` control, plus bad bound and multi-parameter rejections.
+- `sema::tests::m2_bounded_choose_infers_and_reuses_instances_and_skips_unused`
+  and `m2_bounded_functions_enforce_copy_bound_inference_and_instance_limit`:
+  structural `T` inference (`T` and `Option<T>`), instance reuse, omission of
+  unused candidates, definition-time `Copy` bound checks (`E1137`),
+  `CannotInfer` (`E1138`), mixed/structural mismatch (`E1139`) and the
+  1024-instance cap (`E1140`), plus ordinary `E1101` on non-generic parameters.
+- `codegen::tests::bounded_generic_instances_match_concrete_functions_and_reuse_repeats`:
+  two concrete `choose` instances from three calls, determinism and byte
+  comparison against hand-written concrete functions.
+- `tests/e2e.rs::m2_bounded_choose_matches_concrete_functions_through_aot`:
+  native AOT execution comparing `choose<T: Copy>` with hand-written
+  `choose_int`/`choose_bool` on the same calls, plus record substitution and
+  unchanged M1 rejection.
+- `tests/diagnostics.rs::every_registered_code_is_exercised`: registry grows to
+  72 codes (`E1137`–`E1140` documented and exercised through the binary under
+  `--edition=m2`); M1 `CASES` stays 143.

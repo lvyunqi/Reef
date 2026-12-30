@@ -54,7 +54,7 @@ the M2 edition on 2026-12-30: `variant V { A, B(Int) }`, constructors
 and `match` with `::` and `=>` tokens, with codes `E1015` to `E1021` and
 `E1122` to `E1129`), plus built-in `Result<T, E>` on function returns and
 postfix `?` propagation (accepted on RFC 0006 for step 08 on 2026-12-30,
-with codes `E1130` to `E1136`). Thus `fn f(a: Int,) {}`, `f(1,)`,
+with codes `E1130` to `E1136`), plus single `Copy`-bounded function type parameters `fn name<T: Copy>(...)` (RFC 0006 step 10 decision, with codes `E1137` to `E1140`). Thus `fn f(a: Int,) {}`, `f(1,)`,
 `discard one();`,
 `let x = if true { 1 } else { 2 };`, `let x = { 1 };`,
 `(print(1));`, `print(("x"))` and

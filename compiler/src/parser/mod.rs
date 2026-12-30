@@ -6,7 +6,8 @@
 
 use crate::ast::{
     BinOp, Block, Expr, ExprKind, FieldInit, Function, MAX_FUNCTION_PARAMETERS, MatchArm, Param,
-    Pattern, PatternKind, Program, Record, RecordField, Stmt, Type, UnOp, Variant, VariantCase,
+    Pattern, PatternKind, Program, Record, RecordField, Stmt, Type, TypeParam, UnOp, Variant,
+    VariantCase,
 };
 use crate::diag::{Diagnostic, Location, codes};
 use crate::edition::Edition;
@@ -1109,6 +1110,11 @@ impl Parser<'_> {
         if self.peek().kind == TokenKind::Eof {
             return Err(self.function_signature_open_eof(&name));
         }
+        let type_param = if self.edition == Edition::M2 && self.peek().kind == TokenKind::Lt {
+            Some(self.copy_type_param()?)
+        } else {
+            None
+        };
         self.expect(
             &TokenKind::LParen,
             Expected::plain("`(` after the function name"),
@@ -1176,9 +1182,42 @@ impl Parser<'_> {
         Ok(Function {
             name,
             name_loc,
+            type_param,
             params,
             return_type,
             body,
+        })
+    }
+
+    /// Parses `<T: Copy>` after a generic function's name (M2 edition).
+    fn copy_type_param(&mut self) -> Result<TypeParam, Diagnostic> {
+        self.expect(
+            &TokenKind::Lt,
+            Expected::plain("`<` after the function name"),
+        )?;
+        let (name, name_loc) =
+            self.identifier(Expected::plain("a type parameter name after `<`"))?;
+        self.expect(
+            &TokenKind::Colon,
+            Expected::plain("`:` and the `Copy` bound after the type parameter name"),
+        )?;
+        if !matches!(&self.peek().kind, TokenKind::Ident(bound) if bound == "Copy") {
+            return Err(self.unexpected(Expected::plain(
+                "the `Copy` bound (the only supported bound)",
+            )));
+        }
+        let bound_loc = self.peek().location;
+        self.bump(); // `Copy`
+        if self.peek().kind != TokenKind::Gt {
+            return Err(self.unexpected(Expected::plain(
+                "`>` after `Copy` (only one `T: Copy` parameter is allowed)",
+            )));
+        }
+        self.bump(); // `>`
+        Ok(TypeParam {
+            name,
+            name_loc,
+            bound_loc,
         })
     }
 
