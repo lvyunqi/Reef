@@ -13,8 +13,6 @@
 //! numbering, so a shadowing binding has its own id.
 
 use crate::ast::{BinOp, UnOp};
-use std::hash::Hash as _;
-
 use crate::diag::Location;
 
 /// A type in the intermediate representation. `Unit` is the type of a block
@@ -56,16 +54,16 @@ impl Eq for HType {}
 impl std::hash::Hash for HType {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         match self {
-            HType::Int => 0_u8.hash(state),
-            HType::Bool => 1_u8.hash(state),
-            HType::Unit => 2_u8.hash(state),
+            HType::Int => std::hash::Hash::hash(&0_u8, state),
+            HType::Bool => std::hash::Hash::hash(&1_u8, state),
+            HType::Unit => std::hash::Hash::hash(&2_u8, state),
             HType::Record(r) => {
-                3_u8.hash(state);
-                std::ptr::from_ref(*r).hash(state);
+                std::hash::Hash::hash(&3_u8, state);
+                std::hash::Hash::hash(&std::ptr::from_ref(*r), state);
             }
             HType::Variant(v) => {
-                4_u8.hash(state);
-                std::ptr::from_ref(*v).hash(state);
+                std::hash::Hash::hash(&4_u8, state);
+                std::hash::Hash::hash(&std::ptr::from_ref(*v), state);
             }
         }
     }
