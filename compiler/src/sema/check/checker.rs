@@ -8,6 +8,8 @@ use super::*;
 
 #[path = "case_match.rs"]
 mod case_match;
+#[path = "checker/let_init.rs"]
+mod let_init;
 pub(super) use case_match::case_qualifier_matches;
 use case_match::{
     CaseSite, forwarding_tail_context, result_mode_for_context, untyped_forward_context,
@@ -587,147 +589,6 @@ impl Checker<'_> {
             ));
         }
         Err(type_mismatch(checked.location, expected, found))
-    }
-
-    /// The diagnostic for an annotated `let` initializer whose value type
-    /// differs from the annotation, when the binding's uses fix the type the
-    /// initializer must produce: `None` when no use or assignment forces a
-    /// type.
-    fn let_init_use_mismatch(
-        &self,
-        name: &str,
-        expr: &ast::Expr,
-        expected: HType,
-        found: HType,
-        location: Location,
-    ) -> Option<Diagnostic> {
-        let scope = VisibleScope::from_bindings(self.scopes.iter().flat_map(|scope| {
-            scope
-                .iter()
-                .map(|(name, binding)| (name.clone(), Some(binding.ty)))
-        }));
-        let uses = name_use_in(
-            self.function_body,
-            name,
-            expr,
-            self.return_type,
-            true,
-            &scope,
-            UseLookup {
-                functions: self.names,
-                program: self.program,
-                records: self.records,
-            },
-        );
-        Self::let_init_value_use(expected, found, location, &uses)
-    }
-
-    /// The diagnostic for a value-typed initializer whose type differs from
-    /// the annotation, when the binding's uses fix the type the binding must
-    /// have: `None` when none forces a type.
-    fn let_init_value_use(
-        expected: HType,
-        found: HType,
-        location: Location,
-        uses: &NameUses,
-    ) -> Option<Diagnostic> {
-        let help = Self::let_init_mismatch_help(expected, found, uses)?;
-        Some(Diagnostic::new(
-            codes::E1101,
-            location,
-            format!(
-                "type mismatch: expected `{}`, found `{}`",
-                expected.name(),
-                found.name()
-            ),
-            format!(
-                "a value of type `{}` cannot be used where `{}` is required; Reef has no implicit conversions.",
-                found.name(),
-                expected.name()
-            ),
-            help,
-        ))
-    }
-
-    /// The help for a value-typed initializer whose type differs from the
-    /// annotation, chosen from the binding's reads and writes: `None` when no
-    /// use or assignment forces a type.
-    fn let_init_mismatch_help(expected: HType, found: HType, uses: &NameUses) -> Option<String> {
-        if !matches!(found, HType::Int | HType::Bool) {
-            return None;
-        }
-        // A read forces the binding's type; an assignment's value can be
-        // changed too, so a conflicting assignment is named beside the
-        // binding edit instead of making the help fail again.
-        let reads_bool = uses.bool_read;
-        let reads_int = uses.int_read;
-        let writes_bool = uses.bool_write;
-        let writes_int = uses.int_write;
-        let needs_bool = reads_bool || writes_bool;
-        let needs_int = reads_int || writes_int;
-        let has_reads = reads_bool || reads_int;
-        let reason = |ty: HType| -> String {
-            if has_reads {
-                format!("the binding is used where {} is required", type_article(ty))
-            } else {
-                format!(
-                    "the binding is assigned where {} is required",
-                    type_article(ty)
-                )
-            }
-        };
-        match (needs_bool, needs_int) {
-            (false, false) => None,
-            (true, true) => {
-                if reads_bool && reads_int {
-                    return Some(
-                        "change the binding and its uses to one type: the binding is used where both `Int` and `Bool` are required, so changing only the annotation or the initializer still leaves a use rejected.".to_string(),
-                    );
-                }
-                if !reads_bool && !reads_int {
-                    return Some(
-                        "change the binding and its assignments to one type: the binding is assigned both `Int` and `Bool` values, so changing only the annotation or the initializer still leaves an assignment rejected.".to_string(),
-                    );
-                }
-                let target = if reads_bool { HType::Bool } else { HType::Int };
-                let sample = sample_value(target);
-                let article = type_article(target);
-                if expected == target {
-                    return Some(format!(
-                        "change the expression to produce `{}` such as `{}`, and change the assigned value to {} value such as `{}`; {}.",
-                        target.name(),
-                        sample,
-                        article,
-                        sample,
-                        reason(target)
-                    ));
-                }
-                Some(format!(
-                    "change the expected type to `{}` and change the assigned value to {} value such as `{}`; {}.",
-                    target.name(),
-                    article,
-                    sample,
-                    reason(target)
-                ))
-            }
-            _ => {
-                let target = if needs_bool { HType::Bool } else { HType::Int };
-                let sample = sample_value(target);
-                if expected == target {
-                    return Some(format!(
-                        "change the expression to produce `{}` such as `{}`; {}.",
-                        target.name(),
-                        sample,
-                        reason(target)
-                    ));
-                }
-                Some(format!(
-                    "change the expected type to `{}`; {}.",
-                    target.name(),
-                    reason(target)
-                ))
-            }
-        }
     }
 
     /// Checks an annotated `let` initializer against its annotation with
