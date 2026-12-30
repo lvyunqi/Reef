@@ -359,8 +359,10 @@ parameterized types" non-goal above is narrowed **only** for this one form:
   (`String`, buffers, arrays of owners) belong to RFC 0005 and fail `E1137`.
   Parameter positions may write `T` or `Option<T>` (nested `Option` allowed);
   a non-`T` parameter keeps its ordinary concrete type. Return position may
-  be `T` or `Option<T>` (or a concrete non-generic return type), never
-  `Result<T, E>` in this slice.
+  be `T` or `Option<T>` (or a concrete non-generic return type). Any
+  `Result<..., ...>` position mentioning `T` in a parameter or return type,
+  and any `Result` or unit argument inferred for `T` (for example `id(r)`
+  where `r: Result<Int, E>` or `id(unit_fn())`), fails `E1137`.
 - Inference is by structural agreement of all argument types at positions
   mentioning `T`, with no inference from the return position and no
   expression-level `<...>` syntax (`choose(1, 2, true)`). Non-generic

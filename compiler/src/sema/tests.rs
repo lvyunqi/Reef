@@ -8107,12 +8107,11 @@ fn m2_generic_precheck_rejects_non_copy_results_units_and_bad_returns() {
         "fn main() {\n",
         "    let r = ok_f();\n",
         "    print(id(r));\n",
-        "    id(unit_f());\n",
         "}\n",
     );
     let d = err_m2(non_copy);
     assert_eq!(d.code, codes::E1137, "{d:?}");
-    assert_eq!(d.location.line, 8, "reported at the r argument: {d:?}");
+    assert_eq!(d.location.line, 7, "reported at the r argument: {d:?}");
 
     let direct_unit = concat!(
         "fn unit_f() {}\n",
@@ -8157,7 +8156,7 @@ fn m2_generic_precheck_rejects_non_copy_results_units_and_bad_returns() {
             codes::E1137,
         ),
         (
-            "fn outer<T: Copy>(x: T) -> T { inner(x) }\nfn inner<T: Copy>(y: T) -> T { y }\nfn main() {}\n",
+            "fn outer<T: Copy>(x: T) -> T { inner(x, x) }\nfn inner<T: Copy>(y: Int, fallback: T) -> T { print(y); fallback }\nfn main() {}\n",
             codes::E1137,
         ),
     ] {
