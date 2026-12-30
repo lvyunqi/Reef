@@ -8262,8 +8262,8 @@ fn generic_instances_are_not_callable_by_internal_names_from_source() {
         );
     }
     // Position points at the user-written callee token, independent of instances.
-    let s1 = "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(1);\n    print(id__mono_0(9));\n}\n";
-    let s2 = "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(2);\n    print(id__mono_0(9));\n}\n";
+    let s1 = "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(id(1));\n    print(id__mono_0(9));\n}\n";
+    let s2 = "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(1);\n    print(id__mono_0(9));\n}\n";
     assert_eq!(err_m2(s1).location, err_m2(s2).location);
 }
 
@@ -8383,4 +8383,82 @@ fn shared_variant_layouts_do_not_cause_exponential_copy_traversal() {
         "fn id<T: Copy>(x: T) -> T {{ x }}\nfn main() {{ discard id({construct}); }}\n"
     ));
     checked_m2(&src).expect("35-level shared Copy variant must check in linear time");
+}
+
+#[test]
+fn symbolic_option_match_binding_and_branch_consistency_checked_in_templates() {
+    // Symbolic Option<T> match arm binding must be typed T even when uncalled:
+    // printing x is a Copy bound violation (E1137) regardless of instantiation.
+    let opt_bad = concat!(
+        "fn f<T: Copy>(o: Option<T>) -> Int {\n",
+        "    match o { Option::Some(x) => { print(x); 1 }, Option::None => { 0 } }\n",
+        "}\n",
+        "fn main() {}\n",
+    );
+    assert_eq!(
+        err_m2(opt_bad).code,
+        codes::E1137,
+        "symbolic Some(x) bind must be T"
+    );
+
+    // Positive control: returning x from the arm and binding a local of type T
+    // works even when the template is instantiated with Bool.
+    let opt_ok = concat!(
+        "fn f<T: Copy>(o: Option<T>, d: T) -> T {\n",
+        "    match o { Option::Some(x) => { let y: T = x; y }, Option::None => { d } }\n",
+        "}\n",
+        "fn main() { print(f(Option::Some(true), false)); }\n",
+    );
+    checked_m2(opt_ok).expect("valid Option<T> match binding and let of T passes");
+
+    // Symbolic match binding passed into a concrete Int parameter fails E1137.
+    let opt_concrete = concat!(
+        "fn take(x: Int) -> Int { x }\n",
+        "fn f<T: Copy>(o: Option<T>) -> Int {\n",
+        "    match o { Option::Some(x) => { take(x) }, Option::None => { 0 } }\n",
+        "}\n",
+        "fn main() {}\n",
+    );
+    assert_eq!(err_m2(opt_concrete).code, codes::E1137);
+
+    // Branch divergence: returning T from one branch and a concrete Int from
+    // the other must fail E1137 even when T=Int and even when uncalled.
+    for (src, label) in [
+        (
+            "fn f<T: Copy>(x: T, b: Bool) -> T { if b { x } else { 0 } }\nfn main() { print(f(1, true)); }\n",
+            "if T else Int instantiated with Int",
+        ),
+        (
+            "fn f<T: Copy>(x: T, b: Bool) -> T { if b { x } else { 0 } }\nfn main() {}\n",
+            "if T else Int uncalled",
+        ),
+        (
+            "fn f<T: Copy>(x: T, b: Bool) -> T { if b { 0 } else { x } }\nfn main() {}\n",
+            "if Int else T uncalled",
+        ),
+        (
+            "fn f<T: Copy>(x: T, o: Option<Int>) -> T { match o { Option::Some(n) => { x }, Option::None => { 0 } } }\nfn main() {}\n",
+            "match arms T and Int uncalled",
+        ),
+    ] {
+        let d = err_m2(src);
+        assert_eq!(d.code, codes::E1137, "{label}: {d:?}");
+    }
+
+    // Branch agreement positive control: both branches mention T.
+    let branch_ok = "fn f<T: Copy>(x: T, b: Bool) -> T { if b { x } else { x } }\nfn main() { print(f(3, false)); }\n";
+    checked_m2(branch_ok).expect("both branches return T is valid");
+
+    // Explicit let annotation `: T` initialized with a concrete value fails E1137.
+    for src in [
+        "fn f<T: Copy>(x: T) -> Int { let y: T = 0; let z: T = y; 1 }\nfn main() {}\n",
+        "fn f<T: Copy>(x: T) -> Int { let y: T = 0; let z: T = y; 1 }\nfn main() { print(f(1)); }\n",
+    ] {
+        assert_eq!(
+            err_m2(src).code,
+            codes::E1137,
+            "let y: T = 0 must fail E1137"
+        );
+    }
+    // Note: binding a concrete non-T variable is still reported with bound_concrete_mismatch.
 }
