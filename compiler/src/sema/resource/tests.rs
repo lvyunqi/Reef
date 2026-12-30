@@ -1487,40 +1487,38 @@ fn nested_scope_and_multiple_question_marks_cleanup_only_on_failure_paths() {
     for (name, expected_q) in [("combine", 4usize), ("branch_q", 2usize)] {
         let f = checked_hir_fn(src, name);
         let g = GraphBuilder::from_hir(&f);
-        let base_branches = if name == "branch_q" { 2 } else { 0 };
-        // Every `?` contributes one tag Branch; outer `if` branches also
-        // contribute `Terminator::Branch` terminators.
         assert!(
-            count_branches(&g) >= expected_q + base_branches,
-            "{name}: expected at least {} branches, got {}: {g:?}",
-            expected_q + base_branches,
+            count_branches(&g) >= expected_q,
+            "{name}: expected at least {expected_q} branches, got {}: {g:?}",
             count_branches(&g)
         );
 
-        // Each `?` failure block terminates in Return directly (its own block).
+        // Each `?` tag branch has a `Result`-typed operand `Eval` in the
+        // branching block, a non-terminating `success` target `t`, and a
+        // failure target `f` that returns from the function immediately.
+        let is_result_eval = |b: usize| {
+            g.blocks[b].ops.iter().any(
+                |op| matches!(op, ResourceOp::Eval { ty: HType::Variant(v), .. } if v.is_result()),
+            )
+        };
         let q_failure_blocks: Vec<usize> = g
             .blocks
             .iter()
             .filter_map(|b| match b.term {
-                Terminator::Branch { t, f } => {
-                    let t_is_q_eval = g.blocks[t]
-                        .ops
-                        .iter()
-                        .any(|op| matches!(op, ResourceOp::Eval { ty: HType::Int, .. }));
-                    let f_returns = g.blocks[f].term == Terminator::Return;
-                    if t_is_q_eval && f_returns {
-                        Some(f)
-                    } else {
-                        None
-                    }
+                Terminator::Branch { t, f }
+                    if is_result_eval(b.id)
+                        && g.blocks[t].term != Terminator::Return
+                        && g.blocks[f].term == Terminator::Return =>
+                {
+                    Some(f)
                 }
                 _ => None,
             })
             .collect();
-        assert!(
-            q_failure_blocks.len() >= expected_q,
-            "{name}: expected at least {expected_q} direct `?` failure-return blocks, got {}: {g:?}",
-            q_failure_blocks.len()
+        assert_eq!(
+            q_failure_blocks.len(),
+            expected_q,
+            "{name}: expected {expected_q} direct `?` failure-return branches, got {q_failure_blocks:?}: {g:?}"
         );
 
         let facts = analyze_graph(&g).expect("analyzes");
