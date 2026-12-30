@@ -116,27 +116,15 @@ impl<'a> Specializer<'a> {
             Stmt::Let { .. } => {
                 self.check_let_bound(stmt, env, return_ty, tp, loop_depth)?;
             }
-            Stmt::Assign {
-                name,
-                name_loc,
-                value,
-            } => {
-                self.check_assign_bound(name, name_loc, value, env, return_ty, tp, loop_depth)?;
+            Stmt::Assign { .. } => {
+                self.check_assign_bound(stmt, env, return_ty, tp, loop_depth)?;
             }
             Stmt::If {
                 branches,
                 else_block,
             } => {
                 for (cond, b) in branches {
-                    self.check_cond_bound(
-                        cond,
-                        env,
-                        return_ty,
-                        tp,
-                        "if",
-                        "an `if` condition on `T`",
-                        loop_depth,
-                    )?;
+                    self.check_cond_bound(cond, env, return_ty, tp, "if", loop_depth)?;
                     self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
                 }
                 if let Some(b) = else_block {
@@ -144,15 +132,7 @@ impl<'a> Specializer<'a> {
                 }
             }
             Stmt::While { cond, body } => {
-                self.check_cond_bound(
-                    cond,
-                    env,
-                    return_ty,
-                    tp,
-                    "while",
-                    "a `while` condition on `T`",
-                    loop_depth,
-                )?;
+                self.check_cond_bound(cond, env, return_ty, tp, "while", loop_depth)?;
                 self.check_body_bound(body, env, return_ty, tp, false, loop_depth + 1)?;
             }
             Stmt::Loop { body } => {
@@ -231,10 +211,14 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         keyword: &str,
-        label: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         if self.mentions(cond, env, return_ty, tp) {
+            let label = if keyword == "if" {
+                "an `if` condition on `T`"
+            } else {
+                "a `while` condition on `T`"
+            };
             return Err(bound_body_op(&cond.location, label));
         }
         self.check_expr_bound(cond, env, return_ty, tp, loop_depth)?;
@@ -266,14 +250,20 @@ impl<'a> Specializer<'a> {
 
     fn check_assign_bound(
         &self,
-        name: &str,
-        name_loc: &Location,
-        value: &Expr,
+        stmt: &Stmt,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
+        let Stmt::Assign {
+            name,
+            name_loc,
+            value,
+        } = stmt
+        else {
+            return Ok(());
+        };
         self.check_expr_bound(value, env, return_ty, tp, loop_depth)?;
         let Some(target) = Self::env_get(env, name) else {
             if !self.functions.contains_key(name) {

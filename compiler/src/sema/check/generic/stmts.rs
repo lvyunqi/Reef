@@ -45,7 +45,7 @@ impl<'a> Specializer<'a> {
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
         }
-        if let ExprKind::Print { args, kw_loc } = &inner.kind {
+        if let ExprKind::Print { args, .. } = &inner.kind {
             for a in args {
                 self.check_expr_bound(a, env, return_ty, tp, loop_depth)?;
             }
