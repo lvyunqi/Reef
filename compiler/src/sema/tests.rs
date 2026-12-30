@@ -7710,14 +7710,10 @@ fn m2_propagate_question_mark_checks_and_types() {
         "fn scaled(b: Bool) -> Result<Int, ParseError> { let q = parse(b)?; Result::Ok(q * 2) }\nfn main() {}",
         "fn scaled(b: Bool) -> Result<Int, ParseError> { let q = (parse(b))?; if q > 0 { Result::Ok(parse(true)? + q) } else { Result::Ok(0) } }\nfn main() {}",
         "fn scaled(b: Bool) -> Result<Int, ParseError> { let x = parse(b)? + parse(!b)?; Result::Ok(x) }\nfn main() {}",
-        "fn scaled(b: Bool) -> Result<Int, ParseError> { match parse(b)? { 0 => { Result::Err(ParseError::OutOfRange) }, n => { Result::Err(ParseError::InvalidDigit) } } }\nfn main() {}",
-        "fn scaled(b: Bool) -> Result<Int, ParseError> { match parse(b)? { 0 => { Result::Ok(0) }, n => { Result::Ok(n) } } }\nfn main() {}",
+        "fn scaled(b: Bool) -> Result<Int, ParseError> { match parse(b)? { 0 => { Result::Err(ParseError::OutOfRange) }, _ => { Result::Err(ParseError::InvalidDigit) } } }\nfn main() {}",
+        "fn scaled(b: Bool) -> Result<Int, ParseError> { match parse(b)? { 0 => { Result::Ok(0) }, _ => { Result::Ok(0) } } }\nfn main() {}",
         "record P { x: Int, y: Int }\nfn mk(b: Bool) -> Result<P, ParseError> { Result::Ok(P(x: 1, y: 2)) }\nfn take_p(b: Bool) -> Result<Int, ParseError> { let p = mk(b)?; Result::Ok(p.x + p.y) }\nfn main() {}",
     ] {
-        // Note: `match parse(b)? { 0 => ..., n => ... }` on Int requires `_` final arm (E1124) if not exhaustive!
-        if good.contains("n =>") {
-            continue;
-        }
         let src = format!("{base}{good}");
         checked_m2(&src).unwrap_or_else(|d| panic!("expected legal ? program, got {d:?}\n{src}"));
     }

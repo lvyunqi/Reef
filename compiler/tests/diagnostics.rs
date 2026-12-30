@@ -3037,6 +3037,8 @@ fn every_registered_code_is_exercised() {
         (
             "match_branch_type.rf",
             "fn main() { let x: Int = match 1 { 1 => { 1 }, _ => { true } }; print(x); }\n".to_string(),
+            &["build", "match_branch_type.rf", "--edition=m2", "-o", "prog"][..],
+        ),
         (
             "result_store.rf",
             "variant E { A }\nfn f() -> Result<Int, E> { Result::Ok(1) }\nfn main() { let x = f(); }\n".to_string(),
@@ -3071,8 +3073,6 @@ fn every_registered_code_is_exercised() {
             "result_args.rf",
             "fn f() -> Result<Int, Int> { Result::Ok(1) }\nfn main() {}\n".to_string(),
             &["build", "result_args.rf", "--edition=m2", "-o", "prog"][..],
-        ),
-            &["build", "match_branch_type.rf", "--edition=m2", "-o", "prog"][..],
         ),
     ] {
         write_source(&dynamic_dir, name, &source);
