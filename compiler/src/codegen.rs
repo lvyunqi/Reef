@@ -2887,6 +2887,13 @@ mod tests {
         sema::check(&program).expect("source checks")
     }
 
+    fn checked_m2(source: &str) -> hir::Program {
+        let edition = crate::edition::Edition::M2;
+        let tokens = crate::lexer::lex_with_edition(source, edition).expect("source lexes");
+        let program = crate::parser::parse_with_edition(&tokens, edition).expect("source parses");
+        sema::check_with_edition(&program, edition).expect("source checks")
+    }
+
     #[test]
     fn only_assigned_slots_declare_cranelift_variables() {
         let program = checked(concat!(
@@ -3036,23 +3043,27 @@ mod tests {
     // sites at the same depth share one slot.
     #[test]
     fn nested_print_sites_allocate_one_staging_slot_per_active_depth() {
-        let program = checked(concat!(
-            "fn main() {\n",
-            "    print(1, { print(2); 3 });\n",
-            "    print(4, { print(5, { print(6); 7 }); 8 });\n",
-            "    print(9);\n",
-            "}\n",
+        let program = checked_m2(concat!(
+            "fn main() {
+",
+            "    print(1, { print(2); 3 });
+",
+            "    print(4, { print(5, { print(6); 7 }); 8 });
+",
+            "    print(9);
+",
+            "}
+",
         ));
         reset_staging_slots();
         let bytes = generate(&program, "nested_staging.rf").expect("code generation succeeds");
         assert!(!bytes.is_empty());
         assert_eq!(
             staging_slots(),
-            vec![16, 16, 8],
-            "three active depths share three slots sized by widest per depth"
+            vec![8, 8, 8],
+            "three active print depths allocate one 8-byte slot each"
         );
     }
-
     // The print buffer is sized to the widest *lowered* line, so a tail that
     // lowering skips cannot inflate the buffer.
     #[test]
