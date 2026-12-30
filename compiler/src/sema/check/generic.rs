@@ -21,7 +21,7 @@ use super::declaration_diagnostic::{
     duplicate_function, missing_main, redeclare_print, too_many_parameters,
 };
 use super::main_signature::bad_main_signature;
-use super::name_diagnostic::{WrongArgumentCall, wrong_argument_count};
+use super::name_diagnostic::{WrongArgumentCall, undefined_variable, wrong_argument_count};
 use super::{Context, RecordTable, ast_type, is_result_type, resolve_type_pos};
 
 /// Maximum number of distinct monomorphized generic instances per program.
@@ -370,29 +370,36 @@ fn non_copy_label(location: &Location, label: &str) -> Diagnostic {
     )
 }
 
-fn expr_has_unknown_var(expr: &Expr, env: &Env, known_fns: &BTreeSet<&str>) -> bool {
+fn find_unknown_var(
+    expr: &Expr,
+    env: &Env,
+    known_fns: &BTreeSet<&str>,
+) -> Option<(String, Location)> {
     match &expr.kind {
-        ExprKind::Var { name, .. } => {
-            Specializer::env_get(env, name).is_none() && !known_fns.contains(name.as_str())
+        ExprKind::Var { name, name_loc } => {
+            if Specializer::env_get(env, name).is_none() && !known_fns.contains(name.as_str()) {
+                return Some((name.clone(), *name_loc));
+            }
+            None
         }
-        ExprKind::Paren(inner) => expr_has_unknown_var(inner, env, known_fns),
+        ExprKind::Paren(inner) => find_unknown_var(inner, env, known_fns),
         ExprKind::Unary { operand, .. } | ExprKind::Propagate { operand, .. } => {
-            expr_has_unknown_var(operand, env, known_fns)
+            find_unknown_var(operand, env, known_fns)
         }
         ExprKind::Binary { lhs, rhs, .. } => {
-            expr_has_unknown_var(lhs, env, known_fns) || expr_has_unknown_var(rhs, env, known_fns)
+            find_unknown_var(lhs, env, known_fns).or_else(|| find_unknown_var(rhs, env, known_fns))
         }
-        ExprKind::Field { base, .. } => expr_has_unknown_var(base, env, known_fns),
+        ExprKind::Field { base, .. } => find_unknown_var(base, env, known_fns),
         ExprKind::Case { value, .. } => value
             .as_deref()
-            .is_some_and(|v| expr_has_unknown_var(v, env, known_fns)),
-        ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
-            args.iter().any(|a| expr_has_unknown_var(a, env, known_fns))
-        }
+            .and_then(|v| find_unknown_var(v, env, known_fns)),
+        ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => args
+            .iter()
+            .find_map(|a| find_unknown_var(a, env, known_fns)),
         ExprKind::Construct { fields, .. } => fields
             .iter()
-            .any(|f| expr_has_unknown_var(&f.value, env, known_fns)),
-        _ => false,
+            .find_map(|f| find_unknown_var(&f.value, env, known_fns)),
+        _ => None,
     }
 }
 
@@ -991,8 +998,8 @@ impl<'a> Specializer<'a> {
                     .filter(|f| f.type_param.is_none())
                     .map(|f| f.name.as_str())
                     .collect();
-                if expr_has_unknown_var(arg, env, &known_fns) {
-                    continue;
+                if let Some((uname, uloc)) = find_unknown_var(arg, env, &known_fns) {
+                    return Err(undefined_variable(&uloc, &uname, Context::Value));
                 }
                 let Some(aty) = self.expr_type(arg, env, return_ty, tp) else {
                     return Err(cannot_infer(&arg.location, name, tname));
