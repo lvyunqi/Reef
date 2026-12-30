@@ -58,6 +58,102 @@ fn subst_type(ty: Type, param: &str, replacement: Type) -> Type {
     }
 }
 
+fn subst_let_types_in_expr(expr: &mut Expr, param: &str, replacement: Type) {
+    match &mut expr.kind {
+        ExprKind::Paren(inner)
+        | ExprKind::Unary { operand: inner, .. }
+        | ExprKind::Propagate { operand: inner, .. } => {
+            subst_let_types_in_expr(inner, param, replacement);
+        }
+        ExprKind::Binary { lhs, rhs, .. } => {
+            subst_let_types_in_expr(lhs, param, replacement);
+            subst_let_types_in_expr(rhs, param, replacement);
+        }
+        ExprKind::Print { args, .. } | ExprKind::Call { args, .. } => {
+            for a in args {
+                subst_let_types_in_expr(a, param, replacement);
+            }
+        }
+        ExprKind::Construct { fields, .. } => {
+            for f in fields {
+                subst_let_types_in_expr(&mut f.value, param, replacement);
+            }
+        }
+        ExprKind::Case { value, .. } => {
+            if let Some(v) = value {
+                subst_let_types_in_expr(v, param, replacement);
+            }
+        }
+        ExprKind::Field { base, .. } => subst_let_types_in_expr(base, param, replacement),
+        ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, b) in branches {
+                subst_let_types_in_expr(cond, param, replacement);
+                subst_let_types_in_block(b, param, replacement);
+            }
+            if let Some(b) = else_block {
+                subst_let_types_in_block(b, param, replacement);
+            }
+        }
+        ExprKind::Block(b) => subst_let_types_in_block(b, param, replacement),
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            subst_let_types_in_expr(scrutinee, param, replacement);
+            for arm in arms {
+                subst_let_types_in_block(&mut arm.body, param, replacement);
+            }
+        }
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
+    }
+}
+
+fn subst_let_types_in_block(block: &mut ast::Block, param: &str, replacement: Type) {
+    for stmt in &mut block.statements {
+        match stmt {
+            Stmt::Let { ty, init, .. } => {
+                if let Some(want) = ty {
+                    *want = subst_type(*want, param, replacement);
+                }
+                subst_let_types_in_expr(init, param, replacement);
+            }
+            Stmt::Assign { value, .. }
+            | Stmt::Discard { expr: value, .. }
+            | Stmt::Expr { expr: value } => subst_let_types_in_expr(value, param, replacement),
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, b) in branches {
+                    subst_let_types_in_expr(cond, param, replacement);
+                    subst_let_types_in_block(b, param, replacement);
+                }
+                if let Some(b) = else_block {
+                    subst_let_types_in_block(b, param, replacement);
+                }
+            }
+            Stmt::While { cond, body } => {
+                subst_let_types_in_expr(cond, param, replacement);
+                subst_let_types_in_block(body, param, replacement);
+            }
+            Stmt::Loop { body } | Stmt::Block(body) => {
+                subst_let_types_in_block(body, param, replacement);
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(v) = value {
+                    subst_let_types_in_expr(v, param, replacement);
+                }
+            }
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        }
+    }
+    if let Some(tail) = &mut block.tail {
+        subst_let_types_in_expr(tail, param, replacement);
+    }
+}
+
 fn unify_param_type(
     param_ty: Type,
     arg_ty: Type,
@@ -331,6 +427,7 @@ impl<'a> Specializer<'a> {
             if let Some(rt) = f.return_type {
                 f.return_type = Some(subst_type(rt, tp_name, concrete));
             }
+            subst_let_types_in_block(&mut f.body, tp_name, concrete);
             let mut env = Self::param_env(&f.params);
             let rt = f.return_type;
             self.rewrite_block(&mut f.body, &mut env, rt, "")?;
@@ -1043,7 +1140,34 @@ pub(super) fn expand_and_precheck(
         }
         names.insert(function.name.clone(), index);
     }
-    let records = super::build_records(program, &names, edition)?;
+    // `build_records` pre-resolves every `Option<...>` mention in signatures,
+    // so hand it a signature view with each type parameter mapped to `Int`
+    // (record/variant declarations themselves never mention `T`).
+    let view = ast::Program {
+        records: program.records.clone(),
+        variants: program.variants.clone(),
+        functions: program
+            .functions
+            .iter()
+            .map(|f| {
+                let mut cloned = f.clone();
+                let tname = f
+                    .type_param
+                    .as_ref()
+                    .map(|tp| tp.name.as_str())
+                    .unwrap_or("");
+                for param in &mut cloned.params {
+                    param.ty = subst_type(param.ty, tname, Type::Int);
+                }
+                if let Some(rt) = cloned.return_type {
+                    cloned.return_type = Some(subst_type(rt, tname, Type::Int));
+                }
+                cloned.type_param = None;
+                cloned
+            })
+            .collect(),
+    };
+    let records = super::build_records(&view, &names, edition)?;
     let Some(&main_index) = names.get("main") else {
         return Err(missing_main());
     };

@@ -4405,7 +4405,12 @@ fn m2_bounded_choose_matches_concrete_functions_through_aot() {
     );
 
     // M1 rejects generic function syntax unchanged.
-    let m1 = reef(&dir, &["build", &input, "--edition=m1", "-o", "m1.out"]);
+    let m1_input = write_source(
+        &dir,
+        "bounded_m1.rf",
+        "fn choose<T: Copy>(left: T, right: T) -> T { left }\nfn main() { choose(1, 2); }\n",
+    );
+    let m1 = reef(&dir, &["build", &m1_input, "--edition=m1", "-o", "m1.out"]);
     assert_eq!(m1.status, 1, "M1 must reject generic syntax");
     assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
 }
