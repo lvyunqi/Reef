@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Report source-size and function-length baselines for the Reef compiler.
+"""Report and gate source-size and function-length baselines for Reef.
 
-The numbers are observations, not a gate: the script reports what the
-checked-out sources contain and never fails on a threshold. Run it on the
-revision being compared; see docs/development/complexity.md.
+Default output is observational; ``--check`` enforces the ratchet recorded in
+``scripts/complexity-ratchet.json``: files at or above the size threshold may
+only shrink, no new file may cross the size threshold, and no new function may
+reach the 100-line threshold. See docs/development/complexity.md.
 """
 
 from __future__ import annotations
@@ -17,6 +18,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SOURCE_ROOT = ROOT / "compiler" / "src"
 EXCLUDED_FILES = {"tests.rs"}
 FUNCTION_LINE_THRESHOLD = 100
+FILE_LINE_RATCHET_THRESHOLD = 2000
+DEFAULT_RATCHET = Path(__file__).resolve().parent / "complexity-ratchet.json"
 FN_RE = re.compile(
     r"^(\s*)(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?(?:const\s+)?fn\s+(\w+)"
 )
@@ -194,13 +197,73 @@ def main() -> int:
         action="store_true",
         help="print the report as JSON instead of Markdown",
     )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="fail when the complexity ratchet regresses",
+    )
+    parser.add_argument(
+        "--ratchet",
+        type=Path,
+        default=DEFAULT_RATCHET,
+        help="path to the complexity ratchet baseline JSON",
+    )
     args = parser.parse_args()
     report = collect(args.source_root)
+    if args.check:
+        problems = check_ratchet(report, load_ratchet(args.ratchet))
+        if problems:
+            for problem in problems:
+                print(f"complexity ratchet: {problem}")
+            return 1
+        print("complexity ratchet: passed")
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     else:
         print(as_markdown(report), end="")
     return 0
+
+
+
+
+def load_ratchet(path: Path) -> dict[str, object]:
+    """Loads the JSON ratchet baseline file."""
+    with path.open(encoding="utf-8") as handle:
+        return json.load(handle)
+
+
+def check_ratchet(
+    report: dict[str, object], ratchet: dict[str, object]
+) -> list[str]:
+    """Checks `report` against `ratchet`, returning one message per violation."""
+    problems: list[str] = []
+    threshold = int(ratchet["file_line_threshold"])
+    allowed_files: dict[str, int] = {
+        str(k): int(v) for k, v in ratchet["large_files"].items()
+    }
+    allowed_long: set[str] = set(ratchet["allowed_long_functions"])
+
+    for item in report["files"]:
+        path = str(item["path"])
+        lines = int(item["lines"])
+        if path in allowed_files:
+            cap = allowed_files[path]
+            if lines > cap:
+                problems.append(
+                    f"`{path}` grew to {lines} lines (baseline {cap}); split it into smaller modules"
+                )
+        elif lines >= threshold:
+            problems.append(
+                f"`{path}` reached {lines} lines (threshold {threshold}) without a baseline entry"
+            )
+
+    for fn in report["functions"]:
+        key = f"{fn['path']}::{fn['name']}"
+        if key not in allowed_long:
+            problems.append(
+                f"`{key}` has {fn['length']} lines (threshold {report['threshold']}) and is not in the baseline"
+            )
+    return problems
 
 
 if __name__ == "__main__":

@@ -1161,7 +1161,7 @@ impl Checker<'_> {
         }
         Ok(hir::Expr {
             kind: hir::ExprKind::Call {
-                function: index,
+                function: hir::FunctionId::new(index),
                 args: checked,
             },
             ty: callee_return,

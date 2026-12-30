@@ -397,8 +397,8 @@ fn function_signature(function: &hir::Function) -> Signature {
     signature
 }
 
-/// Collects the indices of the functions called anywhere in `function`.
-fn called_functions(function: &hir::Function) -> Vec<usize> {
+/// Collects the ids of the functions called anywhere in `function`.
+fn called_functions(function: &hir::Function) -> Vec<hir::FunctionId> {
     let mut called = Vec::new();
     collect_block(&function.body, &mut called);
     called.sort_unstable();
@@ -406,7 +406,7 @@ fn called_functions(function: &hir::Function) -> Vec<usize> {
     called
 }
 
-fn collect_block(block: &hir::Block, called: &mut Vec<usize>) {
+fn collect_block(block: &hir::Block, called: &mut Vec<hir::FunctionId>) {
     for statement in &block.statements {
         collect_statement(statement, called);
     }
@@ -415,7 +415,7 @@ fn collect_block(block: &hir::Block, called: &mut Vec<usize>) {
     }
 }
 
-fn collect_statement(statement: &hir::Stmt, called: &mut Vec<usize>) {
+fn collect_statement(statement: &hir::Stmt, called: &mut Vec<hir::FunctionId>) {
     match statement {
         hir::Stmt::Let { init, .. } => collect_expr(init, called),
         hir::Stmt::Assign { value, .. } => collect_expr(value, called),
@@ -448,7 +448,7 @@ fn collect_statement(statement: &hir::Stmt, called: &mut Vec<usize>) {
     }
 }
 
-fn collect_expr(expr: &hir::Expr, called: &mut Vec<usize>) {
+fn collect_expr(expr: &hir::Expr, called: &mut Vec<hir::FunctionId>) {
     match &expr.kind {
         hir::ExprKind::Int(_) | hir::ExprKind::Bool(_) | hir::ExprKind::Var(_) => {}
         hir::ExprKind::Call { function, args } => {
@@ -1510,7 +1510,7 @@ fn emit_function(
 /// The function and data references one Reef function's emission needs,
 /// declared in the function context in a fixed order.
 struct FunctionRefs {
-    func_refs: HashMap<usize, FuncRef>,
+    func_refs: HashMap<hir::FunctionId, FuncRef>,
     write_ref: FuncRef,
     exit_ref: FuncRef,
     memcpy_ref: FuncRef,
@@ -1526,11 +1526,11 @@ fn declare_function_refs(
     context: &ModuleContext<'_>,
     func: &mut Function,
 ) -> FunctionRefs {
-    let mut func_refs: HashMap<usize, FuncRef> = HashMap::new();
+    let mut func_refs: HashMap<hir::FunctionId, FuncRef> = HashMap::new();
     for caller in called_functions(function) {
         func_refs.insert(
             caller,
-            module.declare_func_in_func(context.func_ids[caller], func),
+            module.declare_func_in_func(context.func_ids[caller.index()], func),
         );
     }
     let write_ref = module.declare_func_in_func(context.write_all_id, func);
@@ -1604,7 +1604,7 @@ struct RecordReturn {
 struct FunctionGen<'a, 'f> {
     b: FunctionBuilder<'a>,
     file: &'f str,
-    func_refs: HashMap<usize, FuncRef>,
+    func_refs: HashMap<hir::FunctionId, FuncRef>,
     write_ref: FuncRef,
     exit_ref: FuncRef,
     slots: Vec<Slot>,
@@ -2022,7 +2022,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     /// evaluated so a later argument's side effect cannot change it (RFC 0006
     /// value-copy semantics). A record-returning callee also receives the
     /// address of a fresh stack destination.
-    fn call(&mut self, function: usize, args: &[hir::Expr], ty: HType) -> Value {
+    fn call(&mut self, function: hir::FunctionId, args: &[hir::Expr], ty: HType) -> Value {
         let mut values = Vec::with_capacity(args.len() + 1);
         for arg in args {
             let value = self.expr(arg);

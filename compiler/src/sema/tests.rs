@@ -8462,3 +8462,26 @@ fn symbolic_option_match_binding_and_branch_consistency_checked_in_templates() {
     }
     // Note: binding a concrete non-T variable is still reported with bound_concrete_mismatch.
 }
+
+#[test]
+fn hir_calls_use_function_id_boundary_not_name_strings() {
+    let program = checked_m2(
+        "fn add(a: Int, b: Int) -> Int { a + b }\nfn main() { print(add(2, 3)); print(add(4, 5)); }\n",
+    )
+    .expect("program checks");
+    let main = program.functions.iter().find(|f| f.name == "main").unwrap();
+    let mut ids = Vec::new();
+    for stmt in &main.body.statements {
+        if let hir::Stmt::Expr(expr) = stmt
+            && let hir::ExprKind::Print { args } = &expr.kind
+            && let Some(hir::PrintArg::Expr(arg)) = args.first()
+            && let hir::ExprKind::Call { function, .. } = &arg.kind
+        {
+            let id: hir::FunctionId = *function;
+            assert_eq!(&program.functions[id.index()].name, "add");
+            ids.push(id);
+        }
+    }
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[0], ids[1]);
+}
