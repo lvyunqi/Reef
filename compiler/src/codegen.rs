@@ -3009,9 +3009,7 @@ mod tests {
 
         // A function that prints only literals needs no staging slot at all.
         let literals = checked("fn main() { print(\"only text\", \"more\"); }");
-        assert_eq!(
         assert_eq!(print_staging_by_depth(&literals.functions[0]), vec![0]);
-        );
         reset_staging_slots();
         let bytes = generate(&literals, "literals.rf").expect("code generation succeeds");
         assert!(!bytes.is_empty());
