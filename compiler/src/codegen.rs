@@ -1758,7 +1758,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     fn statement(&mut self, statement: &hir::Stmt) {
         self.ensure_open();
         match statement {
-            hir::Stmt::Let { slot, init } => {
+            hir::Stmt::Let { slot, init, .. } => {
                 let value = self.expr(init);
                 let value = match aggregate_size(init.ty) {
                     Some(size) => {

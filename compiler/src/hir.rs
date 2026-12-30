@@ -252,6 +252,8 @@ pub enum Stmt {
     Let {
         /// The slot allocated for the new binding.
         slot: u32,
+        /// Whether the binding was declared with `let mut`.
+        mutable: bool,
         /// The initializer.
         init: Expr,
     },

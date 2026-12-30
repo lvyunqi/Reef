@@ -228,7 +228,11 @@ impl Checker<'_> {
                 parameter: false,
             },
         );
-        Ok(hir::Stmt::Let { slot, init })
+        Ok(hir::Stmt::Let {
+            slot,
+            mutable,
+            init,
+        })
     }
 
     /// Checks an assignment statement: the target must be a mutable binding

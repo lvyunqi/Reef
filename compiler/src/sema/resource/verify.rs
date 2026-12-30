@@ -61,12 +61,33 @@ pub(crate) enum VerifyError {
     },
     /// `LeaveScope` recorded a release for a local outside that scope.
     OutOfScopeRelease { local: u32, scope_depth: u32 },
+    /// A reported entry or exit resource state disagrees with the states
+    /// independently propagated along control-flow edges from the graph's
+    /// initial state.
+    StateMismatch { block: usize, detail: String },
 }
 
 /// Verifies layout consistency of `HType` (recursively).
 // Internal while step 07 exposes no heap source syntax.
 #[allow(dead_code)]
 pub(crate) fn verify_type_layout(ty: HType) -> Result<(), VerifyError> {
+    std::thread_local! {
+        static LAYOUT_OK_CACHE: std::cell::RefCell<HashSet<HType>> =
+            std::cell::RefCell::new(HashSet::new());
+    }
+    if LAYOUT_OK_CACHE.with(|c| c.borrow().contains(&ty)) {
+        return Ok(());
+    }
+    let res = verify_type_layout_inner(ty);
+    if res.is_ok() {
+        LAYOUT_OK_CACHE.with(|c| {
+            c.borrow_mut().insert(ty);
+        });
+    }
+    res
+}
+
+fn verify_type_layout_inner(ty: HType) -> Result<(), VerifyError> {
     match ty {
         HType::Int | HType::Bool | HType::Unit => Ok(()),
         HType::Record(record) => {
@@ -231,6 +252,156 @@ fn simulate_block(
     Ok(state)
 }
 
+/// Simulates one block's resource-state transitions independently of the
+/// analyzer (no loan tracking needed for owner liveness, and no trust placed
+/// in the analyzer's `in_states`). Returns `None` only if an op references an
+/// invalid local index.
+fn simulate_res_only(
+    graph: &ResourceGraph,
+    bid: usize,
+    in_res: &[ResState],
+) -> Option<Vec<ResState>> {
+    let mut state = in_res.to_vec();
+    for op in &graph.blocks[bid].ops {
+        match op {
+            ResourceOp::Declare {
+                local, from_move, ..
+            } => {
+                let src_ok = match from_move {
+                    Some(src) => {
+                        let slot = state.get_mut(*src as usize)?;
+                        *slot = ResState::Moved;
+                        true
+                    }
+                    None => true,
+                };
+                if !src_ok {
+                    return None;
+                }
+                *state.get_mut(*local as usize)? = ResState::Live;
+            }
+            ResourceOp::Move { root, .. } | ResourceOp::MoveToReturn { root, .. } => {
+                *state.get_mut(*root as usize)? = ResState::Moved;
+            }
+            ResourceOp::Assign {
+                local, from_move, ..
+            } => {
+                if let Some(src) = from_move {
+                    *state.get_mut(*src as usize)? = ResState::Moved;
+                }
+                *state.get_mut(*local as usize)? = ResState::Live;
+            }
+            ResourceOp::LeaveScope { scope_depth } => {
+                for local in &graph.locals {
+                    if local.scope_depth == *scope_depth && local.callee_owns() {
+                        let slot = &mut state[local.id as usize];
+                        if matches!(*slot, ResState::Live | ResState::MaybeMoved) {
+                            *slot = ResState::Uninit;
+                        }
+                    }
+                }
+            }
+            ResourceOp::Eval { .. }
+            | ResourceOp::Read { .. }
+            | ResourceOp::StartLoan { .. }
+            | ResourceOp::EndLoans { .. }
+            | ResourceOp::DropTemp { .. } => {}
+        }
+    }
+    Some(state)
+}
+
+fn join_res(a: &mut [ResState], b: &[ResState]) -> bool {
+    let mut changed = false;
+    for (dst, src) in a.iter_mut().zip(b.iter()) {
+        let joined = dst.join(*src);
+        if joined != *dst {
+            *dst = joined;
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Independently computes the least fixed point of owner states from the
+/// graph's initial entry state, never reading `facts.in_states` or
+/// `facts.out_states`.
+struct IndependentStates {
+    in_states: Vec<Option<Vec<ResState>>>,
+    out_states: Vec<Option<Vec<ResState>>>,
+}
+
+fn compute_expected_states(graph: &ResourceGraph) -> Result<IndependentStates, VerifyError> {
+    let n = graph.blocks.len();
+    let mut in_st: Vec<Option<Vec<ResState>>> = vec![None; n];
+    let mut out_st: Vec<Option<Vec<ResState>>> = vec![None; n];
+    if graph.entry >= n {
+        return Err(VerifyError::BadTerminator {
+            block: graph.entry,
+            detail: "entry block out of range".to_string(),
+        });
+    }
+    // Mirror the analyzer's initial state: owner locals start Uninit, Copy locals Live.
+    let init_vec: Vec<ResState> = graph
+        .locals
+        .iter()
+        .map(|l| {
+            if l.class == ValueClass::Owner {
+                ResState::Uninit
+            } else {
+                ResState::Live
+            }
+        })
+        .collect();
+    in_st[graph.entry] = Some(init_vec);
+
+    let mut worklist = std::collections::BTreeSet::from([graph.entry]);
+    while !worklist.is_empty() {
+        let batch: Vec<usize> = worklist.iter().copied().collect();
+        worklist.clear();
+        for bid in batch {
+            let Some(entry) = in_st[bid].clone() else {
+                continue;
+            };
+            let Some(exit) = simulate_res_only(graph, bid, &entry) else {
+                return Err(VerifyError::StateMismatch {
+                    block: bid,
+                    detail: "block op references an out-of-range local".to_string(),
+                });
+            };
+            out_st[bid] = Some(exit.clone());
+            let succs: Vec<usize> = match &graph.blocks[bid].term {
+                Terminator::Goto(edges) => edges.iter().map(|(s, _)| *s).collect(),
+                Terminator::Branch { t, f } => vec![*t, *f],
+                Terminator::Return => Vec::new(),
+            };
+            for s in succs {
+                if s >= n {
+                    return Err(VerifyError::BadTerminator {
+                        block: bid,
+                        detail: format!("successor {s} out of range"),
+                    });
+                }
+                match &mut in_st[s] {
+                    None => {
+                        in_st[s] = Some(exit.clone());
+                        worklist.insert(s);
+                    }
+                    Some(existing) => {
+                        if join_res(existing, &exit) {
+                            worklist.insert(s);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    Ok(IndependentStates {
+        in_states: in_st,
+        out_states: out_st,
+    })
+}
+
 pub(crate) fn verify_resource_plan(
     graph: &ResourceGraph,
     facts: &ResourceFacts,
@@ -238,21 +409,56 @@ pub(crate) fn verify_resource_plan(
     verify_locals_and_layouts(graph)?;
     verify_terminators(graph)?;
 
+    // Independently propagate states along control-flow edges from the graph
+    // itself, then require the analyzer's reported entry/exit states to equal
+    // that independent fixed point.
+    let IndependentStates {
+        in_states: expected_in,
+        out_states: expected_out,
+    } = compute_expected_states(graph)?;
+    if facts.in_states.len() != graph.blocks.len() || facts.out_states.len() != graph.blocks.len() {
+        return Err(VerifyError::StateMismatch {
+            block: 0,
+            detail: "in_states/out_states length does not match block count".to_string(),
+        });
+    }
+    for bid in 0..graph.blocks.len() {
+        if facts.in_states[bid] != expected_in[bid] {
+            return Err(VerifyError::StateMismatch {
+                block: bid,
+                detail: format!(
+                    "in_states {:?} != expected {:?}",
+                    facts.in_states[bid], expected_in[bid]
+                ),
+            });
+        }
+        if facts.out_states[bid] != expected_out[bid] {
+            return Err(VerifyError::StateMismatch {
+                block: bid,
+                detail: format!(
+                    "out_states {:?} != expected {:?}",
+                    facts.out_states[bid], expected_out[bid]
+                ),
+            });
+        }
+    }
+
     let mut cleanup_map: HashMap<(usize, usize), Vec<PlannedRelease>> = HashMap::new();
     for c in &facts.cleanups {
         cleanup_map.insert((c.block, c.op_index), c.releases.clone());
     }
 
     for (bid, block) in graph.blocks.iter().enumerate() {
-        let Some(in_res) = facts.in_states.get(bid).and_then(|s| s.as_deref()) else {
+        let Some(in_res) = expected_in[bid].as_deref() else {
+            // Unreachable block must not carry cleanup entries.
+            if facts.cleanups.iter().any(|c| c.block == bid) {
+                return Err(VerifyError::StateMismatch {
+                    block: bid,
+                    detail: "unreachable block has cleanup entries".to_string(),
+                });
+            }
             continue;
         };
-        if in_res.len() != graph.locals.len() {
-            return Err(VerifyError::BadTerminator {
-                block: bid,
-                detail: "in_states length mismatch".to_string(),
-            });
-        }
         let state = simulate_block(graph, bid, in_res, &cleanup_map)?;
         if matches!(block.term, Terminator::Return) {
             for local in &graph.locals {

@@ -58,6 +58,8 @@ pub(crate) enum ResourceErrorKind {
     PartialMove { root: LocalId, field: &'static str },
     /// Reassigning a local that is not mutable.
     AssignImmutable { local: LocalId },
+    /// Starting an exclusive (`inout`) loan on an immutable binding.
+    ExclusiveLoanOnImmutable { local: LocalId },
 }
 
 /// First resource error found in deterministic worklist order.
@@ -168,7 +170,7 @@ fn conflicts(a: LoanKind, b: LoanKind) -> bool {
 
 struct TransferCtx<'a> {
     graph: &'a ResourceGraph,
-    last_move: Vec<Option<Location>>,
+    last_move: std::collections::HashMap<LocalId, Location>,
     cleanups: Vec<ScopeCleanup>,
 }
 
@@ -200,7 +202,7 @@ impl<'a> TransferCtx<'a> {
                 kind: ResourceErrorKind::UseAfterMove {
                     local: id,
                     state: other,
-                    prior_move: self.last_move[id as usize],
+                    prior_move: self.last_move.get(&id).copied(),
                 },
             }),
         }
@@ -273,7 +275,7 @@ impl<'a> TransferCtx<'a> {
         self.check_live(state, root, location)?;
         self.check_no_loan(state, root, location)?;
         state.res[root as usize] = ResState::Moved;
-        self.last_move[root as usize] = Some(location);
+        self.last_move.insert(root, location);
         Ok(())
     }
 
@@ -354,9 +356,11 @@ impl<'a> TransferCtx<'a> {
         location: Location,
     ) -> Result<(), ResourceError> {
         self.check_live(state, place.root, location)?;
-        if let Some(kind) = loan_kind {
-            self.check_loan_compat(state, place.root, kind, location)?;
-        }
+        // A plain read is a shared access: it conflicts with an active
+        // exclusive loan on the same root (whether reading the root itself
+        // or a projected field) and coexists with shared loans.
+        let effective_kind = loan_kind.unwrap_or(LoanKind::Shared);
+        self.check_loan_compat(state, place.root, effective_kind, location)?;
         Ok(())
     }
 
@@ -369,6 +373,12 @@ impl<'a> TransferCtx<'a> {
         location: Location,
     ) -> Result<(), ResourceError> {
         self.check_live(state, root, location)?;
+        if kind == LoanKind::Exclusive && !self.local(root).mutable {
+            return Err(ResourceError {
+                location,
+                kind: ResourceErrorKind::ExclusiveLoanOnImmutable { local: root },
+            });
+        }
         self.check_loan_compat(state, root, kind, location)?;
         state.loans.insert(loan_id, (root, kind, location));
         Ok(())
@@ -472,43 +482,65 @@ fn successors(term: &Terminator) -> Vec<BlockId> {
 /// the finite `ResState` lattice.
 // Internal while step 07 exposes no heap source syntax.
 #[allow(dead_code)]
+/// Executes one block's transfer function from `entry` and the predecessor's
+/// last-move positions, returning the exit state and updated move positions.
+fn run_block_transfer(
+    graph: &ResourceGraph,
+    bid: BlockId,
+    entry: State,
+    initial_moves: &std::collections::HashMap<LocalId, Location>,
+) -> Result<(State, std::collections::HashMap<LocalId, Location>), ResourceError> {
+    let mut state = entry;
+    let mut ctx = TransferCtx {
+        graph,
+        last_move: initial_moves.clone(),
+        cleanups: Vec::new(),
+    };
+    for (op_index, op) in graph.blocks[bid].ops.iter().enumerate() {
+        ctx.apply_op(&mut state, op, bid, op_index, false)?;
+        match op {
+            ResourceOp::Move { root, location } | ResourceOp::MoveToReturn { root, location } => {
+                ctx.last_move.insert(*root, *location);
+            }
+            ResourceOp::Declare {
+                from_move: Some(src),
+                ..
+            } => {
+                ctx.last_move.insert(*src, ctx.local(*src).name_loc);
+            }
+            _ => {}
+        }
+    }
+    Ok((state, ctx.last_move))
+}
+
 pub(crate) fn analyze_graph(graph: &ResourceGraph) -> Result<ResourceFacts, ResourceError> {
     let n = graph.blocks.len();
+    if graph.entry >= n {
+        return Err(ResourceError {
+            location: Location::start(),
+            kind: ResourceErrorKind::UseBeforeInit { local: u32::MAX },
+        });
+    }
     let mut entries: Vec<Option<State>> = vec![None; n];
-    let mut move_sites: Vec<Vec<Option<Location>>> = vec![vec![None; graph.locals.len()]; n];
+    let mut move_sites: Vec<std::collections::HashMap<LocalId, Location>> =
+        vec![std::collections::HashMap::new(); n];
     let mut out_res: Vec<Option<Vec<ResState>>> = vec![None; n];
     entries[graph.entry] = Some(State::initial(graph));
 
-    let mut changed = true;
+    // Deterministic worklist: process pending blocks in ascending block-id
+    // batches so only blocks whose entry state changed are revisited.
+    let mut worklist: std::collections::BTreeSet<BlockId> =
+        std::collections::BTreeSet::from([graph.entry]);
     let mut rounds = 0usize;
-    while changed {
-        changed = false;
-        for bid in 0..n {
+    while !worklist.is_empty() {
+        let batch: Vec<BlockId> = worklist.iter().copied().collect();
+        worklist.clear();
+        for bid in batch {
             let Some(entry) = entries[bid].clone() else {
                 continue;
             };
-            let mut state = entry;
-            let mut ctx = TransferCtx {
-                graph,
-                last_move: move_sites[bid].clone(),
-                cleanups: Vec::new(),
-            };
-            for (op_index, op) in graph.blocks[bid].ops.iter().enumerate() {
-                ctx.apply_op(&mut state, op, bid, op_index, false)?;
-                match op {
-                    ResourceOp::Move { root, location }
-                    | ResourceOp::MoveToReturn { root, location } => {
-                        ctx.last_move[*root as usize] = Some(*location);
-                    }
-                    ResourceOp::Declare {
-                        from_move: Some(src),
-                        ..
-                    } => {
-                        ctx.last_move[*src as usize] = Some(ctx.local(*src).name_loc);
-                    }
-                    _ => {}
-                }
-            }
+            let (state, last_move) = run_block_transfer(graph, bid, entry, &move_sites[bid])?;
             out_res[bid] = Some(state.res.clone());
             for succ in successors(&graph.blocks[bid].term) {
                 if succ >= n {
@@ -517,21 +549,23 @@ pub(crate) fn analyze_graph(graph: &ResourceGraph) -> Result<ResourceFacts, Reso
                         kind: ResourceErrorKind::UseBeforeInit { local: u32::MAX },
                     });
                 }
-                for (slot, site) in move_sites[succ].iter_mut().zip(&ctx.last_move) {
-                    if site.is_some() {
-                        *slot = *site;
+                let mut sites_changed = false;
+                for (local, site) in &last_move {
+                    if move_sites[succ].get(local) != Some(site) {
+                        move_sites[succ].insert(*local, *site);
+                        sites_changed = true;
                     }
                 }
                 match &mut entries[succ] {
                     None => {
                         entries[succ] = Some(state.clone());
-                        changed = true;
+                        worklist.insert(succ);
                     }
                     Some(existing) => {
                         let before = existing.clone();
                         existing.join_from(&state);
-                        if *existing != before {
-                            changed = true;
+                        if *existing != before || sites_changed {
+                            worklist.insert(succ);
                         }
                     }
                 }
@@ -549,7 +583,7 @@ pub(crate) fn analyze_graph(graph: &ResourceGraph) -> Result<ResourceFacts, Reso
         let mut state = entry.clone();
         let mut ctx = TransferCtx {
             graph,
-            last_move: vec![None; graph.locals.len()],
+            last_move: std::collections::HashMap::new(),
             cleanups: Vec::new(),
         };
         for (op_index, op) in block.ops.iter().enumerate() {

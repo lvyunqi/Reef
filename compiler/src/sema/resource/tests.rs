@@ -1060,3 +1060,309 @@ fn place_and_res_state_helpers_and_move_expr_types_cover_small_forms() {
     );
     let _unused_event = OwnerEvent::LoansEnded { count: 0 };
 }
+
+// -----------------------------------------------------------------------
+// Correctness review (P1-04, P2-01, P2-02, P2-03) reproduction tests
+// -----------------------------------------------------------------------
+
+#[test]
+fn exclusive_loan_blocks_plain_read_of_root_and_field_until_ended() {
+    // Root read during exclusive loan is rejected.
+    let mut b = GraphBuilder::new();
+    b.scopes_for_test(0, 1);
+    let s = b.declare_local(
+        owner_ty(),
+        ValueClass::Owner,
+        true,
+        ParamMode::Value,
+        None,
+        loc(1, 5),
+    );
+    b.emit(ResourceOp::StartLoan {
+        loan_id: 1,
+        root: s,
+        kind: LoanKind::Exclusive,
+        location: loc(2, 1),
+    });
+    b.emit(ResourceOp::Read {
+        place: PlacePath::local(s),
+        loan_kind: None,
+        location: loc(3, 1),
+    });
+    b.emit(ResourceOp::EndLoans { loan_ids: vec![1] });
+    b.leave_scopes_above(0);
+    let err =
+        analyze_graph(&b.build(0)).expect_err("plain root read under exclusive loan must conflict");
+    assert_eq!(err.location, loc(3, 1), "got {err:?}");
+    assert!(
+        matches!(err.kind, ResourceErrorKind::LoanConflict { .. }),
+        "got {err:?}"
+    );
+
+    // Field projection read during exclusive loan is also rejected (whole-root loan).
+    let mut b2 = GraphBuilder::new();
+    b2.scopes_for_test(0, 1);
+    let s2 = b2.declare_local(
+        owner_ty(),
+        ValueClass::Owner,
+        true,
+        ParamMode::Value,
+        None,
+        loc(1, 5),
+    );
+    b2.emit(ResourceOp::StartLoan {
+        loan_id: 1,
+        root: s2,
+        kind: LoanKind::Exclusive,
+        location: loc(2, 1),
+    });
+    b2.emit(ResourceOp::Read {
+        place: PlacePath::field(s2, "id"),
+        loan_kind: None,
+        location: loc(3, 2),
+    });
+    b2.emit(ResourceOp::EndLoans { loan_ids: vec![1] });
+    b2.leave_scopes_above(0);
+    let err2 =
+        analyze_graph(&b2.build(0)).expect_err("field read under exclusive loan must conflict");
+    assert_eq!(err2.location, loc(3, 2));
+    assert!(matches!(err2.kind, ResourceErrorKind::LoanConflict { .. }));
+
+    // After EndLoans, reading is legal again.
+    let mut b3 = GraphBuilder::new();
+    b3.scopes_for_test(0, 1);
+    let s3 = b3.declare_local(
+        owner_ty(),
+        ValueClass::Owner,
+        true,
+        ParamMode::Value,
+        None,
+        loc(1, 5),
+    );
+    b3.emit(ResourceOp::StartLoan {
+        loan_id: 1,
+        root: s3,
+        kind: LoanKind::Exclusive,
+        location: loc(2, 1),
+    });
+    b3.emit(ResourceOp::EndLoans { loan_ids: vec![1] });
+    b3.emit(ResourceOp::Read {
+        place: PlacePath::local(s3),
+        loan_kind: None,
+        location: loc(4, 1),
+    });
+    b3.leave_scopes_above(0);
+    analyze_graph(&b3.build(0)).expect("read after EndLoans is allowed");
+}
+
+#[test]
+fn exclusive_loan_on_immutable_binding_is_rejected_and_branch_loan_is_conservative() {
+    // Immutable local: exclusive loan rejected.
+    let mut b = GraphBuilder::new();
+    b.scopes_for_test(0, 1);
+    let s = b.declare_local(
+        owner_ty(),
+        ValueClass::Owner,
+        false,
+        ParamMode::Value,
+        None,
+        loc(1, 5),
+    );
+    b.emit(ResourceOp::StartLoan {
+        loan_id: 1,
+        root: s,
+        kind: LoanKind::Exclusive,
+        location: loc(2, 7),
+    });
+    b.emit(ResourceOp::EndLoans { loan_ids: vec![1] });
+    b.leave_scopes_above(0);
+    let err = analyze_graph(&b.build(0)).expect_err("exclusive loan on immutable local rejected");
+    assert_eq!(err.location, loc(2, 7));
+
+    // Exclusive loan started on only one branch still guards reads on the merged path
+    // (conservative join).
+    let mut br = GraphBuilder::new();
+    br.scopes_for_test(0, 1);
+    let m = br.declare_local(
+        owner_ty(),
+        ValueClass::Owner,
+        true,
+        ParamMode::Value,
+        None,
+        loc(1, 5),
+    );
+    let t_blk = br.new_block();
+    let f_blk = br.new_block();
+    let join = br.new_block();
+    br.terminate(Terminator::Branch { t: t_blk, f: f_blk });
+    br.switch_to(t_blk);
+    br.emit(ResourceOp::StartLoan {
+        loan_id: 9,
+        root: m,
+        kind: LoanKind::Exclusive,
+        location: loc(2, 3),
+    });
+    br.terminate(Terminator::Goto(vec![(join, EdgeKind::Normal)]));
+    br.switch_to(f_blk);
+    br.terminate(Terminator::Goto(vec![(join, EdgeKind::Normal)]));
+    br.switch_to(join);
+    br.emit(ResourceOp::Read {
+        place: PlacePath::local(m),
+        loan_kind: None,
+        location: loc(4, 3),
+    });
+    br.leave_scopes_above(0);
+    let err_br = analyze_graph(&br.build(0))
+        .expect_err("exclusive loan on one branch must guard merged path");
+    assert_eq!(err_br.location, loc(4, 3));
+}
+
+#[test]
+fn shared_loan_blocks_move_until_loan_ends() {
+    let mut b = GraphBuilder::new();
+    b.scopes_for_test(0, 1);
+    let s = b.declare_local(
+        owner_ty(),
+        ValueClass::Owner,
+        true,
+        ParamMode::Value,
+        None,
+        loc(1, 5),
+    );
+    b.emit(ResourceOp::StartLoan {
+        loan_id: 1,
+        root: s,
+        kind: LoanKind::Shared,
+        location: loc(2, 1),
+    });
+    b.emit(ResourceOp::Move {
+        root: s,
+        location: loc(3, 1),
+    });
+    let err = analyze_graph(&b.build(0)).expect_err("move during shared loan rejected");
+    assert_eq!(err.location, loc(3, 1));
+}
+
+#[test]
+fn hir_match_lowering_connects_every_arm_including_the_last() {
+    // Match with three arms where the last arm is reached only when all earlier
+    // patterns fail. Every basic block reachable from entry must be reachable
+    // in the lowered resource CFG (no orphaned last-arm block), and an owner
+    // moved inside the last arm must have that move observed by dataflow.
+    let src = concat!(
+        "variant Color { Red, Green, Blue }\n",
+        "fn f(c: Color) -> Int {\n",
+        "    match c {\n",
+        "        Color::Red => { 1 },\n",
+        "        Color::Green => { 2 },\n",
+        "        Color::Blue => { 3 },\n",
+        "    }\n",
+        "}\n",
+        "fn main() { print(f(Color::Blue)); }\n",
+    );
+    let edition = crate::edition::Edition::M2;
+    let tokens = crate::lexer::lex_with_edition(src, edition).expect("lexes");
+    let program = crate::parser::parse_with_edition(&tokens, edition).expect("parses");
+    let checked = crate::sema::check_with_edition(&program, edition).expect("checks");
+    let f = checked
+        .functions
+        .iter()
+        .find(|f| f.name == "f")
+        .expect("has f");
+    let g = GraphBuilder::from_hir(f);
+    let _facts = analyze_graph(&g).expect("analyzes");
+
+    // BFS over terminators from graph.entry: every block that has in_states Some
+    // must be graph-reachable, AND for this small match every arm's scope block
+    // (containing arm body Eval ops) must be reachable from entry.
+    let mut seen = vec![false; g.blocks.len()];
+    let mut queue = std::collections::VecDeque::from([g.entry]);
+    seen[g.entry] = true;
+    while let Some(bid) = queue.pop_front() {
+        let succs: Vec<usize> = match &g.blocks[bid].term {
+            Terminator::Goto(edges) => edges.iter().map(|(s, _)| *s).collect(),
+            Terminator::Branch { t, f } => vec![*t, *f],
+            Terminator::Return => Vec::new(),
+        };
+        for s in succs {
+            if !seen[s] {
+                seen[s] = true;
+                queue.push_back(s);
+            }
+        }
+    }
+    for (bid, block) in g.blocks.iter().enumerate() {
+        // Every block with non-trivial statements (Eval ops) must be reachable
+        // from entry. Orphaned chain/arm blocks are a CFG wiring bug.
+        if !block.ops.is_empty() {
+            assert!(
+                seen[bid],
+                "block {bid} with {} ops is orphaned from entry: {block:?}",
+                block.ops.len()
+            );
+        }
+    }
+}
+
+#[test]
+fn independent_verifier_catches_tampered_in_states_and_edge_transfers() {
+    // Graph: entry (b0) declares owner A (Live), then jumps to b1 which
+    // immediately leaves scope (releasing A) and returns.
+    let mut b = GraphBuilder::new();
+    b.scopes_for_test(0, 1);
+    let a = b.declare_local(
+        owner_ty(),
+        ValueClass::Owner,
+        false,
+        ParamMode::Value,
+        None,
+        loc(1, 5),
+    );
+    let b1 = b.new_block();
+    b.terminate(Terminator::Goto(vec![(b1, EdgeKind::Normal)]));
+    b.switch_to(b1);
+    b.leave_scopes_above(0);
+    b.terminate(Terminator::Return);
+    let g = b.build(0);
+    let facts = analyze_graph(&g).expect("valid baseline");
+    verify_resource_plan(&g, &facts).expect("baseline verifies");
+
+    // Tamper: pretend in b1's in_states that owner A was already Moved on entry
+    // (no Move op exists on the predecessor edge!). Then LeaveScope finds nothing
+    // live and ReturnLeaksOwner is bypassed. Independent edge-state verification
+    // MUST reject this forged incoming state.
+    let mut forged = facts.clone();
+    forged.in_states[b1].as_mut().expect("b1 reachable")[a as usize] = ResState::Moved;
+    assert!(
+        verify_resource_plan(&g, &forged).is_err(),
+        "verifier must reject forged in_states that no predecessor edge produces"
+    );
+
+    // Tamper 2: forged out_states inconsistent with simulating the block.
+    let mut forged_out = facts.clone();
+    forged_out.out_states[b1].as_mut().expect("b1 reachable")[a as usize] = ResState::Live;
+    assert!(
+        verify_resource_plan(&g, &forged_out).is_err(),
+        "verifier must cross-check out_states against its own simulation"
+    );
+}
+
+#[test]
+fn real_hir_mutable_assignments_inside_value_blocks_and_if_match_pass_verification() {
+    // Report P1-04 minimal program plus value-block, if-expression and match
+    // arm mutations inside expressions (where graph lowering previously passed
+    // an empty `assigned` set and marked bindings immutable).
+    for src in [
+        "fn main() {\n    let result = {\n        let mut x = 1;\n        x = 2;\n        x\n    };\n    print(result);\n}\n",
+        "fn main() {\n    let result = if true {\n        let mut x = 1;\n        x = 5;\n        x\n    } else {\n        let mut y = 2;\n        y = 6;\n        y\n    };\n    print(result);\n}\n",
+        "fn main() {\n    let result = match 1 {\n        1 => { let mut x = 3; x = 4; x },\n        _ => { 0 },\n    };\n    print(result);\n}\n",
+        "fn main() {\n    let mut outer = 0;\n    let r = {\n        outer = 7;\n        outer\n    };\n    print(r);\n}\n",
+    ] {
+        let edition = crate::edition::Edition::M2;
+        let tokens = crate::lexer::lex_with_edition(src, edition).expect("lexes");
+        let program = crate::parser::parse_with_edition(&tokens, edition).expect("parses");
+        let checked = crate::sema::check_with_edition(&program, edition).expect("sema checks");
+        crate::sema::verify_hir_program(&checked)
+            .unwrap_or_else(|e| panic!("resource verification failed for {src:?}: {e}"));
+    }
+}
