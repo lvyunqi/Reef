@@ -729,11 +729,23 @@ fn edition_option_selects_a_profile() {
     let records_m1 = reef(&dir, &["build", &records, "-o", "records.out"]);
     assert_eq!(records_m1.status, 1, "M1 should reject the record program");
     assert!(
-        records_m1.err().contains("error[E0201]"),
+        records_m1.err().contains("error[E0101]"),
         "{}",
         records_m1.err()
     );
     assert!(!dir.join("records.out").exists());
+    let record_only_m1 = write_source(
+        &dir,
+        "record_only.rf",
+        "record Point { x: Int }\nfn main() { }\n",
+    );
+    let record_only_run = reef(&dir, &["build", &record_only_m1, "-o", "record_only.out"]);
+    assert_eq!(record_only_run.status, 1, "M1 should reject record syntax");
+    assert!(
+        record_only_run.err().contains("error[E0201]"),
+        "{}",
+        record_only_run.err()
+    );
 
     let projection = write_source(
         &dir,
