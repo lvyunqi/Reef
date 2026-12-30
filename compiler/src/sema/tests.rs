@@ -5740,7 +5740,7 @@ fn appended_help_step_drops_the_partial_repair_action() {
 /// Checks `source` under the M2 edition after lexing and parsing it with
 /// the M2-aware entry points.
 fn checked_m2(source: &str) -> Result<hir::Program, Diagnostic> {
-    let tokens = lex(source)?;
+    let tokens = crate::lexer::lex_with_edition(source, crate::edition::Edition::M2)?;
     let program = crate::parser::parse_with_edition(&tokens, crate::edition::Edition::M2)?;
     check_with_edition(&program, crate::edition::Edition::M2)
 }
@@ -6807,4 +6807,513 @@ fn m2_edition_grouping_preserves_validity() {
             .map(|d| d.code),
         Some(codes::E1109)
     );
+}
+
+/// Checks `source` under the M2 edition, panicking with the diagnostic when
+/// it is rejected.
+fn ok_m2(source: &str) -> hir::Program {
+    checked_m2(source).unwrap_or_else(|d| {
+        panic!(
+            "expected the M2 program to check, got {}: {}",
+            d.code, d.message
+        )
+    })
+}
+
+/// Rejects `source` under the M2 edition.
+fn err_m2(source: &str) -> Diagnostic {
+    checked_m2(source).expect_err("expected the M2 program to be rejected")
+}
+
+/// Builds one record declaration with `count` `Int` fields named `f0`, ...
+fn many_int_fields(name: &str, count: usize) -> String {
+    let fields: Vec<String> = (0..count).map(|i| format!("    f{i}: Int,\n")).collect();
+    format!("record {name} {{\n{}}}\n", fields.concat())
+}
+
+/// The record type of the first parameter of function 0 in `program`.
+fn first_param_record(program: &hir::Program) -> &'static hir::RecordType {
+    match program.functions[0].param_types[0] {
+        HType::Record(record) => record,
+        other => panic!("expected a record parameter, got {other:?}"),
+    }
+}
+
+// M2 step 05, RFC 0006 REQ-001/REQ-007: a record declaration names a nominal
+// product type; the checker computes its layout (declaration order, 8-byte
+// words, natural alignment) and a sample constructor for help sentences.
+// Two records with the same fields but different names are different types.
+#[test]
+fn m2_records_resolve_nominal_types_and_layout() {
+    let program = ok_m2(
+        "record Point { x: Int, y: Bool }\nfn keep(p: Point) -> Point { p }\nfn main() { let p = Point(x: 1, y: false); let q = keep(p); print(q.x); print(q.y); }\n",
+    );
+    let record = first_param_record(&program);
+    assert_eq!(record.name, "Point");
+    assert_eq!(record.size, 16);
+    assert_eq!(record.align, 8);
+    let fields: Vec<(&str, HType, u32)> = record
+        .fields
+        .iter()
+        .map(|field| (field.name, field.ty, field.offset))
+        .collect();
+    assert_eq!(fields, vec![("x", HType::Int, 0), ("y", HType::Bool, 8)]);
+    assert_eq!(record.sample, "Point(x: 0, y: false)");
+    assert_eq!(program.functions[0].return_type, HType::Record(record));
+
+    // Nested records are laid out inline in declaration order, and a
+    // forward reference to a later record declaration resolves.
+    let nested = ok_m2(
+        "record Outer { tag: Bool, inner: Inner, n: Int }\nrecord Inner { a: Int, b: Int }\nfn keep(o: Outer) { }\nfn main() { }\n",
+    );
+    let outer = first_param_record(&nested);
+    assert_eq!(outer.size, 32);
+    let offsets: Vec<(&str, u32)> = outer
+        .fields
+        .iter()
+        .map(|field| (field.name, field.offset))
+        .collect();
+    assert_eq!(offsets, vec![("tag", 0), ("inner", 8), ("n", 24)]);
+    assert_eq!(
+        outer.sample,
+        "Outer(tag: false, inner: Inner(a: 0, b: 0), n: 0)"
+    );
+    assert!(matches!(outer.fields[1].ty, HType::Record(_)));
+
+    // Trailing commas are accepted in the field list (RFC 0007 REQ-006).
+    assert!(checked_m2("record Point { x: Int, y: Int, }\nfn main() { }\n").is_ok());
+
+    // The M1 control rejects a record declaration as syntax at `record`.
+    let d = checked("record Point { x: Int }\nfn main() { }\n")
+        .expect_err("M1 should reject a record declaration");
+    assert_eq!(d.code, codes::E0201);
+    assert!(d.message.contains("starting with `fn`"), "{}", d.message);
+}
+
+// M2 step 05: record declarations share the top-level name namespace with
+// functions (E1010), fields must be unique (E1012), field types must resolve
+// to `Int`, `Bool` or a declared record (E1011), and `main` is still
+// required. Each rejection is located at the offending token.
+#[test]
+fn m2_record_declaration_errors_are_reported() {
+    let d = err_m2("record P { x: Int }\nrecord P { y: Int }\nfn main() { }\n");
+    assert_eq!(d.code, codes::E1010, "{}", d.help);
+    assert_eq!(d.location, Location::new(2, 8));
+    assert!(
+        d.message.contains("`P` is declared more than once"),
+        "{}",
+        d.message
+    );
+
+    // A record and a function that share a name report at the later one.
+    let d = err_m2("record f { x: Int }\nfn f() { }\nfn main() { }\n");
+    assert_eq!(d.code, codes::E1010, "{}", d.help);
+    assert_eq!(d.location, Location::new(2, 4));
+    let d = err_m2("fn f() { }\nrecord f { x: Int }\nfn main() { }\n");
+    assert_eq!(d.code, codes::E1010, "{}", d.help);
+    assert_eq!(d.location, Location::new(2, 8));
+
+    let d = err_m2("record P {\n    x: Int,\n    x: Bool,\n}\nfn main() { }\n");
+    assert_eq!(d.code, codes::E1012, "{}", d.help);
+    assert_eq!(d.location, Location::new(3, 5));
+    assert!(
+        d.message.contains("field `x` is declared more than once"),
+        "{}",
+        d.message
+    );
+
+    let d = err_m2("record P { x: Missing }\nfn main() { }\n");
+    assert_eq!(d.code, codes::E1011, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 15));
+    assert_eq!(d.message, "unknown type `Missing`");
+    assert!(
+        d.help.contains("declare a record named `Missing`"),
+        "{}",
+        d.help
+    );
+
+    let d = err_m2("fn f() { }\nrecord P { x: f }\nfn main() { }\n");
+    assert_eq!(d.code, codes::E1011, "{}", d.help);
+    assert_eq!(d.message, "`f` is a function, not a type");
+
+    // Signature and annotation types resolve the same way, and a record
+    // named `main` does not satisfy the entry-point requirement.
+    let d = err_m2("fn f(p: Missing) { }\nfn main() { }\n");
+    assert_eq!(d.code, codes::E1011, "{}", d.help);
+    let d = err_m2("fn f() -> Missing { }\nfn main() { }\n");
+    assert_eq!(d.code, codes::E1011, "{}", d.help);
+    let d = err_m2("fn main() { let x: Missing = 1; }\n");
+    assert_eq!(d.code, codes::E1011, "{}", d.help);
+    let d = err_m2("record main { x: Int }\n");
+    assert_eq!(d.code, codes::E1005, "{}", d.help);
+}
+
+// M2 step 05: a record value stores its fields inline, so a record that
+// contains itself directly or through other records is rejected at the
+// field type that closes the cycle (E1013), with the whole type path.
+#[test]
+fn m2_record_cycles_are_rejected() {
+    let d = err_m2("record A { a: A }\nfn main() { }\n");
+    assert_eq!(d.code, codes::E1013, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 15));
+    assert_eq!(d.message, "recursive record layout: `A` -> `A`");
+    assert!(d.help.contains("non-recursive type"), "{}", d.help);
+
+    let d = err_m2("record A { b: B }\nrecord B { a: A }\nfn main() { }\n");
+    assert_eq!(d.code, codes::E1013, "{}", d.help);
+    assert_eq!(d.location, Location::new(2, 15));
+    assert_eq!(d.message, "recursive record layout: `A` -> `B` -> `A`");
+
+    let d = err_m2("record A { b: B }\nrecord B { c: C }\nrecord C { a: A }\nfn main() { }\n");
+    assert_eq!(d.code, codes::E1013, "{}", d.help);
+    assert_eq!(d.location, Location::new(3, 15));
+    assert_eq!(
+        d.message,
+        "recursive record layout: `A` -> `B` -> `C` -> `A`"
+    );
+
+    // The M1 control rejects the same source as syntax, not as a cycle.
+    let d = checked("record A { a: A }\nfn main() { }\n")
+        .expect_err("M1 should reject a record declaration");
+    assert_eq!(d.code, codes::E0201);
+}
+
+// M2 step 05: the checker enforces the implementation limits before
+// allocating a record's expanded layout: at most 1024 fields per record and
+// at most 65536 bytes per inline value (E1014), at the first excess field or
+// at the record type.
+#[test]
+fn m2_record_field_limit_is_enforced() {
+    let mut accepted = many_int_fields("Big", MAX_RECORD_FIELDS);
+    accepted.push_str("fn take(b: Big) { }\nfn main() { }\n");
+    let program = ok_m2(&accepted);
+    let record = first_param_record(&program);
+    assert_eq!(record.fields.len(), MAX_RECORD_FIELDS);
+    assert_eq!(record.size, (MAX_RECORD_FIELDS as u32) * 8);
+
+    let mut rejected = many_int_fields("Big", MAX_RECORD_FIELDS + 1);
+    rejected.push_str("fn main() { }\n");
+    let d = err_m2(&rejected);
+    assert_eq!(d.code, codes::E1014, "{}", d.help);
+    // The first excess field is the 1025th, on line 1026 at column 5.
+    assert_eq!(d.location, Location::new(1026, 5));
+    assert!(d.message.contains("more than 1024 fields"), "{}", d.message);
+    assert!(d.help.contains("remove fields from `Big`"), "{}", d.help);
+}
+
+#[test]
+fn m2_record_size_limit_is_enforced() {
+    let mut row = many_int_fields("Row", MAX_RECORD_FIELDS);
+    let mut grid = String::new();
+    for index in 0..8 {
+        grid.push_str(&format!("    r{index}: Row,\n"));
+    }
+    row.push_str(&format!(
+        "record Grid {{\n{grid}}}\nfn take(g: Grid) {{ }}\nfn main() {{ }}\n"
+    ));
+    let program = ok_m2(&row);
+    let record = first_param_record(&program);
+    assert_eq!(record.size, MAX_INLINE_BYTES);
+    let offsets: Vec<u32> = record.fields.iter().map(|field| field.offset).collect();
+    assert_eq!(
+        offsets,
+        vec![0, 8192, 16384, 24576, 32768, 40960, 49152, 57344]
+    );
+
+    let mut oversized = many_int_fields("Row", MAX_RECORD_FIELDS);
+    let mut grid = String::new();
+    for index in 0..9 {
+        grid.push_str(&format!("    r{index}: Row,\n"));
+    }
+    oversized.push_str(&format!("record Grid {{\n{grid}}}\nfn main() {{ }}\n"));
+    let d = err_m2(&oversized);
+    assert_eq!(d.code, codes::E1014, "{}", d.help);
+    // The 1024-field `Row` declaration and its closing brace occupy 1026
+    // lines, so `record Grid {` is on line 1027 and the name starts at 8.
+    assert_eq!(d.location, Location::new(1027, 8));
+    assert!(
+        d.message
+            .contains("needs 73728 bytes, more than the 65536-byte inline value limit"),
+        "{}",
+        d.message
+    );
+    assert!(d.help.contains("within 65536 bytes"), "{}", d.help);
+}
+
+// M2 step 05, RFC 0006 REQ-001: a record is built by naming its fields in
+// declaration order. Missing (E1115), out-of-order (E1116), unknown (E1117)
+// and repeated (E1118) fields are rejected, positional arguments on a record
+// and named fields on a function are E1120, and a same-shaped record with
+// another name is a type mismatch (E1101).
+#[test]
+fn m2_record_construction_checks_fields() {
+    assert!(
+        checked_m2(
+            "record Inner { a: Int, b: Int }\nrecord Outer { tag: Bool, inner: Inner, n: Int }\nfn main() {\n    let o = Outer(tag: true, inner: Inner(a: 1, b: 2), n: 3,);\n    print(o.inner.b);\n}\n",
+        )
+        .is_ok()
+    );
+
+    let d = err_m2("record Point { x: Int, y: Bool }\nfn main() {\n    let p = Point(x: 1);\n}\n");
+    assert_eq!(d.code, codes::E1115, "{}", d.help);
+    assert_eq!(d.location, Location::new(3, 23));
+    assert_eq!(d.message, "missing field `y` in `Point`");
+    assert!(
+        d.help.contains("add `y: false` before the closing `)`"),
+        "{}",
+        d.help
+    );
+
+    let d = err_m2("record Point { x: Int, y: Bool }\nfn main() {\n    let p = Point();\n}\n");
+    assert_eq!(d.code, codes::E1115, "{}", d.help);
+    assert_eq!(d.location, Location::new(3, 19));
+    assert_eq!(d.message, "missing fields `x` and `y` in `Point`");
+    assert!(d.help.contains("add `x: 0, y: false`"), "{}", d.help);
+
+    let d = err_m2(
+        "record Point { x: Int, y: Bool }\nfn main() {\n    let p = Point(y: false, x: 1);\n}\n",
+    );
+    assert_eq!(d.code, codes::E1116, "{}", d.help);
+    assert_eq!(d.location, Location::new(3, 19));
+    assert!(
+        d.message
+            .contains("field `y` is out of order in `Point`: expected `x`"),
+        "{}",
+        d.message
+    );
+    assert!(
+        d.help.contains("declaration order `x` and `y`"),
+        "{}",
+        d.help
+    );
+
+    let d = err_m2("record Point { x: Int }\nfn main() {\n    let p = Point(x: 1, z: 2);\n}\n");
+    assert_eq!(d.code, codes::E1117, "{}", d.help);
+    assert_eq!(d.location, Location::new(3, 25));
+    assert_eq!(d.message, "record `Point` has no field `z`");
+
+    let d = err_m2("record Point { x: Int }\nfn main() {\n    let p = Point(x: 1, x: 2);\n}\n");
+    assert_eq!(d.code, codes::E1118, "{}", d.help);
+    assert_eq!(d.location, Location::new(3, 25));
+    assert!(
+        d.message.contains("field `x` is given more than once"),
+        "{}",
+        d.message
+    );
+
+    let d =
+        err_m2("record Point { x: Int, y: Bool }\nfn main() {\n    let p = Point(1, false);\n}\n");
+    assert_eq!(d.code, codes::E1120, "{}", d.help);
+    assert_eq!(d.location, Location::new(3, 19));
+    assert!(
+        d.help.contains("such as `Point(x: 0, y: false)`"),
+        "{}",
+        d.help
+    );
+
+    let d = err_m2("fn f(x: Int) { }\nfn main() {\n    f(x: 1);\n}\n");
+    assert_eq!(d.code, codes::E1120, "{}", d.help);
+    assert_eq!(d.location, Location::new(3, 7));
+    assert!(
+        d.message
+            .contains("function `f` takes positional arguments"),
+        "{}",
+        d.message
+    );
+    assert!(d.help.contains("such as `f(0)`"), "{}", d.help);
+
+    // Each field value is checked against its declared type in written
+    // order, and the record name is nominal: a same-shaped record with
+    // another name is a type mismatch.
+    let d = err_m2(
+        "record Point { x: Int, y: Bool }\nfn main() {\n    let p = Point(x: false, y: 1);\n}\n",
+    );
+    assert_eq!(d.code, codes::E1101, "{}", d.help);
+    assert_eq!(d.location, Location::new(3, 22));
+    let d = err_m2(
+        "record A { x: Int }\nrecord B { x: Int }\nfn take(a: A) { }\nfn main() {\n    take(B(x: 1));\n}\n",
+    );
+    assert_eq!(d.code, codes::E1101, "{}", d.help);
+    assert_eq!(d.message, "type mismatch: expected `A`, found `B`");
+}
+
+// M2 step 05: field projections resolve by the receiver's nominal type
+// (E1117 unknown field, E1119 non-record base), `print` rejects a record
+// (E1108, reachable for the first time under M2), and a discarded record is
+// E1112 with no print suggestion.
+#[test]
+fn m2_record_field_access_and_print_are_checked() {
+    let program = ok_m2(
+        "record Point { x: Int, y: Bool }\nfn main() {\n    let p = Point(x: 1, y: false);\n    print(p.x);\n    print(p.y);\n    discard p;\n}\n",
+    );
+    // The projection lowers to a field read with the field's offset.
+    let hir::Stmt::Expr(print) = &program.functions[0].body.statements[1] else {
+        panic!("expected the first print statement");
+    };
+    let hir::ExprKind::Print { args } = &print.kind else {
+        panic!("expected a print expression");
+    };
+    let hir::PrintArg::Expr(value) = &args[0] else {
+        panic!("expected a printed expression");
+    };
+    assert!(matches!(value.kind, hir::ExprKind::Field { offset: 0, .. }));
+    assert_eq!(value.ty, HType::Int);
+
+    let d = err_m2(
+        "record Point { x: Int }\nfn main() {\n    let p = Point(x: 1);\n    print(p.z);\n}\n",
+    );
+    assert_eq!(d.code, codes::E1117, "{}", d.help);
+    assert_eq!(d.location, Location::new(4, 13));
+    assert!(
+        d.help.contains("read one of the fields of `Point`"),
+        "{}",
+        d.help
+    );
+
+    let d = err_m2("fn main() {\n    let n = 1;\n    print(n.x);\n}\n");
+    assert_eq!(d.code, codes::E1119, "{}", d.help);
+    assert_eq!(d.location, Location::new(3, 13));
+    assert_eq!(
+        d.message,
+        "cannot read field `x` from a value of type `Int`"
+    );
+
+    let d = err_m2(
+        "record Point { x: Int }\nfn main() {\n    let p = Point(x: 1);\n    print(p);\n}\n",
+    );
+    assert_eq!(d.code, codes::E1108, "{}", d.help);
+    assert_eq!(d.location, Location::new(4, 11));
+    assert!(d.message.contains("found `Point`"), "{}", d.message);
+    assert!(
+        d.help.contains("print a field of the record separately"),
+        "{}",
+        d.help
+    );
+
+    // A call statement whose result is a record is discarded implicitly;
+    // the help must not suggest `print` for a record.
+    let d = err_m2(
+        "record Point { x: Int }\nfn make() -> Point { Point(x: 1) }\nfn main() {\n    make();\n}\n",
+    );
+    assert_eq!(d.code, codes::E1112, "{}", d.help);
+    assert_eq!(d.location, Location::new(4, 5));
+    assert!(
+        !d.help.contains("print"),
+        "a record cannot be printed: {}",
+        d.help
+    );
+    assert!(d.help.contains("discard expr;"), "{}", d.help);
+    // A discarded block tail that is a record is also E1112 without `print`.
+    let d =
+        err_m2("record Point { x: Int }\nfn main() {\n    let p = Point(x: 1);\n    { p }\n}\n");
+    assert_eq!(d.code, codes::E1112, "{}", d.help);
+    assert!(!d.help.contains("print"), "{}", d.help);
+}
+
+// M2 step 05: records have no automatic operators or equality (E1104), a
+// record cannot be a condition (E1102), and a record type name is not a
+// value (E1121).
+#[test]
+fn m2_record_operators_and_type_names_are_checked() {
+    let d = err_m2(
+        "record Point { x: Int }\nfn main() {\n    let p = Point(x: 1);\n    let q = p == p;\n}\n",
+    );
+    assert_eq!(d.code, codes::E1104, "{}", d.help);
+    assert_eq!(d.location, Location::new(4, 15));
+    assert!(
+        d.help.contains("compare a field of each record"),
+        "{}",
+        d.help
+    );
+
+    let d = err_m2(
+        "record Point { x: Int }\nfn main() {\n    let p = Point(x: 1);\n    let n = p + 1;\n}\n",
+    );
+    assert_eq!(d.code, codes::E1104, "{}", d.help);
+    assert!(
+        d.help
+            .contains("replace the `Point` operand with an `Int` expression"),
+        "{}",
+        d.help
+    );
+
+    let d = err_m2(
+        "record Point { x: Int }\nfn main() {\n    let p = Point(x: 1);\n    let n = -p;\n}\n",
+    );
+    assert_eq!(d.code, codes::E1104, "{}", d.help);
+    assert!(d.help.contains("change the operand to `Int`"), "{}", d.help);
+
+    let d =
+        err_m2("record Point { x: Int }\nfn main() {\n    let p = Point(x: 1);\n    if p { }\n}\n");
+    assert_eq!(d.code, codes::E1102, "{}", d.help);
+    assert_eq!(
+        d.message,
+        "`if` condition must have type `Bool`, found `Point`"
+    );
+
+    let d = err_m2("record Point { x: Int }\nfn main() {\n    let p = Point;\n}\n");
+    assert_eq!(d.code, codes::E1121, "{}", d.help);
+    assert_eq!(d.location, Location::new(3, 13));
+    assert!(d.help.contains("such as `Point(x: 0)`"), "{}", d.help);
+
+    // A record returned from a function supplies the sample of that type in
+    // the missing-value help (E1107).
+    let d = err_m2(
+        "record Point { x: Int }\nfn f(b: Bool) -> Point { if b { return; } Point(x: 1) }\nfn main() { }\n",
+    );
+    assert_eq!(d.code, codes::E1107, "{}", d.help);
+    assert!(d.help.contains("`return Point(x: 0);`"), "{}", d.help);
+}
+
+// M2 step 05, RFC 0006 REQ-007: a scalar-only record is copyable. A `let`
+// copies the initializer into the binding's own storage, a whole-record
+// assignment replaces the binding's bytes, a record `if` joins two record
+// values, and a same-shaped branch is E1114. Fields stay read-only: an
+// assignment to a field is rejected as syntax.
+#[test]
+fn m2_record_values_copy_and_assign_as_a_whole() {
+    let program = ok_m2(
+        "record Point { x: Int, y: Bool }\nfn main() {\n    let mut p = Point(x: 1, y: false);\n    let q = p;\n    p = Point(x: 2, y: true);\n    print(q.x);\n    print(p.x);\n}\n",
+    );
+    let hir::Stmt::Let { init, .. } = &program.functions[0].body.statements[1] else {
+        panic!("expected the copied binding");
+    };
+    assert!(matches!(init.kind, hir::ExprKind::Var(0)));
+    assert!(matches!(
+        program.functions[0].body.statements[2],
+        hir::Stmt::Assign { slot: 0, .. }
+    ));
+
+    // A value `if` over two records of the same type joins them.
+    assert!(
+        checked_m2(
+            "record Point { x: Int }\nfn main() {\n    let p = if true { Point(x: 1) } else { Point(x: 2) };\n    print(p.x);\n}\n",
+        )
+        .is_ok()
+    );
+    let d = err_m2(
+        "record Point { x: Int }\nrecord Other { x: Int }\nfn main() {\n    let p = if true { Point(x: 1) } else { Other(x: 2) };\n}\n",
+    );
+    assert_eq!(d.code, codes::E1114, "{}", d.help);
+    assert!(
+        d.message.contains("`Other`, expected `Point`"),
+        "{}",
+        d.message
+    );
+
+    // Fields are read-only projections: a field assignment is not grammar.
+    let d = err_m2(
+        "record Point { x: Int }\nfn main() {\n    let mut p = Point(x: 1);\n    p.x = 2;\n}\n",
+    );
+    assert_eq!(d.code, codes::E0201, "{}", d.help);
+
+    // An immutable binding and a parameter cannot be reassigned.
+    let d = err_m2(
+        "record Point { x: Int }\nfn main() {\n    let p = Point(x: 1);\n    p = Point(x: 2);\n}\n",
+    );
+    assert_eq!(d.code, codes::E1106, "{}", d.help);
+    let d = err_m2(
+        "record Point { x: Int }\nfn f(p: Point) {\n    p = Point(x: 2);\n}\nfn main() { }\n",
+    );
+    assert_eq!(d.code, codes::E1106, "{}", d.help);
 }

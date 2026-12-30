@@ -688,6 +688,110 @@ fn edition_option_selects_a_profile() {
         grouped_m1.err()
     );
     assert!(!dir.join("grouped.out").exists());
+
+    // The edition reaches the record rule too (RFC 0006 REQ-001): under M2
+    // a record declaration, named construction and field projection build
+    // and run, while M1 rejects the declaration as syntax and rejects
+    // field projection with E0101 at the dot. M2 rejects a missing field
+    // with E1115 and a same-shaped impostor with E1101.
+    let records = write_source(
+        &dir,
+        "records.rf",
+        concat!(
+            "record Pair { left: Int, right: Int }\n",
+            "fn swap(p: Pair) -> Pair { Pair(left: p.right, right: p.left) }\n",
+            "fn main() {\n",
+            "    let p = Pair(left: 3, right: 4);\n",
+            "    let q = swap(p);\n",
+            "    print(q.left);\n",
+            "    print(p.left);\n",
+            "}\n",
+        ),
+    );
+    let records_m2 = reef(
+        &dir,
+        &["build", &records, "--edition=m2", "-o", "records.out"],
+    );
+    if supported() {
+        assert_eq!(
+            records_m2.status,
+            0,
+            "M2 should build the record program: {}",
+            records_m2.err()
+        );
+        assert_eq!(records_m2.out(), "");
+        assert_eq!(records_m2.err(), "");
+        assert_eq!(run_program(&dir.join("records.out")).out(), "4\n3\n");
+    } else {
+        assert_driver_error(&records_m2, "unsupported host");
+    }
+    fs::remove_file(dir.join("records.out")).ok();
+    let records_m1 = reef(&dir, &["build", &records, "-o", "records.out"]);
+    assert_eq!(records_m1.status, 1, "M1 should reject the record program");
+    assert!(
+        records_m1.err().contains("error[E0101]"),
+        "{}",
+        records_m1.err()
+    );
+    assert!(!dir.join("records.out").exists());
+    let record_only_m1 = write_source(
+        &dir,
+        "record_only.rf",
+        "record Point { x: Int }\nfn main() { }\n",
+    );
+    let record_only_run = reef(&dir, &["build", &record_only_m1, "-o", "record_only.out"]);
+    assert_eq!(record_only_run.status, 1, "M1 should reject record syntax");
+    assert!(
+        record_only_run.err().contains("error[E0201]"),
+        "{}",
+        record_only_run.err()
+    );
+
+    let dot_m1 = write_source(
+        &dir,
+        "dot.rf",
+        "fn main() {\n    let p = 1;\n    print(p.x);\n}\n",
+    );
+    let dot_m1_run = reef(&dir, &["build", &dot_m1, "-o", "dot.out"]);
+    assert_eq!(dot_m1_run.status, 1, "M1 should reject the dot token");
+    assert!(
+        dot_m1_run.err().contains("error[E0101]"),
+        "{}",
+        dot_m1_run.err()
+    );
+
+    let missing_field = write_source(
+        &dir,
+        "missing_field.rf",
+        "record Point { x: Int, y: Int }\nfn main() { let p = Point(x: 1); }\n",
+    );
+    let missing_field_m2 = reef(
+        &dir,
+        &[
+            "build",
+            &missing_field,
+            "--edition=m2",
+            "-o",
+            "missing_field.out",
+        ],
+    );
+    assert_eq!(
+        missing_field_m2.status, 1,
+        "M2 should reject a missing record field"
+    );
+    assert!(
+        missing_field_m2.err().contains("error[E1115]"),
+        "{}",
+        missing_field_m2.err()
+    );
+    assert!(
+        missing_field_m2
+            .err()
+            .contains("missing field `y` in `Point`"),
+        "{}",
+        missing_field_m2.err()
+    );
+    assert!(!dir.join("missing_field.out").exists());
 }
 
 /// Asserts that `run` built `output` successfully: on the supported host the

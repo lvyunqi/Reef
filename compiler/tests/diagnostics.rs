@@ -2749,19 +2749,19 @@ fn phase_order_decides_the_first_error() {
 // REQ-072, REQ-079: every code in the registry is exercised by at least one
 // case, and no case reports a code outside the registry.
 //
-// `E1108` is the one exception. It applies to a `print` argument that is
-// neither a string literal, an `Int`, nor a `Bool`. In M1 every expression
-// has one of the three types `Int`, `Bool`, or unit, so the only way to
-// reach that check is a unit argument, which the type checker reports as
-// `E1105` before `E1108` can fire. The check also rejects `print` and string
-// literals in argument position as `E1111` and `E1109`. `E1108` therefore
-// stays in the registry for future types but is unreachable in M1; this gap
-// is recorded in `docs/spec/conformance.md`.
+// `E1108` applies to a `print` argument that is neither a string literal,
+// an `Int`, nor a `Bool`. In M1 every expression has one of the three types
+// `Int`, `Bool`, or unit, so the only way to reach that check is a unit
+// argument, which the type checker reports as `E1105` before `E1108` can
+// fire; `E1108` stays unreachable in M1 (recorded in
+// `docs/spec/conformance.md`). Under the M2 edition a record value reaches
+// it, and the M2 cases below exercise it together with the record
+// diagnostics `E1010` to `E1014` and `E1115` to `E1121`.
 
 #[test]
 fn every_registered_code_is_exercised() {
     let registry: &[&str] = codes::ALL;
-    assert_eq!(registry.len(), 34, "the registry has 34 codes");
+    assert_eq!(registry.len(), 46, "the registry has 46 codes");
     let unique: HashSet<&str> = registry.iter().copied().collect();
     assert_eq!(unique.len(), registry.len(), "registry codes are unique");
     // The documented registry table in diagnostics.md must list exactly the
@@ -2784,8 +2784,8 @@ fn every_registered_code_is_exercised() {
     }
     assert_eq!(
         documented.len(),
-        34,
-        "diagnostics.md should document 34 codes: {documented:?}"
+        46,
+        "diagnostics.md should document 46 codes: {documented:?}"
     );
     let documented: HashSet<&str> = documented.into_iter().collect();
     let defined: HashSet<&str> = registry.iter().copied().collect();
@@ -2797,14 +2797,22 @@ fn every_registered_code_is_exercised() {
     // instead of the corpus table: their sources are generated from the
     // compiler's limits, which are not `const` data the table can hold.
     // `E0206`, `E1009`, `E1112`, `E1113` and `E1114` are M2-edition codes
-    // that the M1 corpus cannot hold either. Build those generated programs with
-    // the real binary and record the code each reported, so deleting any test
-    // fails this coverage check instead of passing on a hand-inserted constant.
+    // that the M1 corpus cannot hold either, as are the record codes
+    // `E1010` to `E1014` and `E1115` to `E1121` and the M2 `E1108` case.
+    // Build those generated programs with the real binary and record the
+    // code each reported, so deleting any test fails this coverage check
+    // instead of passing on a hand-inserted constant.
     let mut covered: HashSet<String> = CASES.iter().map(|case| case.code.to_string()).collect();
     let dynamic_dir = TempDir::new("diag-dynamic-codes");
     let limit = reef::sema::MAX_FUNCTION_PARAMETERS as usize;
     let params: Vec<String> = (0..=limit).map(|i| format!("p{i}: Int")).collect();
     let over_params = format!("fn f({}) {{ }}\nfn main() {{ }}\n", params.join(", "));
+    let record_limit = reef::sema::MAX_RECORD_FIELDS;
+    let record_fields: Vec<String> = (0..=record_limit).map(|i| format!("f{i}: Int")).collect();
+    let over_fields = format!(
+        "record Big {{ {} }}\nfn main() {{ }}\n",
+        record_fields.join(", ")
+    );
     for (name, source, args) in [
         (
             "nesting.rf",
@@ -2841,6 +2849,119 @@ fn every_registered_code_is_exercised() {
             "fn main() { let x = if true { 1 } else { false }; }\n".to_string(),
             &["build", "if_branch_type.rf", "--edition=m2", "-o", "prog"][..],
         ),
+        (
+            "record_duplicate.rf",
+            "record P { x: Int }\nrecord P { y: Int }\nfn main() { }\n".to_string(),
+            &["build", "record_duplicate.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "record_unknown_type.rf",
+            "record P { x: Missing }\nfn main() { }\n".to_string(),
+            &[
+                "build",
+                "record_unknown_type.rf",
+                "--edition=m2",
+                "-o",
+                "prog",
+            ][..],
+        ),
+        (
+            "record_duplicate_field.rf",
+            "record P { x: Int, x: Bool }\nfn main() { }\n".to_string(),
+            &[
+                "build",
+                "record_duplicate_field.rf",
+                "--edition=m2",
+                "-o",
+                "prog",
+            ][..],
+        ),
+        (
+            "record_cycle.rf",
+            "record P { p: P }\nfn main() { }\n".to_string(),
+            &["build", "record_cycle.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "record_limit.rf",
+            over_fields,
+            &["build", "record_limit.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "record_missing_field.rf",
+            "record P { x: Int }\nfn main() { let p = P(); }\n".to_string(),
+            &[
+                "build",
+                "record_missing_field.rf",
+                "--edition=m2",
+                "-o",
+                "prog",
+            ][..],
+        ),
+        (
+            "record_field_order.rf",
+            "record P { x: Int, y: Int }\nfn main() { let p = P(y: 1, x: 2); }\n".to_string(),
+            &[
+                "build",
+                "record_field_order.rf",
+                "--edition=m2",
+                "-o",
+                "prog",
+            ][..],
+        ),
+        (
+            "record_unknown_field.rf",
+            "record P { x: Int }\nfn main() { let p = P(x: 1, z: 2); }\n".to_string(),
+            &[
+                "build",
+                "record_unknown_field.rf",
+                "--edition=m2",
+                "-o",
+                "prog",
+            ][..],
+        ),
+        (
+            "record_duplicate_init.rf",
+            "record P { x: Int }\nfn main() { let p = P(x: 1, x: 2); }\n".to_string(),
+            &[
+                "build",
+                "record_duplicate_init.rf",
+                "--edition=m2",
+                "-o",
+                "prog",
+            ][..],
+        ),
+        (
+            "record_non_record_field.rf",
+            "fn main() { let n = 1; let x = n.x; }\n".to_string(),
+            &[
+                "build",
+                "record_non_record_field.rf",
+                "--edition=m2",
+                "-o",
+                "prog",
+            ][..],
+        ),
+        (
+            "record_positional.rf",
+            "record P { x: Int }\nfn main() { let p = P(1); }\n".to_string(),
+            &[
+                "build",
+                "record_positional.rf",
+                "--edition=m2",
+                "-o",
+                "prog",
+            ][..],
+        ),
+        (
+            "record_as_value.rf",
+            "record P { x: Int }\nfn main() { let p = P; }\n".to_string(),
+            &["build", "record_as_value.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "record_print.rf",
+            "record P { x: Int }\nfn main() { let p = P(x: 1); print(p); }\n".to_string(),
+            &["build", "record_print.rf", "--edition=m2", "-o", "prog"][..],
+        ),
     ] {
         write_source(&dynamic_dir, name, &source);
         let run = reef(&dynamic_dir, args);
@@ -2855,14 +2976,10 @@ fn every_registered_code_is_exercised() {
             "{name} reported {code}, already covered by a corpus case"
         );
     }
-    let expected: HashSet<String> = registry
-        .iter()
-        .map(|code| code.to_string())
-        .filter(|code| code != codes::E1108)
-        .collect();
+    let expected: HashSet<String> = registry.iter().map(|code| code.to_string()).collect();
     assert_eq!(
         covered, expected,
-        "the exercised codes should be the registry minus the unreachable E1108"
+        "every registered code should be exercised by a corpus or M2 case"
     );
     let mut names = HashSet::new();
     for case in CASES {

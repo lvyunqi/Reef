@@ -71,6 +71,18 @@ diagnostic_codes! {
     /// A `let` declares a name already bound in the same block or shadows a
     /// parameter (M2 edition).
     E1009,
+    /// A record declaration reuses a name already declared by another record
+    /// or function (M2 edition).
+    E1010,
+    /// A written type name is not a declared record type (M2 edition).
+    E1011,
+    /// A record declaration names the same field twice (M2 edition).
+    E1012,
+    /// A record layout contains itself through its fields (M2 edition).
+    E1013,
+    /// A record declaration or layout exceeds an implementation limit (M2
+    /// edition).
+    E1014,
     /// Type mismatch where a value of a specific type is expected.
     E1101,
     /// `if` or `while` condition is not `Bool`.
@@ -106,6 +118,25 @@ diagnostic_codes! {
     /// An `if` branch produces a different type from the other value-producing
     /// branches (M2 edition).
     E1114,
+    /// A record constructor omits one or more declared fields (M2 edition).
+    E1115,
+    /// A record constructor writes a declared field out of declaration order
+    /// (M2 edition).
+    E1116,
+    /// A constructor or field projection names a field the record does not
+    /// declare (M2 edition).
+    E1117,
+    /// A record constructor gives the same field more than once (M2 edition).
+    E1118,
+    /// A field projection is applied to a value that is not a record (M2
+    /// edition).
+    E1119,
+    /// A record constructor takes positional arguments, or a function call
+    /// takes named fields (M2 edition).
+    E1120,
+    /// A record type name is used as a value or assignment target (M2
+    /// edition).
+    E1121,
 }
 
 /// A one-based source location. Line and column count Unicode scalar values.

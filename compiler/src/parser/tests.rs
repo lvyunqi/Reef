@@ -1,5 +1,5 @@
 use super::*;
-use crate::lexer::lex;
+use crate::lexer::{lex, lex_with_edition};
 
 fn parse_ok(source: &str) -> Program {
     let tokens = lex(source).expect("source should lex");
@@ -13,14 +13,14 @@ fn parse_err(source: &str) -> Diagnostic {
 
 /// Parses `source` under the M2 edition, without running the checker.
 fn parse_m2(source: &str) -> Result<Program, Diagnostic> {
-    let tokens = lex(source).expect("source should lex");
+    let tokens = lex_with_edition(source, Edition::M2).expect("source should lex");
     parse_with_edition(&tokens, Edition::M2)
 }
 
 /// Parses and checks `source` under the M2 edition, returning the first
 /// error when it is rejected.
 fn m2_error(source: &str) -> Option<Diagnostic> {
-    let tokens = match lex(source) {
+    let tokens = match lex_with_edition(source, Edition::M2) {
         Ok(tokens) => tokens,
         Err(diagnostic) => return Some(diagnostic),
     };
@@ -84,6 +84,14 @@ fn show(expr: &Expr) -> String {
             format!("({})", parts.join(", "))
         }
         ExprKind::Block(body) => format!("{{ {} }}", show_tail(body)),
+        ExprKind::Construct { name, fields, .. } => {
+            let shown: Vec<String> = fields
+                .iter()
+                .map(|field| format!("{}: {}", field.name, show(&field.value)))
+                .collect();
+            format!("{name}({})", shown.join(","))
+        }
+        ExprKind::Field { base, name, .. } => format!("{}.{}", show(base), name),
     }
 }
 
@@ -5486,4 +5494,153 @@ fn m2_edition_grouping_preserves_statement_validity() {
             d.help
         );
     }
+}
+
+// M2 step 05: `record Name { field: Type, ... }` is a top-level declaration
+// under the M2 edition, with one trailing comma allowed in the field list
+// (RFC 0007 REQ-006). `record` is a reserved word there, while the M1
+// edition keeps it an ordinary identifier and rejects the declaration as
+// syntax.
+#[test]
+fn m2_edition_parses_record_declarations() {
+    let program =
+        parse_m2("record Point { x: Int, y: Bool, }\nrecord Wrap { p: Point }\nfn main() { }\n")
+            .expect("M2 should parse record declarations");
+    assert_eq!(program.records.len(), 2);
+    let point = &program.records[0];
+    assert_eq!(point.name, "Point");
+    assert_eq!(point.name_loc, Location::new(1, 8));
+    let fields: Vec<(&str, Type)> = point
+        .fields
+        .iter()
+        .map(|field| (field.name.as_str(), field.ty))
+        .collect();
+    assert_eq!(fields, vec![("x", Type::Int), ("y", Type::Bool)]);
+    assert_eq!(point.fields[1].name_loc, Location::new(1, 24));
+    let wrap = &program.records[1];
+    assert_eq!(
+        wrap.fields[0].ty,
+        Type::Record("Point", Location::new(2, 18))
+    );
+    assert_eq!(wrap.fields[0].ty.name(), "Point");
+
+    // An empty field list, a missing type and a non-name are syntax errors.
+    for source in [
+        "record P { }\nfn main() { }",
+        "record P { x: }\nfn main() { }",
+        "record P { x: Int\nfn main() { }",
+        "record print { x: Int }\nfn main() { }",
+    ] {
+        let d = parse_m2(source).expect_err("M2 should reject the record syntax");
+        assert_eq!(d.code, codes::E0201, "{source:?}: {}", d.message);
+    }
+
+    // `record` is reserved under M2 and an ordinary name under M1.
+    for source in [
+        "fn record() { }\nfn main() { }",
+        "fn main() { let record = 1; }",
+        "fn main() { let record: Int = 1; }",
+        "fn f(record: Int) { }\nfn main() { }",
+        "record record { x: Int }\nfn main() { }",
+        "fn main() { let x = record; }",
+    ] {
+        let d = parse_m2(source).expect_err("M2 should reserve `record`");
+        assert_eq!(d.code, codes::E0201, "{source:?}: {}", d.message);
+        assert!(
+            d.message.contains("reserved word `record`"),
+            "{source:?}: {}",
+            d.message
+        );
+    }
+    assert_eq!(
+        parse_ok("fn record() -> Int { 1 }\nfn main() { print(record()); }")
+            .functions
+            .len(),
+        2
+    );
+
+    // The M1 control rejects a record declaration as a top-level syntax
+    // error at `record`.
+    let d = parse_err("record Point { x: Int }\nfn main() { }");
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(d.location, Location::new(1, 1));
+    assert_eq!(
+        d.message,
+        "expected a function definition starting with `fn`, found identifier `record`"
+    );
+}
+
+// M2 step 05: a named list starts with `id :` and parses as a record
+// construction; `.field` is a postfix projection binding tighter than unary
+// and binary operators, and chains left to right. The M1 edition keeps `.`
+// an unexpected character and rejects the named list at its colon.
+#[test]
+fn m2_edition_parses_record_construction_and_fields() {
+    let program = parse_m2("fn main() {\n    let p = Point(x: 1, y: false,);\n    p.x\n}\n")
+        .expect("M2 should parse a record constructor");
+    let main = &program.functions[0];
+    let Stmt::Let { init, .. } = &main.body.statements[0] else {
+        panic!("expected a let statement");
+    };
+    let ExprKind::Construct {
+        name,
+        fields,
+        close_loc,
+        ..
+    } = &init.kind
+    else {
+        panic!("expected a record construction: {init:?}");
+    };
+    assert_eq!(name, "Point");
+    assert_eq!(close_loc, &Location::new(2, 34));
+    let shown: Vec<String> = fields
+        .iter()
+        .map(|field| format!("{}: {}", field.name, show(&field.value)))
+        .collect();
+    assert_eq!(shown, vec!["x: 1", "y: false"]);
+    let tail = main.body.tail.as_ref().expect("main should have a tail");
+    let ExprKind::Field { name, base, .. } = &tail.kind else {
+        panic!("expected a field projection: {tail:?}");
+    };
+    assert_eq!(name, "x");
+    assert!(matches!(base.kind, ExprKind::Var { .. }));
+
+    // Postfix projections bind tighter than unary and binary operators and
+    // chain left to right.
+    let m2_tail = |source: &str| {
+        let program = parse_m2(source).expect("source should parse under M2");
+        show(
+            program.functions[0]
+                .body
+                .tail
+                .as_ref()
+                .expect("function should have a tail"),
+        )
+    };
+    assert_eq!(m2_tail("fn f() -> Int { -p.x }"), "(-p.x)");
+    assert_eq!(m2_tail("fn f() -> Int { p.x + 1 }"), "(p.x + 1)");
+    assert_eq!(m2_tail("fn f() -> Bool { !p.flag }"), "(!p.flag)");
+    assert_eq!(m2_tail("fn f() -> Int { p.inner.x }"), "p.inner.x");
+
+    // A positional list stays a call, and a named list on any name parses
+    // as a construction; the checker tells them apart.
+    let positional = parse_m2("fn f() -> Int { Point(1, 2) }").expect("parses");
+    let tail = positional.functions[0].body.tail.as_ref().expect("tail");
+    assert!(matches!(tail.kind, ExprKind::Call { .. }));
+    let named = parse_m2("fn f() -> Int { f(x: 1) }").expect("parses");
+    let tail = named.functions[0].body.tail.as_ref().expect("tail");
+    assert!(matches!(tail.kind, ExprKind::Construct { .. }));
+
+    // A cut-off construction reports end of file at the open list.
+    let d = parse_m2("fn main() { let p = Point(x: 1").expect_err("M2 rejects the open list");
+    assert_eq!(d.code, codes::E0201);
+
+    // The M1 control keeps `.` an unexpected character and rejects the
+    // named list at its colon.
+    let d = lex("fn main() { let p = 1; p.x }").expect_err("M1 rejects the dot");
+    assert_eq!(d.code, codes::E0101);
+    assert_eq!(d.location, Location::new(1, 25));
+    let d = parse_err("fn main() { let p = Point(x: 1); }");
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(d.location, Location::new(1, 28));
 }

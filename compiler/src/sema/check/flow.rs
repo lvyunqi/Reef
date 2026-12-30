@@ -164,6 +164,12 @@ impl SummaryWalk<'_> {
                 // value.
                 self.block(body, true);
             }
+            ExprKind::Construct { fields, .. } => {
+                for field in fields {
+                    self.consumed(&field.value);
+                }
+            }
+            ExprKind::Field { base, .. } => self.consumed(base),
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
         }
     }
@@ -201,6 +207,12 @@ impl SummaryWalk<'_> {
                 // tail as well.
                 self.block(body, false);
             }
+            ExprKind::Construct { fields, .. } => {
+                for field in fields {
+                    self.consumed(&field.value);
+                }
+            }
+            ExprKind::Field { base, .. } => self.consumed(base),
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
         }
     }
@@ -316,6 +328,25 @@ fn expr_flow(expr: &ast::Expr) -> Flow {
             }
             flow
         }
+        ExprKind::Construct { fields, .. } => {
+            // Field values are evaluated left to right like call arguments;
+            // a field value that never completes makes the construction never
+            // complete.
+            let mut flow = Flow {
+                completes: true,
+                has_break: false,
+            };
+            for field in fields {
+                if !flow.completes {
+                    break;
+                }
+                let field_flow = expr_flow(&field.value);
+                flow.completes = field_flow.completes;
+                flow.has_break |= field_flow.has_break;
+            }
+            flow
+        }
+        ExprKind::Field { base, .. } => expr_flow(base),
         _ => Flow {
             completes: true,
             has_break: false,
@@ -406,6 +437,12 @@ pub(super) fn collect_names(block: &ast::Block, names: &mut HashSet<String>) {
                 }
             }
             ExprKind::Block(body) => collect_names(body, names),
+            ExprKind::Construct { fields, .. } => {
+                for field in fields {
+                    walk_expr(&field.value, names);
+                }
+            }
+            ExprKind::Field { base, .. } => walk_expr(base, names),
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
         }
     }
@@ -561,6 +598,12 @@ fn param_expr(
             }
         }
         ExprKind::Block(body) => param_block(body, params, shadowed, uses),
+        ExprKind::Construct { fields, .. } => {
+            for field in fields {
+                param_expr(&field.value, params, shadowed, uses);
+            }
+        }
+        ExprKind::Field { base, .. } => param_expr(base, params, shadowed, uses),
         ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
     }
 }

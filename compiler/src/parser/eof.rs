@@ -398,13 +398,11 @@ impl Parser<'_> {
     pub(super) fn declared_tail_names(&self) -> (&'static str, &'static str) {
         let declared = self
             .function_return_type
-            .map(|ty| match ty {
-                Type::Int => "Int",
-                Type::Bool => "Bool",
-            })
+            .map(|ty| ty.name())
             .unwrap_or("declared");
         let sample = match self.function_return_type {
             Some(Type::Bool) => "true",
+            Some(ty @ Type::Record(..)) => self.type_sample(ty),
             _ => "0",
         };
         (declared, sample)
@@ -431,10 +429,7 @@ impl Parser<'_> {
         // produce the declared return type, so an operator or call there is
         // checked against it even though no constraint entry was pushed.
         if self.function_returns_value && !self.function_is_main && self.in_top_level_tail() {
-            return self.function_return_type.map(|ty| match ty {
-                Type::Int => HType::Int,
-                Type::Bool => HType::Bool,
-            });
+            return self.function_return_type.and_then(|ty| self.hint_type(ty));
         }
         None
     }
@@ -480,6 +475,7 @@ impl Parser<'_> {
                 HType::Int => ("Int", "0"),
                 HType::Bool => ("Bool", "true"),
                 HType::Unit => continue,
+                HType::Record(record) => (record.name, record.sample),
             };
             let parens = self
                 .open_closers
@@ -558,6 +554,7 @@ impl Parser<'_> {
             HType::Int => ("Int", "0"),
             HType::Bool => ("Bool", "true"),
             HType::Unit => return None,
+            HType::Record(record) => (record.name, record.sample),
         };
         Some(format!(
             "replace the value inside the parentheses with an expression of type `{name}` (such as `{sample}`), "
@@ -613,17 +610,18 @@ impl Parser<'_> {
             ExprKind::Var { name, .. } => self.locals.get(name).or_else(|| {
                 self.declared
                     .get(name)
-                    .map(|sig| HType::from_declared(sig.returns))
+                    .and_then(|sig| self.hint_return_type(sig.returns))
             }),
             ExprKind::Call { name, .. } => self
                 .declared
                 .get(name)
-                .map(|sig| HType::from_declared(sig.returns)),
+                .and_then(|sig| self.hint_return_type(sig.returns)),
             ExprKind::Print { .. } => Some(HType::Unit),
             ExprKind::Paren(inner) => self.static_type(inner),
             ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
             ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
             ExprKind::If { .. } | ExprKind::Block(_) => None,
+            ExprKind::Construct { .. } | ExprKind::Field { .. } => None,
         }
     }
 
@@ -1181,13 +1179,11 @@ impl Parser<'_> {
                 (Some(HType::Int), Type::Bool) | (Some(HType::Bool), Type::Int)
             );
             if mismatch {
-                let declared = match annotation {
-                    Type::Int => "Int",
-                    Type::Bool => "Bool",
-                };
+                let declared = annotation.name();
                 let sample = match annotation {
                     Type::Int => "0",
                     Type::Bool => "false",
+                    Type::Record(..) => self.type_sample(annotation),
                 };
                 // The sentence names two edits: the initializer is replaced
                 // with the sample value, and the owed `;` and closers follow
@@ -1239,7 +1235,8 @@ impl Parser<'_> {
             let (declared, sample) = match ty {
                 Some(Type::Int) => ("Int", "0"),
                 Some(Type::Bool) => ("Bool", "false"),
-                _ => ("Int", "0"),
+                Some(ty @ Type::Record(..)) => (ty.name(), self.type_sample(ty)),
+                None => ("Int", "0"),
             };
             let suffix = match value_kind(init) {
                 ExprKind::Print { .. } => format!(
@@ -1671,6 +1668,7 @@ impl Parser<'_> {
             .unwrap_or("declared");
         let sample = match self.function_return_type {
             Some(Type::Bool) => "true",
+            Some(ty @ Type::Record(..)) => self.type_sample(ty),
             _ => "0",
         };
         // The closers inside the function body, excluding the body's own
@@ -1850,10 +1848,7 @@ impl Parser<'_> {
         };
         let sig = self.declared.get(name)?;
         let returns = sig.returns?;
-        let ty = match returns {
-            Type::Int => "Int",
-            Type::Bool => "Bool",
-        };
+        let ty = returns.name();
         Some((name.clone(), ty))
     }
 

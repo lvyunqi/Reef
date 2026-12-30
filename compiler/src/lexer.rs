@@ -5,6 +5,7 @@
 //! ending with [`TokenKind::Eof`].
 
 use crate::diag::{Diagnostic, Location, codes};
+use crate::edition::Edition;
 use crate::source::Span;
 
 /// The lexical category of a token. Literal tokens carry their decoded value.
@@ -92,6 +93,8 @@ pub enum TokenKind {
     Semicolon,
     /// `:`.
     Colon,
+    /// `.` (M2 edition only; the M1 lexer reports it as E0101).
+    Dot,
     /// End of input.
     Eof,
 }
@@ -190,6 +193,7 @@ pub fn describe(kind: &TokenKind) -> String {
         TokenKind::Comma => "`,`",
         TokenKind::Semicolon => "`;`",
         TokenKind::Colon => "`:`",
+        TokenKind::Dot => "`.`",
         TokenKind::Eof => "end of file",
     };
     fixed.to_string()
@@ -205,7 +209,18 @@ pub fn describe(kind: &TokenKind) -> String {
 /// reported in the same order), but no trivia item is allocated. Use
 /// [`lex_with_trivia`] when the text between the tokens is needed.
 pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
-    lex_core(source, false).map(|lexed| lexed.tokens)
+    lex_core(source, false, Edition::M1).map(|lexed| lexed.tokens)
+}
+
+/// Lexes `source` into tokens under one explicit language edition, ending
+/// with [`TokenKind::Eof`].
+///
+/// The M1 edition is [`lex`]. The M2 edition also lexes `.` as
+/// [`TokenKind::Dot`] for record field access; the M1 edition keeps reporting
+/// it as an unexpected character (E0101). Every other token and error is the
+/// same in both editions.
+pub fn lex_with_edition(source: &str, edition: Edition) -> Result<Vec<Token>, Diagnostic> {
+    lex_core(source, false, edition).map(|lexed| lexed.tokens)
 }
 
 /// Lexes `source` into tokens together with the whitespace and line comments
@@ -216,14 +231,14 @@ pub fn lex(source: &str) -> Result<Vec<Token>, Diagnostic> {
 /// the original source from the two lists. Like `lex`, it reports the first
 /// lexical error and stops there.
 pub fn lex_with_trivia(source: &str) -> Result<Lexed, Diagnostic> {
-    lex_core(source, true)
+    lex_core(source, true, Edition::M1)
 }
 
 /// The shared lexer loop. `collect_trivia` decides whether the whitespace and
 /// comment spans are recorded: `lex` passes `false` so the ordinary build
 /// allocates no trivia list, while `lex_with_trivia` keeps every span. Both
 /// modes produce the same token list and the same first error.
-fn lex_core(source: &str, collect_trivia: bool) -> Result<Lexed, Diagnostic> {
+fn lex_core(source: &str, collect_trivia: bool, edition: Edition) -> Result<Lexed, Diagnostic> {
     let mut lexer = Lexer {
         chars: source.chars().collect(),
         index: 0,
@@ -249,7 +264,7 @@ fn lex_core(source: &str, collect_trivia: bool) -> Result<Lexed, Diagnostic> {
             });
             return Ok(Lexed { tokens, trivia });
         };
-        let kind = lexer.token(ch, location)?;
+        let kind = lexer.token(ch, location, edition)?;
         tokens.push(Token {
             kind,
             location,
@@ -352,7 +367,12 @@ impl Lexer {
         }
     }
 
-    fn token(&mut self, ch: char, start: Location) -> Result<TokenKind, Diagnostic> {
+    fn token(
+        &mut self,
+        ch: char,
+        start: Location,
+        edition: Edition,
+    ) -> Result<TokenKind, Diagnostic> {
         if ch == '"' {
             return self.string(start);
         }
@@ -405,6 +425,7 @@ impl Lexer {
             ',' => Some(TokenKind::Comma),
             ';' => Some(TokenKind::Semicolon),
             ':' => Some(TokenKind::Colon),
+            '.' if edition == Edition::M2 => Some(TokenKind::Dot),
             _ => None,
         };
         if let Some(kind) = one {
@@ -866,6 +887,39 @@ mod tests {
         // Without a dangling backslash the ordinary help stays.
         let d = error("\"oops");
         assert!(d.help.contains("add the closing"), "{}", d.help);
+    }
+
+    // M2 step 05: `.` is a token only under the M2 edition, for record field
+    // access. The M1 edition keeps reporting it as an unexpected character
+    // (E0101) with the same location and message.
+    #[test]
+    fn m2_edition_lexes_dot_and_m1_rejects_it() {
+        let d = error("fn main() { let p = 1; p.x }");
+        assert_eq!(d.code, codes::E0101);
+        assert_eq!(d.location, Location::new(1, 25));
+        assert_eq!(d.message, "unexpected character `.`");
+
+        let tokens = lex_with_edition("p.x", Edition::M2).expect("M2 lexes the dot");
+        let kinds: Vec<TokenKind> = tokens.into_iter().map(|token| token.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                TokenKind::Ident("p".into()),
+                TokenKind::Dot,
+                TokenKind::Ident("x".into()),
+                TokenKind::Eof,
+            ]
+        );
+        assert_eq!(describe(&TokenKind::Dot), "`.`");
+        // Every other token and error is the same in both editions.
+        assert_eq!(
+            lex_with_edition("fn f() { let x = 1; }", Edition::M2)
+                .expect("M2 lexes ordinary source")
+                .len(),
+            lex("fn f() { let x = 1; }")
+                .expect("M1 lexes ordinary source")
+                .len()
+        );
     }
 
     #[test]

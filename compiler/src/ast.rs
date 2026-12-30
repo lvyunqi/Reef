@@ -25,6 +25,9 @@ pub enum Type {
     Int,
     /// The boolean type.
     Bool,
+    /// A nominal record type (M2 edition), with the location of the written
+    /// name.
+    Record(&'static str, Location),
 }
 
 impl Type {
@@ -33,15 +36,41 @@ impl Type {
         match self {
             Type::Int => "Int",
             Type::Bool => "Bool",
+            Type::Record(name, _) => name,
         }
     }
 }
 
-/// A complete source file: a list of top-level functions.
+/// A complete source file: top-level record declarations and functions.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Program {
+    /// Record declarations in source order (M2 edition).
+    pub records: Vec<Record>,
     /// Functions in source order.
     pub functions: Vec<Function>,
+}
+
+/// A top-level record declaration (M2 edition): a named product of named
+/// fields, such as `record Point { x: Int, y: Int }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Record {
+    /// The declared name.
+    pub name: String,
+    /// Location of the name token.
+    pub name_loc: Location,
+    /// Fields in declaration order.
+    pub fields: Vec<RecordField>,
+}
+
+/// One field of a record declaration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordField {
+    /// The field name.
+    pub name: String,
+    /// Location of the field name token.
+    pub name_loc: Location,
+    /// The declared field type.
+    pub ty: Type,
 }
 
 /// A top-level function definition.
@@ -235,6 +264,17 @@ pub struct Expr {
     pub span: Span,
 }
 
+/// One named field initializer in a record construction (M2 edition).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FieldInit {
+    /// The written field name.
+    pub name: String,
+    /// Location of the field name token.
+    pub name_loc: Location,
+    /// The field value.
+    pub value: Expr,
+}
+
 /// The different expression forms.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExprKind {
@@ -259,6 +299,28 @@ pub enum ExprKind {
         callee_loc: Location,
         /// Argument expressions in source order.
         args: Vec<Expr>,
+        /// Location of the closing `)`.
+        close_loc: Location,
+    },
+    /// A record construction `Name(field: value, ...)` (M2 edition).
+    Construct {
+        /// The record type name.
+        name: String,
+        /// Location of the type name.
+        name_loc: Location,
+        /// Field initializers in written order.
+        fields: Vec<FieldInit>,
+        /// Location of the closing `)`.
+        close_loc: Location,
+    },
+    /// A field projection `base.field` (M2 edition).
+    Field {
+        /// The record value being projected.
+        base: Box<Expr>,
+        /// The field name.
+        name: String,
+        /// Location of the field name token.
+        name_loc: Location,
     },
     /// A prefix unary operation.
     Unary {

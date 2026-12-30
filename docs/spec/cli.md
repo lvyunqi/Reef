@@ -40,19 +40,27 @@ with `E1113` for a missing `else`, `E1114` for a branch of another type
 and `E1105` for a block in a value position that produces no value), and
 treats parentheses as grouping only (`REQ-011`: a parenthesised `print` or
 call is an expression statement and a parenthesised string literal is still
-a direct `print` argument), so `fn f(a: Int,) {}`, `f(1,)`,
+a direct `print` argument), and supports nominal records
+([RFC 0006](../rfcs/0006-m2-records-variants-matching.md) `REQ-001`,
+`REQ-006`, `REQ-007`, accepted for the M2 edition on 2026-12-30):
+`record Point { x: Int, y: Int }` declares a record type, `Point(x: 1, y: 2)`
+constructs one by naming its fields in declaration order, and `p.x` reads a
+field (so `record` is a reserved word and `.` is lexed as a token under
+`m2`, with record codes `E1010` to `E1014` and `E1115` to `E1121`, plus
+`E1108` for printing a record). Thus `fn f(a: Int,) {}`, `f(1,)`,
 `discard one();`,
 `let x = if true { 1 } else { 2 };`, `let x = { 1 };`,
-`(print(1));` and `print(("x"))` are accepted
+`(print(1));`, `print(("x"))` and
+`record P { x: Int }\nfn main() { let p = P(x: 1); print(p.x); }` are accepted
 under `m2` only (the semicolon form `return 1; }` is accepted in both
 editions), while `return 1 }` (`E0201`), `a == b == c` (`E0206`),
 `let x = 1; let x = 2;` (`E1009`), `one();` where `one` returns
 `Int` (`E1112`), `let x = if true { 1 };` (`E1113`),
 `if true { 1 } else { false }` where `Int` is required (`E1114`),
 `let x = { };` in a value position (`E1105`), `discard g();` where `g`
-returns no value (`E1105`), `discard` used as a name (`E0201`) and
-`discard one()` without `;` (`E0201`) are rejected only under `m2`; every
-other rule and every diagnostic is shared. Any
+returns no value (`E1105`), `discard` or `record` used as a name (`E0201`),
+`discard one()` without `;` (`E0201`) and `.` (`E0101` in `m1`) are
+edition-specific as listed; every other rule and every diagnostic is shared. Any
 other value, a repeated option, or a bare `--edition` without `=value` is a
 usage error. Both exit with
 status 0 when the text can be written; if standard output rejects the write or

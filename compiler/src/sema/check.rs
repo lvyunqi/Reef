@@ -31,10 +31,10 @@ use diagnostic::{
     block_unit_value, branch_type_mismatch, branch_unit_value, discarded_print_value,
     discarded_unit_value, discarded_value, is_parenthesised, loop_control_outside_loop,
     missing_if_value, missing_value_at_name, non_bool_condition, operand_article,
-    print_where_value, print_where_value_in, string_outside_print, type_article, type_mismatch,
-    type_mismatch_in_main, type_mismatch_in_main_return, type_mismatch_in_unit_return,
-    unit_in_unit_return, unit_return_where_value, unit_where_value_for_init,
-    unit_where_value_parenthesised,
+    print_argument_type, print_where_value, print_where_value_in, string_outside_print,
+    type_article, type_mismatch, type_mismatch_in_main, type_mismatch_in_main_return,
+    type_mismatch_in_unit_return, unit_in_unit_return, unit_return_where_value,
+    unit_where_value_for_init, unit_where_value_parenthesised,
 };
 
 mod name_diagnostic;
@@ -56,6 +56,17 @@ use declaration_diagnostic::{
     shadowed_parameter, too_many_parameters,
 };
 
+mod record;
+pub use record::{MAX_INLINE_BYTES, MAX_RECORD_FIELDS};
+use record::{RecordTable, build_records};
+
+mod record_diagnostic;
+use record_diagnostic::{
+    duplicate_declaration, duplicate_field, duplicate_initializer, field_access_non_record,
+    field_order, layout_too_large, missing_fields, named_function, positional_record,
+    record_as_value, recursive_layout, too_many_fields, unknown_field, unknown_type,
+};
+
 pub use crate::ast::MAX_FUNCTION_PARAMETERS;
 
 /// Checks a parsed program and lowers it to the typed intermediate form.
@@ -72,7 +83,11 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
 /// mismatched branch types, a value block that produces no value), and
 /// accepts the explicit `discard expr;` statement for a non-unit value (a
 /// unit expression there is `E1105`), and keeps parentheses grouping only (a
-/// parenthesised string literal is still a direct `print` argument). Every
+/// parenthesised string literal is still a direct `print` argument), and
+/// checks M2 records (RFC 0006 REQ-001, REQ-006, REQ-007): nominal record
+/// declarations and layouts, named construction in declaration order,
+/// read-only field projections, value copying of scalar records, and
+/// rejection of operators, equality and `print` on record values. Every
 /// other rule is shared.
 pub fn check_with_edition(
     program: &ast::Program,
@@ -89,12 +104,17 @@ pub fn check_with_edition(
         names.insert(function.name.clone(), index);
     }
 
+    // Record declarations are checked next: their names share one namespace
+    // with the functions, and their fields and layout must be finite before
+    // any signature or body names them.
+    let records = build_records(program, &names)?;
+
     let Some(&main_index) = names.get("main") else {
         return Err(missing_main());
     };
     let main_function = &program.functions[main_index];
     if !main_function.params.is_empty() || main_function.return_type.is_some() {
-        return Err(bad_main_signature(main_function, program));
+        return Err(bad_main_signature(main_function, program, &records));
     }
 
     // The parameter-count limit is a declaration check: it runs over every
@@ -110,9 +130,23 @@ pub fn check_with_edition(
         }
     }
 
+    // Signatures are declaration-level too: every parameter and return type
+    // is resolved before any body is checked, so an unknown record type in a
+    // signature is reported first.
+    for function in program.functions.iter() {
+        for param in &function.params {
+            resolve_type(param.ty, &records, &names)?;
+        }
+        if let Some(returns) = function.return_type {
+            resolve_type(returns, &records, &names)?;
+        }
+    }
+
     let mut functions = Vec::with_capacity(program.functions.len());
     for function in program.functions.iter() {
-        functions.push(check_function(program, &names, function, edition)?);
+        functions.push(check_function(
+            program, &names, &records, function, edition,
+        )?);
     }
     Ok(hir::Program { functions })
 }
@@ -223,12 +257,14 @@ enum Context {
     Init,
 }
 
-/// A sample value of `ty` for a help sentence, such as `0` or `false`.
+/// A sample value of `ty` for a help sentence, such as `0`, `false` or a
+/// record constructor.
 fn sample_value(ty: HType) -> &'static str {
     match ty {
         HType::Int => "0",
         HType::Bool => "false",
         HType::Unit => "()",
+        HType::Record(record) => record.sample,
     }
 }
 
@@ -236,6 +272,9 @@ fn sample_value(ty: HType) -> &'static str {
 struct Checker<'a> {
     program: &'a ast::Program,
     names: &'a HashMap<String, usize>,
+    /// The resolved record types of the program, for record annotations,
+    /// constructors and field projections.
+    records: &'a RecordTable,
     /// The body of the function being checked, for help that must account
     /// for its returns and reachable tail.
     function_body: &'a ast::Block,
@@ -271,6 +310,7 @@ struct Checker<'a> {
 fn check_function<'a>(
     program: &'a ast::Program,
     names: &'a HashMap<String, usize>,
+    records: &'a RecordTable,
     function: &'a ast::Function,
     edition: Edition,
 ) -> Result<hir::Function, Diagnostic> {
@@ -281,8 +321,7 @@ fn check_function<'a>(
         }
     }
     let return_type = match function.return_type {
-        Some(Type::Int) => HType::Int,
-        Some(Type::Bool) => HType::Bool,
+        Some(returns) => resolve_type(returns, records, names)?,
         None => HType::Unit,
     };
 
@@ -293,7 +332,7 @@ fn check_function<'a>(
         params.insert(
             param.name.clone(),
             Binding {
-                ty: ast_type(param.ty),
+                ty: resolve_type(param.ty, records, names)?,
                 slot: slot as u32,
                 id,
                 mutable: false,
@@ -310,6 +349,7 @@ fn check_function<'a>(
     let mut checker = Checker {
         program,
         names,
+        records,
         function_body: &function.body,
         function_name: &function.name,
         scopes: vec![params],
@@ -350,7 +390,11 @@ fn check_function<'a>(
 
     Ok(hir::Function {
         name: function.name.clone(),
-        param_types: function.params.iter().map(|p| ast_type(p.ty)).collect(),
+        param_types: function
+            .params
+            .iter()
+            .map(|p| ast_type(p.ty, records))
+            .collect(),
         return_type,
         body: hir::Block { statements, tail },
         slot_count: checker.next_slot,
@@ -360,10 +404,31 @@ fn check_function<'a>(
     })
 }
 
-fn ast_type(ty: Type) -> HType {
+/// Maps a written type to its semantic type; an unknown record name or a
+/// function name used as a type is `E1011` at the written name.
+fn resolve_type(
+    ty: Type,
+    records: &RecordTable,
+    functions: &HashMap<String, usize>,
+) -> Result<HType, Diagnostic> {
+    match ty {
+        Type::Int => Ok(HType::Int),
+        Type::Bool => Ok(HType::Bool),
+        Type::Record(name, location) => match records.get(name) {
+            Some(record) => Ok(HType::Record(record)),
+            None => Err(unknown_type(&location, name, functions.contains_key(name))),
+        },
+    }
+}
+
+/// Maps a written type to its semantic type for diagnostic help, where an
+/// unresolved record name (already rejected by the declaration checks) falls
+/// back to `Int`.
+fn ast_type(ty: Type, records: &RecordTable) -> HType {
     match ty {
         Type::Int => HType::Int,
         Type::Bool => HType::Bool,
+        Type::Record(name, _) => records.get(name).map_or(HType::Int, HType::Record),
     }
 }
 
@@ -390,6 +455,9 @@ fn check_binary_operand_types(
         HType::Int | HType::Bool => lhs == rhs && lhs == HType::binary_operand(op),
         // Equality accepts two operands of the same comparison type.
         HType::Unit => lhs == rhs && matches!(lhs, HType::Int | HType::Bool),
+        // Records have no operators; a record operand is rejected below
+        // with a record-specific diagnostic.
+        HType::Record(_) => false,
     };
     if !operands_match {
         return Err(bad_binary_operands(

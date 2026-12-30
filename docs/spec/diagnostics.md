@@ -363,8 +363,10 @@ introduced.
 
 ## Registry
 
-Codes in use in the M1 specification; `E0206`, `E1009`, `E1112`, `E1113`
-and `E1114` are used only by the M2 edition:
+Codes in use in the M1 specification; `E0206`, `E1009` to `E1014`,
+`E1108`, `E1112` to `E1121` are reachable only by the M2 edition (`E1108`
+remains unreachable in M1 because no M1 expression has a non-unit type other
+than `Int` or `Bool`):
 
 | Code | Meaning | Reported at |
 | --- | --- | --- |
@@ -388,6 +390,11 @@ and `E1114` are used only by the M2 edition:
 | `E1007` | A variable is called as if it were a function | The callee name |
 | `E1008` | A function name is used as a value or assignment target | The name |
 | `E1009` | A `let` declares a name already bound in the same block or shadows a function parameter (M2 edition only; see [`REQ-005`](../rfcs/0007-language-consistency-pass.md)) | The `let` name |
+| `E1010` | A record declaration reuses a name already declared by another record or function (M2 edition only; see [`REQ-001`](../rfcs/0006-m2-records-variants-matching.md)) | The later declaration's name |
+| `E1011` | A written type name is neither `Int` nor `Bool` nor a declared record, or is a function name (M2 edition only) | The written type name |
+| `E1012` | A record declaration names the same field twice (M2 edition only) | The second field name |
+| `E1013` | A record layout contains itself directly or through other records (M2 edition only) | The field type that closes the cycle |
+| `E1014` | A record declares more fields than the field limit (`MAX_RECORD_FIELDS`, 1024) or its layout exceeds the inline value size limit (`MAX_INLINE_BYTES`, 65536) (M2 edition only) | The first field past the field limit, or the record name when the size limit is exceeded |
 | `E1101` | Type mismatch where a value of a specific type is expected | The offending expression |
 | `E1102` | `if` or `while` condition is not `Bool` | First token of the condition expression |
 | `E1103` | Call passes a different number of arguments than the declaration has parameters | The callee name |
@@ -402,11 +409,19 @@ and `E1114` are used only by the M2 edition:
 | `E1112` | A non-unit value is discarded implicitly by an expression statement or a discarded block tail (M2 edition only; see [`REQ-002`](../rfcs/0007-language-consistency-pass.md)); its help also names the explicit `discard expr;` statement | The first token of the discarded expression, or its outermost parenthesis |
 | `E1113` | An `if` used as a value is missing an `else` branch (M2 edition only; see [`REQ-001`](../rfcs/0007-language-consistency-pass.md)) | The `if` keyword |
 | `E1114` | A branch of an `if` used as a value produces a different type from the other value-producing branches (M2 edition only; see [`REQ-001`](../rfcs/0007-language-consistency-pass.md)) | The branch's tail expression, or the branch's opening `{` when it has no tail |
+| `E1115` | A record constructor omits one or more declared fields (M2 edition only; see [`REQ-001`](../rfcs/0006-m2-records-variants-matching.md)) | The closing `)` of the constructor |
+| `E1116` | A record constructor writes a declared field out of declaration order (M2 edition only) | The field name that breaks declaration order |
+| `E1117` | A record constructor or field projection names a field the record does not declare (M2 edition only) | The field name in the constructor or after `.` |
+| `E1118` | A record constructor gives the same field more than once (M2 edition only) | The repeated field name |
+| `E1119` | A field projection `base.field` is applied to a value that is not a record (M2 edition only) | The field name after `.` |
+| `E1120` | A record constructor is given positional arguments, or a function call is given named field initializers (M2 edition only) | The first positional argument, or the field name of the first named initializer |
+| `E1121` | A record type name is used as a value or assignment target (M2 edition only) | The record name |
 
-Codes `E0106` to `E0199`, `E0207` to `E0999`, `E1010` to `E1099`,
-`E1115` to `E9999` are unassigned in M1 and reserved for future errors.
-`E0206`, `E1009`, `E1112`, `E1113` and `E1114` are used only under
-`--edition=m2`; under that edition the `E1106` help for an assignment to a
+Codes `E0106` to `E0199`, `E0207` to `E0999`, `E1015` to `E1099`,
+`E1122` to `E9999` are unassigned in M1 and reserved for future errors.
+`E0206`, `E1009` to `E1014` and `E1112` to `E1121` are used only under
+`--edition=m2`, and `E1108` becomes reachable there for record values.
+Under that edition the `E1106` help for an assignment to a
 parameter also differs, naming an independent mutable local with a fresh
 name instead of a shadowing `let`. The
 M1 edition keeps accepting `a == b == c` as two left-associated
@@ -492,6 +507,68 @@ in a value position is still `E1105`, and a grouped string outside `print`
 is still `E1109`. The M1 edition keeps rejecting `(print(1));` as `E0202`
 and `print(("x"))` as `E1109`.
 
+Under `--edition=m2` records exist
+([`REQ-001`](../rfcs/0006-m2-records-variants-matching.md),
+[`REQ-006`](../rfcs/0006-m2-records-variants-matching.md),
+[`REQ-007`](../rfcs/0006-m2-records-variants-matching.md)): a top-level
+`record Name { field: Type, ... }` declares a nominal product type, `record`
+is a reserved word (using it as a name is `E0201`), and `.` is the field
+projection token (under M1 both are unchanged: `record` is an ordinary
+identifier and `.` is `E0101`). Record names share the declaration
+namespace with function names. Declaration checks run after function name
+duplicates (`E1003`) and before `main` existence (`E1005`): record and
+function names must all be distinct (`E1010` at the later declaration's
+name), field names unique within one record (`E1012` at the second field),
+field types resolvable to `Int`, `Bool` or a declared record (`E1011` at
+the field type, and at the type of any function parameter, function return
+or `let` annotation before bodies are checked), and layouts acyclic
+(`E1013` at the field type that closes the cycle, naming the path) and
+within the limits (`E1014` at the first field past 1024 fields or at the
+record name when its layout exceeds 65536 bytes). A type with a record name
+whose layout is `size` bytes stores its fields inline in declaration order,
+each field starting at its natural alignment (`Int` and `Bool` both align
+to 8 bytes and occupy 8 bytes, and nested records align to 8 bytes), with
+padding after fields when needed; the record's alignment is 8 and its size
+is rounded up to a multiple of 8.
+
+A record value is constructed with named fields in declaration order:
+`Point(x: 1, y: 2)` is a construction when the list begins with `id :`,
+whereas `Point(1, 2)` is a positional call. One trailing comma before `)`
+is accepted (RFC 0007 `REQ-006`). Construction checks run at the first
+offending field in written order, and field values are evaluated and
+checked left to right as written (RFC 0006 `REQ-006`): an unknown field is
+`E1117` at the field name, a repeated field is `E1118` at the repeated
+name, a field written before the field declaration order expects is
+`E1116` at that field's name, and each field value must have its declared
+field type (`E1101` at the value). A constructor with fewer fields than
+declared is `E1115` at its closing `)`, naming every missing field and a
+sample value for each. A positional call to a record name is `E1120` at
+its first argument (`Point()` is `E1115` when fields are missing), and a
+named list passed to a function name is `E1120` at the first field name.
+Two records with the same fields but different names are different types,
+so passing one where the other is expected is `E1101` naming both record
+names. A field projection `base.field` binds tighter than unary and binary
+operators and chains left to right (`a.b.c` is `(a.b).c`): `base` is
+checked first, a non-record base is `E1119` at the field name after `.`,
+and an unknown field on a record is `E1117` at that field name.
+
+A record value copies on `let`, on assignment to a `mut` binding and on
+passing to or returning from a function (RFC 0006 `REQ-007` for
+scalar-only records: fields are read-only and only whole records can be
+reassigned with `let mut`). Records have no automatic equality, ordering,
+arithmetic, logical or negation operators (`E1104` at the operator, whose
+help says records have no such operators), cannot be a condition (`E1102`),
+and cannot be printed (`E1108` at the argument of `print`, which says
+`print` takes only string literals, `Int` and `Bool`). Discarding a
+record implicitly is `E1112` with a help that does not suggest `print`
+(`discard expr;` is the explicit form). A record type name used as a value
+or assignment target is `E1121` at the name, with a help giving a sample
+constructor of that record; other helps that suggest a value of a record
+type also give a sample constructor such as `Point(x: 0, y: 0)`. The M1
+edition keeps every one of these rejections unchanged: no `record`
+declaration parses there, `.` is `E0101`, `record` remains an ordinary
+identifier, and `E1108` remains unreachable there.
+
 **REQ-090.** In text output, a path that contains a backslash, a line feed
 (U+000A), or a carriage return (U+000D) is written with those characters as
 the two-character escapes `\\`, `\n`, and `\r`, in every text message a path
@@ -508,13 +585,15 @@ The phases run in this order: reading, lexing, parsing, declaration checks,
 type checking. The first error found ends the build, so later errors are never
 reported. Within declaration checks the order is: duplicate function names in
 source order (including a function declared with the reserved builtin name
-`print`); then `main` existence; then the `main` signature; then the
-parameter-count limit over every declaration; then, for each function in
-source order, parameter duplicates followed by its body. The two per-function
-checks are therefore interleaved: a type error in an earlier function is
-reported before a duplicate parameter in a later one, and a duplicate
-parameter in an earlier function is reported before a type error in a later
-one (B3).
+`print`); under `--edition=m2` then record declarations and record
+layouts (`E1010` to `E1014`); then `main` existence; then the `main`
+signature; then the parameter-count limit over every declaration; under
+`--edition=m2` then parameter and return type resolution over every
+signature (`E1011`); then, for each function in source order, parameter
+duplicates followed by its body. The two per-function checks are therefore
+interleaved: a type error in an earlier function is reported before a
+duplicate parameter in a later one, and a duplicate parameter in an
+earlier function is reported before a type error in a later one (B3).
 
 A later syntax error is reported before an earlier declaration error even
 when the declaration error is about a name the parser accepts only to produce

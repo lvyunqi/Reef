@@ -3757,3 +3757,205 @@ fn m2_grouped_calls_are_statements_and_print_strings() {
     assert!(m1.err().contains("error[E1109]"), "{}", m1.err());
     assert!(!dir.join("m1").exists());
 }
+
+// M2 step 05, RFC 0006 REQ-001/REQ-007: nominal two-field records build to
+// native executables, pass and return by value through functions, copy on
+// `let` and assignment, and project their fields. The M1 edition rejects
+// the same source as syntax.
+#[test]
+fn m2_records_pass_and_return_through_aot() {
+    require_linux!();
+    let dir = TempDir::new("m2-records-basic");
+    let source = concat!(
+        "record Pair { left: Int, right: Int }\n",
+        "fn make(a: Int, b: Int) -> Pair { Pair(left: a, right: b) }\n",
+        "fn sum(p: Pair) -> Int { p.left + p.right }\n",
+        "fn swap(p: Pair) -> Pair { Pair(left: p.right, right: p.left) }\n",
+        "fn bump(p: Pair) -> Pair { Pair(left: p.left + 1, right: p.right + 10) }\n",
+        "fn main() {\n",
+        "    let p = make(3, 4);\n",
+        "    let q = swap(p);\n",
+        "    print(q.left, \":\", q.right);\n",
+        "    let r = bump(p);\n",
+        "    print(p.left, \":\", p.right);\n",
+        "    print(r.left, \":\", r.right);\n",
+        "    let mut m = make(1, 2);\n",
+        "    m = make(m.right, m.left + 5);\n",
+        "    print(m.left, \":\", m.right);\n",
+        "    let w = sum(p) + sum(q) + sum(r);\n",
+        "    print(w);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "pair.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(
+        built.status,
+        0,
+        "M2 should build the record program: {}",
+        built.err()
+    );
+    assert_eq!(built.out(), "");
+    assert_eq!(built.err(), "");
+    let run = run_program(&dir.join("prog"));
+    assert_ran(&run, 0, "4:3\n3:4\n4:14\n2:6\n32\n");
+
+    // The M1 control rejects `.` in `pair.rf` as E0101 during lexing, and
+    // rejects a dot-free record declaration as syntax with E0201.
+    let m1 = reef(&dir, &["build", &input, "-o", "m1"]);
+    assert_eq!(m1.status, 1, "M1 should reject the record program");
+    assert!(m1.err().contains("error[E0101]"), "{}", m1.err());
+    assert!(!dir.join("m1").exists());
+    let decl_only = write_source(
+        &dir,
+        "decl_only.rf",
+        "record Pair { left: Int, right: Int }\nfn main() { }\n",
+    );
+    let m1_decl = reef(&dir, &["build", &decl_only, "-o", "m1_decl"]);
+    assert_eq!(m1_decl.status, 1, "M1 should reject record syntax");
+    assert!(m1_decl.err().contains("error[E0201]"), "{}", m1_decl.err());
+    assert!(!dir.join("m1_decl").exists());
+}
+
+// M2 step 05, RFC 0006 REQ-006: field values are evaluated once in written
+// order, and nested records and projections compose. A mutation of one
+// binding never touches a copy made from it.
+#[test]
+fn m2_nested_records_evaluate_fields_left_to_right() {
+    require_linux!();
+    let dir = TempDir::new("m2-records-order");
+    let source = concat!(
+        "record Inner { a: Int, b: Int }\n",
+        "record Outer { tag: Bool, inner: Inner, n: Int }\n",
+        "fn field(tag: Int) -> Int {\n",
+        "    print(\"f\", tag);\n",
+        "    tag * 10\n",
+        "}\n",
+        "fn flag() -> Bool {\n",
+        "    print(\"flag\");\n",
+        "    true\n",
+        "}\n",
+        "fn rebuild(o: Outer, x: Int) -> Outer {\n",
+        "    Outer(tag: o.tag, inner: Inner(a: x, b: o.inner.b), n: o.n)\n",
+        "}\n",
+        "fn main() {\n",
+        "    let o = Outer(tag: flag(), inner: Inner(a: field(1), b: field(2)), n: field(3));\n",
+        "    print(o.tag);\n",
+        "    print(o.inner.a, \":\", o.inner.b);\n",
+        "    print(o.n);\n",
+        "    let copy = o;\n",
+        "    let changed = rebuild(o, 99);\n",
+        "    print(o.inner.a);\n",
+        "    print(copy.inner.a);\n",
+        "    print(changed.inner.a, \":\", changed.inner.b);\n",
+        "    let nested = rebuild(Outer(tag: false, inner: Inner(a: 5, b: 6), n: 7), 8);\n",
+        "    print(nested.inner.a);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "nested.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(built.status, 0, "M2 should build: {}", built.err());
+    let run = run_program(&dir.join("prog"));
+    assert_ran(
+        &run,
+        0,
+        "flag\nf1\nf2\nf3\ntrue\n10:20\n30\n10\n10\n99:20\n8\n",
+    );
+}
+
+// M2 step 05, RFC 0006 REQ-007: record values join in `if` expressions,
+// update through loops as whole records, and return early from functions.
+#[test]
+fn m2_records_flow_through_loops_ifs_and_returns() {
+    require_linux!();
+    let dir = TempDir::new("m2-records-flow");
+    let source = concat!(
+        "record Counter { count: Int, limit: Int }\n",
+        "fn choose(b: Bool) -> Counter {\n",
+        "    if b { Counter(count: 10, limit: 3) } else { Counter(count: 5, limit: 2) }\n",
+        "}\n",
+        "fn step(c: Counter) -> Counter {\n",
+        "    Counter(count: c.count + 1, limit: c.limit)\n",
+        "}\n",
+        "fn main() {\n",
+        "    let mut c = choose(true);\n",
+        "    let snapshot = c;\n",
+        "    let mut i = 0;\n",
+        "    while i < c.limit {\n",
+        "        c = step(c);\n",
+        "        i = i + 1;\n",
+        "    }\n",
+        "    print(c.count);\n",
+        "    print(snapshot.count);\n",
+        "    let d = choose(false);\n",
+        "    print(d.count, \":\", d.limit);\n",
+        "    let e = if i > 2 { step(d) } else { d };\n",
+        "    print(e.count, \":\", e.limit);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "flow.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(built.status, 0, "M2 should build: {}", built.err());
+    let run = run_program(&dir.join("prog"));
+    assert_ran(&run, 0, "13\n10\n5:2\n6:2\n");
+
+    // An early `return` of a record writes through the caller's destination
+    // and skips the rest of the function body.
+    let early = concat!(
+        "record Vec2 { x: Int, y: Int }\n",
+        "fn abs_vec(v: Vec2) -> Vec2 {\n",
+        "    if v.x < 0 {\n",
+        "        return Vec2(x: -v.x, y: v.y);\n",
+        "    }\n",
+        "    v\n",
+        "}\n",
+        "fn main() {\n",
+        "    let a = abs_vec(Vec2(x: -4, y: 9));\n",
+        "    let b = abs_vec(Vec2(x: 3, y: 8));\n",
+        "    print(a.x, \":\", a.y);\n",
+        "    print(b.x, \":\", b.y);\n",
+        "}\n",
+    );
+    let early_input = write_source(&dir, "early.rf", early);
+    let early_built = reef(
+        &dir,
+        &["build", &early_input, "--edition=m2", "-o", "early"],
+    );
+    assert_eq!(
+        early_built.status,
+        0,
+        "M2 should build: {}",
+        early_built.err()
+    );
+    let early_run = run_program(&dir.join("early"));
+    assert_ran(&early_run, 0, "4:9\n3:8\n");
+}
+
+// M2 step 05, RFC 0006 REQ-006: a trap in a field initializer stops
+// evaluation immediately; field initializers before it have already run
+// once and later ones never run.
+#[test]
+fn m2_record_traps_stop_field_evaluation_in_order() {
+    require_linux!();
+    let dir = TempDir::new("m2-record-trap");
+    let source = concat!(
+        "record Triple { a: Int, b: Int, c: Int }\n",
+        "fn field(tag: Int) -> Int {\n",
+        "    print(\"f\", tag);\n",
+        "    tag\n",
+        "}\n",
+        "fn main() {\n",
+        "    let zero: Int = 0;\n",
+        "    let t = Triple(a: field(1), b: 10 / zero, c: field(3));\n",
+        "    print(t.b);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "triple_trap.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(built.status, 0, "M2 should build: {}", built.err());
+    let run = run_program(&dir.join("prog"));
+    assert_trapped(
+        &run,
+        "f1\n",
+        "error: runtime trap: division by zero at triple_trap.rf:8:39\n",
+    );
+}

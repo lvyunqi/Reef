@@ -5,12 +5,13 @@
 //! resolve names or types; it only checks the shape of the program.
 
 use crate::ast::{
-    BinOp, Block, Expr, ExprKind, Function, MAX_FUNCTION_PARAMETERS, Param, Program, Stmt, Type,
-    UnOp,
+    BinOp, Block, Expr, ExprKind, FieldInit, Function, MAX_FUNCTION_PARAMETERS, Param, Program,
+    Record, RecordField, Stmt, Type, UnOp,
 };
 use crate::diag::{Diagnostic, Location, codes};
 use crate::edition::Edition;
 use crate::hir::HType;
+use crate::intern;
 use crate::lexer::{Token, TokenKind, describe};
 
 mod argument_help;
@@ -47,8 +48,11 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
 /// binding or assignment target; a non-name use is `E0201`), and keeps
 /// parentheses grouping only (a parenthesised `print` or call is an
 /// expression statement, and a block-like `if` or block keeps its statement
-/// rule through outer parentheses); every other M1 rule is unchanged, and the
-/// M1 edition keeps its M1 diagnostics.
+/// rule through outer parentheses), and parses top-level `record Name {
+/// field: Type, ... }` declarations, `Name(field: value, ...)` record
+/// constructions and `base.field` field projections (`record` is a reserved
+/// word under M2 and `.` a token only when lexed with the M2 edition); every
+/// other M1 rule is unchanged, and the M1 edition keeps its M1 diagnostics.
 pub fn parse_with_edition(tokens: &[Token], edition: Edition) -> Result<Program, Diagnostic> {
     if tokens.is_empty()
         || tokens.last().map(|token| &token.kind) != Some(&TokenKind::Eof)
@@ -79,6 +83,7 @@ pub fn parse_with_edition(tokens: &[Token], edition: Edition) -> Result<Program,
         function_main_has_parameters: false,
         function_main_has_return_type: false,
         declared: scanned.declared,
+        records: scanned.records,
         main_declarations: scanned.main_declarations,
         declarations_ok: scanned.declarations_ok,
         enclosing_results: Vec::new(),
@@ -228,6 +233,9 @@ struct FunctionSig {
 /// the declaration checks the checker runs before any body would pass.
 struct ProgramScan {
     declared: std::collections::HashMap<String, FunctionSig>,
+    /// Field names and types of every top-level record declaration, for the
+    /// record-type samples of end-of-file completions.
+    records: std::collections::HashMap<String, RecordSig>,
     /// How many top-level declarations are named `main`.
     main_declarations: usize,
     /// Whether the scanned declarations pass the checker's declaration
@@ -245,10 +253,19 @@ struct ProgramScan {
 /// wrong arity to a completion.
 fn scan_function_signatures(tokens: &[Token], edition: Edition) -> ProgramScan {
     let mut declared = std::collections::HashMap::new();
+    let mut records = std::collections::HashMap::new();
     let mut main_declarations = 0usize;
     let mut declarations_ok = true;
     let mut i = 0usize;
     while i < tokens.len() {
+        if edition == Edition::M2
+            && matches!(&tokens[i].kind, TokenKind::Ident(name) if name == "record")
+            && let Some((name, sig, next)) = scan_record(tokens, i)
+        {
+            records.entry(name).or_insert(sig);
+            i = next;
+            continue;
+        }
         if tokens[i].kind != TokenKind::Fn {
             i += 1;
             continue;
@@ -273,9 +290,67 @@ fn scan_function_signatures(tokens: &[Token], edition: Edition) -> ProgramScan {
     }
     ProgramScan {
         declared,
+        records,
         main_declarations,
         declarations_ok,
     }
+}
+
+/// One pre-scanned record declaration: field names and types in declaration
+/// order. The parser uses it only for the samples of end-of-file
+/// completions; the checker builds the authoritative record table.
+#[derive(Debug, Clone)]
+struct RecordSig {
+    fields: Vec<(String, Type)>,
+}
+
+/// Reads one top-level record declaration starting at the `record`
+/// identifier at `start`: returns its name, fields and the token index after
+/// its closing `}` when the whole shape matches the grammar.
+fn scan_record(tokens: &[Token], start: usize) -> Option<(String, RecordSig, usize)> {
+    let name = match &tokens.get(start + 1).map(|token| &token.kind) {
+        Some(TokenKind::Ident(name)) if name != "record" && name != "discard" => name.clone(),
+        _ => return None,
+    };
+    if tokens.get(start + 2).map(|t| &t.kind) != Some(&TokenKind::LBrace) {
+        return None;
+    }
+    let mut j = start + 3;
+    let mut fields = Vec::new();
+    loop {
+        let field = match &tokens.get(j).map(|token| &token.kind) {
+            Some(TokenKind::Ident(name)) if name != "record" && name != "discard" => name.clone(),
+            _ => return None,
+        };
+        if tokens.get(j + 1).map(|t| &t.kind) != Some(&TokenKind::Colon) {
+            return None;
+        }
+        let type_token = tokens.get(j + 2)?;
+        let ty = match &type_token.kind {
+            TokenKind::IntType => Type::Int,
+            TokenKind::BoolType => Type::Bool,
+            TokenKind::Ident(name) if name != "record" && name != "discard" => {
+                Type::Record(intern::intern(name), type_token.location)
+            }
+            _ => return None,
+        };
+        fields.push((field, ty));
+        j += 3;
+        match tokens.get(j).map(|t| &t.kind) {
+            Some(TokenKind::Comma) => {
+                j += 1;
+                if tokens.get(j).map(|t| &t.kind) == Some(&TokenKind::RBrace) {
+                    break;
+                }
+            }
+            Some(TokenKind::RBrace) => break,
+            _ => return None,
+        }
+    }
+    if tokens.get(j).map(|t| &t.kind) != Some(&TokenKind::RBrace) {
+        return None;
+    }
+    Some((name, RecordSig { fields }, j + 1))
 }
 
 /// One pre-scanned top-level declaration: its name, signature, whether its
@@ -303,7 +378,7 @@ fn scan_signature(tokens: &[Token], start: usize, edition: Edition) -> Option<Sc
     }
     j += 1;
     let (params, duplicate_param) = scan_parameters(tokens, &mut j, edition)?;
-    let returns = scan_return_type(tokens, &mut j)?;
+    let returns = scan_return_type(tokens, &mut j, edition)?;
     if tokens.get(j).map(|t| &t.kind) != Some(&TokenKind::LBrace) {
         return None;
     }
@@ -342,6 +417,11 @@ fn scan_parameters(tokens: &[Token], j: &mut usize, edition: Edition) -> Option<
         let ty = match tokens.get(*j + 2).map(|t| &t.kind) {
             Some(TokenKind::IntType) => Type::Int,
             Some(TokenKind::BoolType) => Type::Bool,
+            Some(TokenKind::Ident(name))
+                if edition == Edition::M2 && name != "record" && name != "discard" =>
+            {
+                Type::Record(intern::intern(name), tokens[*j + 2].location)
+            }
             _ => return None,
         };
         params.push(ty);
@@ -371,13 +451,18 @@ fn scan_parameters(tokens: &[Token], j: &mut usize, edition: Edition) -> Option<
 /// `Option` is `None` when an arrow is not followed by a type name (the
 /// declaration is not trusted), `Some(None)` when no arrow follows and
 /// `Some(Some(ty))` when one does.
-fn scan_return_type(tokens: &[Token], j: &mut usize) -> Option<Option<Type>> {
+fn scan_return_type(tokens: &[Token], j: &mut usize, edition: Edition) -> Option<Option<Type>> {
     if tokens.get(*j).map(|t| &t.kind) != Some(&TokenKind::Arrow) {
         return Some(None);
     }
     let returns = match tokens.get(*j + 1).map(|t| &t.kind) {
         Some(TokenKind::IntType) => Type::Int,
         Some(TokenKind::BoolType) => Type::Bool,
+        Some(TokenKind::Ident(name))
+            if edition == Edition::M2 && name != "record" && name != "discard" =>
+        {
+            Type::Record(intern::intern(name), tokens[*j + 1].location)
+        }
         _ => return None,
     };
     *j += 2;
@@ -549,6 +634,10 @@ struct Parser<'a> {
     /// can name the declared arity and parameter types even when the callee
     /// is declared later.
     declared: std::collections::HashMap<String, FunctionSig>,
+    /// Field names and types of every top-level record declaration, read by
+    /// the same pre-scan, so a completion can name a constructor sample for
+    /// a record type.
+    records: std::collections::HashMap<String, RecordSig>,
     /// How many top-level declarations are named `main`, counted by the
     /// same pre-scan. A program with no `main`, two of them (E1003), or one
     /// with parameters or a return type (E1006) cannot be completed into a
@@ -720,16 +809,83 @@ impl Parser<'_> {
     }
 
     fn program(&mut self) -> Result<Program, Diagnostic> {
+        let mut records = Vec::new();
         let mut functions = Vec::new();
         while self.peek().kind != TokenKind::Eof {
+            if self.edition == Edition::M2
+                && matches!(&self.peek().kind, TokenKind::Ident(name) if name == "record")
+            {
+                records.push(self.record_declaration()?);
+                continue;
+            }
             if self.peek().kind != TokenKind::Fn {
                 return Err(
-                    self.unexpected(Expected::plain("a function definition starting with `fn`"))
+                    self.unexpected(Expected::plain(if self.edition == Edition::M2 {
+                        "a record or function definition starting with `record` or `fn`"
+                    } else {
+                        "a function definition starting with `fn`"
+                    })),
                 );
             }
             functions.push(self.function()?);
         }
-        Ok(Program { functions })
+        Ok(Program { records, functions })
+    }
+
+    /// Parses a top-level record declaration (M2 edition):
+    /// `record Name { field: type, ... }`, with one optional trailing comma in
+    /// the nonempty field list (RFC 0007 REQ-006).
+    fn record_declaration(&mut self) -> Result<Record, Diagnostic> {
+        // The caller matched `record` as an identifier in the M2 edition.
+        self.bump();
+        let (name, name_loc) = self.identifier(Expected::plain("a record name"))?;
+        self.expect(
+            &TokenKind::LBrace,
+            Expected::plain("`{` after the record name"),
+        )?;
+        self.open_closers.push(Closer::Brace);
+        let fields = self.record_fields();
+        self.open_closers.pop();
+        let fields = fields?;
+        self.expect(
+            &TokenKind::RBrace,
+            Expected::naming("`}` to close the record", NamedCloser::Brace),
+        )?;
+        Ok(Record {
+            name,
+            name_loc,
+            fields,
+        })
+    }
+
+    /// Parses the nonempty field list of a record declaration, stopping at
+    /// the closing `}` without consuming it.
+    fn record_fields(&mut self) -> Result<Vec<RecordField>, Diagnostic> {
+        let mut fields = Vec::new();
+        loop {
+            let (name, name_loc) = self.identifier(Expected::plain("a field name"))?;
+            self.expect(
+                &TokenKind::Colon,
+                Expected::plain("`:` after the field name"),
+            )?;
+            let ty = self.type_name()?;
+            fields.push(RecordField { name, name_loc, ty });
+            match self.peek().kind {
+                TokenKind::Comma => {
+                    self.bump();
+                    if self.peek().kind == TokenKind::RBrace {
+                        break;
+                    }
+                }
+                TokenKind::RBrace => break,
+                _ => {
+                    return Err(
+                        self.unexpected(Expected::alternative("`,` or `}` after the field"))
+                    );
+                }
+            }
+        }
+        Ok(fields)
     }
 
     fn function(&mut self) -> Result<Function, Diagnostic> {
@@ -802,13 +958,9 @@ impl Parser<'_> {
         self.function_main_has_return_type = is_main && return_type.is_some();
         let saved_locals = std::mem::take(&mut self.locals);
         for param in &params {
-            self.locals.push(
-                param.name.clone(),
-                match param.ty {
-                    Type::Int => HType::Int,
-                    Type::Bool => HType::Bool,
-                },
-            );
+            if let Some(hint) = self.hint_type(param.ty) {
+                self.locals.push(param.name.clone(), hint);
+            }
         }
         let body = self.block();
         self.locals = saved_locals;
@@ -958,18 +1110,45 @@ impl Parser<'_> {
                 self.bump();
                 Ok(Type::Bool)
             }
+            TokenKind::Ident(_) if self.edition == Edition::M2 => {
+                self.record_type_name(Expected::plain("a type"))
+            }
             _ => Err(self.unexpected(Expected::alternative("a type, `Int` or `Bool`"))),
         }
     }
 
-    fn identifier(&mut self, what: Expected) -> Result<(String, Location), Diagnostic> {
-        // `discard` is a reserved word of the M2 edition (RFC 0007 REQ-002),
-        // so it cannot name a function, a parameter, a binding or an
-        // assignment target there; the M1 edition keeps it an ordinary name.
-        if self.edition == Edition::M2
-            && matches!(&self.peek().kind, TokenKind::Ident(name) if name == "discard")
+    /// Parses a record type name (M2 edition) at an identifier token. A
+    /// reserved word is rejected as a name; whether the record is declared is
+    /// decided by the checker (E1011).
+    fn record_type_name(&mut self, what: Expected) -> Result<Type, Diagnostic> {
+        if let TokenKind::Ident(name) = &self.peek().kind
+            && (name == "discard" || name == "record")
         {
-            return Err(self.reserved_word(what, "discard"));
+            let word = name.clone();
+            return Err(self.reserved_word(what, &word));
+        }
+        match &self.peek().kind {
+            TokenKind::Ident(name) => {
+                let name = intern::intern(name);
+                let location = self.peek().location;
+                self.bump();
+                Ok(Type::Record(name, location))
+            }
+            _ => Err(self.unexpected(what)),
+        }
+    }
+
+    fn identifier(&mut self, what: Expected) -> Result<(String, Location), Diagnostic> {
+        // `discard` is a reserved word of the M2 edition (RFC 0007 REQ-002)
+        // and `record` starts a record declaration there, so neither can
+        // name a function, a parameter, a binding or an assignment target;
+        // the M1 edition keeps both ordinary names.
+        if self.edition == Edition::M2
+            && let TokenKind::Ident(name) = &self.peek().kind
+            && (name == "discard" || name == "record")
+        {
+            let word = name.clone();
+            return Err(self.reserved_word(what, &word));
         }
         match &self.peek().kind {
             TokenKind::Ident(name) => {
@@ -1195,7 +1374,80 @@ impl Parser<'_> {
         }
         self.declared
             .get(name)
-            .map(|sig| HType::from_declared(sig.returns))
+            .and_then(|sig| self.hint_return_type(sig.returns))
+    }
+
+    /// The syntactic type of a written type for end-of-file hints. Record
+    /// types are not resolved by the parser's hint view, so they yield
+    /// `None`.
+    fn hint_type(&self, ty: Type) -> Option<HType> {
+        match ty {
+            Type::Int => Some(HType::Int),
+            Type::Bool => Some(HType::Bool),
+            Type::Record(_, _) => None,
+        }
+    }
+
+    /// The syntactic type a declared return type denotes, with no declared
+    /// type meaning `()`. An unresolved record type yields `None`.
+    fn hint_return_type(&self, returns: Option<Type>) -> Option<HType> {
+        match returns {
+            Some(ty) => self.hint_type(ty),
+            None => Some(HType::Unit),
+        }
+    }
+
+    /// A sample value of `ty` for a completion sentence: `0`, `false`, or a
+    /// constructor for a declared record such as `Point(x: 0, y: 0)`. An
+    /// unknown or recursive record name falls back to the name itself.
+    pub(super) fn type_sample(&self, ty: Type) -> &'static str {
+        match ty {
+            Type::Int => "0",
+            Type::Bool => "false",
+            Type::Record(name, _) => {
+                let mut visiting = Vec::new();
+                let mut budget = 64usize;
+                match self.record_sample(name, &mut visiting, &mut budget) {
+                    Some(sample) => intern::intern(&sample),
+                    None => name,
+                }
+            }
+        }
+    }
+
+    /// Builds the constructor sample of the declared record `name`, or
+    /// `None` when the name is unknown, recursive or past the sample budget.
+    fn record_sample(
+        &self,
+        name: &'static str,
+        visiting: &mut Vec<&'static str>,
+        budget: &mut usize,
+    ) -> Option<String> {
+        if visiting.contains(&name) || *budget == 0 {
+            return None;
+        }
+        let sig = self.records.get(name)?;
+        *budget -= 1;
+        visiting.push(name);
+        let mut parts = Vec::with_capacity(sig.fields.len());
+        for (field, ty) in &sig.fields {
+            let value = match ty {
+                Type::Int => "0".to_string(),
+                Type::Bool => "false".to_string(),
+                Type::Record(field_record, _) => {
+                    match self.record_sample(field_record, visiting, budget) {
+                        Some(value) => value,
+                        None => {
+                            visiting.pop();
+                            return None;
+                        }
+                    }
+                }
+            };
+            parts.push(format!("{field}: {value}"));
+        }
+        visiting.pop();
+        Some(format!("{name}({})", parts.join(", ")))
     }
 }
 

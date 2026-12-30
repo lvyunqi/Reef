@@ -126,6 +126,10 @@ impl Walk<'_> {
             ExprKind::Var { name, .. } => {
                 self.reads_name(name) || self.aliases.iter().rev().any(|(alias, _)| alias == name)
             }
+            ExprKind::Construct { fields, .. } => {
+                fields.iter().any(|field| self.reads_tracked(&field.value))
+            }
+            ExprKind::Field { base, .. } => self.reads_tracked(base),
             _ => false,
         }
     }
@@ -179,15 +183,17 @@ impl Walk<'_> {
         let position = match ty {
             Some(Type::Int) => Position::Int,
             Some(Type::Bool) => Position::Bool,
+            Some(Type::Record(..)) => Position::Free,
             None => Position::Free,
         };
         self.expr(init, position);
-        let binding = ty.map(|ty| ast_type(*ty)).or_else(|| {
+        let binding = ty.map(|ty| ast_type(*ty, self.lookup.records)).or_else(|| {
             syntactic_type(
                 init,
                 &self.scope,
                 self.lookup.functions,
                 self.lookup.program,
+                self.lookup.records,
             )
         });
         self.scope.push(bound.to_string(), binding);
@@ -198,8 +204,10 @@ impl Walk<'_> {
         // or a later binding shadows the name.
         if self.reads_tracked(init) {
             self.aliases.retain(|(alias, _)| alias != bound);
-            self.aliases
-                .push((bound.to_string(), ty.map(|ty| ast_type(*ty))));
+            self.aliases.push((
+                bound.to_string(),
+                ty.map(|ty| ast_type(*ty, self.lookup.records)),
+            ));
         } else {
             self.aliases.retain(|(alias, _)| alias != bound);
         }
@@ -219,6 +227,7 @@ impl Walk<'_> {
                 &self.scope,
                 self.lookup.functions,
                 self.lookup.program,
+                self.lookup.records,
             ) {
                 Some(HType::Int) => self.uses.int_write = true,
                 Some(HType::Bool) => self.uses.bool_write = true,
@@ -246,6 +255,7 @@ impl Walk<'_> {
                     &self.scope,
                     self.lookup.functions,
                     self.lookup.program,
+                    self.lookup.records,
                 ) {
                     Some(HType::Int) => self.uses.int_write = true,
                     Some(HType::Bool) => self.uses.bool_write = true,
@@ -267,7 +277,7 @@ impl Walk<'_> {
                 Position::Return => match self.return_type {
                     HType::Bool => self.uses.bool_read = true,
                     HType::Int => self.uses.int_read = true,
-                    HType::Unit => {}
+                    HType::Unit | HType::Record(_) => {}
                 },
                 Position::Free => {}
             },
@@ -287,12 +297,14 @@ impl Walk<'_> {
                         &self.scope,
                         self.lookup.functions,
                         self.lookup.program,
+                        self.lookup.records,
                     );
                     let lhs_type = syntactic_type(
                         lhs,
                         &self.scope,
                         self.lookup.functions,
                         self.lookup.program,
+                        self.lookup.records,
                     );
                     self.expr(lhs, position_for(rhs_type));
                     self.expr(rhs, position_for(lhs_type));
@@ -310,10 +322,7 @@ impl Walk<'_> {
                         self.lookup.program.functions[index]
                             .params
                             .iter()
-                            .map(|p| match p.ty {
-                                Type::Int => HType::Int,
-                                Type::Bool => HType::Bool,
-                            })
+                            .map(|p| ast_type(p.ty, self.lookup.records))
                             .collect()
                     });
                 for (i, arg) in args.iter().enumerate() {
@@ -322,7 +331,7 @@ impl Walk<'_> {
                         |ty| match ty {
                             HType::Int => Position::Int,
                             HType::Bool => Position::Bool,
-                            HType::Unit => Position::Free,
+                            HType::Unit | HType::Record(_) => Position::Free,
                         },
                     );
                     self.expr(arg, pos);
@@ -346,6 +355,12 @@ impl Walk<'_> {
                 }
             }
             ExprKind::Block(body) => self.block_positioned(body, position),
+            ExprKind::Construct { fields, .. } => {
+                for field in fields {
+                    self.expr(&field.value, Position::Free);
+                }
+            }
+            ExprKind::Field { base, .. } => self.expr(base, Position::Free),
             _ => {}
         }
     }
@@ -467,6 +482,15 @@ fn find_declaring_expr<'a>(
             }
             None
         }
+        ExprKind::Construct { fields, .. } => {
+            for field in fields {
+                if let Some(found) = find_declaring_expr(&field.value, name, binding_init) {
+                    return Some(found);
+                }
+            }
+            None
+        }
+        ExprKind::Field { base, .. } => find_declaring_expr(base, name, binding_init),
         ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => None,
     }
 }
@@ -488,6 +512,7 @@ pub(super) struct NameUses {
 pub(super) struct UseLookup<'a> {
     pub(super) functions: &'a HashMap<String, usize>,
     pub(super) program: &'a ast::Program,
+    pub(super) records: &'a RecordTable,
 }
 
 /// Collects how the binding named `name` introduced by the initializer

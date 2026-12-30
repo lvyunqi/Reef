@@ -19,8 +19,14 @@
 //! value on purpose (REQ-002, `E1105` for a unit expression, and `discard`
 //! is a reserved word there), and treats parentheses as grouping only
 //! (REQ-011: a parenthesised call is a statement and a parenthesised string
-//! literal is a direct `print` argument); every M1 input keeps its M1
-//! diagnostics and output.
+//! literal is a direct `print` argument). M2 also adds nominal records
+//! (RFC 0006 REQ-001, REQ-006, REQ-007, accepted for the M2 edition on
+//! 2026-12-30): the lexer emits `.` for field access, the parser accepts
+//! `record Name { ... }` declarations (with `record` reserved),
+//! `Name(field: value, ...)` constructions and `p.x` projections, and the
+//! checker resolves nominal record layouts, checks fields in declaration
+//! order and copies scalar-only records by value; every M1 input keeps its
+//! M1 diagnostics and output.
 
 /// The language profile a build runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

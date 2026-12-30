@@ -59,21 +59,31 @@ pub(super) fn syntactic_type(
     locals: &VisibleScope,
     functions: &HashMap<String, usize>,
     program: &ast::Program,
+    records: &RecordTable,
 ) -> Option<HType> {
     match &expr.kind {
         ast::ExprKind::Int(_) => Some(HType::Int),
         ast::ExprKind::Bool(_) => Some(HType::Bool),
-        ast::ExprKind::Paren(inner) => syntactic_type(inner, locals, functions, program),
+        ast::ExprKind::Paren(inner) => syntactic_type(inner, locals, functions, program, records),
         ast::ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
         ast::ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
         ast::ExprKind::Var { name, .. } => locals.lookup(name),
         ast::ExprKind::Call { name, .. } => functions.get(name.as_str()).and_then(|&index| {
-            program.functions[index].return_type.map(|ty| match ty {
-                ast::Type::Int => HType::Int,
-                ast::Type::Bool => HType::Bool,
-            })
+            program.functions[index]
+                .return_type
+                .and_then(|ty| type_hint(ty, records))
         }),
         _ => None,
+    }
+}
+
+/// The semantic type of a written type when it is already resolved, or
+/// `None` for an unknown record name.
+fn type_hint(ty: ast::Type, records: &RecordTable) -> Option<HType> {
+    match ty {
+        ast::Type::Int => Some(HType::Int),
+        ast::Type::Bool => Some(HType::Bool),
+        ast::Type::Record(name, _) => records.get(name).map(HType::Record),
     }
 }
 
@@ -87,29 +97,33 @@ pub(super) fn assignment_target_type(locals: &VisibleScope, name: &str) -> Optio
 
 /// The value type an annotation on a `main` parameter or return names,
 /// shared by the shape walk and its callers.
-fn main_param_type(ty: ast::Type) -> HType {
-    match ty {
-        ast::Type::Int => HType::Int,
-        ast::Type::Bool => HType::Bool,
-    }
+fn main_param_type(ty: ast::Type, records: &RecordTable) -> HType {
+    ast_type(ty, records)
 }
 
 /// Visits an expression in a `main` shape walk: records the `main()` uses
 /// under it and recurses into operands and arguments with the type each
 /// position consumes.
+/// The program declarations a `main` shape walk reads without changing
+/// them: the function index, the AST program and the resolved record types.
+#[derive(Clone, Copy)]
+struct MainContext<'a> {
+    functions: &'a HashMap<String, usize>,
+    program: &'a ast::Program,
+    records: &'a RecordTable,
+}
+
 fn visit_main_uses(
     expr: &ast::Expr,
     shape: &mut MainCallShape,
     use_kind: Option<MainUse>,
     locals: &VisibleScope,
-    functions: &HashMap<String, usize>,
-    program: &ast::Program,
+    context: MainContext<'_>,
 ) {
     let mut walk = MainUseWalk {
         shape,
         locals,
-        functions,
-        program,
+        context,
     };
     walk.visit(expr, use_kind);
 }
@@ -119,8 +133,7 @@ fn visit_main_uses(
 struct MainUseWalk<'a> {
     shape: &'a mut MainCallShape,
     locals: &'a VisibleScope,
-    functions: &'a HashMap<String, usize>,
-    program: &'a ast::Program,
+    context: MainContext<'a>,
 }
 
 impl MainUseWalk<'_> {
@@ -145,6 +158,12 @@ impl MainUseWalk<'_> {
                 }
             }
             ExprKind::Block(body) => self.block_uses(body, use_kind),
+            ExprKind::Construct { fields, .. } => {
+                for field in fields {
+                    self.visit(&field.value, Some(MainUse::Expr(None)));
+                }
+            }
+            ExprKind::Field { base, .. } => self.visit(base, Some(MainUse::Expr(None))),
             _ => {}
         }
     }
@@ -157,8 +176,7 @@ impl MainUseWalk<'_> {
             block: body,
             scope: self.locals.clone(),
             mentions: None,
-            functions: self.functions,
-            program: self.program,
+            context: self.context,
             tail_consumed: false,
             function_return: None,
         };
@@ -186,11 +204,11 @@ impl MainUseWalk<'_> {
                 None => {}
             }
         } else {
-            let param_types: Option<Vec<HType>> = self.functions.get(name).map(|&index| {
-                self.program.functions[index]
+            let param_types: Option<Vec<HType>> = self.context.functions.get(name).map(|&index| {
+                self.context.program.functions[index]
                     .params
                     .iter()
-                    .map(|p| main_param_type(p.ty))
+                    .map(|p| main_param_type(p.ty, self.context.records))
                     .collect()
             });
             for (i, arg) in args.iter().enumerate() {
@@ -222,8 +240,20 @@ impl MainUseWalk<'_> {
             // An equality operand takes the sibling's type when that
             // type is clear from syntax; an unknown sibling leaves
             // the choice open but the operand is still consumed.
-            let lhs_type = syntactic_type(lhs, self.locals, self.functions, self.program);
-            let rhs_type = syntactic_type(rhs, self.locals, self.functions, self.program);
+            let lhs_type = syntactic_type(
+                lhs,
+                self.locals,
+                self.context.functions,
+                self.context.program,
+                self.context.records,
+            );
+            let rhs_type = syntactic_type(
+                rhs,
+                self.locals,
+                self.context.functions,
+                self.context.program,
+                self.context.records,
+            );
             self.visit(lhs, Some(MainUse::Expr(rhs_type)));
             self.visit(rhs, Some(MainUse::Expr(lhs_type)));
         } else {
@@ -243,8 +273,7 @@ fn walk_main_uses(
     block: &ast::Block,
     shape: &mut MainCallShape,
     scope_in: &VisibleScope,
-    functions: &HashMap<String, usize>,
-    program: &ast::Program,
+    context: MainContext<'_>,
     tail_consumed: bool,
     function_return: Option<HType>,
 ) {
@@ -252,8 +281,7 @@ fn walk_main_uses(
         block,
         scope: scope_in.clone(),
         mentions: None,
-        functions,
-        program,
+        context,
         tail_consumed,
         function_return,
     };
@@ -272,8 +300,7 @@ struct MainWalk<'a> {
     /// set is collected once per block, on the first unannotated `main()`
     /// binding, so many such bindings do not each rescan the block.
     mentions: Option<std::collections::HashSet<String>>,
-    functions: &'a HashMap<String, usize>,
-    program: &'a ast::Program,
+    context: MainContext<'a>,
     tail_consumed: bool,
     function_return: Option<HType>,
 }
@@ -291,26 +318,7 @@ impl MainWalk<'_> {
     /// statement's position requires.
     fn statement(&mut self, statement: &ast::Stmt, shape: &mut MainCallShape) {
         match statement {
-            Stmt::Let { name, init, ty, .. } => {
-                // An unannotated binding initialized by `main()` takes
-                // the type its uses in this block require, so
-                // `let x = main(); x == true` replaces the call with a
-                // `Bool` value rather than the former return type.
-                let required = ty
-                    .map(main_param_type)
-                    .or_else(|| self.inferred_let_type(name, init));
-                visit_main_uses(
-                    init,
-                    shape,
-                    Some(MainUse::Let(required)),
-                    &self.scope,
-                    self.functions,
-                    self.program,
-                );
-                let binding = required
-                    .or_else(|| syntactic_type(init, &self.scope, self.functions, self.program));
-                self.scope.push(name.clone(), binding);
-            }
+            Stmt::Let { name, init, ty, .. } => self.let_statement(name, init, *ty, shape),
             Stmt::Assign { name, value, .. } => {
                 // The assigned value must fit the binding's type, so a
                 // `main()` assigned to a `Bool` local names `false`
@@ -321,8 +329,7 @@ impl MainWalk<'_> {
                     shape,
                     Some(MainUse::Expr(target_type)),
                     &self.scope,
-                    self.functions,
-                    self.program,
+                    self.context,
                 );
             }
             Stmt::Expr { expr: inner } => self.discarded_use(inner, None, shape),
@@ -339,14 +346,7 @@ impl MainWalk<'_> {
                 else_block,
             } => {
                 for (cond, body) in branches {
-                    visit_main_uses(
-                        cond,
-                        shape,
-                        Some(MainUse::Expr(Some(HType::Bool))),
-                        &self.scope,
-                        self.functions,
-                        self.program,
-                    );
+                    self.visit_condition(cond, shape);
                     self.nested(body, shape);
                 }
                 if let Some(body) = else_block {
@@ -354,14 +354,7 @@ impl MainWalk<'_> {
                 }
             }
             Stmt::While { cond, body } => {
-                visit_main_uses(
-                    cond,
-                    shape,
-                    Some(MainUse::Expr(Some(HType::Bool))),
-                    &self.scope,
-                    self.functions,
-                    self.program,
-                );
+                self.visit_condition(cond, shape);
                 self.nested(body, shape);
             }
             Stmt::Loop { body } => self.nested(body, shape),
@@ -372,11 +365,55 @@ impl MainWalk<'_> {
                 shape,
                 Some(MainUse::Expr(self.function_return)),
                 &self.scope,
-                self.functions,
-                self.program,
+                self.context,
             ),
             _ => {}
         }
+    }
+
+    /// Visits a `let` initializer and pushes the binding into the walk's
+    /// scope: an unannotated binding initialized by `main()` takes the type
+    /// its uses in this block require, so `let x = main(); x == true`
+    /// replaces the call with a `Bool` value rather than the former return
+    /// type.
+    fn let_statement(
+        &mut self,
+        name: &str,
+        init: &ast::Expr,
+        ty: Option<ast::Type>,
+        shape: &mut MainCallShape,
+    ) {
+        let required = ty
+            .map(|ty| main_param_type(ty, self.context.records))
+            .or_else(|| self.inferred_let_type(name, init));
+        visit_main_uses(
+            init,
+            shape,
+            Some(MainUse::Let(required)),
+            &self.scope,
+            self.context,
+        );
+        let binding = required.or_else(|| {
+            syntactic_type(
+                init,
+                &self.scope,
+                self.context.functions,
+                self.context.program,
+                self.context.records,
+            )
+        });
+        self.scope.push(name.to_string(), binding);
+    }
+
+    /// Visits a statement condition, which consumes a `Bool`.
+    fn visit_condition(&mut self, cond: &ast::Expr, shape: &mut MainCallShape) {
+        visit_main_uses(
+            cond,
+            shape,
+            Some(MainUse::Expr(Some(HType::Bool))),
+            &self.scope,
+            self.context,
+        );
     }
 
     /// Visits an expression whose statement value is discarded or consumed
@@ -388,14 +425,7 @@ impl MainWalk<'_> {
         use_kind: Option<MainUse>,
         shape: &mut MainCallShape,
     ) {
-        visit_main_uses(
-            inner,
-            shape,
-            use_kind,
-            &self.scope,
-            self.functions,
-            self.program,
-        );
+        visit_main_uses(inner, shape, use_kind, &self.scope, self.context);
     }
 
     /// Walks a nested block whose tail value is discarded.
@@ -404,8 +434,7 @@ impl MainWalk<'_> {
             body,
             shape,
             &self.scope,
-            self.functions,
-            self.program,
+            self.context,
             false,
             self.function_return,
         );
@@ -439,8 +468,9 @@ impl MainWalk<'_> {
             self.tail_consumed,
             &self.scope,
             UseLookup {
-                functions: self.functions,
-                program: self.program,
+                functions: self.context.functions,
+                program: self.context.program,
+                records: self.context.records,
             },
         );
         let needs_bool = uses.bool_read || uses.bool_write;
@@ -472,22 +502,14 @@ impl MainWalk<'_> {
             } else {
                 Some(MainUse::Expr(self.function_return))
             };
-        visit_main_uses(
-            tail,
-            shape,
-            tail_use,
-            &self.scope,
-            self.functions,
-            self.program,
-        );
+        visit_main_uses(tail, shape, tail_use, &self.scope, self.context);
     }
 }
 
 fn main_call_shape(
     block: &ast::Block,
     param_names: &[(String, HType)],
-    functions: &HashMap<String, usize>,
-    program: &ast::Program,
+    context: MainContext<'_>,
 ) -> MainCallShape {
     let mut shape = MainCallShape::default();
     let main_scope = VisibleScope::from_bindings(
@@ -495,46 +517,31 @@ fn main_call_shape(
             .iter()
             .map(|(name, ty)| (name.clone(), Some(*ty))),
     );
-    walk_main_uses(
-        block,
-        &mut shape,
-        &main_scope,
-        functions,
-        program,
-        true,
-        None,
-    );
+    walk_main_uses(block, &mut shape, &main_scope, context, true, None);
     // A call to `main` in another function is part of the same signature
     // edit: after removing a parameter or a return type, that call must drop
     // the arguments or replace the consumed result. The
     // `main` declaration is looked up once, so a program with many functions
     // does not turn this walk into a quadratic scan.
-    let main_declaration = main_function_in(program);
-    for other in &program.functions {
+    let main_declaration = main_function_in(context.program);
+    for other in &context.program.functions {
         if std::ptr::eq(other, main_declaration) {
             continue;
         }
-        let other_scope = VisibleScope::from_bindings(other.params.iter().map(|p| {
-            (
-                p.name.clone(),
-                Some(match p.ty {
-                    ast::Type::Int => HType::Int,
-                    ast::Type::Bool => HType::Bool,
-                }),
-            )
-        }));
-        let other_return = other.return_type.map(|ty| match ty {
-            ast::Type::Int => HType::Int,
-            ast::Type::Bool => HType::Bool,
-        });
+        let other_scope = VisibleScope::from_bindings(
+            other
+                .params
+                .iter()
+                .map(|p| (p.name.clone(), Some(ast_type(p.ty, context.records)))),
+        );
+        let other_return = other.return_type.map(|ty| ast_type(ty, context.records));
         let other_shape = {
             let mut s = MainCallShape::default();
             walk_main_uses(
                 &other.body,
                 &mut s,
                 &other_scope,
-                functions,
-                program,
+                context,
                 true,
                 other_return,
             );
@@ -593,6 +600,12 @@ fn mentioned_names(block: &ast::Block, names: &mut std::collections::HashSet<Str
                 }
             }
             ExprKind::Block(body) => mentioned_names(body, names),
+            ExprKind::Construct { fields, .. } => {
+                for field in fields {
+                    walk_expr(&field.value, names);
+                }
+            }
+            ExprKind::Field { base, .. } => walk_expr(base, names),
             _ => {}
         }
     }
@@ -659,6 +672,7 @@ fn main_sample(types: &[Option<HType>], former: Option<HType>) -> &'static str {
     }
     match former {
         Some(HType::Bool) => "false",
+        Some(HType::Record(record)) => record.sample,
         _ => "0",
     }
 }
@@ -680,12 +694,16 @@ fn main_sample_clause(prefix: &str, types: &[Option<HType>], former: Option<HTyp
     }
 }
 
-pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Program) -> Diagnostic {
+pub(super) fn bad_main_signature(
+    function: &ast::Function,
+    program: &ast::Program,
+    records: &RecordTable,
+) -> Diagnostic {
     let location = &function.name_loc;
     let param_names: Vec<(String, HType)> = function
         .params
         .iter()
-        .map(|param| (param.name.clone(), ast_type(param.ty)))
+        .map(|param| (param.name.clone(), ast_type(param.ty, records)))
         .collect();
     let functions: HashMap<String, usize> = program
         .functions
@@ -693,7 +711,15 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
         .enumerate()
         .map(|(index, f)| (f.name.clone(), index))
         .collect();
-    let shape = main_call_shape(&function.body, &param_names, &functions, program);
+    let shape = main_call_shape(
+        &function.body,
+        &param_names,
+        MainContext {
+            functions: &functions,
+            program,
+            records,
+        },
+    );
     let param_names_only: Vec<String> = function
         .params
         .iter()
@@ -701,12 +727,12 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
         .collect();
     let param_uses = collect_param_uses(&function.body, &param_names_only);
     let mut help = "declare `main` as `fn main() { ... }`".to_string();
-    main_binding_help(&mut help, function, &param_uses);
+    main_binding_help(&mut help, function, &param_uses, records);
     main_return_help(&mut help, function);
     // Calls to `main` whose result is used must be replaced by a value, and
     // the binding they initialize stays, so a `let` initializer is not simply
     // dropped.
-    let former = function.return_type.map(ast_type);
+    let former = function.return_type.map(|ty| ast_type(ty, records));
     main_call_help(&mut help, &shape, former);
     help.push('.');
     Diagnostic::new(
@@ -724,7 +750,12 @@ pub(super) fn bad_main_signature(function: &ast::Function, program: &ast::Progra
 /// rejected by an immutable assignment. Only parameters actually read or
 /// written while visible count, so a `let` that shadows a parameter does not
 /// keep it alive or make it mutable.
-fn main_binding_help(help: &mut String, function: &ast::Function, param_uses: &ParamUses) {
+fn main_binding_help(
+    help: &mut String,
+    function: &ast::Function,
+    param_uses: &ParamUses,
+    records: &RecordTable,
+) {
     let bindings: Vec<String> = function
         .params
         .iter()
@@ -740,7 +771,7 @@ fn main_binding_help(help: &mut String, function: &ast::Function, param_uses: &P
             format!(
                 "declare `let {mutability}{} = {};` inside `main` before its use",
                 param.name,
-                sample_value(ast_type(param.ty))
+                sample_value(ast_type(param.ty, records))
             )
         })
         .collect();

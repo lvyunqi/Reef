@@ -53,7 +53,14 @@ longest match first:
 ```
 
 Any other character outside a string literal or a comment is an error
-`E0101` reported at that character.
+`E0101` reported at that character. `REQ-005` and `REQ-006` define the
+M1 lexicon: under `--edition=m2`, `record` is reserved by the grammar
+rather than by the token kind (the parser rejects it wherever an identifier
+or type name is expected, and accepts it at the start of a record
+declaration), and `.` is additionally lexed as the field-projection
+operator token rather than `E0101` (RFC 0006
+[`REQ-001`](../rfcs/0006-m2-records-variants-matching.md)). Every other
+character is unchanged in both editions.
 
 ## Integer literals
 

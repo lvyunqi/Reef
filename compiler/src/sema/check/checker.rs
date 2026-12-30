@@ -202,7 +202,7 @@ impl Checker<'_> {
         self.record_use(id, hir::BindingUseKind::Declare, *name_loc);
         let (init, binding_type) = match ty {
             Some(annotation) => {
-                let annotation = ast_type(annotation);
+                let annotation = resolve_type(annotation, self.records, self.names)?;
                 // `expected_let_init` keeps the annotated context
                 // through the unit, print and undefined-name helpers,
                 // so their help names the binding's value.
@@ -240,6 +240,9 @@ impl Checker<'_> {
         value: &ast::Expr,
     ) -> Result<hir::Stmt, Diagnostic> {
         let Some(binding) = self.lookup(name) else {
+            if let Some(record) = self.records.get(name) {
+                return Err(record_as_value(name_loc, record));
+            }
             return Err(if self.names.contains_key(name) {
                 function_as_assignment_target(name_loc, name)
             } else {
@@ -576,6 +579,7 @@ impl Checker<'_> {
             UseLookup {
                 functions: self.names,
                 program: self.program,
+                records: self.records,
             },
         );
         Self::let_init_value_use(expected, found, location, &uses)
@@ -875,6 +879,9 @@ impl Checker<'_> {
                         arg,
                     ));
                 }
+                HType::Record(_) => {
+                    return Err(print_argument_type(value.location, value.ty));
+                }
             }
         }
         Ok(checked)
@@ -895,18 +902,29 @@ impl Checker<'_> {
                 if let Some(binding) = self.lookup(name) {
                     Some(binding.ty)
                 } else {
-                    self.names
-                        .get(name)
-                        .map(|&index| function_return_type(&self.program.functions[index]))
+                    self.names.get(name).map(|&index| {
+                        function_return_type(&self.program.functions[index], self.records)
+                    })
                 }
             }
             ExprKind::Call { name, .. } => self
                 .names
                 .get(name)
-                .map(|&index| function_return_type(&self.program.functions[index])),
+                .map(|&index| function_return_type(&self.program.functions[index], self.records)),
             ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
             ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
             ExprKind::If { .. } | ExprKind::Block(_) => None,
+            ExprKind::Construct { name, .. } => self.records.get(name).map(HType::Record),
+            ExprKind::Field { base, name, .. } => {
+                let HType::Record(record) = self.probe_type(base)? else {
+                    return None;
+                };
+                record
+                    .fields
+                    .iter()
+                    .find(|field| field.name == name.as_str())
+                    .map(|field| field.ty)
+            }
         }
     }
 
@@ -933,7 +951,7 @@ impl Checker<'_> {
         let replacement = match wanted {
             HType::Int => "an `Int` expression",
             HType::Bool => "a `Bool` expression such as `0 < 1`",
-            HType::Unit => return,
+            HType::Unit | HType::Record(_) => return,
         };
         diagnostic.push_help(&format!(
             "replace the other operand of the enclosing operator with {replacement}"
@@ -1002,10 +1020,17 @@ impl Checker<'_> {
         name: &str,
         callee_loc: &Location,
         args: &[ast::Expr],
+        close_loc: &Location,
     ) -> Result<hir::Expr, Diagnostic> {
         // REQ-024: a name followed by `(` denotes a function, so a
         // declared function wins over a visible variable of that name.
         let Some(&index) = self.names.get(name) else {
+            if let Some(record) = self.records.get(name) {
+                if args.is_empty() {
+                    return Err(missing_fields(close_loc, record, record.fields));
+                }
+                return Err(positional_record(&args[0].location, record));
+            }
             return Err(if let Some(binding) = self.lookup(name) {
                 variable_called_as_function(callee_loc, name, binding.ty, self.context)
             } else {
@@ -1013,9 +1038,13 @@ impl Checker<'_> {
             });
         };
         let declared = &self.program.functions[index];
-        let params: Vec<HType> = declared.params.iter().map(|p| ast_type(p.ty)).collect();
+        let params: Vec<HType> = declared
+            .params
+            .iter()
+            .map(|p| ast_type(p.ty, self.records))
+            .collect();
         if params.len() != args.len() {
-            let callee_return = function_return_type(declared);
+            let callee_return = function_return_type(declared, self.records);
             return Err(wrong_argument_count(WrongArgumentCall {
                 location: callee_loc,
                 name,
@@ -1027,7 +1056,7 @@ impl Checker<'_> {
                 edition: self.edition,
             }));
         }
-        let callee_return = function_return_type(declared);
+        let callee_return = function_return_type(declared, self.records);
         let mut checked = Vec::with_capacity(args.len());
         for (arg, param_type) in args.iter().zip(params.iter()) {
             match self.expected(arg, *param_type) {
@@ -1169,7 +1198,19 @@ impl Checker<'_> {
                 name,
                 callee_loc,
                 args,
-            } => self.check_call(location, name, callee_loc, args),
+                close_loc,
+            } => self.check_call(location, name, callee_loc, args, close_loc),
+            ExprKind::Construct {
+                name,
+                name_loc,
+                fields,
+                close_loc,
+            } => self.check_construct(location, name, name_loc, fields, close_loc),
+            ExprKind::Field {
+                base,
+                name,
+                name_loc,
+            } => self.check_field(location, base, name, name_loc),
             ExprKind::Print { kw_loc, args } => self.infer_print(kw_loc, args),
             ExprKind::Unary {
                 op,
@@ -1191,6 +1232,114 @@ impl Checker<'_> {
         }
     }
 
+    /// Checks a record construction (M2 edition): the named fields must
+    /// match the declared fields exactly, in declaration order, each value
+    /// is checked against its field type, and every field must be present.
+    fn check_construct(
+        &mut self,
+        location: Location,
+        name: &str,
+        name_loc: &Location,
+        fields: &[ast::FieldInit],
+        close_loc: &Location,
+    ) -> Result<hir::Expr, Diagnostic> {
+        if let Some(&index) = self.names.get(name) {
+            let declared = &self.program.functions[index];
+            let samples: Vec<&str> = declared
+                .params
+                .iter()
+                .map(|param| sample_value(ast_type(param.ty, self.records)))
+                .collect();
+            let call = format!("{name}({})", samples.join(", "));
+            let location = fields.first().map_or(*name_loc, |field| field.name_loc);
+            return Err(named_function(&location, name, &call));
+        }
+        let Some(record) = self.records.get(name) else {
+            if let Some(binding) = self.lookup(name) {
+                return Err(variable_called_as_function(
+                    name_loc,
+                    name,
+                    binding.ty,
+                    self.context,
+                ));
+            }
+            return Err(unknown_callee(name_loc, name, self.context));
+        };
+        let mut checked = Vec::with_capacity(fields.len());
+        for (index, field) in fields.iter().enumerate() {
+            let Some(declared) = record
+                .fields
+                .iter()
+                .find(|declared| declared.name == field.name.as_str())
+            else {
+                return Err(unknown_field(&field.name_loc, record, &field.name, true));
+            };
+            if fields[..index]
+                .iter()
+                .any(|earlier| earlier.name == field.name)
+            {
+                return Err(duplicate_initializer(&field.name_loc, record, &field.name));
+            }
+            let expected = match record.fields.get(index) {
+                Some(expected) => expected,
+                None => {
+                    return Err(duplicate_initializer(&field.name_loc, record, &field.name));
+                }
+            };
+            if declared.name != expected.name {
+                return Err(field_order(
+                    &field.name_loc,
+                    record,
+                    expected.name,
+                    &field.name,
+                ));
+            }
+            let value = self.expected(&field.value, declared.ty)?;
+            checked.push(value);
+        }
+        if checked.len() < record.fields.len() {
+            return Err(missing_fields(
+                close_loc,
+                record,
+                &record.fields[checked.len()..],
+            ));
+        }
+        Ok(hir::Expr {
+            kind: hir::ExprKind::Construct {
+                record,
+                args: checked,
+            },
+            ty: HType::Record(record),
+            location,
+        })
+    }
+
+    /// Checks a field projection `base.field` (M2 edition): the base must
+    /// be a record value, and the field must be one of its declared fields.
+    fn check_field(
+        &mut self,
+        location: Location,
+        base: &ast::Expr,
+        name: &str,
+        name_loc: &Location,
+    ) -> Result<hir::Expr, Diagnostic> {
+        let checked = self.value(base)?;
+        let HType::Record(record) = checked.ty else {
+            return Err(field_access_non_record(name_loc, name, checked.ty));
+        };
+        let Some(field) = record.fields.iter().find(|field| field.name == name) else {
+            return Err(unknown_field(name_loc, record, name, false));
+        };
+        Ok(hir::Expr {
+            kind: hir::ExprKind::Field {
+                base: Box::new(checked),
+                offset: field.offset,
+            },
+            ty: field.ty,
+            location,
+        })
+    }
+
     /// Infers a variable reference: the visible binding, a function name
     /// used as a value, or an undefined name.
     fn infer_variable(
@@ -1208,13 +1357,16 @@ impl Checker<'_> {
             });
         }
         if let Some(&index) = self.names.get(name) {
-            let function_type = function_return_type(&self.program.functions[index]);
+            let function_type = function_return_type(&self.program.functions[index], self.records);
             return Err(function_used_as_value(
                 name_loc,
                 name,
                 function_type,
                 self.context,
             ));
+        }
+        if let Some(record) = self.records.get(name) {
+            return Err(record_as_value(name_loc, record));
         }
         Err(undefined_variable(name_loc, name, self.context))
     }
