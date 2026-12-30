@@ -137,6 +137,16 @@ fn choose<T: Copy>(left: T, right: T, first: Bool) -> T {
 }
 ```
 
+Implementation boundary: generic templates go through a definition-site
+`Copy`-bound precheck (`sema/check/generic.rs`) and structural `T` inference,
+then each reachable `(template, T)` instance is expanded into a concrete AST
+function and re-checked by the ordinary semantic checker (`sema/check.rs`),
+which produces the HIR with typed `FunctionId` call edges. Rule changes to
+ordinary typing must therefore stay mirrored in template precheck (for bound
+checks) and in expansion (for rewriting), and are guarded by differential
+execution tests comparing generic instances against handwritten
+specializations (`compiler/tests/cross_feature_differential.rs`).
+
 `choose(1, 2, true)` and `choose(false, true, false)` give two instances.
 Repeated calls with the same type in the same graph reuse the same instance.
 Reject mixed types, a `String` substitution and type-changing recursion.
