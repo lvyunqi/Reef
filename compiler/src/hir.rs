@@ -63,6 +63,9 @@ pub struct VariantType {
     pub sample: &'static str,
     /// Set for the built-in `Option<T>` instantiation.
     pub builtin: bool,
+    /// For a built-in sum type constructor, its source qualifier (`"Option"`
+    /// or `"Result"`); `None` for user-declared variants.
+    pub builtin_name: Option<&'static str>,
 }
 
 impl VariantType {
@@ -76,6 +79,18 @@ impl VariantType {
     pub fn case_by_tag(&self, tag: u32) -> Option<&'static VariantCase> {
         let cases: &'static [VariantCase] = self.cases;
         cases.get(tag as usize)
+    }
+
+    /// The qualifier written before `::` for this variant's cases
+    /// (`"Option"` for `Option<T>`, `"Result"` for `Result<T, E>`, or the
+    /// declared variant name).
+    pub fn qualifier(&self) -> &str {
+        self.builtin_name.unwrap_or(self.name)
+    }
+
+    /// Whether this variant is a built-in `Result<T, E>` instantiation.
+    pub fn is_result(&self) -> bool {
+        self.builtin_name == Some("Result")
     }
 }
 
@@ -396,6 +411,16 @@ pub enum ExprKind {
         /// Whether control can continue after the match (at least one arm
         /// completes normally).
         completes: bool,
+    },
+    /// A postfix `?` propagation (M2 edition): evaluates the operand once;
+    /// tag 0 (`Ok`) continues with the payload of type `expr.ty`, tag 1
+    /// (`Err`) returns early from the enclosing function with the error
+    /// payload type `error_ty`.
+    Propagate {
+        /// The `Result<T, E>` operand.
+        operand: Box<Expr>,
+        /// The failure payload type `E` (payload of tag 1).
+        error_ty: HType,
     },
 }
 

@@ -159,15 +159,26 @@ impl Parser<'_> {
             // Under M2 parentheses affect grouping only, never validity (RFC
             // 0007 REQ-011): a parenthesised call is a statement like the bare
             // call. M1 keeps rejecting it with E0202.
+            let inner = if self.edition == Edition::M2 {
+                inner_kind(&expr)
+            } else {
+                &expr.kind
+            };
             let call_statement = matches!(
-                if self.edition == Edition::M2 {
-                    inner_kind(&expr)
-                } else {
-                    &expr.kind
-                },
+                inner,
                 ExprKind::Call { .. } | ExprKind::Construct { .. } | ExprKind::Print { .. }
             );
             if call_statement {
+                return Ok(BlockItem::Statement(Box::new(Stmt::Expr { expr })));
+            }
+            // Let `Result` constructors and postfix `?` in statement position
+            // reach the semantic checker so `E1135` / `E1131` / `E1133` own
+            // the report instead of the generic parser `E0202`.
+            if self.edition == Edition::M2
+                && (matches!(inner, ExprKind::Propagate { .. })
+                    || matches!(inner, ExprKind::Case { qualifier, parenthesised, .. }
+                        if qualifier.as_deref() == Some("Result") && *parenthesised))
+            {
                 return Ok(BlockItem::Statement(Box::new(Stmt::Expr { expr })));
             }
             return Err(expression_statement(&expr));

@@ -38,14 +38,19 @@ pub(super) fn duplicate_case(location: &Location, variant: &str, case: &str) -> 
 /// E1016: a declaration uses the reserved built-in type constructor name
 /// `Option`.
 pub(super) fn reserved_type_name(location: &Location, name: &str) -> Diagnostic {
+    let spelling = if name == "Result" {
+        "Result<T, E>"
+    } else {
+        "Option<T>"
+    };
     Diagnostic::new(
         codes::E1016,
         *location,
         format!("`{name}` is a reserved built-in type name"),
         format!(
-            "`{name}` names the built-in optional type `Option<T>` in the M2 edition and cannot be declared as a record or variant."
+            "`{name}` names the built-in sum type `{spelling}` in the M2 edition and cannot be declared as a record or variant."
         ),
-        "rename the declaration to a name other than `Option`.",
+        format!("rename the declaration to a name other than `{name}`."),
     )
 }
 
@@ -57,11 +62,7 @@ pub(super) fn case_payload_shape(
     case: &VariantCase,
     surplus: bool,
 ) -> Diagnostic {
-    let full_path = if variant.builtin {
-        format!("Option::{}", case.name)
-    } else {
-        format!("{}::{}", variant.name, case.name)
-    };
+    let full_path = format!("{}::{}", variant.qualifier(), case.name);
     if surplus {
         Diagnostic::new(
             codes::E1017,
@@ -98,6 +99,8 @@ pub(super) fn case_payload_shape(
 pub(super) fn variant_as_value(location: &Location, variant: &VariantType) -> Diagnostic {
     let help = if variant.builtin {
         "construct an optional value with `Option::Some(value)` or `Option::None` (with an expected `Option<T>` type), or match an `Option<T>` binding.".to_string()
+    } else if variant.is_result() {
+        "construct a `Result` value with `Result::Ok(value)` or `Result::Err(error)` in a `Result`-returning position, or handle one with `match`.".to_string()
     } else {
         format!(
             "construct a `{}` value with one of its cases, such as `{}`.",
@@ -228,6 +231,7 @@ pub(super) fn non_exhaustive_match(location: &Location, ty: HType, gaps: &MatchG
     let subject = match ty {
         HType::Bool => "boolean values",
         HType::Variant(variant) if variant.builtin => "optional cases",
+        HType::Variant(variant) if variant.is_result() => "result cases",
         _ => "cases",
     };
     Diagnostic::new(
@@ -283,11 +287,14 @@ pub(super) fn pattern_payload_shape(
     case: &VariantCase,
     problem: &str,
 ) -> Diagnostic {
-    let full = if ty_name.starts_with("Option<") {
-        format!("Option::{}", case.name)
+    let prefix = if ty_name.starts_with("Option<") {
+        "Option"
+    } else if ty_name.starts_with("Result<") {
+        "Result"
     } else {
-        format!("{ty_name}::{}", case.name)
+        ty_name
     };
+    let full = format!("{prefix}::{}", case.name);
     let (message, reason, help): (String, String, String) = match problem {
         "missing" => {
             let payload = case.payload.unwrap_or(HType::Int);

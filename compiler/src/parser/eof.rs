@@ -402,7 +402,9 @@ impl Parser<'_> {
             .unwrap_or("declared");
         let sample = match self.function_return_type {
             Some(Type::Bool) => "true",
-            Some(ty @ (Type::Record(..) | Type::Option(..))) => self.type_sample(ty),
+            Some(ty @ (Type::Record(..) | Type::Option(..) | Type::Result(..))) => {
+                self.type_sample(ty)
+            }
             _ => "0",
         };
         (declared, sample)
@@ -625,6 +627,10 @@ impl Parser<'_> {
             ExprKind::If { .. } | ExprKind::Block(_) => None,
             ExprKind::Construct { .. } | ExprKind::Field { .. } => None,
             ExprKind::Case { .. } | ExprKind::Match { .. } => None,
+            ExprKind::Propagate { operand, .. } => match self.static_type(operand) {
+                Some(HType::Variant(v)) if v.is_result() => v.case("Ok").and_then(|c| c.payload),
+                _ => None,
+            },
         }
     }
 
@@ -1186,7 +1192,9 @@ impl Parser<'_> {
                 let sample = match annotation {
                     Type::Int => "0",
                     Type::Bool => "false",
-                    Type::Record(..) | Type::Option(..) => self.type_sample(annotation),
+                    Type::Record(..) | Type::Option(..) | Type::Result(..) => {
+                        self.type_sample(annotation)
+                    }
                 };
                 // The sentence names two edits: the initializer is replaced
                 // with the sample value, and the owed `;` and closers follow
@@ -1238,7 +1246,7 @@ impl Parser<'_> {
             let (declared, sample) = match ty {
                 Some(Type::Int) => ("Int", "0"),
                 Some(Type::Bool) => ("Bool", "false"),
-                Some(ty @ (Type::Record(..) | Type::Option(..))) => {
+                Some(ty @ (Type::Record(..) | Type::Option(..) | Type::Result(..))) => {
                     (ty.name(), self.type_sample(ty))
                 }
                 None => ("Int", "0"),
@@ -1673,7 +1681,9 @@ impl Parser<'_> {
             .unwrap_or("declared");
         let sample = match self.function_return_type {
             Some(Type::Bool) => "true",
-            Some(ty @ (Type::Record(..) | Type::Option(..))) => self.type_sample(ty),
+            Some(ty @ (Type::Record(..) | Type::Option(..) | Type::Result(..))) => {
+                self.type_sample(ty)
+            }
             _ => "0",
         };
         // The closers inside the function body, excluding the body's own

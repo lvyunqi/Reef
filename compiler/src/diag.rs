@@ -140,8 +140,8 @@ diagnostic_codes! {
     E1121,
     /// A variant declaration names the same case twice (M2 edition).
     E1015,
-    /// A variant declaration uses the reserved built-in type name `Option`
-    /// (M2 edition).
+    /// A record or variant declaration uses the reserved built-in type name
+    /// `Option` or `Result` (M2 edition).
     E1016,
     /// A case constructor's payload shape is wrong: a payload-free case
     /// with parentheses, or a payload case with no payload (M2 edition).
@@ -182,6 +182,28 @@ diagnostic_codes! {
     /// A branch of a `match` used as a value produces a different type from
     /// the other value-producing branches (M2 edition).
     E1129,
+    /// A `Result` value is stored in a binding, field, payload or parameter
+    /// instead of being consumed by `match`, `?` or an identical return
+    /// (M2 edition).
+    E1130,
+    /// A `Result` value is discarded implicitly, with `discard`, into
+    /// `print` or into a non-`Result` return (M2 edition).
+    E1131,
+    /// Postfix `?` is applied to an expression that is not a `Result<T, E>`
+    /// (including `Option<T>`) (M2 edition).
+    E1132,
+    /// Postfix `?` is used in `main` or in a function that does not return
+    /// `Result` (M2 edition).
+    E1133,
+    /// Postfix `?` propagates an error domain that differs from the enclosing
+    /// function's `Result` error type (M2 edition).
+    E1134,
+    /// A `Result::Ok` or `Result::Err` constructor cannot infer its
+    /// `Result<T, E>` type from an expected return or tail type (M2 edition).
+    E1135,
+    /// A `Result<T, E>` type argument is invalid: `T` is unit or `Result`,
+    /// or `E` is not a user-declared closed variant (M2 edition).
+    E1136,
 }
 
 /// A one-based source location. Line and column count Unicode scalar values.

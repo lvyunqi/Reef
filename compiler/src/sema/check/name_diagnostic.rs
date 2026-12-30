@@ -578,6 +578,11 @@ pub(super) fn function_used_as_value(
         Context::Value => function_value_value(name, function_type),
         Context::Init => function_value_init(name, function_type),
         Context::OperandCut { .. } => function_value_operand_cut(name, function_type, context),
+        Context::ConsumeResult | Context::PropagateResult => (
+            format!("call `{name}(...)` to obtain a `Result` value here."),
+            false,
+            false,
+        ),
     };
     Diagnostic::new(
         codes::E1008,
@@ -991,6 +996,9 @@ pub(super) fn variable_called_as_function(
             names_sibling = sibling;
             help
         }
+        Context::ConsumeResult | Context::PropagateResult => format!(
+            "remove the argument list after `{name}`, or call a function returning `Result` here instead."
+        ),
     };
     Diagnostic::new(
         codes::E1007,
@@ -1214,6 +1222,10 @@ pub(super) fn unknown_callee(location: &Location, name: &str, context: Context) 
         }
         Context::Expected(_) | Context::Tail(_) | Context::Discarded => (
             "declare the function at the top level, or fix the spelling of the name.".to_string(),
+            false,
+        ),
+        Context::ConsumeResult | Context::PropagateResult => (
+            format!("{declare} a `Result` return type and call it as `{name}(...)` here."),
             false,
         ),
     };
@@ -2048,6 +2060,13 @@ fn wrong_argument_unit_tail_help(
 /// help names the discard edit too instead of only the count fix.
 /// Whether a value of `ty` can be printed with `print(...)` (`Int` or `Bool`);
 /// records and closed variants are rejected by `print` (`E1108`).
+fn context_expected_type(context: Context) -> HType {
+    match required_type(context) {
+        Some(ty) => ty,
+        None => HType::Unit,
+    }
+}
+
 fn is_printable_type(ty: HType) -> bool {
     matches!(ty, HType::Int | HType::Bool)
 }
@@ -2060,6 +2079,16 @@ fn wrong_argument_count_help(
     context: Context,
     edition: Edition,
 ) -> String {
+    if is_result_type(callee_return) {
+        return format!(
+            "pass exactly {expected} argument{plural} to `{name}` and consume its `Result` result with `match` or `?`, or return it from a function with the identical `Result` return type."
+        );
+    }
+    if is_result_type(context_expected_type(context)) {
+        return format!(
+            "pass exactly {expected} argument{plural} to `{name}` and make its `Result` error and success types match the surrounding `Result` return or tail position."
+        );
+    }
     if edition == Edition::M2 && context == Context::Discarded && callee_return != HType::Unit {
         if is_printable_type(callee_return) {
             return format!(

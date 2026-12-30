@@ -364,7 +364,7 @@ introduced.
 ## Registry
 
 Codes in use in the M1 specification; `E0206`, `E1009` to `E1021`,
-`E1108`, `E1112` to `E1129` are reachable only by the M2 edition (`E1108`
+`E1108`, `E1112` to `E1136` are reachable only by the M2 edition (`E1108`
 remains unreachable in M1 because no M1 expression has a non-unit type other
 than `Int` or `Bool`):
 
@@ -396,7 +396,7 @@ than `Int` or `Bool`):
 | `E1013` | A record layout contains itself directly or through other records (M2 edition only) | The field type that closes the cycle |
 | `E1014` | An aggregate declaration or layout exceeds an implementation limit: more than 1024 record fields (`MAX_RECORD_FIELDS`) or 1024 variant cases (`MAX_VARIANT_CASES`), or an inline value size over 65536 bytes (`MAX_INLINE_BYTES`) (M2 edition only) | The first field or case past its limit, or the type name (or `Option` token) when the size limit is exceeded |
 | `E1015` | A variant declaration names the same case twice (M2 edition only) | The second case name |
-| `E1016` | A record or variant declaration uses the reserved built-in type name `Option` (M2 edition only) | The declared name |
+| `E1016` | A record or variant declaration uses the reserved built-in type name `Option` or `Result` (M2 edition only) | The declared name |
 | `E1017` | A case constructor's payload shape is wrong: a payload-free case is written with parentheses, or a case carrying a payload is written without a payload value (M2 edition only) | The opening `(` (or the case start when parentheses are omitted) |
 | `E1018` | A variant type name is used as a value or assignment target (M2 edition only) | The variant name |
 | `E1019` | A case path `Type::Case` names a case the variant does not declare, or `Type` is not a closed variant (M2 edition only) | The case name after `::` |
@@ -431,10 +431,17 @@ than `Int` or `Bool`):
 | `E1127` | A case pattern's payload binding shape is wrong: a payload case omits its binding, a payload-free case writes `()` or a binding, or `_` is used as a payload binding name (M2 edition only) | The `)` closing the pattern parentheses, or the offending binding token |
 | `E1128` | The scrutinee of a `match` has type `()` (unit), or the qualifier before `::` in a case path is not a closed variant type name (M2 edition only) | The scrutinee expression (or qualifier) |
 | `E1129` | An arm of a `match` used as a value produces a different type from the other value-producing arms (M2 edition only; see [`REQ-009`](../rfcs/0007-language-consistency-pass.md)) | The arm body's tail expression, or its opening `{` when it has no tail |
+| `E1130` | A `Result<T, E>` value is stored in a `let` binding, parameter, record field, variant payload or `Option` element (M2 edition only; RFC 0006 step 08 decision) | The `Result` type name or the stored expression's first token (outermost parenthesis when wrapped) |
+| `E1131` | A `Result<T, E>` value is discarded implicitly, with `discard`, into `print`, or in a `return`/tail position of a function that does not return the identical `Result` type (M2 edition only; RFC 0006 step 08 decision) | The outermost expression's first token (outermost parenthesis when wrapped) |
+| `E1132` | Postfix `?` is applied to an expression whose type is not `Result<T, E>` (including `Option<T>`) (M2 edition only; RFC 0006 step 08 decision) | The `?` token |
+| `E1133` | Postfix `?` is used in `main` or in a function whose return type is not `Result` (M2 edition only; RFC 0006 step 08 decision) | The `?` token |
+| `E1134` | Postfix `?` propagates an operand whose `Result` error type differs from the enclosing function's `Result` error type; the message names both error types (M2 edition only; RFC 0006 step 08 decision) | The `?` token |
+| `E1135` | A `Result::Ok` or `Result::Err` constructor has no expected `Result<T, E>` return or tail type from which to infer its type arguments (M2 edition only; RFC 0006 step 08 decision) | The constructor's first token |
+| `E1136` | A `Result<T, E>` type argument is invalid: `T` is unit, a `Result` or not storable, or `E` is not a user-declared closed variant (M2 edition only; RFC 0006 step 08 decision) | The offending type argument token |
 
 Codes `E0106` to `E0199`, `E0207` to `E0999`, `E1022` to `E1099` and
-`E1130` to `E9999` are unassigned in M1 and reserved for future errors.
-`E0206`, `E1009` to `E1021` and `E1112` to `E1129` are used only under
+`E1137` to `E9999` are unassigned in M1 and reserved for future errors.
+`E0206`, `E1009` to `E1021` and `E1112` to `E1136` are used only under
 `--edition=m2`, and `E1108` becomes reachable there for record and variant values.
 Under that edition the `E1106` help for an assignment to a
 parameter also differs, naming an independent mutable local with a fresh
@@ -648,6 +655,27 @@ reject `print` with `E1108`, and are `E1112` (without a `print` suggestion)
 when discarded implicitly. The M1 edition keeps every one of these
 rejections unchanged (`variant` and `match` ordinary identifiers, `::` and
 `=>` unlexed, `E1122`–`E1129` unreachable).
+
+Under `--edition=m2` (RFC 0006 step 08 decision, accepted 2026-12-30), built-in
+`Result<T, E>` has cases `Result::Ok(v)` (tag 0) and `Result::Err(e)` (tag 1).
+It is written in function return types (`T` storable and non-unit, `E` a
+user-declared closed variant; arity or spelling errors at a return type use
+`E0201` when written bare or with one argument in sema, and `E1136` when a
+type argument violates `T`/`E` constraints). Constructors `Result::Ok` and
+`Result::Err` infer both parameters from the declared `Result` return or tail
+type of the enclosing function or branch (`E1135` otherwise). A `Result`
+value is consumed only as a `match` scrutinee, the operand of `?`, or a
+forwarded `return`/tail of the identical `Result` type (through parentheses,
+value blocks and continuing `if`/`match` branch tails). Storage is `E1130`;
+discarding (implicitly, `discard`, `print` or non-`Result` return/tail) is
+`E1131` at the producer's outermost start token. Postfix `?` checks the
+operand expression's own errors first, then its `Result` type (`E1132` at
+`?`), then the enclosing non-`main` `Result` return type (`E1133` at `?`),
+then error-domain identity (`E1134` at `?`, naming both error types). At
+runtime `?` evaluates its operand once: `Ok(v)` yields `v`, while `Err(e)`
+copies `e` into the enclosing function's `Result` return buffer with tag 1
+and returns early without evaluating later statements. Under `--edition=m1`,
+`?` remains `E0101` and `Result` an ordinary identifier.
 
 **REQ-090.** In text output, a path that contains a backslash, a line feed
 (U+000A), or a carriage return (U+000D) is written with those characters as

@@ -234,10 +234,38 @@ explicitly rather than flipping the whole RFC to Accepted before variants,
   offset 0 plus 8-byte-aligned payload storage at offset 8; variants and
   `Option` of scalars copy like scalar records and pass/return through
   caller-owned storage.
-- **Remaining open.** The heap-value half of REQ-007 belongs to RFC 0005 and
-  step 07; `Result<T, E>` and `?` belong to step 08 (RFC 0007 `REQ-008`);
-  visibility (`pub`) and module-qualified paths `module::Type::Case` belong
-  to step 11.
+- **Result and propagation accepted for the M2 edition on 2026-12-30.**
+  RFC 0007 `REQ-008` and the typed-failure rules of
+  `docs/design/m2/ownership.md#expected-failure`,
+  `docs/design/m2/language.md` (ledger item 008, grammar delta and type and
+  name rules) and `docs/design/m2/compiler.md` (private layout and
+  diagnostic policy labels `UnusedResult` and `ErrorDomain`) are adopted
+  for `--edition=m2` by step 08 of `docs/development/m2-delivery.md`:
+  built-in `Result<T, E>` is a closed variant with cases `Ok` (tag 0) and
+  `Err` (tag 1), written `Result<T, E>` in return-type annotations only
+  (`T` storable and non-unit, `E` a named, user-declared closed variant);
+  constructors `Result::Ok(v)` and `Result::Err(e)` take both type
+  arguments from the expected return/tail result type (otherwise
+  `E1135`); postfix `?` unwraps `Ok(v)` to `T` or returns `Err(e)` from an
+  enclosing function returning `Result<_, E>` with the identical `E`
+  (`E` never converts implicitly; error translation uses an explicit
+  `match`). A `Result` value is consumed only as a `match` scrutinee, the
+  operand of `?`, or a forwarded `return`/tail of the identical `Result`
+  type (through parentheses, value blocks and continuing `if`/`match`
+  branch tails); storing it in a `let`, parameter, field, payload or
+  `Option` element is `E1130`, discarding it implicitly, with `discard` or
+  into `print` is `E1131`, `?` on a non-`Result` (including `Option`) is
+  `E1132`, `?` in `main` or a non-`Result`-returning function is `E1133`,
+  and a differing error domain is `E1134`. Invalid `Result` type
+  arguments (`E` not a user-declared closed variant, or `T` `Unit` or a
+  `Result`) are `E1136`. Layout is an 8-byte tag plus the 8-byte-aligned
+  larger payload and passes/returns via caller-owned storage like other
+  variants. The registry grows to 68 codes (`E1130`–`E1136`), all
+  M2-only, while M1 keeps `?` unlexed (`E0101`), `Result` an ordinary
+  identifier and `fn Option`/`fn Result` names valid.
+- **Remaining open.** The heap-value half of REQ-007 belongs to RFC 0005
+  (public ownership syntax remains unimplemented); module-qualified
+  paths `module::Type::Case` and `pub` belong to step 11.
 
 ## Acceptance record (M2 step 05)
 
@@ -290,3 +318,23 @@ explicitly rather than flipping the whole RFC to Accepted before variants,
 - `tests/diagnostics.rs::every_registered_code_is_exercised`: the registry
   grows to 61 codes, all documented in `docs/spec/diagnostics.md` and every
   new code is exercised through the binary under `--edition=m2`.
+
+## Acceptance record (M2 step 08)
+
+- `lexer::tests::m2_edition_lexes_question_mark_and_m1_rejects_it`,
+  `parser::tests::m2_edition_parses_result_types_and_question_mark`: M2 `?`
+  token, `Result<T, E>` annotations and nested closing `>`, and M1 controls
+  (`?` `E0101`, `Result` ordinary identifier and `fn Result()` legal).
+- `sema::tests::m2_result_types_constructors_and_match`,
+  `m2_propagate_question_mark_checks_and_types`,
+  `m2_result_consumption_and_propagation_errors` and
+  `m2_result_type_argument_and_layout_errors`: every `E1130`–`E1136`
+  failure path and precedence rule, with positive controls.
+- `tests/e2e.rs::m2_result_and_question_mark_through_aot`,
+  `m2_question_mark_propagates_errors_with_exact_order_and_leaves_no_partial_output`,
+  `m2_error_translation_uses_explicit_match`: native AOT execution of
+  `Result` match consumption, `?` success/error edges, explicit error
+  translation and left-to-right side-effect ordering.
+- `tests/diagnostics.rs::every_registered_code_is_exercised`: the registry
+  grows to 68 codes (`E1130`–`E1136` documented and exercised through the
+  binary under `--edition=m2`).

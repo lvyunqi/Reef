@@ -31,6 +31,9 @@ pub enum Type {
     /// A built-in `Option<T>` type (M2 edition) with its inner type and the
     /// location of the `Option` name token.
     Option(&'static Type, Location),
+    /// A built-in `Result<T, E>` type (M2 edition) with its success and
+    /// failure types and the location of the `Result` name token.
+    Result(&'static Type, &'static Type, Location),
 }
 
 impl Type {
@@ -41,6 +44,7 @@ impl Type {
             Type::Bool => "Bool",
             Type::Record(name, _) => name,
             Type::Option(_, _) => "Option",
+            Type::Result(_, _, _) => "Result",
         }
     }
 
@@ -51,6 +55,9 @@ impl Type {
             Type::Bool => "Bool".to_string(),
             Type::Record(name, _) => name.to_string(),
             Type::Option(inner, _) => format!("Option<{}>", inner.display()),
+            Type::Result(ok, err, _) => {
+                format!("Result<{}, {}>", ok.display(), err.display())
+            }
         }
     }
 }
@@ -484,4 +491,12 @@ pub enum ExprKind {
     /// REQ-001): `{ ... tail }` whose tail is the block's value. Boxed
     /// because a block holds a tail expression.
     Block(Box<Block>),
+    /// A postfix `operand?` propagation expression (M2 edition): unwraps
+    /// `Ok` to its payload or returns `Err` from the enclosing function.
+    Propagate {
+        /// The operand of `?`, which must have type `Result<T, E>`.
+        operand: Box<Expr>,
+        /// Location of the `?` token.
+        q_loc: Location,
+    },
 }

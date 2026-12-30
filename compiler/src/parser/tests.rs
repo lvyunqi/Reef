@@ -114,6 +114,7 @@ fn show(expr: &Expr) -> String {
                 .collect();
             format!("match {} {{ {} }}", show(scrutinee), shown.join(", "))
         }
+        ExprKind::Propagate { operand, .. } => format!("({}?)", show(operand)),
     }
 }
 
@@ -5670,6 +5671,33 @@ fn m2_edition_parses_record_construction_and_fields() {
 // M2 step 06: `variant` declarations, `::` case constructors, `Option<T>`
 // annotations and `match` expressions parse under M2; `variant` and `match`
 // are reserved in M2 only, and M1 rejects every new token form.
+#[test]
+fn m2_edition_parses_result_types_and_question_mark() {
+    let edition = Edition::M2;
+    let src = "variant E { Bad, Worse }\nfn f(x: Int) -> Result<Int, E> { Result::Ok(x) }\nfn g() -> Result<Int, E> { let y = f(1)?; return f(y)?; }\nfn main() { }\n";
+    let tokens = crate::lexer::lex_with_edition(src, edition).expect("lexes");
+    let program = parse_with_edition(&tokens, edition).expect("parses Result and ?");
+    assert_eq!(program.functions.len(), 3);
+    match program.functions[0].return_type {
+        Some(Type::Result(ok, err, _)) => {
+            assert_eq!(*ok, Type::Int);
+            assert_eq!(err.name(), "E");
+        }
+        other => panic!("expected Result<Int, E>, got {other:?}"),
+    }
+
+    let nested = "fn f(x: Int) -> Result<Option<Int>, E> { Result::Ok(Option::Some(x)) }\n";
+    let tokens2 = crate::lexer::lex_with_edition(nested, edition).expect("lexes nested");
+    let p2 = parse_with_edition(&tokens2, edition).expect("parses nested Result<Option<Int>, E>");
+    assert!(matches!(
+        p2.functions[0].return_type,
+        Some(Type::Result(..))
+    ));
+
+    let m1_tok = crate::lexer::lex_with_edition("fn main() { let x = f()?; }", Edition::M1);
+    assert_eq!(m1_tok.err().map(|d| d.code), Some(codes::E0101));
+}
+
 #[test]
 fn option_ast_inner_types_are_interned_across_parses() {
     // P2-05: parsing Option<T> annotations repeatedly must not Box::leak a

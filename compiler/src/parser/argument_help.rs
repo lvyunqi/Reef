@@ -202,7 +202,9 @@ impl Parser<'_> {
             .copied()
         {
             Some(Type::Bool) => "false",
-            Some(ty @ (Type::Record(..) | Type::Option(..))) => self.type_sample(ty),
+            Some(ty @ (Type::Record(..) | Type::Option(..) | Type::Result(..))) => {
+                self.type_sample(ty)
+            }
             _ => "0",
         }
     }
@@ -1380,7 +1382,7 @@ impl Parser<'_> {
                 .copied(),
             _ => None,
         };
-        if let Some(ty @ (Type::Record(..) | Type::Option(..))) = param_ty {
+        if let Some(ty @ (Type::Record(..) | Type::Option(..) | Type::Result(..))) = param_ty {
             return format!(
                 "pass a value of type `{}` such as `{}` instead",
                 ty.name(),

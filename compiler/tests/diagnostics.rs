@@ -2757,12 +2757,13 @@ fn phase_order_decides_the_first_error() {
 // `docs/spec/conformance.md`). Under the M2 edition a record value reaches
 // it, and the M2 cases below exercise it together with the record
 // diagnostics `E1010` to `E1014`, `E1115` to `E1121`, and the closed-sum
-// diagnostics `E1015` to `E1021` and `E1122` to `E1129`.
+// diagnostics `E1015` to `E1021` and `E1122` to `E1129`, plus the
+// typed-failure diagnostics `E1130` to `E1136` (RFC 0006 step 08).
 
 #[test]
 fn every_registered_code_is_exercised() {
     let registry: &[&str] = codes::ALL;
-    assert_eq!(registry.len(), 61, "the registry has 61 codes");
+    assert_eq!(registry.len(), 68, "the registry has 68 codes");
     let unique: HashSet<&str> = registry.iter().copied().collect();
     assert_eq!(unique.len(), registry.len(), "registry codes are unique");
     // The documented registry table in diagnostics.md must list exactly the
@@ -2785,8 +2786,8 @@ fn every_registered_code_is_exercised() {
     }
     assert_eq!(
         documented.len(),
-        61,
-        "diagnostics.md should document 61 codes: {documented:?}"
+        68,
+        "diagnostics.md should document 68 codes: {documented:?}"
     );
     let documented: HashSet<&str> = documented.into_iter().collect();
     let defined: HashSet<&str> = registry.iter().copied().collect();
@@ -3038,6 +3039,41 @@ fn every_registered_code_is_exercised() {
             "match_branch_type.rf",
             "fn main() { let x: Int = match 1 { 1 => { 1 }, _ => { true } }; print(x); }\n".to_string(),
             &["build", "match_branch_type.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "result_store.rf",
+            "variant E { A }\nfn f() -> Result<Int, E> { Result::Ok(1) }\nfn main() { let x = f(); }\n".to_string(),
+            &["build", "result_store.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "result_discard.rf",
+            "variant E { A }\nfn f() -> Result<Int, E> { Result::Ok(1) }\nfn main() { discard f(); }\n".to_string(),
+            &["build", "result_discard.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "result_question_operand.rf",
+            "variant E { A }\nfn f() -> Result<Int, E> { let x = 1?; Result::Ok(x) }\nfn main() {}\n".to_string(),
+            &["build", "result_question_operand.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "result_question_fn.rf",
+            "variant E { A }\nfn p() -> Result<Int, E> { Result::Ok(1) }\nfn f() -> Int { p()? }\nfn main() {}\n".to_string(),
+            &["build", "result_question_fn.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "result_error_domain.rf",
+            "variant E { A }\nvariant F { B }\nfn p() -> Result<Int, E> { Result::Err(E::A) }\nfn f() -> Result<Int, F> { let x = p()?; Result::Ok(x) }\nfn main() {}\n".to_string(),
+            &["build", "result_error_domain.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "result_infer.rf",
+            "variant E { A }\nfn f() -> Int { Result::Ok(1) }\nfn main() {}\n".to_string(),
+            &["build", "result_infer.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "result_args.rf",
+            "fn f() -> Result<Int, Int> { Result::Ok(1) }\nfn main() {}\n".to_string(),
+            &["build", "result_args.rf", "--edition=m2", "-o", "prog"][..],
         ),
     ] {
         write_source(&dynamic_dir, name, &source);
