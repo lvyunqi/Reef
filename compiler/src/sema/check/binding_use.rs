@@ -183,7 +183,7 @@ impl Walk<'_> {
         let position = match ty {
             Some(Type::Int) => Position::Int,
             Some(Type::Bool) => Position::Bool,
-            Some(Type::Record(..)) => Position::Free,
+            Some(Type::Record(..) | Type::Option(..)) => Position::Free,
             None => Position::Free,
         };
         self.expr(init, position);
@@ -269,6 +269,45 @@ impl Walk<'_> {
         }
     }
 
+    /// Walks a `match` arm body with its payload binding hiding an outer
+    /// binding or alias of the same name for the arm only.
+    fn match_arm_scope(&mut self, arm: &ast::MatchArm, position: Position) {
+        let saved_shadowed = self.shadowed;
+        if let PatternKind::Case {
+            binding: Some((bname, _)),
+            ..
+        } = &arm.pattern.kind
+        {
+            if bname == self.name {
+                self.shadowed = true;
+            }
+            self.scope.push(bname.clone(), None);
+        }
+        self.block_positioned(&arm.body, position);
+        self.shadowed = saved_shadowed;
+    }
+
+    fn call_args(&mut self, callee: &str, args: &[ast::Expr]) {
+        let params: Option<Vec<HType>> = self.lookup.functions.get(callee).map(|&index| {
+            self.lookup.program.functions[index]
+                .params
+                .iter()
+                .map(|p| ast_type(p.ty, self.lookup.records))
+                .collect()
+        });
+        for (i, arg) in args.iter().enumerate() {
+            let pos = params.as_ref().and_then(|v| v.get(i).copied()).map_or(
+                Position::Free,
+                |ty| match ty {
+                    HType::Int => Position::Int,
+                    HType::Bool => Position::Bool,
+                    HType::Unit | HType::Record(_) | HType::Variant(_) => Position::Free,
+                },
+            );
+            self.expr(arg, pos);
+        }
+    }
+
     fn expr(&mut self, expr: &ast::Expr, position: Position) {
         match &expr.kind {
             ExprKind::Var { name, .. } if self.reads_value(name) => match position {
@@ -277,7 +316,7 @@ impl Walk<'_> {
                 Position::Return => match self.return_type {
                     HType::Bool => self.uses.bool_read = true,
                     HType::Int => self.uses.int_read = true,
-                    HType::Unit | HType::Record(_) => {}
+                    HType::Unit | HType::Record(_) | HType::Variant(_) => {}
                 },
                 Position::Free => {}
             },
@@ -317,25 +356,7 @@ impl Walk<'_> {
             ExprKind::Call {
                 name: callee, args, ..
             } => {
-                let params: Option<Vec<HType>> =
-                    self.lookup.functions.get(callee.as_str()).map(|&index| {
-                        self.lookup.program.functions[index]
-                            .params
-                            .iter()
-                            .map(|p| ast_type(p.ty, self.lookup.records))
-                            .collect()
-                    });
-                for (i, arg) in args.iter().enumerate() {
-                    let pos = params.as_ref().and_then(|v| v.get(i).copied()).map_or(
-                        Position::Free,
-                        |ty| match ty {
-                            HType::Int => Position::Int,
-                            HType::Bool => Position::Bool,
-                            HType::Unit | HType::Record(_) => Position::Free,
-                        },
-                    );
-                    self.expr(arg, pos);
-                }
+                self.call_args(callee, args);
             }
             ExprKind::Print { args, .. } => {
                 for arg in args {
@@ -361,6 +382,19 @@ impl Walk<'_> {
                 }
             }
             ExprKind::Field { base, .. } => self.expr(base, Position::Free),
+            ExprKind::Case { value, .. } => {
+                if let Some(value) = value {
+                    self.expr(value, Position::Free);
+                }
+            }
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
+                self.expr(scrutinee, Position::Free);
+                for arm in arms {
+                    self.match_arm_scope(arm, position);
+                }
+            }
             _ => {}
         }
     }
@@ -491,6 +525,22 @@ fn find_declaring_expr<'a>(
             None
         }
         ExprKind::Field { base, .. } => find_declaring_expr(base, name, binding_init),
+        ExprKind::Case { value, .. } => value
+            .as_ref()
+            .and_then(|value| find_declaring_expr(value, name, binding_init)),
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            if let Some(found) = find_declaring_expr(scrutinee, name, binding_init) {
+                return Some(found);
+            }
+            for arm in arms {
+                if let Some(found) = find_declaring(&arm.body, name, binding_init) {
+                    return Some(found);
+                }
+            }
+            None
+        }
         ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => None,
     }
 }

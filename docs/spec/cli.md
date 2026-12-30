@@ -47,7 +47,12 @@ a direct `print` argument), and supports nominal records
 constructs one by naming its fields in declaration order, and `p.x` reads a
 field (so `record` is a reserved word and `.` is lexed as a token under
 `m2`, with record codes `E1010` to `E1014` and `E1115` to `E1121`, plus
-`E1108` for printing a record). Thus `fn f(a: Int,) {}`, `f(1,)`,
+`E1108` for printing a record) and closed sums, `Option<T>` and exhaustive
+`match` (RFC 0006 `REQ-002` to `REQ-005` and RFC 0007 `REQ-009`, accepted for
+the M2 edition on 2026-12-30: `variant V { A, B(Int) }`, constructors
+`V::A`/`V::B(3)`, `Option::Some(v)`/`Option::None` with an expected `Option<T>`,
+and `match` with `::` and `=>` tokens, with codes `E1015` to `E1021` and
+`E1122` to `E1129`). Thus `fn f(a: Int,) {}`, `f(1,)`,
 `discard one();`,
 `let x = if true { 1 } else { 2 };`, `let x = { 1 };`,
 `(print(1));`, `print(("x"))` and
@@ -59,7 +64,7 @@ editions), while `return 1 }` (`E0201`), `a == b == c` (`E0206`),
 `if true { 1 } else { false }` where `Int` is required (`E1114`),
 `let x = { };` in a value position (`E1105`), `discard g();` where `g`
 returns no value (`E1105`), `discard` or `record` used as a name (`E0201`),
-`discard one()` without `;` (`E0201`) and `.` (`E0101` in `m1`) are
+`discard one()` without `;` (`E0201`), `variant V { A }` (`E0201` in `m1`) and `.` (`E0101` in `m1`) are
 edition-specific as listed; every other rule and every diagnostic is shared. Any
 other value, a repeated option, or a bare `--edition` without `=value` is a
 usage error. Both exit with

@@ -393,9 +393,10 @@ impl Parser<'_> {
                 ))
             }
             TokenKind::Print => self.primary_print(location, span.start),
-            TokenKind::Ident(name)
-                if self.edition == Edition::M2 && (name == "discard" || name == "record") =>
-            {
+            TokenKind::Ident(name) if self.edition == Edition::M2 && name == "match" => {
+                Ok((self.match_expression(location, span.start)?, 0))
+            }
+            TokenKind::Ident(name) if self.edition == Edition::M2 && is_m2_reserved_name(&name) => {
                 Err(self.reserved_word(Expected::plain("an expression"), &name))
             }
             TokenKind::Ident(name) => self.primary_ident(location, span, name),
@@ -442,6 +443,9 @@ impl Parser<'_> {
         name: String,
     ) -> Result<(Expr, u32), Diagnostic> {
         self.bump();
+        if self.edition == Edition::M2 && self.peek().kind == TokenKind::DoubleColon {
+            return self.case_expression(location, span.start, name);
+        }
         if self.peek().kind == TokenKind::LParen {
             self.bump();
             if self.edition == Edition::M2
@@ -553,6 +557,304 @@ impl Parser<'_> {
                 span: Span::new(start, self.last_end()),
             },
             1 + inner_height,
+        ))
+    }
+
+    /// Parses `Variant::Case` or `Variant::Case(value)` (also
+    /// `Option::None` and `Option::Some(value)`) after the qualifier name
+    /// has been consumed. The `::` token is next.
+    fn case_expression(
+        &mut self,
+        location: Location,
+        start: usize,
+        qualifier: String,
+    ) -> Result<(Expr, u32), Diagnostic> {
+        self.bump(); // `::`
+        if self.peek().kind == TokenKind::Eof {
+            return Err(self.unexpected(Expected::plain("a case name after `::`")));
+        }
+        let (case, case_loc) = self.identifier(Expected::plain("a case name after `::`"))?;
+        if self.peek().kind == TokenKind::DoubleColon {
+            return Err(self.unexpected(Expected::plain(
+                "a call or expression after the case name (module-qualified `::` paths belong to a later M2 step)",
+            )));
+        }
+        if self.peek().kind == TokenKind::LParen {
+            let open_loc = self.peek().location;
+            self.bump();
+            self.open_closers.push(Closer::Paren);
+            let parsed = if self.peek().kind == TokenKind::RParen {
+                Ok(None)
+            } else {
+                self.expression().map(Some)
+            };
+            let value = match parsed {
+                Ok(value) => value,
+                Err(diagnostic) => {
+                    self.open_closers.pop();
+                    return Err(diagnostic);
+                }
+            };
+            self.open_closers.pop();
+            let close_loc = self.expect(
+                &TokenKind::RParen,
+                Expected::plain("`)` after the single case payload value"),
+            )?;
+            let height = value.as_ref().map_or(0, |_| 1);
+            return Ok((
+                Expr {
+                    kind: ExprKind::Case {
+                        qualifier: Some(qualifier),
+                        qualifier_loc: location,
+                        case,
+                        case_loc,
+                        value: value.map(Box::new),
+                        parenthesised: true,
+                        open_loc: Some(open_loc),
+                        close_loc: Some(close_loc),
+                    },
+                    location,
+                    span: Span::new(start, self.last_end()),
+                },
+                height,
+            ));
+        }
+        Ok((
+            Expr {
+                kind: ExprKind::Case {
+                    qualifier: Some(qualifier),
+                    qualifier_loc: location,
+                    case,
+                    case_loc,
+                    value: None,
+                    parenthesised: false,
+                    open_loc: None,
+                    close_loc: None,
+                },
+                location,
+                span: Span::new(start, self.last_end()),
+            },
+            0,
+        ))
+    }
+
+    /// Parses a `match` expression of the M2 edition:
+    /// `match scrutinee { pattern => block, ... }`.
+    fn match_expression(&mut self, location: Location, start: usize) -> Result<Expr, Diagnostic> {
+        self.bump(); // `match`
+        self.open_closers.push(Closer::Block);
+        let scrutinee = self.expression();
+        self.open_closers.pop();
+        let scrutinee = scrutinee?;
+        let brace_loc = self.expect(
+            &TokenKind::LBrace,
+            Expected::plain("`{` to start the `match` arm list"),
+        )?;
+        self.enter_nesting_at(brace_loc)?;
+        self.open_closers.push(Closer::Brace);
+        let arms = self.match_arms();
+        self.open_closers.pop();
+        self.depth -= 1;
+        let arms = arms?;
+        let close_loc = self.expect(
+            &TokenKind::RBrace,
+            Expected::naming("`}` to close the `match` arms", NamedCloser::Brace),
+        )?;
+        Ok(Expr {
+            kind: ExprKind::Match {
+                scrutinee: Box::new(scrutinee),
+                kw_loc: location,
+                arms,
+                close_loc,
+            },
+            location,
+            span: Span::new(start, self.last_end()),
+        })
+    }
+
+    /// Parses a nonempty `pattern => block` list separated by `,` with one
+    /// optional trailing comma, stopping before `}`.
+    fn match_arms(&mut self) -> Result<Vec<MatchArm>, Diagnostic> {
+        let mut arms = Vec::new();
+        loop {
+            if self.peek().kind == TokenKind::RBrace {
+                // `list(arm)` is nonempty: an empty `{}` (or a bare trailing
+                // comma) is a syntax error at `}`.
+                return Err(self.unexpected(Expected::plain("a pattern in the `match` arm list")));
+            }
+            let pattern = self.pattern()?;
+            let arrow_loc = self.expect(
+                &TokenKind::FatArrow,
+                Expected::plain("`=>` after the match pattern"),
+            )?;
+            let body = self.block()?;
+            arms.push(MatchArm {
+                pattern,
+                arrow_loc,
+                body,
+            });
+            match self.peek().kind {
+                TokenKind::Comma => {
+                    self.bump();
+                    if self.peek().kind == TokenKind::RBrace {
+                        break;
+                    }
+                }
+                TokenKind::RBrace => break,
+                _ => {
+                    return Err(
+                        self.unexpected(Expected::alternative("`,` or `}` after the match arm"))
+                    );
+                }
+            }
+        }
+        Ok(arms)
+    }
+
+    /// Parses one M2 pattern: `true`, `false`, an integer literal (with an
+    /// optional leading `-`), `_`, or a qualified case path
+    /// `Variant::Case` / `Variant::Case(binding)`. Bare binding names are
+    /// rejected by the grammar (no bare catch-all bindings).
+    fn pattern(&mut self) -> Result<Pattern, Diagnostic> {
+        let token = self.peek().clone();
+        match token.kind {
+            TokenKind::True => {
+                self.bump();
+                Ok(Pattern {
+                    kind: PatternKind::Bool(true),
+                    location: token.location,
+                })
+            }
+            TokenKind::False => {
+                self.bump();
+                Ok(Pattern {
+                    kind: PatternKind::Bool(false),
+                    location: token.location,
+                })
+            }
+            TokenKind::IntLit(value) => {
+                self.bump();
+                Ok(Pattern {
+                    kind: PatternKind::Int(value),
+                    location: token.location,
+                })
+            }
+            TokenKind::Minus => {
+                self.bump();
+                let lit = self.peek().clone();
+                if let TokenKind::IntLit(value) = lit.kind {
+                    self.bump();
+                    Ok(Pattern {
+                        kind: PatternKind::Int(value.saturating_neg()),
+                        location: token.location,
+                    })
+                } else {
+                    Err(Diagnostic::new(
+                        codes::E0201,
+                        lit.location,
+                        format!(
+                            "expected an integer literal after `-` in a pattern, found {}",
+                            describe(&lit.kind)
+                        ),
+                        "negative integer patterns must be a `-` followed directly by an integer literal.",
+                        "write an integer literal after `-`, or remove `-`.",
+                    ))
+                }
+            }
+            TokenKind::Ident(ref name) if name == "_" => {
+                self.bump();
+                Ok(Pattern {
+                    kind: PatternKind::Wildcard,
+                    location: token.location,
+                })
+            }
+            TokenKind::Ident(ref name) if is_m2_reserved_name(name) => {
+                Err(self.reserved_word(Expected::plain("a pattern"), name))
+            }
+            TokenKind::Ident(ref name) if self.peek_at(1).kind == TokenKind::DoubleColon => {
+                self.pattern_case(token.location, name)
+            }
+            _ => Err(Diagnostic::new(
+                codes::E0201,
+                token.location,
+                format!("expected a match pattern, found {}", describe(&token.kind)),
+                "a pattern must be `true`, `false`, an integer literal, `_`, or a qualified case path such as `Color::Red` or `Option::Some(n)`; bare variable names are not patterns.",
+                "write a case path such as `Type::Case` (with `(name)` for a payload binding), a literal, or `_`.",
+            )),
+        }
+    }
+
+    fn pattern_case(
+        &mut self,
+        start_loc: Location,
+        qualifier: &str,
+    ) -> Result<Pattern, Diagnostic> {
+        let qualifier = qualifier.to_string();
+        let qualifier_loc = start_loc;
+        self.bump(); // qualifier
+        self.bump(); // `::`
+        let (case, case_loc) = self.identifier(Expected::plain("a case name after `::`"))?;
+        let (parenthesised, binding, close_loc) = self.pattern_binding()?;
+        Ok(Pattern {
+            kind: PatternKind::Case {
+                qualifier: Some(qualifier),
+                qualifier_loc,
+                case,
+                case_loc,
+                binding,
+                parenthesised,
+                close_loc,
+            },
+            location: start_loc,
+        })
+    }
+
+    /// Parses the optional `(binding)` of a case pattern, keeping `()` and
+    /// `_` shapes for the checker to reject with E1127.
+    fn pattern_binding(
+        &mut self,
+    ) -> Result<(bool, Option<(String, Location)>, Option<Location>), Diagnostic> {
+        if self.peek().kind != TokenKind::LParen {
+            return Ok((false, None, None));
+        }
+        self.bump();
+        if let TokenKind::Ident(bname) = &self.peek().kind
+            && bname != "_"
+            && !is_m2_reserved_name(bname)
+        {
+            let bname_clone = bname.clone();
+            let bloc = self.peek().location;
+            self.bump();
+            let close = self.expect(
+                &TokenKind::RParen,
+                Expected::plain("`)` after the payload binding name"),
+            )?;
+            return Ok((true, Some((bname_clone, bloc)), Some(close)));
+        }
+        if self.peek().kind == TokenKind::RParen {
+            let close = self.peek().location;
+            self.bump();
+            return Ok((true, None, Some(close)));
+        }
+        if matches!(&self.peek().kind, TokenKind::Ident(n) if n == "_") {
+            let bloc = self.peek().location;
+            self.bump();
+            let close = self.expect(
+                &TokenKind::RParen,
+                Expected::plain("`)` after the payload binding name"),
+            )?;
+            return Ok((true, Some(("_".to_string(), bloc)), Some(close)));
+        }
+        let found = self.peek().clone();
+        Err(Diagnostic::new(
+            codes::E0201,
+            found.location,
+            format!(
+                "expected a payload binding name in the pattern, found {}",
+                describe(&found.kind)
+            ),
+            "a case pattern binds its single payload to one local variable name, such as `Reply::Count(n)` binding `n`.",
+            "write one identifier name for the payload, such as `(value)`.",
         ))
     }
 }

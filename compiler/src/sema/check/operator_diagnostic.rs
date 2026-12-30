@@ -500,7 +500,7 @@ fn statement_alternative(
                 HType::Int => "an `Int` expression such as `0 + 1`",
                 HType::Bool => "a `Bool` expression such as `0 < 1`",
                 HType::Unit => "a value",
-                HType::Record(_) => "a value",
+                HType::Record(_) | HType::Variant(_) => "a value",
             };
             (
                 format!(
@@ -1152,6 +1152,36 @@ fn record_operand_diagnostic(operands: &BinaryOperands, context: Context) -> Dia
     } = *operands;
     let symbol = op.symbol();
     let result = HType::binary_result(op);
+    if matches!(lhs, HType::Variant(_)) || matches!(rhs, HType::Variant(_)) {
+        let need = match op {
+            BinOp::Add
+            | BinOp::Sub
+            | BinOp::Mul
+            | BinOp::Div
+            | BinOp::Rem
+            | BinOp::Lt
+            | BinOp::Le
+            | BinOp::Gt
+            | BinOp::Ge => "an `Int` expression",
+            BinOp::And | BinOp::Or => "a `Bool` expression",
+            BinOp::Eq | BinOp::Ne => "a scalar `Int` or `Bool` expression",
+        };
+        return Diagnostic::new(
+            codes::E1104,
+            location,
+            format!(
+                "operator `{symbol}` cannot be applied to `{}` and `{}`",
+                lhs.name(),
+                rhs.name()
+            ),
+            format!(
+                "closed variants and `Option` values have no `{symbol}` operator; only `Int` and `Bool` support Reef's built-in operators."
+            ),
+            format!(
+                "replace the variant operand with {need}, or match the variant and apply the operator to its scalar payload."
+            ),
+        );
+    }
     let lhs_record = matches!(lhs, HType::Record(_));
     let rhs_record = matches!(rhs, HType::Record(_));
     let (reason, base) = match op {
@@ -1217,7 +1247,9 @@ pub(super) fn bad_binary_operands(operands: BinaryOperands, context: Context) ->
     let required = required_type(context);
     let symbol = op.symbol();
     let result = HType::binary_result(op);
-    if matches!(lhs, HType::Record(_)) || matches!(rhs, HType::Record(_)) {
+    if matches!(lhs, HType::Record(_) | HType::Variant(_))
+        || matches!(rhs, HType::Record(_) | HType::Variant(_))
+    {
         return record_operand_diagnostic(&operands, context);
     }
     // The reason is the operator's own rule, never a type the operator does

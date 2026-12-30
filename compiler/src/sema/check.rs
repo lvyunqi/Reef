@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{self, BinOp, ExprKind, Stmt, Type, UnOp};
+use crate::ast::{self, BinOp, ExprKind, PatternKind, Stmt, Type, UnOp};
 use crate::diag::{Diagnostic, Location, codes};
 use crate::edition::Edition;
 use crate::hir::{self, HType};
@@ -48,7 +48,7 @@ mod checker;
 #[cfg(test)]
 pub(crate) use checker::{reset_scope_visits, scope_visits};
 mod flow;
-use flow::{BodySummary, block_completes, body_summary, collect_names};
+use flow::{BodySummary, block_completes, body_summary, collect_names, expr_completes};
 
 mod declaration_diagnostic;
 use declaration_diagnostic::{
@@ -57,8 +57,11 @@ use declaration_diagnostic::{
 };
 
 mod record;
-pub use record::{MAX_INLINE_BYTES, MAX_RECORD_FIELDS};
+pub use record::{MAX_INLINE_BYTES, MAX_RECORD_FIELDS, MAX_VARIANT_CASES};
 use record::{RecordTable, build_records};
+
+mod sum_diagnostic;
+use sum_diagnostic::*;
 
 mod record_diagnostic;
 use record_diagnostic::{
@@ -265,6 +268,7 @@ fn sample_value(ty: HType) -> &'static str {
         HType::Bool => "false",
         HType::Unit => "()",
         HType::Record(record) => record.sample,
+        HType::Variant(variant) => variant.sample,
     }
 }
 
@@ -416,8 +420,15 @@ fn resolve_type(
         Type::Bool => Ok(HType::Bool),
         Type::Record(name, location) => match records.get(name) {
             Some(record) => Ok(HType::Record(record)),
-            None => Err(unknown_type(&location, name, functions.contains_key(name))),
+            None => match records.variant(name) {
+                Some(variant) => Ok(HType::Variant(variant)),
+                None => Err(unknown_type(&location, name, functions.contains_key(name))),
+            },
         },
+        Type::Option(inner, _location) => {
+            let inner_type = resolve_type(*inner, records, functions)?;
+            Ok(HType::Variant(records.option(inner_type)))
+        }
     }
 }
 
@@ -428,7 +439,14 @@ fn ast_type(ty: Type, records: &RecordTable) -> HType {
     match ty {
         Type::Int => HType::Int,
         Type::Bool => HType::Bool,
-        Type::Record(name, _) => records.get(name).map_or(HType::Int, HType::Record),
+        Type::Record(name, _) => match records.get(name) {
+            Some(record) => HType::Record(record),
+            None => match records.variant(name) {
+                Some(variant) => HType::Variant(variant),
+                None => HType::Int,
+            },
+        },
+        Type::Option(inner, _) => HType::Variant(records.option(ast_type(*inner, records))),
     }
 }
 
@@ -457,7 +475,7 @@ fn check_binary_operand_types(
         HType::Unit => lhs == rhs && matches!(lhs, HType::Int | HType::Bool),
         // Records have no operators; a record operand is rejected below
         // with a record-specific diagnostic.
-        HType::Record(_) => false,
+        HType::Record(_) | HType::Variant(_) => false,
     };
     if !operands_match {
         return Err(bad_binary_operands(

@@ -7317,3 +7317,226 @@ fn m2_record_values_copy_and_assign_as_a_whole() {
     );
     assert_eq!(d.code, codes::E1106, "{}", d.help);
 }
+
+// M2 step 06, RFC 0006 REQ-002/REQ-003: closed variant declarations declare
+// nominal sum types with 0-based tags, an 8-byte tag + max payload layout,
+// `Option<T>` built-in cases (`None` tag 0, `Some` tag 1), and distinct case
+// namespaces per variant.
+#[test]
+fn m2_variants_resolve_layout_and_option() {
+    let program = ok_m2(concat!(
+        "record Q { v: Int }\n",
+        "variant Shape { Empty, Dot(Int), Box(Q), }\n",
+        "fn keep(s: Shape) -> Shape { s }\n",
+        "fn opt(o: Option<Q>) -> Int {\n",
+        "    match o { Option::Some(q) => { q.v }, Option::None => { -1 }, }\n",
+        "}\n",
+        "fn main() { }\n",
+    ));
+    assert_eq!(program.functions.len(), 2);
+    let HType::Variant(shape) = program.functions[0].param_types[0] else {
+        panic!("expected Shape variant param");
+    };
+    assert_eq!(shape.name, "Shape");
+    assert_eq!(shape.cases.len(), 3);
+    assert_eq!(shape.cases[0].tag, 0);
+    assert_eq!(shape.cases[2].tag, 2);
+    assert_eq!(shape.cases[0].payload, None);
+    assert_eq!(shape.cases[1].payload, Some(HType::Int));
+    assert!(matches!(shape.cases[2].payload, Some(HType::Record(_))));
+    // tag (8) + payload Q (8) = 16; all 8-byte aligned.
+    assert_eq!(shape.size, 16);
+    assert_eq!(shape.align, 8);
+
+    let fn_opt = &program.functions[1];
+    let HType::Variant(opt_ty) = fn_opt.param_types[0] else {
+        panic!("expected Option<Q> param");
+    };
+    assert!(opt_ty.builtin);
+    assert_eq!(opt_ty.name, "Option<Q>");
+    assert_eq!(opt_ty.cases.len(), 2);
+    assert_eq!(opt_ty.cases[0].name, "None");
+    assert_eq!(opt_ty.cases[0].tag, 0);
+    assert_eq!(opt_ty.cases[1].name, "Some");
+    assert_eq!(opt_ty.cases[1].tag, 1);
+    assert_eq!(opt_ty.size, 16);
+}
+
+// M2 step 06: variant declaration, layout, constructor and Option errors:
+// E1010 (shared namespace), E1015 (duplicate case), E1016 (Option name),
+// E1014 (case/size limits), E1020 (variant/Option cycle), E1017 (case shape),
+// E1018 (variant as value), E1019 (unknown case).
+#[test]
+fn m2_variant_declaration_and_construction_errors() {
+    // Shared namespace with record and function.
+    let d = err_m2("record A { x: Int }\nvariant A { C }\nfn main() {}\n");
+    assert_eq!(d.code, codes::E1010);
+    assert_eq!(d.location, Location::new(2, 9));
+    let d = err_m2("variant C { A }\nfn C() {}\nfn main() {}\n");
+    assert_eq!(d.code, codes::E1010);
+
+    let d = err_m2("variant V { A, A }\nfn main() {}\n");
+    assert_eq!(d.code, codes::E1015);
+    assert_eq!(d.location, Location::new(1, 16));
+
+    let d = err_m2("variant Option { A }\nfn main() {}\n");
+    assert_eq!(d.code, codes::E1016);
+    assert_eq!(d.location, Location::new(1, 9));
+
+    // Cycles involving a variant or Option are E1020, and pure record cycle stays E1013.
+    let d = err_m2("variant V { A(V) }\nfn main() {}\n");
+    assert_eq!(d.code, codes::E1020);
+    assert_eq!(d.location, Location::new(1, 15));
+    assert!(d.message.contains("`V` -> `V`"), "{}", d.message);
+
+    let d = err_m2("record R { o: Option<R> }\nfn main() {}\n");
+    assert_eq!(d.code, codes::E1020);
+    assert_eq!(d.location, Location::new(1, 22), "{}", d.message);
+
+    // Constructor shapes.
+    let d = err_m2("variant V { A, B(Int) }\nfn main() { let v = V::A(); }\n");
+    assert_eq!(d.code, codes::E1017);
+    assert!(d.help.contains("without parentheses"), "{}", d.help);
+    let d = err_m2("variant V { A, B(Int) }\nfn main() { let v = V::B; }\n");
+    assert_eq!(d.code, codes::E1017);
+    assert!(d.help.contains("in parentheses"), "{}", d.help);
+    let d = err_m2("variant V { B(Int) }\nfn main() { let v = V::B(true); }\n");
+    assert_eq!(d.code, codes::E1101);
+    assert_eq!(d.location, Location::new(2, 26), "{}", d.message);
+
+    // Unknown case and qualifier.
+    let d = err_m2("variant V { A }\nfn main() { let v = V::Z; }\n");
+    assert_eq!(d.code, codes::E1019);
+    assert_eq!(d.location, Location::new(2, 24));
+
+    // Variant type name as value.
+    let d = err_m2("variant V { A }\nfn main() { let v = V; }\n");
+    assert_eq!(d.code, codes::E1018);
+
+    // Option::None without expected type.
+    let d = err_m2("fn main() { let x = Option::None; }\n");
+    assert_eq!(d.code, codes::E1021);
+    // With an annotation it works; Some infers T.
+    assert!(
+        checked_m2("fn main() { let x: Option<Int> = Option::None; let y = Option::Some(5); }\n")
+            .is_ok()
+    );
+    // Nested Option<Option<Int>> outside recursion is finite (24 bytes).
+    assert!(
+        checked_m2("fn main() { let x: Option<Option<Int>> = Option::None; }\n").is_ok(),
+        "nested non-recursive Option<Option<Int>> has a finite layout"
+    );
+    // Option value cannot be used directly as Int.
+    let d = err_m2("fn main() { let x = Option::Some(1); let n: Int = x; }\n");
+    assert_eq!(d.code, codes::E1101);
+    // Two Option types of different inner types are not interchangeable.
+    let d =
+        err_m2("fn main() { let x: Option<Int> = Option::Some(1); let y: Option<Bool> = x; }\n");
+    assert_eq!(d.code, codes::E1101);
+}
+
+// M2 step 06, RFC 0006 REQ-004/REQ-005 and RFC 0007 REQ-009: match coverage
+// and unreachable arms are checked before arm bodies.
+#[test]
+fn m2_match_coverage_unreachable_and_types() {
+    // Missing one case -> E1124 at `match` keyword, naming the missing case.
+    let d = err_m2(
+        "variant V { A, B, C }\nfn f(v: V) -> Int {\n    match v {\n        V::A => { 1 },\n    }\n}\nfn main() {}\n",
+    );
+    assert_eq!(d.code, codes::E1124);
+    assert_eq!(d.location, Location::new(3, 5));
+    assert!(
+        d.message.contains("`B`") && d.message.contains("`C`"),
+        "{}",
+        d.message
+    );
+
+    // Adding a case makes an earlier exhaustive match stale, naming the new case.
+    let v1 = "variant V { A }\nfn f(v: V) -> Int { match v { V::A => { 1 } } }\nfn main() {}\n";
+    assert!(checked_m2(v1).is_ok());
+    let v2 = v1.replace("variant V { A }", "variant V { A, Added }");
+    let d = err_m2(&v2);
+    assert_eq!(d.code, codes::E1124);
+    assert!(d.message.contains("`Added`"), "{}", d.message);
+
+    // Coverage errors precede arm-body errors.
+    let d = err_m2(
+        "variant V { A, B }\nfn f(v: V) -> Int { match v { V::A => { true } } }\nfn main() {}\n",
+    );
+    assert_eq!(
+        d.code,
+        codes::E1124,
+        "coverage is checked before arm body types: {}",
+        d.message
+    );
+
+    // Wildcard on closed variant and Bool.
+    let d = err_m2("variant V { A, B }\nfn main() { let v = V::A; match v { _ => { 1 }, } }\n");
+    assert_eq!(d.code, codes::E1125);
+    let d = err_m2("fn main() { match true { _ => { 1 }, } }\n");
+    assert_eq!(d.code, codes::E1125);
+
+    // Duplicate case arm and duplicate Int literal value (`00` vs `0`).
+    let d = err_m2(
+        "variant V { A, B }\nfn main() { let v = V::A; match v { V::A => { 1 }, V::A => { 2 }, } }\n",
+    );
+    assert_eq!(d.code, codes::E1123);
+    let d = err_m2("fn main() { match 5 { 00 => { 1 }, 0 => { 2 }, _ => { 3 }, } }\n");
+    assert_eq!(d.code, codes::E1123);
+
+    // Unreachable arm after `_` on Int is reported at its pattern.
+    let d = err_m2("fn main() { match 5 { _ => { 1 }, 5 => { 2 }, } }\n");
+    assert_eq!(d.code, codes::E1126);
+    assert_eq!(d.location, Location::new(1, 35), "{}", d.message);
+
+    // Int match without final `_` -> E1124 at match.
+    let d = err_m2("fn main() { match 5 { 1 => { 2 }, } }\n");
+    assert_eq!(d.code, codes::E1124);
+    assert_eq!(d.location, Location::new(1, 13));
+
+    // Bool must cover true and false (even with 2 arms, `true`/`true` is redundant).
+    let d = err_m2("fn main() { match true { true => { 1 } } }\n");
+    assert_eq!(d.code, codes::E1124);
+    assert!(d.message.contains("false"), "{}", d.message);
+
+    // Payload pattern shapes: missing, surplus, `_` binding.
+    let d = err_m2(
+        "variant V { B(Int), A }\nfn main() { let v = V::A; match v { V::B => { 1 }, V::A => { 2 }, } }\n",
+    );
+    assert_eq!(d.code, codes::E1127);
+    let d = err_m2(
+        "variant V { A, B(Int) }\nfn main() { let v = V::A; match v { V::A() => { 1 }, V::B(x) => { x }, } }\n",
+    );
+    assert_eq!(d.code, codes::E1127);
+    let d = err_m2(
+        "variant V { B(Int) }\nfn main() { let v = V::B(1); match v { V::B(_) => { 1 }, } }\n",
+    );
+    assert_eq!(d.code, codes::E1127);
+
+    // Pattern type mismatch: case from another variant, Int literal on variant.
+    let d = err_m2(
+        "variant A { X }\nvariant B { Y }\nfn main() { let a = A::X; match a { B::Y => { 1 }, } }\n",
+    );
+    assert_eq!(d.code, codes::E1122);
+
+    // Arm bodies checked after coverage: branch type mismatch E1129, unit tail E1105.
+    let d = err_m2(
+        "variant V { A, B }\nfn f(v: V) -> Int { match v { V::A => { 1 }, V::B => { false }, } }\nfn main() {}\n",
+    );
+    assert_eq!(d.code, codes::E1129);
+    assert_eq!(d.location, Location::new(2, 56), "{}", d.message);
+    let d = err_m2(
+        "fn u() {}\nfn f(v: Int) -> Int { match v { 1 => { u() }, _ => { 2 }, } }\nfn main() {}\n",
+    );
+    assert_eq!(d.code, codes::E1105);
+    let d = err_m2(
+        "fn f(v: Int) -> Int { match v { 1 => { let x = 1; }, _ => { 2 }, } }\nfn main() {}\n",
+    );
+    assert_eq!(d.code, codes::E1105);
+
+    // Returning `return` from all arms yields a diverging match (no join needed).
+    assert!(checked_m2("fn f(v: V) -> Int { match v { V::A => { return 1; }, V::B => { return 2; } } }\nvariant V { A, B }\nfn main() {}\n").is_ok());
+
+    // Match as a discarded statement without `;`.
+    assert!(checked_m2("variant V { A, B }\nfn main() { let v = V::A; match v { V::A => { print(1); }, V::B => { print(2); } } print(3); }\n").is_ok());
+}

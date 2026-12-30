@@ -47,18 +47,26 @@ rejected. A declaration list and a field list accept one trailing comma
 names (`E1010`), `record` is a reserved word under M2, and `.` is the
 field-access token under M2; under M1 `record` stays an ordinary
 identifier and `.` stays `E0101`, and no M1 diagnostic changes.
-**REQ-002 (draft).** A variant is a named closed sum of named cases; each
-case carries either no payload or one payload of a type. The case set is
-fixed where the variant is declared.
-**REQ-003 (draft).** Absence is represented by an explicit optional value,
+**REQ-002 (accepted for the M2 edition on 2026-12-30; spelling per
+`docs/design/m2/language.md`: `variant Name { Case, Case(Type) }`,
+constructors `Name::Case` and `Name::Case(v)`).** A variant is a named closed
+sum of named cases; each case carries either no payload or one payload of a
+type. The case set is fixed where the variant is declared.
+**REQ-003 (accepted for the M2 edition on 2026-12-30).** Absence is
+represented by the built-in closed variant `Option<T>` (`None` and `Some(v)`),
 not by a null value of the inner type.
-**REQ-004 (draft).** `match` selects one arm by the value's shape or scalar
-value. Matching on a closed variant or on `Bool` MUST be exhaustive; the
-compiler rejects a `match` that misses a case and lists every missing case.
-**REQ-005 (draft).** An arm that can never be selected is rejected, so a
-stale branch cannot stay behind after a variant changes.
-**REQ-006 (record part accepted for the M2 edition on 2026-12-30; scrutinee
-part pending step 06).** The scrutinee is evaluated exactly once.
+**REQ-004 (accepted for the M2 edition on 2026-12-30; wildcard rules per
+`docs/design/m2/language.md`: `_` is allowed only as the final arm of an `Int`
+match).** `match` selects one arm by the value's shape or scalar value.
+Matching on a closed variant or on `Bool` MUST be exhaustive; the compiler
+rejects a `match` that misses a case (`E1124`) and lists every missing case
+at the `match` keyword.
+**REQ-005 (accepted for the M2 edition on 2026-12-30).** An arm that can
+never be selected (a repeated case, repeated literal value, wildcard on a
+closed type, or any arm after an `Int` wildcard) is rejected (`E1123`–`E1125`,
+`E1126`), so a stale branch cannot stay behind after a variant changes.
+**REQ-006 (record and scrutinee parts accepted for the M2 edition on
+2026-12-30).** The scrutinee is evaluated exactly once.
 Sub-expressions of a matched value and of a record construction are
 evaluated left to right, as M1 expressions are (REQ-015, REQ-016). For a
 record constructor, its field values are evaluated once each in the order
@@ -198,10 +206,38 @@ explicitly rather than flipping the whole RFC to Accepted before variants,
   rejected (`E1013`), as are layouts exceeding 1024 fields or 65536 bytes
   (`E1014`). Records have no automatic operators, equality, condition
   conversion or printing (`E1108` for `print`).
-- **Remaining open.** REQ-002 to REQ-005 (closed variants, `Option`,
-  `match` exhaustiveness and unreachable arms) belong to step 06; the
-  heap-value half of REQ-007 belongs to RFC 0005 and step 07; visibility
-  (`pub`) and modules belong to step 11.
+- **Closed sums and matching accepted for the M2 edition on 2026-12-30.**
+  REQ-002 to REQ-005 and the scrutinee half of REQ-006 are adopted for
+  `--edition=m2` by step 06 of `docs/development/m2-delivery.md`, using the
+  `docs/design/m2/language.md` grammar rather than the design notation above:
+  `variant Name { Case, Case(Type), ... }`, constructors and case patterns
+  `Variant::Case` and `Variant::Case(x)` (payload position in this slice;
+  destructure a record payload with ordinary projections in the arm body,
+  per `language.md`), built-in `Option<T>` with cases `None` (tag 0) and
+  `Some` (tag 1), and `match scrutinee { pattern => { ... }, ... }` producing
+  a value or used as a statement. Patterns are literal (`true`/`false`,
+  `Int` literals with optional `-`), `_` (only as the final arm of an `Int`
+  match), or a case path with at most one identifier binding for its payload.
+  Bare catch-all binding patterns, nested patterns, guards and `_` on closed
+  variants or `Bool` are rejected. Patterns and coverage are checked before
+  arm bodies: missing cases are `E1124` at `match` naming every missing case
+  in declaration order; duplicate cases/literals are `E1123` at the later
+  pattern; `_` on closed types is `E1125`; unreachable arms after `_` on `Int`
+  are `E1126` at their pattern; mismatched pattern types are `E1122` and
+  payload binding shape errors `E1127`. Declaration/layout codes are `E1015`
+  (duplicate case), `E1016` (`Option` name), `E1017` (constructor payload
+  shape), `E1018` (variant type name as value), `E1019` (unknown case), `E1020`
+  (recursive layout through variants or `Option`), `E1021` (unresolved
+  `Option<T>` inner type), shared `E1010`/`E1011`/`E1014`, and match codes
+  `E1128` (unit scrutinee or invalid qualifier), `E1129` (arm type mismatch)
+  and `E1105` (unit arm in a value position). Layout is an 8-byte tag at
+  offset 0 plus 8-byte-aligned payload storage at offset 8; variants and
+  `Option` of scalars copy like scalar records and pass/return through
+  caller-owned storage.
+- **Remaining open.** The heap-value half of REQ-007 belongs to RFC 0005 and
+  step 07; `Result<T, E>` and `?` belong to step 08 (RFC 0007 `REQ-008`);
+  visibility (`pub`) and module-qualified paths `module::Type::Case` belong
+  to step 11.
 
 ## Acceptance record (M2 step 05)
 
@@ -231,3 +267,26 @@ explicitly rather than flipping the whole RFC to Accepted before variants,
   code is exercised through the binary under `--edition=m2` (and `E1108`
   is now covered, while still unreachable in M1; the gap note in
   `docs/spec/conformance.md` is updated).
+
+
+## Acceptance record (M2 step 06)
+
+- `lexer::tests::m2_edition_lexes_double_colon_and_fat_arrow`,
+  `parser::tests::m2_edition_parses_variants_options_and_match`: M2 lexing of
+  `::` and `=>`, `variant` and `match` syntax, and M1 controls (`E0201` at
+  `variant` and the second `:`; `variant`/`match` ordinary identifiers in M1).
+- `sema::tests::m2_variants_resolve_layout_and_option`,
+  `sema::tests::m2_variant_declaration_and_construction_errors` and
+  `sema::tests::m2_match_coverage_unreachable_and_types`: layout, tags,
+  `Option<T>`, declaration and construction errors (`E1010` to `E1021`),
+  coverage, unreachable arms and arm joins (`E1122` to `E1129`, `E1101`,
+  `E1105`, plus stale-match failure when a case is added).
+- `tests/cli.rs::edition_option_selects_a_profile` and
+  `tests/e2e.rs::m2_closed_sums_and_exhaustive_match_through_aot`,
+  `m2_match_scope_and_diverging_arms_through_aot`: AOT native execution of
+  variants, `Option`, nested `Int`/`Bool` matches, one-evaluation scrutinee,
+  single-arm execution, payload scoping and the add-case stale client check
+  leaving the previous executable intact.
+- `tests/diagnostics.rs::every_registered_code_is_exercised`: the registry
+  grows to 61 codes, all documented in `docs/spec/diagnostics.md` and every
+  new code is exercised through the binary under `--edition=m2`.

@@ -93,6 +93,10 @@ pub enum TokenKind {
     Semicolon,
     /// `:`.
     Colon,
+    /// `::` (M2 edition only; M1 lexes two `:` tokens).
+    DoubleColon,
+    /// `=>` (M2 edition only; M1 lexes `=` then `>`).
+    FatArrow,
     /// `.` (M2 edition only; the M1 lexer reports it as E0101).
     Dot,
     /// End of input.
@@ -193,6 +197,8 @@ pub fn describe(kind: &TokenKind) -> String {
         TokenKind::Comma => "`,`",
         TokenKind::Semicolon => "`;`",
         TokenKind::Colon => "`:`",
+        TokenKind::DoubleColon => "`::`",
+        TokenKind::FatArrow => "`=>`",
         TokenKind::Dot => "`.`",
         TokenKind::Eof => "end of file",
     };
@@ -400,6 +406,8 @@ impl Lexer {
             ('>', Some('=')) => Some((TokenKind::Ge, 2)),
             ('&', Some('&')) => Some((TokenKind::AndAnd, 2)),
             ('|', Some('|')) => Some((TokenKind::OrOr, 2)),
+            (':', Some(':')) if edition == Edition::M2 => Some((TokenKind::DoubleColon, 2)),
+            ('=', Some('>')) if edition == Edition::M2 => Some((TokenKind::FatArrow, 2)),
             _ => None,
         };
         if let Some((kind, count)) = two {
@@ -1058,5 +1066,44 @@ mod tests {
         // A trivia-free source has tokens only.
         let bare = lex_with_trivia("x=1;").expect("bare source lexes");
         assert!(bare.trivia.is_empty());
+    }
+
+    // M2 step 06: `::` and `=>` are tokens only under M2; M1 keeps two `:`
+    // tokens and `=` followed by `>`.
+    #[test]
+    fn m2_edition_lexes_double_colon_and_fat_arrow() {
+        let tokens = lex_with_edition("A::B(x) => y", Edition::M2).expect("M2 lexes paths");
+        let kinds: Vec<TokenKind> = tokens.into_iter().map(|t| t.kind).collect();
+        assert_eq!(
+            kinds,
+            vec![
+                TokenKind::Ident("A".into()),
+                TokenKind::DoubleColon,
+                TokenKind::Ident("B".into()),
+                TokenKind::LParen,
+                TokenKind::Ident("x".into()),
+                TokenKind::RParen,
+                TokenKind::FatArrow,
+                TokenKind::Ident("y".into()),
+                TokenKind::Eof,
+            ]
+        );
+        assert_eq!(describe(&TokenKind::DoubleColon), "`::`");
+        assert_eq!(describe(&TokenKind::FatArrow), "`=>`");
+        let m1: Vec<TokenKind> = lex("a::b")
+            .expect("M1 lexes colons")
+            .into_iter()
+            .map(|t| t.kind)
+            .collect();
+        assert_eq!(
+            m1,
+            vec![
+                TokenKind::Ident("a".into()),
+                TokenKind::Colon,
+                TokenKind::Colon,
+                TokenKind::Ident("b".into()),
+                TokenKind::Eof,
+            ]
+        );
     }
 }

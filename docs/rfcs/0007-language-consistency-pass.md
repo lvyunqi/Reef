@@ -140,10 +140,15 @@ two cases (success value, failure value) instead of a record of two
 (`Result<T, E>`) and its generic or specialised form are decided with RFC
 0006.
 
-**REQ-009 (draft).** `match` is a value-producing expression with
-exhaustiveness checked from the declared case set, unreachable arms rejected,
-one scrutinee evaluation and identical branch types; a `_` arm over a closed
-error type is only accepted when explicitly marked.
+**REQ-009 (accepted for the M2 edition on 2026-12-30; closed matches
+enumerate cases explicitly with no `_` escape, per `docs/design/m2/language.md`
+item 009).** `match` is a value-producing expression (and may also stand as
+a statement with unit arms) with exhaustiveness checked from the declared
+case set (`E1124`), unreachable or redundant arms rejected
+(`E1123`/`E1125`/`E1126`), one scrutinee evaluation and identical branch
+types (`E1129` at the arm tail, `E1105` for a unit tail). A `_` arm is allowed
+only as the final arm of a match on `Int`; closed variant and `Bool` matches
+reject `_` outright (`E1125`) rather than accepting an implicit wildcard.
 
 **REQ-010 (draft).** The call syntax for ownership operations is decided
 explicitly: a plain call reads without a marker, while mutation and transfer
@@ -273,8 +278,9 @@ or the adopting RFC:
   overflow is the same in debug and release.
 - REQ-008: a record of two `Option` fields is rejected in favour of the
   result type; a result value cannot be used without matching it.
-- REQ-009: a match missing a case is rejected with the case name; an arm
-  after a wildcard is rejected; the scrutinee runs once.
+- REQ-009: a match missing a case is rejected with the case name (`E1124`
+  at `match`); an arm after a wildcard or a wildcard on a closed type is
+  rejected (`E1126`, `E1125`); the scrutinee runs once.
 - REQ-010: a mutating and a moving call are distinguishable at the call site
   and a mismatched signature is rejected.
 - REQ-011: a parenthesised expression has the same type and validity as
@@ -374,3 +380,13 @@ rejection through outer parentheses, and a non-call statement stays
 `tests/cli.rs::edition_option_selects_a_profile` and
 `tests/e2e.rs::m2_grouped_calls_are_statements_and_print_strings` pair the
 editions.
+
+
+REQ-009 (closed matching consistency) is accepted for the M2 edition on
+2026-12-30 alongside RFC 0006 step 06, adopting the stricter
+`docs/design/m2/language.md` rule that closed variant and `Bool` matches
+enumerate every case explicitly (`_` is `E1125` there and no marked wildcard
+syntax is introduced) and `_` on `Int` is the sole catch-all, with arms after
+it rejected as `E1126`. Evidence:
+`sema::tests::m2_match_coverage_unreachable_and_types` and
+`tests/e2e.rs::m2_closed_sums_and_exhaustive_match_through_aot`.

@@ -9,7 +9,10 @@ Under `--edition=m2`, RFC 0006
 [`REQ-006`](../rfcs/0006-m2-records-variants-matching.md) and
 [`REQ-007`](../rfcs/0006-m2-records-variants-matching.md)) adds nominal record
 types with named construction, field projection, left-to-right field
-evaluation and value copying alongside these rules; the M2 record rules and
+evaluation and value copying alongside these rules, and RFC 0006
+([`REQ-002`](../rfcs/0006-m2-records-variants-matching.md) to
+[`REQ-005`](../rfcs/0006-m2-records-variants-matching.md)) adds nominal closed
+variants, built-in `Option<T>` and exhaustive `match` expressions; the M2 record rules and
 their codes are stated in [diagnostics.md](diagnostics.md).
 
 ## Types

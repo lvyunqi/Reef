@@ -747,6 +747,45 @@ fn edition_option_selects_a_profile() {
         record_only_run.err()
     );
 
+    // The edition reaches closed sums and `match` (RFC 0006 REQ-002 to
+    // REQ-005): under M2 a variant match builds, while M1 rejects `variant`
+    // at top level with E0201, and M2 rejects a non-exhaustive match with
+    // E1124 and a redundant arm with E1123.
+    let sums = write_source(
+        &dir,
+        "sums.rf",
+        concat!(
+            "variant Signal { On, Off }\n",
+            "fn read(s: Signal) -> Int { match s { Signal::On => { 1 }, Signal::Off => { 0 } } }\n",
+            "fn main() { print(read(Signal::On)); }\n",
+        ),
+    );
+    let sums_m2 = reef(&dir, &["build", &sums, "--edition=m2", "-o", "sums.out"]);
+    if supported() {
+        assert_eq!(sums_m2.status, 0, "M2 variant build: {}", sums_m2.err());
+        assert_eq!(run_program(&dir.join("sums.out")).out(), "1\n");
+        fs::remove_file(dir.join("sums.out")).ok();
+    } else {
+        assert_driver_error(&sums_m2, "unsupported host");
+    }
+    let sums_m1 = reef(&dir, &["build", &sums, "--edition=m1", "-o", "sums.out"]);
+    assert_eq!(sums_m1.status, 1, "M1 should reject variant syntax");
+    assert!(sums_m1.err().contains("error[E0201]"), "{}", sums_m1.err());
+    assert!(!dir.join("sums.out").exists());
+
+    let nonex = write_source(
+        &dir,
+        "nonex.rf",
+        "variant Signal { On, Off }\nfn main() { let s = Signal::On; match s { Signal::On => { 1 } } }\n",
+    );
+    let nonex_m2 = reef(&dir, &["build", &nonex, "--edition=m2", "-o", "nonex.out"]);
+    assert_eq!(nonex_m2.status, 1);
+    assert!(
+        nonex_m2.err().contains("error[E1124]"),
+        "{}",
+        nonex_m2.err()
+    );
+
     let dot_m1 = write_source(
         &dir,
         "dot.rf",

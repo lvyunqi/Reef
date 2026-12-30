@@ -370,6 +370,13 @@ pub(super) fn operand_article(ty: HType) -> String {
         HType::Record(record) => {
             format!("{} `{}` expression", name_article(record.name), record.name)
         }
+        HType::Variant(variant) => {
+            format!(
+                "{} `{}` expression",
+                name_article(variant.name),
+                variant.name
+            )
+        }
     }
 }
 
@@ -385,6 +392,9 @@ pub(super) fn type_article(ty: HType) -> String {
         HType::Record(record) => {
             format!("{} `{}`", name_article(record.name), record.name)
         }
+        HType::Variant(variant) => {
+            format!("{} `{}`", name_article(variant.name), variant.name)
+        }
     }
 }
 
@@ -399,8 +409,12 @@ pub(super) fn print_argument_type(location: Location, ty: HType) -> Diagnostic {
             "an argument of `print` must be a string literal, an `Int`, or a `Bool`, found `{}`",
             ty.name()
         ),
-        "Reef has no automatic printing for records, and `print` accepts only a string literal, an `Int`, or a `Bool` argument.",
-        "print a string, an `Int`, or a `Bool` instead, or print a field of the record separately.",
+        "Reef has no automatic printing for records or variants, and `print` accepts only a string literal, an `Int`, or a `Bool` argument.",
+        if matches!(ty, HType::Variant(_)) {
+            "match the value with an exhaustive `match` and print the scalar payload or a literal in each arm."
+        } else {
+            "print a string, an `Int`, or a `Bool` instead, or print a field of the record separately."
+        },
     )
 }
 
@@ -1135,7 +1149,7 @@ pub(super) fn non_bool_condition(location: Location, keyword: &str, found: HType
 pub(super) fn discarded_value(location: Location, found: HType, return_type: HType) -> Diagnostic {
     // A record value cannot be passed to `print` (E1108), so its help never
     // offers printing it.
-    let help = if matches!(found, HType::Record(_)) {
+    let help = if matches!(found, HType::Record(_) | HType::Variant(_)) {
         if return_type == found {
             "bind the value with `let`, discard it with `discard expr;`, return it (removing the function's tail if that return would leave the tail unreachable), or remove the statement or tail expression."
         } else {

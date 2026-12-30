@@ -10,6 +10,43 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 06, closed variants, `Option<T>` and exhaustive `match` for the M2
+  edition (RFC 0006 `REQ-002` to `REQ-005` and `REQ-006` scrutinee part, and
+  RFC 0007 `REQ-009`, accepted for `--edition=m2` on 2026-12-30):
+  `variant Name { Case, Case(Type), ... }` declares a nominal closed sum
+  sharing the function/record name namespace (`E1010`, `Option` name
+  reserved `E1016`), with unique cases (`E1015`), acyclic layouts (`E1020` for
+  cycles through variants or `Option`; pure record cycles remain `E1013`),
+  1024-case and 65536-byte limits (`E1014`) and layout `8-byte tag + aligned
+  payload`. Cases are constructed as `Variant::Case` or `Variant::Case(v)`
+  (`E1017` wrong payload shape, `E1019` unknown case, `E1018` variant name as
+  value, `E1128` non-variant qualifier). Built-in `Option<T>` has `None` (tag 0)
+  and `Some` (tag 1), written `Option::None` (requires expected `Option<T>`,
+  else `E1021`) and `Option::Some(v)` (infers `T` or checks against expected).
+  `match scrutinee { pattern => { ... }, ... }` works as an expression with
+  typed joins (`E1129` arm type mismatch, `E1105` unit arm) or as a statement.
+  Patterns cover case paths (`Variant::Case` or one identifier binding for
+  the payload), `true`/`false`, integer literals and `_` (only final on
+  `Int`). Patterns and coverage are checked before arm bodies: wrong pattern
+  type `E1122`, redundant case/literal `E1123`, missing cases / missing `Int`
+  `_` `E1124` at `match` listing missing cases, wildcard on closed type
+  `E1125`, unreachable arm after `_` on `Int` `E1126`, and payload pattern
+  shape errors `E1127`. At runtime the scrutinee runs once and only the
+  matching arm executes, with payload locals scoped to their arm. Variant
+  and `Option` values copy by value, pass/return through caller-owned
+  storage, and reject operators (`E1104`) and `print` (`E1108`). `variant` and
+  `match` are reserved under M2 only, and `::` and `=>` are tokens under M2
+  only; the M1 edition is unchanged. The registry grows from 46 to 61 codes
+  (all 15 new codes exercised by `every_registered_code_is_exercised`; corpus
+  `CASES` stays at 143). Tests: `lexer::tests::m2_edition_lexes_double_colon_and_fat_arrow`,
+  `parser::tests::m2_edition_parses_variants_options_and_match`,
+  `sema::tests::m2_variants_resolve_layout_and_option`,
+  `sema::tests::m2_variant_declaration_and_construction_errors`,
+  `sema::tests::m2_match_coverage_unreachable_and_types`,
+  `tests/cli.rs::edition_option_selects_a_profile` and
+  `tests/e2e.rs::m2_closed_sums_and_exhaustive_match_through_aot`,
+  `m2_match_scope_and_diverging_arms_through_aot`.
+
 - M2 step 05, nominal records for the M2 edition (RFC 0006 `REQ-001`,
   `REQ-006` and `REQ-007` for records, accepted for the M2 edition on
   2026-12-30): under `--edition=m2`, `record Name { field: Type, ... }`

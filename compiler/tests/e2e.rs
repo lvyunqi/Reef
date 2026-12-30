@@ -3959,3 +3959,133 @@ fn m2_record_traps_stop_field_evaluation_in_order() {
         "error: runtime trap: division by zero at triple_trap.rf:8:39\n",
     );
 }
+
+// M2 step 06: closed variants with scalar and record payloads, Option<T>,
+// nested matches and Int/Bool matches execute natively through AOT, evaluating
+// the scrutinee exactly once and selecting only the matching arm. Adding a
+// case rejects the stale exhaustive client with E1124 naming the new case.
+#[test]
+fn m2_closed_sums_and_exhaustive_match_through_aot() {
+    require_linux!();
+    let dir = TempDir::new("m2-sums-aot");
+    let source = concat!(
+        "record Pair { a: Int, b: Int }\n",
+        "variant Reply { Count(Int), Empty, Both(Pair), }\n",
+        "fn scrut() -> Reply {\n",
+        "    print(\"scrut\");\n",
+        "    Reply::Both(Pair(a: 6, b: 7))\n",
+        "}\n",
+        "fn describe(r: Reply) -> Int {\n",
+        "    match r {\n",
+        "        Reply::Count(n) => { n * 2 },\n",
+        "        Reply::Empty => { 0 },\n",
+        "        Reply::Both(p) => { p.a + p.b },\n",
+        "    }\n",
+        "}\n",
+        "fn unwrap_or(opt: Option<Int>, fallback: Int) -> Int {\n",
+        "    match opt {\n",
+        "        Option::Some(v) => { v },\n",
+        "        Option::None => { fallback },\n",
+        "    }\n",
+        "}\n",
+        "fn sign(n: Int) -> Int {\n",
+        "    match n {\n",
+        "        -5 => { 50 },\n",
+        "        0 => { 100 },\n",
+        "        _ => { match 3 > 2 { true => { 200 }, false => { 300 } } },\n",
+        "    }\n",
+        "}\n",
+        "fn opt_pair(flag: Bool) -> Option<Pair> {\n",
+        "    if flag { Option::Some(Pair(a: 10, b: 20)) } else { Option::None }\n",
+        "}\n",
+        "fn main() {\n",
+        "    print(describe(Reply::Count(21)));\n",
+        "    print(describe(Reply::Empty));\n",
+        "    print(describe(scrut()));\n",
+        "    print(unwrap_or(Option::Some(9), 4));\n",
+        "    print(unwrap_or(Option::None, 4));\n",
+        "    print(sign(-5), \",\", sign(0), \",\", sign(99));\n",
+        "    let a = opt_pair(true);\n",
+        "    let b = opt_pair(false);\n",
+        "    print(match a { Option::Some(p) => { p.b }, Option::None => { 0 } });\n",
+        "    print(match b { Option::Some(p) => { p.b }, Option::None => { 0 } });\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "sums.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(built.status, 0, "M2 sums AOT build failed: {}", built.err());
+    assert_eq!(built.err(), "");
+    let run = run_program(&dir.join("prog"));
+    assert_ran(&run, 0, "42\n0\nscrut\n13\n9\n4\n50,100,200\n20\n0\n");
+
+    // Stale client: add a case `Added` to Reply and rebuild without changing
+    // `describe` — the build fails at `match` with E1124 naming `Added`, and
+    // does not overwrite the previous executable.
+    let added = source.replace(
+        "variant Reply { Count(Int), Empty, Both(Pair), }",
+        "variant Reply { Count(Int), Empty, Both(Pair), Added }",
+    );
+    assert_ne!(added, source);
+    write_source(&dir, "sums.rf", &added);
+    let stale = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(stale.status, 1);
+    assert!(stale.err().contains("error[E1124]"), "{}", stale.err());
+    assert!(stale.err().contains("`Added`"), "{}", stale.err());
+    assert!(
+        stale.err().starts_with(&format!("{}:{}:5:", input, 8)),
+        "{}",
+        stale.err()
+    );
+    // The old executable still runs and prints its original output.
+    let again = run_program(&dir.join("prog"));
+    assert_ran(&again, 0, "42\n0\nscrut\n13\n9\n4\n50,100,200\n20\n0\n");
+
+    // M1 control: the same source is rejected under M1.
+    let m1 = reef(&dir, &["build", &input, "-o", "m1_prog"]);
+    assert_eq!(m1.status, 1);
+    assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
+}
+
+// M2 step 06: payload bindings are scoped to their arm (not visible after
+// match or in sibling arms), and non-continuing arms (`return`) take no part
+// in the join type.
+#[test]
+fn m2_match_scope_and_diverging_arms_through_aot() {
+    require_linux!();
+    let dir = TempDir::new("m2-sums-scope");
+    let source = concat!(
+        "variant Outcome { Value(Int), Failed }\n",
+        "fn run(flag: Bool) -> Int {\n",
+        "    let r = if flag { Outcome::Value(17) } else { Outcome::Failed };\n",
+        "    match r {\n",
+        "        Outcome::Value(v) => { return v; },\n",
+        "        Outcome::Failed => { print(\"failed\"); },\n",
+        "    }\n",
+        "    99\n",
+        "}\n",
+        "fn main() {\n",
+        "    print(run(true));\n",
+        "    print(run(false));\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "scope.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(
+        built.status,
+        0,
+        "M2 match scope build failed: {}",
+        built.err()
+    );
+    let run = run_program(&dir.join("prog"));
+    assert_ran(&run, 0, "17\nfailed\n99\n");
+
+    // A payload name is not visible outside its arm -> E1001.
+    let leak = "variant V { A(Int), B }\nfn main() { let v = V::A(1); match v { V::A(x) => { print(x); }, V::B => { print(0); } } print(x); }\n";
+    let leak_input = write_source(&dir, "leak.rf", leak);
+    let m2 = reef(
+        &dir,
+        &["build", &leak_input, "--edition=m2", "-o", "leak_prog"],
+    );
+    assert_eq!(m2.status, 1);
+    assert!(m2.err().contains("error[E1001]"), "{}", m2.err());
+}

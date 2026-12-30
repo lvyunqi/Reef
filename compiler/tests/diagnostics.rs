@@ -2756,12 +2756,13 @@ fn phase_order_decides_the_first_error() {
 // fire; `E1108` stays unreachable in M1 (recorded in
 // `docs/spec/conformance.md`). Under the M2 edition a record value reaches
 // it, and the M2 cases below exercise it together with the record
-// diagnostics `E1010` to `E1014` and `E1115` to `E1121`.
+// diagnostics `E1010` to `E1014`, `E1115` to `E1121`, and the closed-sum
+// diagnostics `E1015` to `E1021` and `E1122` to `E1129`.
 
 #[test]
 fn every_registered_code_is_exercised() {
     let registry: &[&str] = codes::ALL;
-    assert_eq!(registry.len(), 46, "the registry has 46 codes");
+    assert_eq!(registry.len(), 61, "the registry has 61 codes");
     let unique: HashSet<&str> = registry.iter().copied().collect();
     assert_eq!(unique.len(), registry.len(), "registry codes are unique");
     // The documented registry table in diagnostics.md must list exactly the
@@ -2784,8 +2785,8 @@ fn every_registered_code_is_exercised() {
     }
     assert_eq!(
         documented.len(),
-        46,
-        "diagnostics.md should document 46 codes: {documented:?}"
+        61,
+        "diagnostics.md should document 61 codes: {documented:?}"
     );
     let documented: HashSet<&str> = documented.into_iter().collect();
     let defined: HashSet<&str> = registry.iter().copied().collect();
@@ -2798,7 +2799,8 @@ fn every_registered_code_is_exercised() {
     // compiler's limits, which are not `const` data the table can hold.
     // `E0206`, `E1009`, `E1112`, `E1113` and `E1114` are M2-edition codes
     // that the M1 corpus cannot hold either, as are the record codes
-    // `E1010` to `E1014` and `E1115` to `E1121` and the M2 `E1108` case.
+    // `E1010` to `E1014`, `E1115` to `E1121`, the closed-sum codes
+    // `E1015` to `E1021` and `E1122` to `E1129`, and the M2 `E1108` case.
     // Build those generated programs with the real binary and record the
     // code each reported, so deleting any test fails this coverage check
     // instead of passing on a hand-inserted constant.
@@ -2961,6 +2963,81 @@ fn every_registered_code_is_exercised() {
             "record_print.rf",
             "record P { x: Int }\nfn main() { let p = P(x: 1); print(p); }\n".to_string(),
             &["build", "record_print.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "variant_dup_case.rf",
+            "variant V { A, A }\nfn main() { }\n".to_string(),
+            &["build", "variant_dup_case.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "variant_option_name.rf",
+            "variant Option { A }\nfn main() { }\n".to_string(),
+            &["build", "variant_option_name.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "variant_case_shape.rf",
+            "variant V { A }\nfn main() { let v = V::A(); }\n".to_string(),
+            &["build", "variant_case_shape.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "variant_as_value.rf",
+            "variant V { A }\nfn main() { let v = V; }\n".to_string(),
+            &["build", "variant_as_value.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "variant_unknown_case.rf",
+            "variant V { A }\nfn main() { let v = V::Z; }\n".to_string(),
+            &["build", "variant_unknown_case.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "variant_cycle.rf",
+            "variant V { A(V) }\nfn main() { }\n".to_string(),
+            &["build", "variant_cycle.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "option_unresolved_type.rf",
+            "fn main() { let x = Option::None; }\n".to_string(),
+            &["build", "option_unresolved_type.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "match_pattern_type.rf",
+            "variant V { A }\nfn main() { let v = V::A; match v { 1 => { 1 }, _ => { 2 } } }\n".to_string(),
+            &["build", "match_pattern_type.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "match_redundant_arm.rf",
+            "variant V { A, B }\nfn main() { let v = V::A; match v { V::A => { 1 }, V::A => { 2 } } }\n".to_string(),
+            &["build", "match_redundant_arm.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "match_non_exhaustive.rf",
+            "variant V { A, B }\nfn main() { let v = V::A; match v { V::A => { 1 } } }\n".to_string(),
+            &["build", "match_non_exhaustive.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "match_wildcard_closed.rf",
+            "variant V { A, B }\nfn main() { let v = V::A; match v { _ => { 1 } } }\n".to_string(),
+            &["build", "match_wildcard_closed.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "match_unreachable_arm.rf",
+            "fn main() { match 1 { _ => { 1 }, 2 => { 2 } } }\n".to_string(),
+            &["build", "match_unreachable_arm.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "match_pattern_payload.rf",
+            "variant V { A(Int), B }\nfn main() { let v = V::B; match v { V::A => { 1 }, V::B => { 2 } } }\n".to_string(),
+            &["build", "match_pattern_payload.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "match_invalid_scrutinee.rf",
+            "fn g() { }\nfn main() { match g() { _ => { 1 } } }\n".to_string(),
+            &["build", "match_invalid_scrutinee.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "match_branch_type.rf",
+            "fn main() { let x: Int = match 1 { 1 => { 1 }, _ => { true } }; print(x); }\n".to_string(),
+            &["build", "match_branch_type.rf", "--edition=m2", "-o", "prog"][..],
         ),
     ] {
         write_source(&dynamic_dir, name, &source);

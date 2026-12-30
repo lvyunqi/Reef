@@ -83,7 +83,13 @@ fn type_hint(ty: ast::Type, records: &RecordTable) -> Option<HType> {
     match ty {
         ast::Type::Int => Some(HType::Int),
         ast::Type::Bool => Some(HType::Bool),
-        ast::Type::Record(name, _) => records.get(name).map(HType::Record),
+        ast::Type::Record(name, _) => match records.get(name) {
+            Some(record) => Some(HType::Record(record)),
+            None => records.variant(name).map(HType::Variant),
+        },
+        ast::Type::Option(inner, _) => {
+            type_hint(*inner, records).map(|inner| HType::Variant(records.option(inner)))
+        }
     }
 }
 
@@ -151,19 +157,39 @@ impl MainUseWalk<'_> {
             } => {
                 for (cond, body) in branches {
                     self.visit(cond, Some(MainUse::Expr(Some(HType::Bool))));
-                    self.block_uses(body, use_kind);
+                    self.block_uses(body, use_kind, None);
                 }
                 if let Some(body) = else_block {
-                    self.block_uses(body, use_kind);
+                    self.block_uses(body, use_kind, None);
                 }
             }
-            ExprKind::Block(body) => self.block_uses(body, use_kind),
+            ExprKind::Block(body) => self.block_uses(body, use_kind, None),
             ExprKind::Construct { fields, .. } => {
                 for field in fields {
                     self.visit(&field.value, Some(MainUse::Expr(None)));
                 }
             }
             ExprKind::Field { base, .. } => self.visit(base, Some(MainUse::Expr(None))),
+            ExprKind::Case { value, .. } => {
+                if let Some(value) = value {
+                    self.visit(value, Some(MainUse::Expr(None)));
+                }
+            }
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
+                self.visit(scrutinee, Some(MainUse::Expr(None)));
+                for arm in arms {
+                    let binding = match &arm.pattern.kind {
+                        ast::PatternKind::Case {
+                            binding: Some((bname, _)),
+                            ..
+                        } => Some(bname.as_str()),
+                        _ => None,
+                    };
+                    self.block_uses(&arm.body, use_kind, binding);
+                }
+            }
             _ => {}
         }
     }
@@ -171,7 +197,12 @@ impl MainUseWalk<'_> {
     /// Visits the statements and tail of a block whose result is used as
     /// `use_kind`: a continuing tail carries the use to its expressions and
     /// the statements are walked for their own uses.
-    fn block_uses(&mut self, body: &ast::Block, use_kind: Option<MainUse>) {
+    fn block_uses(
+        &mut self,
+        body: &ast::Block,
+        use_kind: Option<MainUse>,
+        extra_local: Option<&str>,
+    ) {
         let mut walk = MainWalk {
             block: body,
             scope: self.locals.clone(),
@@ -180,6 +211,9 @@ impl MainUseWalk<'_> {
             tail_consumed: false,
             function_return: None,
         };
+        if let Some(name) = extra_local {
+            walk.scope.push(name.to_string(), None);
+        }
         for statement in &body.statements {
             walk.statement(statement, self.shape);
         }
@@ -606,6 +640,19 @@ fn mentioned_names(block: &ast::Block, names: &mut std::collections::HashSet<Str
                 }
             }
             ExprKind::Field { base, .. } => walk_expr(base, names),
+            ExprKind::Case { value, .. } => {
+                if let Some(value) = value {
+                    walk_expr(value, names);
+                }
+            }
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
+                walk_expr(scrutinee, names);
+                for arm in arms {
+                    mentioned_names(&arm.body, names);
+                }
+            }
             _ => {}
         }
     }
@@ -673,6 +720,7 @@ fn main_sample(types: &[Option<HType>], former: Option<HType>) -> &'static str {
     match former {
         Some(HType::Bool) => "false",
         Some(HType::Record(record)) => record.sample,
+        Some(HType::Variant(variant)) => variant.sample,
         _ => "0",
     }
 }

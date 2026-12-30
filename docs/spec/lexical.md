@@ -59,8 +59,12 @@ rather than by the token kind (the parser rejects it wherever an identifier
 or type name is expected, and accepts it at the start of a record
 declaration), and `.` is additionally lexed as the field-projection
 operator token rather than `E0101` (RFC 0006
-[`REQ-001`](../rfcs/0006-m2-records-variants-matching.md)). Every other
-character is unchanged in both editions.
+[`REQ-001`](../rfcs/0006-m2-records-variants-matching.md)), and `::` (case path
+separator) and `=>` (match arm arrow) are also lexed as single tokens rather
+than two `:` tokens or `=` followed by `>` (RFC 0006
+[`REQ-002`](../rfcs/0006-m2-records-variants-matching.md)); the words `variant`
+and `match` are reserved by the M2 grammar just as `record` and `discard`
+are. Every other character is unchanged in both editions.
 
 ## Integer literals
 

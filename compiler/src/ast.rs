@@ -28,6 +28,9 @@ pub enum Type {
     /// A nominal record type (M2 edition), with the location of the written
     /// name.
     Record(&'static str, Location),
+    /// A built-in `Option<T>` type (M2 edition) with its inner type and the
+    /// location of the `Option` name token.
+    Option(&'static Type, Location),
 }
 
 impl Type {
@@ -37,6 +40,17 @@ impl Type {
             Type::Int => "Int",
             Type::Bool => "Bool",
             Type::Record(name, _) => name,
+            Type::Option(_, _) => "Option",
+        }
+    }
+
+    /// Returns the full display spelling, such as `Option<Int>`.
+    pub fn display(self) -> String {
+        match self {
+            Type::Int => "Int".to_string(),
+            Type::Bool => "Bool".to_string(),
+            Type::Record(name, _) => name.to_string(),
+            Type::Option(inner, _) => format!("Option<{}>", inner.display()),
         }
     }
 }
@@ -46,8 +60,32 @@ impl Type {
 pub struct Program {
     /// Record declarations in source order (M2 edition).
     pub records: Vec<Record>,
+    /// Closed variant declarations in source order (M2 edition).
+    pub variants: Vec<Variant>,
     /// Functions in source order.
     pub functions: Vec<Function>,
+}
+
+/// A top-level closed variant declaration (M2 edition): `variant Name { ... }`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Variant {
+    /// The declared name.
+    pub name: String,
+    /// Location of the name token.
+    pub name_loc: Location,
+    /// Cases in declaration order.
+    pub cases: Vec<VariantCase>,
+}
+
+/// One case of a closed variant declaration (M2 edition).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VariantCase {
+    /// The case name.
+    pub name: String,
+    /// Location of the case name token.
+    pub name_loc: Location,
+    /// The optional payload type and the location of its written token.
+    pub payload: Option<(Type, Location)>,
 }
 
 /// A top-level record declaration (M2 edition): a named product of named
@@ -275,6 +313,55 @@ pub struct FieldInit {
     pub value: Expr,
 }
 
+/// A pattern in a `match` arm (M2 edition).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Pattern {
+    /// The pattern form.
+    pub kind: PatternKind,
+    /// Location of the pattern's first token.
+    pub location: Location,
+}
+
+/// The different pattern forms (M2 edition, language.md).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PatternKind {
+    /// `true` or `false`.
+    Bool(bool),
+    /// An integer literal, optionally negated with `-`.
+    Int(i64),
+    /// The wildcard pattern `_`.
+    Wildcard,
+    /// A case path pattern: `Variant::Case` or `Variant::Case(binding)`, or
+    /// unqualified `Some(binding)` / `None` when `qualifier` is `None`.
+    Case {
+        /// Qualifier identifier (e.g. `Color` or `Option`), or `None`.
+        qualifier: Option<String>,
+        /// Location of the qualifier (or case name when unqualified).
+        qualifier_loc: Location,
+        /// Case name.
+        case: String,
+        /// Location of the case name token.
+        case_loc: Location,
+        /// Optional payload binding: (binding name, its location).
+        binding: Option<(String, Location)>,
+        /// Whether parentheses were written after the case name.
+        parenthesised: bool,
+        /// Location of `)` when parenthesised.
+        close_loc: Option<Location>,
+    },
+}
+
+/// One `match` arm (M2 edition): `pattern => block`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchArm {
+    /// The arm pattern.
+    pub pattern: Pattern,
+    /// Location of the `=>` token.
+    pub arrow_loc: Location,
+    /// The arm body block.
+    pub body: Block,
+}
+
 /// The different expression forms.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExprKind {
@@ -321,6 +408,37 @@ pub enum ExprKind {
         name: String,
         /// Location of the field name token.
         name_loc: Location,
+    },
+    /// A case construction `Qualifier::Case` or `Qualifier::Case(value)` (M2).
+    Case {
+        /// Qualifier identifier (e.g. `Color` or `Option`), or `None` for an
+        /// unqualified `Some`/`None`.
+        qualifier: Option<String>,
+        /// Location of the qualifier token (or case token when unqualified).
+        qualifier_loc: Location,
+        /// The case name.
+        case: String,
+        /// Location of the case name token.
+        case_loc: Location,
+        /// Optional payload expression.
+        value: Option<Box<Expr>>,
+        /// Whether parentheses were written after the case name.
+        parenthesised: bool,
+        /// Location of `(` if parentheses were written.
+        open_loc: Option<Location>,
+        /// Location of `)` if parentheses were written.
+        close_loc: Option<Location>,
+    },
+    /// A `match` expression (M2 edition): scrutinee and ordered arms.
+    Match {
+        /// The matched value.
+        scrutinee: Box<Expr>,
+        /// Location of the `match` keyword.
+        kw_loc: Location,
+        /// Arms in written order.
+        arms: Vec<MatchArm>,
+        /// Location of the closing `}` of the arm list.
+        close_loc: Location,
     },
     /// A prefix unary operation.
     Unary {

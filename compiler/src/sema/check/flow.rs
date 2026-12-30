@@ -170,6 +170,19 @@ impl SummaryWalk<'_> {
                 }
             }
             ExprKind::Field { base, .. } => self.consumed(base),
+            ExprKind::Case { value, .. } => {
+                if let Some(value) = value {
+                    self.consumed(value);
+                }
+            }
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
+                self.consumed(scrutinee);
+                for arm in arms {
+                    self.block(&arm.body, tail_consumed);
+                }
+            }
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
         }
     }
@@ -213,6 +226,19 @@ impl SummaryWalk<'_> {
                 }
             }
             ExprKind::Field { base, .. } => self.consumed(base),
+            ExprKind::Case { value, .. } => {
+                if let Some(value) = value {
+                    self.consumed(value);
+                }
+            }
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
+                self.consumed(scrutinee);
+                for arm in arms {
+                    self.block(&arm.body, false);
+                }
+            }
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
         }
     }
@@ -347,11 +373,48 @@ fn expr_flow(expr: &ast::Expr) -> Flow {
             flow
         }
         ExprKind::Field { base, .. } => expr_flow(base),
+        ExprKind::Case { value, .. } => value.as_deref().map_or(
+            Flow {
+                completes: true,
+                has_break: false,
+            },
+            expr_flow,
+        ),
+        ExprKind::Match { scrutinee, arms } => match_flow(scrutinee, arms),
         _ => Flow {
             completes: true,
             has_break: false,
         },
     }
+}
+
+/// Flow facts of a `match` expression: the scrutinee always runs first; when
+/// it never completes the match never completes. Otherwise the match
+/// completes when at least one arm completes normally.
+fn match_flow(scrutinee: &ast::Expr, arms: &[ast::MatchArm]) -> Flow {
+    let scrutinee_flow = expr_flow(scrutinee);
+    if !scrutinee_flow.completes {
+        return Flow {
+            completes: false,
+            has_break: scrutinee_flow.has_break,
+        };
+    }
+    let mut completes = false;
+    let mut has_break = scrutinee_flow.has_break;
+    for arm in arms {
+        let flow = block_flow(&arm.body);
+        completes |= flow.completes;
+        has_break |= flow.has_break;
+    }
+    Flow {
+        completes,
+        has_break,
+    }
+}
+
+/// Whether `expr` can complete normally (syntactic flow fact).
+pub(super) fn expr_completes(expr: &ast::Expr) -> bool {
+    expr_flow(expr).completes
 }
 
 /// Flow facts of an `if` chain: it completes normally when some path does, so
@@ -401,93 +464,108 @@ pub(super) struct ParamUses {
 /// callees, `let` bindings and assignment targets, including inside nested
 /// blocks and expressions. Used to choose a fresh local name for a help that
 /// must not collide with any name in the function.
-pub(super) fn collect_names(block: &ast::Block, names: &mut HashSet<String>) {
-    fn walk_expr(expr: &ast::Expr, names: &mut HashSet<String>) {
-        match &expr.kind {
-            ExprKind::Var { name, .. } => {
-                names.insert(name.clone());
-            }
-            ExprKind::Call { name, args, .. } => {
-                names.insert(name.clone());
-                for arg in args {
-                    walk_expr(arg, names);
-                }
-            }
-            ExprKind::Print { args, .. } => {
-                for arg in args {
-                    walk_expr(arg, names);
-                }
-            }
-            ExprKind::Paren(inner) => walk_expr(inner, names),
-            ExprKind::Unary { operand, .. } => walk_expr(operand, names),
-            ExprKind::Binary { lhs, rhs, .. } => {
-                walk_expr(lhs, names);
-                walk_expr(rhs, names);
-            }
-            ExprKind::If {
-                branches,
-                else_block,
-            } => {
-                for (cond, body) in branches {
-                    walk_expr(cond, names);
-                    collect_names(body, names);
-                }
-                if let Some(body) = else_block {
-                    collect_names(body, names);
-                }
-            }
-            ExprKind::Block(body) => collect_names(body, names),
-            ExprKind::Construct { fields, .. } => {
-                for field in fields {
-                    walk_expr(&field.value, names);
-                }
-            }
-            ExprKind::Field { base, .. } => walk_expr(base, names),
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
+fn collect_names_expr(expr: &ast::Expr, names: &mut HashSet<String>) {
+    match &expr.kind {
+        ExprKind::Var { name, .. } => {
+            names.insert(name.clone());
         }
-    }
-    fn walk_stmt(statement: &ast::Stmt, names: &mut HashSet<String>) {
-        match statement {
-            Stmt::Let { name, init, .. } => {
-                names.insert(name.clone());
-                walk_expr(init, names);
+        ExprKind::Call { name, args, .. } => {
+            names.insert(name.clone());
+            for arg in args {
+                collect_names_expr(arg, names);
             }
-            Stmt::Assign { name, value, .. } => {
-                names.insert(name.clone());
-                walk_expr(value, names);
+        }
+        ExprKind::Print { args, .. } => {
+            for arg in args {
+                collect_names_expr(arg, names);
             }
-            Stmt::Expr { expr } | Stmt::Discard { expr, .. } => walk_expr(expr, names),
-            Stmt::Block(body) => collect_names(body, names),
-            Stmt::If {
-                branches,
-                else_block,
-            } => {
-                for (cond, body) in branches {
-                    walk_expr(cond, names);
-                    collect_names(body, names);
-                }
-                if let Some(body) = else_block {
-                    collect_names(body, names);
-                }
-            }
-            Stmt::While { cond, body } => {
-                walk_expr(cond, names);
+        }
+        ExprKind::Paren(inner) => collect_names_expr(inner, names),
+        ExprKind::Unary { operand, .. } => collect_names_expr(operand, names),
+        ExprKind::Binary { lhs, rhs, .. } => {
+            collect_names_expr(lhs, names);
+            collect_names_expr(rhs, names);
+        }
+        ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, body) in branches {
+                collect_names_expr(cond, names);
                 collect_names(body, names);
             }
-            Stmt::Loop { body } => collect_names(body, names),
-            Stmt::Return { value, .. } => {
-                if let Some(value) = value {
-                    walk_expr(value, names);
-                }
+            if let Some(body) = else_block {
+                collect_names(body, names);
             }
-            Stmt::Break { .. } | Stmt::Continue { .. } => {}
         }
+        ExprKind::Block(body) => collect_names(body, names),
+        ExprKind::Construct { fields, .. } => {
+            for field in fields {
+                collect_names_expr(&field.value, names);
+            }
+        }
+        ExprKind::Field { base, .. } => collect_names_expr(base, names),
+        ExprKind::Case { value, .. } => {
+            if let Some(value) = value {
+                collect_names_expr(value, names);
+            }
+        }
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            collect_names_expr(scrutinee, names);
+            for arm in arms {
+                collect_names(&arm.body, names);
+            }
+        }
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
     }
+}
+
+fn collect_names_stmt(statement: &ast::Stmt, names: &mut HashSet<String>) {
+    match statement {
+        Stmt::Let { name, init, .. } => {
+            names.insert(name.clone());
+            collect_names_expr(init, names);
+        }
+        Stmt::Assign { name, value, .. } => {
+            names.insert(name.clone());
+            collect_names_expr(value, names);
+        }
+        Stmt::Expr { expr } | Stmt::Discard { expr, .. } => collect_names_expr(expr, names),
+        Stmt::Block(body) => collect_names(body, names),
+        Stmt::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, body) in branches {
+                collect_names_expr(cond, names);
+                collect_names(body, names);
+            }
+            if let Some(body) = else_block {
+                collect_names(body, names);
+            }
+        }
+        Stmt::While { cond, body } => {
+            collect_names_expr(cond, names);
+            collect_names(body, names);
+        }
+        Stmt::Loop { body } => collect_names(body, names),
+        Stmt::Return { value, .. } => {
+            if let Some(value) = value {
+                collect_names_expr(value, names);
+            }
+        }
+        Stmt::Break { .. } | Stmt::Continue { .. } => {}
+    }
+}
+
+pub(super) fn collect_names(block: &ast::Block, names: &mut HashSet<String>) {
     for statement in &block.statements {
-        walk_stmt(statement, names);
+        collect_names_stmt(statement, names);
     }
     if let Some(tail) = &block.tail {
-        walk_expr(tail, names);
+        collect_names_expr(tail, names);
     }
 }
 
@@ -604,6 +682,29 @@ fn param_expr(
             }
         }
         ExprKind::Field { base, .. } => param_expr(base, params, shadowed, uses),
+        ExprKind::Case { value, .. } => {
+            if let Some(value) = value {
+                param_expr(value, params, shadowed, uses);
+            }
+        }
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            param_expr(scrutinee, params, shadowed, uses);
+            for arm in arms {
+                let saved = shadowed.len();
+                if let PatternKind::Case {
+                    binding: Some((bname, _)),
+                    ..
+                } = &arm.pattern.kind
+                    && bname != "_"
+                {
+                    shadowed.push(bname.clone(), None);
+                }
+                param_block(&arm.body, params, shadowed, uses);
+                shadowed.truncate(saved);
+            }
+        }
         ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
     }
 }
