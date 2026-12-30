@@ -628,7 +628,7 @@ fn pattern_sample_name(ty: HType) -> &'static str {
 /// Whether a pattern's optional qualifier names `variant`, shared by the
 /// ordinary match planner and generic template precheck so both resolve arm
 /// bindings against the same case rules.
-pub(super) fn case_qualifier_matches(
+pub(crate) fn case_qualifier_matches(
     variant: &'static crate::hir::VariantType,
     qualifier: Option<&str>,
 ) -> bool {
