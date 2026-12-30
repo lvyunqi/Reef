@@ -170,11 +170,9 @@ impl MainUseWalk<'_> {
                 }
             }
             ExprKind::Field { base, .. } => self.visit(base, Some(MainUse::Expr(None))),
-            ExprKind::Case { value, .. } => {
-                if let Some(value) = value {
-                    self.visit(value, Some(MainUse::Expr(None)));
-                }
-            }
+            ExprKind::Case {
+                value: Some(value), ..
+            } => self.visit(value, Some(MainUse::Expr(None))),
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
@@ -640,11 +638,9 @@ fn mentioned_names(block: &ast::Block, names: &mut std::collections::HashSet<Str
                 }
             }
             ExprKind::Field { base, .. } => walk_expr(base, names),
-            ExprKind::Case { value, .. } => {
-                if let Some(value) = value {
-                    walk_expr(value, names);
-                }
-            }
+            ExprKind::Case {
+                value: Some(value), ..
+            } => walk_expr(value, names),
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {

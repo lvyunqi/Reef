@@ -345,12 +345,6 @@ fn define_main_wrapper(
         .map_err(|e| e.to_string())
 }
 
-/// Builds the machine signature of a Reef function.
-///
-/// Every Reef value travels as `i64`; a unit return has no return value, and
-/// a record result is written into a hidden destination pointer the caller
-/// passes as one extra argument after the declared parameters.
-
 /// Size in bytes of one inline aggregate value (`Record` or `Variant`).
 fn aggregate_size(ty: HType) -> Option<u32> {
     match ty {
@@ -360,6 +354,11 @@ fn aggregate_size(ty: HType) -> Option<u32> {
     }
 }
 
+/// Builds the machine signature of a Reef function.
+///
+/// Every Reef value travels as `i64`; a unit return has no return value, and
+/// a record result is written into a hidden destination pointer the caller
+/// passes as one extra argument after the declared parameters.
 fn function_signature(function: &hir::Function) -> Signature {
     let mut signature = Signature::new(CallConv::SystemV);
     for _ in &function.param_types {
@@ -2639,6 +2638,202 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     }
 }
 
+impl FunctionGen<'_, '_> {
+    /// Emits a variant or `Option` construction: tag word at offset 0, then
+    /// payload at offset 8 (inactive payload bytes zeroed first).
+    fn construct_variant(
+        &mut self,
+        variant: &'static crate::hir::VariantType,
+        tag: u32,
+        payload: Option<&hir::Expr>,
+    ) -> Value {
+        let value = payload.map(|expr| self.expr(expr));
+        if self.terminated {
+            self.ensure_open();
+        }
+        let dest = self.value_slot(variant.size);
+        let tag_val = self.iconst(i64::from(tag));
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), tag_val, dest, 0i32);
+        if variant.size > 8 {
+            self.zero_bytes(dest, variant.size - 8);
+        }
+        if let Some(value) = value {
+            let payload_ty = variant
+                .case_by_tag(tag)
+                .and_then(|case| case.payload)
+                .unwrap_or(HType::Int);
+            if let Some(size) = aggregate_size(payload_ty) {
+                let field_dest = self.record_address(dest, 8);
+                self.copy_bytes(field_dest, value, size);
+            } else {
+                self.b
+                    .ins()
+                    .store(MemFlagsData::trusted(), value, dest, 8i32);
+            }
+        }
+        dest
+    }
+
+    /// Zeroes the payload area (after the 8-byte tag) of `size - 8` bytes at
+    /// `base` in 8-byte words.
+    fn zero_bytes(&mut self, base: Value, bytes: u32) {
+        let zero = self.iconst(0);
+        let mut offset = 0u32;
+        while offset < bytes {
+            let addr = self.record_address(base, offset + 8);
+            self.b
+                .ins()
+                .store(MemFlagsData::trusted(), zero, addr, 0i32);
+            offset += 8;
+        }
+    }
+
+    /// Emits a checked `match` expression: the scrutinee is evaluated once,
+    /// its tag (or `Bool`/`Int` value) branches to the matching arm block, and
+    /// continuing arms join into `join_block`.
+    fn match_expression(
+        &mut self,
+        scrutinee: &hir::Expr,
+        arms: &[hir::MatchArm],
+        completes: bool,
+        ty: HType,
+    ) -> Value {
+        let scrutinee_val = self.expr(scrutinee);
+        if self.terminated {
+            self.ensure_open();
+        }
+        let is_variant = matches!(scrutinee.ty, HType::Variant(_));
+        let discriminant = if is_variant {
+            self.b
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), scrutinee_val, 0i32)
+        } else {
+            scrutinee_val
+        };
+        let result_slot: Option<Value> = aggregate_size(ty).map(|size| self.value_slot(size));
+        let join_block = self.b.create_block();
+        let wants_value = ty != HType::Unit && result_slot.is_none() && completes;
+        if wants_value {
+            self.b.append_block_param(join_block, types::I64);
+        }
+
+        let n = arms.len();
+        let chain_blocks: Vec<Block> = (0..n).map(|_| self.b.create_block()).collect();
+        let body_blocks: Vec<Block> = (0..n).map(|_| self.b.create_block()).collect();
+
+        // Jump into the comparison chain from the scrutinee block.
+        if let Some(&first) = chain_blocks.first() {
+            self.jump(first);
+        }
+        for index in 0..n {
+            self.enter(chain_blocks[index]);
+            let is_last = index + 1 == n;
+            match arms[index].selector {
+                hir::MatchSelector::Wildcard => {
+                    self.jump(body_blocks[index]);
+                }
+                selector => {
+                    if is_last {
+                        // Exhaustiveness guarantees the last arm matches every
+                        // remaining value, so no extra comparison is needed.
+                        self.jump(body_blocks[index]);
+                    } else {
+                        let target_value = match selector {
+                            hir::MatchSelector::Tag(tag) => i64::from(tag),
+                            hir::MatchSelector::Bool(b) => i64::from(u8::from(b)),
+                            hir::MatchSelector::Int(v) => v,
+                            hir::MatchSelector::Wildcard => 0,
+                        };
+                        let constant = self.iconst(target_value);
+                        let eq = self.b.ins().icmp(IntCC::Equal, discriminant, constant);
+                        self.brif(eq, body_blocks[index], chain_blocks[index + 1]);
+                    }
+                }
+            }
+        }
+
+        for index in 0..n {
+            self.enter(body_blocks[index]);
+            self.emit_match_arm(&arms[index], scrutinee_val, result_slot, join_block, ty);
+        }
+
+        if !completes {
+            // Every arm left the function or loop: nothing joins.
+            self.ensure_open();
+            return self.iconst(0);
+        }
+        self.enter(join_block);
+        if let Some(slot) = result_slot {
+            return slot;
+        }
+        if wants_value {
+            self.b.block_params(join_block)[0]
+        } else {
+            self.iconst(0)
+        }
+    }
+
+    /// Emits one arm of a `match`: binds the payload local (pointing at the
+    /// payload bytes inside the scrutinee storage at offset 8), emits the arm
+    /// statements and tail, and joins the tail value.
+    fn emit_match_arm(
+        &mut self,
+        arm: &hir::MatchArm,
+        scrutinee_addr: Value,
+        result_slot: Option<Value>,
+        join_block: Block,
+        ty: HType,
+    ) {
+        if let Some((slot, binding_ty)) = arm.binding {
+            let payload_addr = self.record_address(scrutinee_addr, 8);
+            let bound_value = match aggregate_size(binding_ty) {
+                Some(_) => payload_addr,
+                None => self
+                    .b
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), payload_addr, 0i32),
+            };
+            self.define_slot(slot, bound_value);
+        }
+        for statement in &arm.body.statements {
+            self.statement(statement);
+        }
+        if self.terminated {
+            return;
+        }
+        if let Some(tail) = &arm.body.tail {
+            let tail_value = self.expr(tail);
+            if self.terminated {
+                return;
+            }
+            if let Some(slot) = result_slot
+                && let Some(size) = aggregate_size(ty)
+            {
+                self.copy_bytes(slot, tail_value, size);
+                self.jump(join_block);
+                return;
+            }
+            if ty != HType::Unit {
+                self.b
+                    .ins()
+                    .jump(join_block, &[BlockArg::Value(tail_value)]);
+                self.terminated = true;
+                return;
+            }
+        }
+        if ty == HType::Unit || result_slot.is_some() {
+            self.jump(join_block);
+        } else {
+            // A completing arm without a tail in a value match only happens
+            // when its statements terminated on unreachable paths.
+            self.b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+            self.terminated = true;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3001,201 +3196,5 @@ mod tests {
             bytes.windows(needle.len()).any(|window| window == needle),
             "the object does not carry the complete trap message"
         );
-    }
-}
-
-impl FunctionGen<'_, '_> {
-    /// Emits a variant or `Option` construction: tag word at offset 0, then
-    /// payload at offset 8 (inactive payload bytes zeroed first).
-    fn construct_variant(
-        &mut self,
-        variant: &'static crate::hir::VariantType,
-        tag: u32,
-        payload: Option<&hir::Expr>,
-    ) -> Value {
-        let value = payload.map(|expr| self.expr(expr));
-        if self.terminated {
-            self.ensure_open();
-        }
-        let dest = self.value_slot(variant.size);
-        let tag_val = self.iconst(i64::from(tag));
-        self.b
-            .ins()
-            .store(MemFlagsData::trusted(), tag_val, dest, 0i32);
-        if variant.size > 8 {
-            self.zero_bytes(dest, variant.size - 8);
-        }
-        if let Some(value) = value {
-            let payload_ty = variant
-                .case_by_tag(tag)
-                .and_then(|case| case.payload)
-                .unwrap_or(HType::Int);
-            if let Some(size) = aggregate_size(payload_ty) {
-                let field_dest = self.record_address(dest, 8);
-                self.copy_bytes(field_dest, value, size);
-            } else {
-                self.b
-                    .ins()
-                    .store(MemFlagsData::trusted(), value, dest, 8i32);
-            }
-        }
-        dest
-    }
-
-    /// Zeroes the payload area (after the 8-byte tag) of `size - 8` bytes at
-    /// `base` in 8-byte words.
-    fn zero_bytes(&mut self, base: Value, bytes: u32) {
-        let zero = self.iconst(0);
-        let mut offset = 0u32;
-        while offset < bytes {
-            let addr = self.record_address(base, offset + 8);
-            self.b
-                .ins()
-                .store(MemFlagsData::trusted(), zero, addr, 0i32);
-            offset += 8;
-        }
-    }
-
-    /// Emits a checked `match` expression: the scrutinee is evaluated once,
-    /// its tag (or `Bool`/`Int` value) branches to the matching arm block, and
-    /// continuing arms join into `join_block`.
-    fn match_expression(
-        &mut self,
-        scrutinee: &hir::Expr,
-        arms: &[hir::MatchArm],
-        completes: bool,
-        ty: HType,
-    ) -> Value {
-        let scrutinee_val = self.expr(scrutinee);
-        if self.terminated {
-            self.ensure_open();
-        }
-        let is_variant = matches!(scrutinee.ty, HType::Variant(_));
-        let discriminant = if is_variant {
-            self.b
-                .ins()
-                .load(types::I64, MemFlagsData::trusted(), scrutinee_val, 0i32)
-        } else {
-            scrutinee_val
-        };
-        let result_slot: Option<Value> = aggregate_size(ty).map(|size| self.value_slot(size));
-        let join_block = self.b.create_block();
-        let wants_value = ty != HType::Unit && result_slot.is_none() && completes;
-        if wants_value {
-            self.b.append_block_param(join_block, types::I64);
-        }
-
-        let n = arms.len();
-        let chain_blocks: Vec<Block> = (0..n).map(|_| self.b.create_block()).collect();
-        let body_blocks: Vec<Block> = (0..n).map(|_| self.b.create_block()).collect();
-
-        // Jump into the comparison chain from the scrutinee block.
-        if let Some(&first) = chain_blocks.first() {
-            self.jump(first);
-        }
-        for index in 0..n {
-            self.enter(chain_blocks[index]);
-            let is_last = index + 1 == n;
-            match arms[index].selector {
-                hir::MatchSelector::Wildcard => {
-                    self.jump(body_blocks[index]);
-                }
-                selector => {
-                    if is_last {
-                        // Exhaustiveness guarantees the last arm matches every
-                        // remaining value, so no extra comparison is needed.
-                        self.jump(body_blocks[index]);
-                    } else {
-                        let target_value = match selector {
-                            hir::MatchSelector::Tag(tag) => i64::from(tag),
-                            hir::MatchSelector::Bool(b) => i64::from(u8::from(b)),
-                            hir::MatchSelector::Int(v) => v,
-                            hir::MatchSelector::Wildcard => 0,
-                        };
-                        let constant = self.iconst(target_value);
-                        let eq = self.b.ins().icmp(IntCC::Equal, discriminant, constant);
-                        self.brif(eq, body_blocks[index], chain_blocks[index + 1]);
-                    }
-                }
-            }
-        }
-
-        for index in 0..n {
-            self.enter(body_blocks[index]);
-            self.emit_match_arm(&arms[index], scrutinee_val, result_slot, join_block, ty);
-        }
-
-        if !completes {
-            // Every arm left the function or loop: nothing joins.
-            self.ensure_open();
-            return self.iconst(0);
-        }
-        self.enter(join_block);
-        if let Some(slot) = result_slot {
-            return slot;
-        }
-        if wants_value {
-            self.b.block_params(join_block)[0]
-        } else {
-            self.iconst(0)
-        }
-    }
-
-    /// Emits one arm of a `match`: binds the payload local (pointing at the
-    /// payload bytes inside the scrutinee storage at offset 8), emits the arm
-    /// statements and tail, and joins the tail value.
-    fn emit_match_arm(
-        &mut self,
-        arm: &hir::MatchArm,
-        scrutinee_addr: Value,
-        result_slot: Option<Value>,
-        join_block: Block,
-        ty: HType,
-    ) {
-        if let Some((slot, binding_ty)) = arm.binding {
-            let payload_addr = self.record_address(scrutinee_addr, 8);
-            let bound_value = match aggregate_size(binding_ty) {
-                Some(_) => payload_addr,
-                None => self
-                    .b
-                    .ins()
-                    .load(types::I64, MemFlagsData::trusted(), payload_addr, 0i32),
-            };
-            self.define_slot(slot, bound_value);
-        }
-        for statement in &arm.body.statements {
-            self.statement(statement);
-        }
-        if self.terminated {
-            return;
-        }
-        if let Some(tail) = &arm.body.tail {
-            let tail_value = self.expr(tail);
-            if self.terminated {
-                return;
-            }
-            if let Some(slot) = result_slot {
-                if let Some(size) = aggregate_size(ty) {
-                    self.copy_bytes(slot, tail_value, size);
-                    self.jump(join_block);
-                    return;
-                }
-            }
-            if ty != HType::Unit {
-                self.b
-                    .ins()
-                    .jump(join_block, &[BlockArg::Value(tail_value)]);
-                self.terminated = true;
-                return;
-            }
-        }
-        if ty == HType::Unit || result_slot.is_some() {
-            self.jump(join_block);
-        } else {
-            // A completing arm without a tail in a value match only happens
-            // when its statements terminated on unreachable paths.
-            self.b.ins().trap(TrapCode::INTEGER_OVERFLOW);
-            self.terminated = true;
-        }
     }
 }

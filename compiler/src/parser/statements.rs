@@ -10,7 +10,7 @@ use crate::source::Span;
 /// One item produced while parsing a block body: a statement, or the
 /// block's tail expression.
 enum BlockItem {
-    Statement(Stmt),
+    Statement(Box<Stmt>),
     Tail(Expr),
 }
 
@@ -91,7 +91,7 @@ impl Parser<'_> {
                     statements.push(self.assignment_statement()?);
                 }
                 _ => match self.block_expression_or_tail()? {
-                    BlockItem::Statement(stmt) => statements.push(stmt),
+                    BlockItem::Statement(stmt) => statements.push(*stmt),
                     BlockItem::Tail(expr) => {
                         tail = Some(expr);
                         break;
@@ -168,7 +168,7 @@ impl Parser<'_> {
                 ExprKind::Call { .. } | ExprKind::Construct { .. } | ExprKind::Print { .. }
             );
             if call_statement {
-                return Ok(BlockItem::Statement(Stmt::Expr { expr }));
+                return Ok(BlockItem::Statement(Box::new(Stmt::Expr { expr })));
             }
             return Err(expression_statement(&expr));
         }
@@ -182,7 +182,7 @@ impl Parser<'_> {
         if self.edition == Edition::M2 && (block_if || block_expr || block_match) {
             // Under M2 a block-like `if` or block expression used as a
             // statement needs no terminator; another statement follows it.
-            return Ok(BlockItem::Statement(Stmt::Expr { expr }));
+            return Ok(BlockItem::Statement(Box::new(Stmt::Expr { expr })));
         }
         Err(self.unexpected(Expected::alternative(
             "`;` after the statement or `}` to close the block",

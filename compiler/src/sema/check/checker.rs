@@ -1759,6 +1759,10 @@ impl Checker<'_> {
     }
 }
 
+type ArmPayloadBinding = (String, HType, Location);
+type PlannedBinding = Option<ArmPayloadBinding>;
+type PlannedPattern = (hir::MatchSelector, PlannedBinding);
+
 /// Locations and AST pieces of one case constructor expression.
 struct CaseSite<'a> {
     location: Location,
@@ -1938,18 +1942,19 @@ impl Checker<'_> {
     }
 
     /// Checks a `match` expression (M2 edition, `docs/design/m2/language.md`):
-    /// 1. scrutinee checked once; 2. patterns validated in written order and
-    /// coverage checked (reporting at `match` / later pattern); 3. only after
-    /// coverage succeeds, arm bodies checked in written order with typed
-    /// joins.
-
+    ///
+    /// 1. scrutinee checked once;
+    /// 2. patterns validated in written order and coverage checked
+    ///    (reporting at `match` / later pattern);
+    /// 3. only after coverage succeeds, arm bodies checked in written
+    ///    order with typed joins.
     fn plan_match_patterns(
         &self,
         scrutinee_ty: HType,
         arms: &[ast::MatchArm],
         scrutinee_hir: &hir::Expr,
         kw_loc: &Location,
-    ) -> Result<Vec<(hir::MatchSelector, Option<(String, HType, Location)>)>, Diagnostic> {
+    ) -> Result<Vec<PlannedPattern>, Diagnostic> {
         let mut seen_cases: Vec<u32> = Vec::new();
         let mut seen_ints: Vec<i64> = Vec::new();
         let mut seen_bools: Vec<bool> = Vec::new();
@@ -2117,7 +2122,7 @@ impl Checker<'_> {
         &mut self,
         arm: &ast::MatchArm,
         selector: hir::MatchSelector,
-        binding: &Option<(String, HType, Location)>,
+        binding: &PlannedBinding,
         arm_ty: Option<HType>,
         statement_like: bool,
         change_others: bool,
@@ -2196,10 +2201,7 @@ impl Checker<'_> {
 
     /// Introduces the payload binding of a match arm into the current scope,
     /// allocating a fresh slot and BindingId and recording the Declare use.
-    fn bind_arm_payload(
-        &mut self,
-        binding: &Option<(String, HType, Location)>,
-    ) -> Option<(u32, HType)> {
+    fn bind_arm_payload(&mut self, binding: &PlannedBinding) -> Option<(u32, HType)> {
         let (name, ty, loc) = binding.as_ref()?;
         let slot = self.allocate_slot();
         let id = self.allocate_binding();
@@ -2250,7 +2252,7 @@ fn plan_variant_pattern(
     scrutinee_ty: HType,
     p: &ast::Pattern,
     seen_cases: &[u32],
-) -> Result<(hir::MatchSelector, Option<(String, HType, Location)>), Diagnostic> {
+) -> Result<PlannedPattern, Diagnostic> {
     let PatternKind::Case {
         qualifier,
         case,

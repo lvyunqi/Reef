@@ -382,11 +382,9 @@ impl Walk<'_> {
                 }
             }
             ExprKind::Field { base, .. } => self.expr(base, Position::Free),
-            ExprKind::Case { value, .. } => {
-                if let Some(value) = value {
-                    self.expr(value, Position::Free);
-                }
-            }
+            ExprKind::Case {
+                value: Some(value), ..
+            } => self.expr(value, Position::Free),
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {

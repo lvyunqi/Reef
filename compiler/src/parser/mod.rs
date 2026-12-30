@@ -14,6 +14,8 @@ use crate::hir::HType;
 use crate::intern;
 use crate::lexer::{Token, TokenKind, describe};
 
+pub(super) type PatternBindingShape = (bool, Option<(String, Location)>, Option<Location>);
+
 mod argument_help;
 mod arguments;
 mod eof;

@@ -811,9 +811,7 @@ impl Parser<'_> {
 
     /// Parses the optional `(binding)` of a case pattern, keeping `()` and
     /// `_` shapes for the checker to reject with E1127.
-    fn pattern_binding(
-        &mut self,
-    ) -> Result<(bool, Option<(String, Location)>, Option<Location>), Diagnostic> {
+    fn pattern_binding(&mut self) -> Result<PatternBindingShape, Diagnostic> {
         if self.peek().kind != TokenKind::LParen {
             return Ok((false, None, None));
         }
