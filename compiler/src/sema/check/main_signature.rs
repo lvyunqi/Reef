@@ -393,7 +393,15 @@ impl MainWalk<'_> {
             &self.scope,
             self.context,
         );
-        let binding = required.or_else(|| syntactic_type(init, &self.scope, self.context));
+        let binding = required.or_else(|| {
+            syntactic_type(
+                init,
+                &self.scope,
+                self.context.functions,
+                self.context.program,
+                self.context.records,
+            )
+        });
         self.scope.push(name.to_string(), binding);
     }
 

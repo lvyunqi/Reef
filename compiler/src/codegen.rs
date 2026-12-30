@@ -1853,7 +1853,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
         let reference = *self
             .func_refs
-            .get(function)
+            .get(&function)
             .expect("callee reference is declared");
         let call = self.b.ins().call(reference, &values);
         if let Some(dest) = dest {
