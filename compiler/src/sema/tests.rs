@@ -8862,7 +8862,7 @@ fn uncalled_templates_distinguish_statement_and_value_if_rules() {
             codes::E1113,
         ),
         (
-            "fn plain(b: Bool) -> Int { if b { return 1; } }\n",
+            "fn plain(b: Bool) -> Int { if b { return 1; } }\nfn main() {}\n",
             "fn f<T: Copy>(b: Bool, x: T) -> Int { if b { return 1; } }\nfn main() {}\n",
             codes::E1107,
         ),
