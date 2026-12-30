@@ -743,9 +743,9 @@ impl<'a> Specializer<'a> {
     }
 
     /// Whether `expr` evaluates to unit (a call returning no value).
-    fn expr_is_unit(&self, expr: &Expr, env: &Env, return_ty: Option<Type>, tp: &str) -> bool {
+    fn expr_is_unit(&self, expr: &Expr, _env: &Env, _return_ty: Option<Type>, _tp: &str) -> bool {
         match &expr.kind {
-            ExprKind::Paren(inner) => self.expr_is_unit(inner, env, return_ty, tp),
+            ExprKind::Paren(inner) => self.expr_is_unit(inner, _env, _return_ty, _tp),
             ExprKind::Call { name, .. } => {
                 if let Some(&idx) = self.templates.get(name.as_str()) {
                     return self.program.functions[idx].return_type.is_none();
