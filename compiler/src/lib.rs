@@ -26,5 +26,7 @@ mod intern;
 pub mod lexer;
 pub mod link;
 pub mod parser;
+#[cfg(test)]
+mod repair_tests;
 pub mod sema;
 pub mod source;
