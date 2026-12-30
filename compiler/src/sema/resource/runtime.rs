@@ -313,7 +313,7 @@ impl<'a> Interpreter<'a> {
     }
 
     fn op_start_loan(&mut self, loan_id: u32, root: LocalId, kind: LoanKind) {
-        for (_, (r, ek)) in &self.loans {
+        for (r, ek) in self.loans.values() {
             if *r == root && !(*ek == LoanKind::Shared && kind == LoanKind::Shared) {
                 self.fault = Some(RuntimeFault::BorrowConflict { root });
                 return;

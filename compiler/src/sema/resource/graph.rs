@@ -573,11 +573,10 @@ impl GraphBuilder {
                 }
             }
             hir::ExprKind::Field { base, .. } => self.lower_expr(base),
-            hir::ExprKind::VariantCase { payload, .. } => {
-                if let Some(payload) = payload {
-                    self.lower_expr(payload);
-                }
-            }
+            hir::ExprKind::VariantCase {
+                payload: Some(payload),
+                ..
+            } => self.lower_expr(payload),
             _ => {}
         }
     }

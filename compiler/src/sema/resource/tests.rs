@@ -652,6 +652,19 @@ fn partly_evaluated_call_propagation_releases_temp_then_a_in_reverse_order() {
         vec![2, 1],
         "B alloc 2 released before A alloc 1"
     );
+    let event_releases: Vec<u64> = trace
+        .events
+        .iter()
+        .filter_map(|e| match e {
+            OwnerEvent::Released { alloc, .. } => Some(*alloc),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        event_releases,
+        vec![2, 1],
+        "release events emitted B then A"
+    );
 
     // Also verify via a true CFG branch so success reaches callee block and
     // failure reaches the cleanup blocks, and run both paths.
@@ -698,6 +711,13 @@ fn partly_evaluated_call_propagation_releases_temp_then_a_in_reverse_order() {
         location: loc(3, 12),
     });
     br.end_scope();
+    let last_arg_block = br.new_block();
+    br.terminate(Terminator::Goto(vec![(last_arg_block, EdgeKind::Normal)]));
+    br.switch_to(last_arg_block);
+    br.emit(ResourceOp::Eval {
+        location: loc(4, 20),
+        ty: HType::Unit,
+    });
     br.leave_scopes_above(0);
     br.terminate(Terminator::Return);
 
@@ -723,7 +743,14 @@ fn partly_evaluated_call_propagation_releases_temp_then_a_in_reverse_order() {
         );
         assert_eq!(trace.fault, None, "branch={branch_val} fault: {trace:?}");
         trace.assert_balanced();
+        assert_eq!(
+            trace.visited_blocks.contains(&last_arg_block),
+            branch_val,
+            "last-argument block runs iff the call succeeds"
+        );
     }
+    // `a` was declared in both branches and released locally in each.
+    assert_ne!(a, bb);
 }
 
 // -----------------------------------------------------------------------

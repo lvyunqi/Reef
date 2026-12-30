@@ -232,7 +232,7 @@ impl<'a> TransferCtx<'a> {
         kind: LoanKind,
         location: Location,
     ) -> Result<(), ResourceError> {
-        for (_, (r, existing_kind, origin)) in &state.loans {
+        for (r, existing_kind, origin) in state.loans.values() {
             if *r == root && conflicts(kind, *existing_kind) {
                 return Err(ResourceError {
                     location,
