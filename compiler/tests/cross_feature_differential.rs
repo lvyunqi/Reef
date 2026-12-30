@@ -28,7 +28,16 @@ fn build_and_run_timed(tag: &str, source: &str) -> Run {
     let input = dir.join(format!("{tag}.rf"));
     fs::write(&input, source).expect("write source");
     let exe_name = tag.to_string();
-    let built = reef(&dir, &["build", input.to_str().unwrap(), "--edition=m2", "-o", &exe_name]);
+    let built = reef(
+        &dir,
+        &[
+            "build",
+            input.to_str().unwrap(),
+            "--edition=m2",
+            "-o",
+            &exe_name,
+        ],
+    );
     assert_eq!(built.status, 0, "{tag} build failed: {}", built.err());
     run_program_with_timeout(&dir.join(&exe_name), std::time::Duration::from_secs(5))
         .unwrap_or_else(|| panic!("{tag} did not terminate within 5s"))
