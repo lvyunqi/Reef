@@ -564,7 +564,7 @@ pub(crate) fn analyze_graph(graph: &ResourceGraph) -> Result<ResourceFacts, Reso
                     Some(existing) => {
                         let before = existing.clone();
                         existing.join_from(&state);
-                        if (*existing != before || sites_changed) && !worklist.contains(&succ) {
+                        if *existing != before || sites_changed {
                             worklist.insert(succ);
                         }
                     }

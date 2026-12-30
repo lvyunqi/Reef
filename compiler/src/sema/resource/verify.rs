@@ -326,9 +326,12 @@ fn join_res(a: &mut [ResState], b: &[ResState]) -> bool {
 /// Independently computes the least fixed point of owner states from the
 /// graph's initial entry state, never reading `facts.in_states` or
 /// `facts.out_states`.
-fn compute_expected_states(
-    graph: &ResourceGraph,
-) -> Result<(Vec<Option<Vec<ResState>>>, Vec<Option<Vec<ResState>>>), VerifyError> {
+struct IndependentStates {
+    in_states: Vec<Option<Vec<ResState>>>,
+    out_states: Vec<Option<Vec<ResState>>>,
+}
+
+fn compute_expected_states(graph: &ResourceGraph) -> Result<IndependentStates, VerifyError> {
     let n = graph.blocks.len();
     let mut in_st: Vec<Option<Vec<ResState>>> = vec![None; n];
     let mut out_st: Vec<Option<Vec<ResState>>> = vec![None; n];
@@ -393,7 +396,10 @@ fn compute_expected_states(
             }
         }
     }
-    Ok((in_st, out_st))
+    Ok(IndependentStates {
+        in_states: in_st,
+        out_states: out_st,
+    })
 }
 
 pub(crate) fn verify_resource_plan(
@@ -406,7 +412,10 @@ pub(crate) fn verify_resource_plan(
     // Independently propagate states along control-flow edges from the graph
     // itself, then require the analyzer's reported entry/exit states to equal
     // that independent fixed point.
-    let (expected_in, expected_out) = compute_expected_states(graph)?;
+    let IndependentStates {
+        in_states: expected_in,
+        out_states: expected_out,
+    } = compute_expected_states(graph)?;
     if facts.in_states.len() != graph.blocks.len() || facts.out_states.len() != graph.blocks.len() {
         return Err(VerifyError::StateMismatch {
             block: 0,

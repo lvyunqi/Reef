@@ -1191,7 +1191,6 @@ fn exclusive_loan_on_immutable_binding_is_rejected_and_branch_loan_is_conservati
         None,
         loc(1, 5),
     );
-    let entry = br.cur_block();
     let t_blk = br.new_block();
     let f_blk = br.new_block();
     let join = br.new_block();
@@ -1213,7 +1212,6 @@ fn exclusive_loan_on_immutable_binding_is_rejected_and_branch_loan_is_conservati
         location: loc(4, 3),
     });
     br.leave_scopes_above(0);
-    let _ = entry;
     let err_br = analyze_graph(&br.build(0))
         .expect_err("exclusive loan on one branch must guard merged path");
     assert_eq!(err_br.location, loc(4, 3));
@@ -1272,7 +1270,7 @@ fn hir_match_lowering_connects_every_arm_including_the_last() {
         .find(|f| f.name == "f")
         .expect("has f");
     let g = GraphBuilder::from_hir(f);
-    let facts = analyze_graph(&g).expect("analyzes");
+    let _facts = analyze_graph(&g).expect("analyzes");
 
     // BFS over terminators from graph.entry: every block that has in_states Some
     // must be graph-reachable, AND for this small match every arm's scope block
@@ -1303,7 +1301,6 @@ fn hir_match_lowering_connects_every_arm_including_the_last() {
                 block.ops.len()
             );
         }
-        let _ = facts;
     }
 }
 
