@@ -476,6 +476,7 @@ fn collect_expr(expr: &hir::Expr, called: &mut Vec<usize>) {
                 collect_block(&arm.body, called);
             }
         }
+        hir::ExprKind::Propagate { operand, .. } => collect_expr(operand, called),
     }
 }
 
@@ -585,6 +586,7 @@ fn literals_in_expr(expr: &hir::Expr, literals: &mut Vec<Vec<u8>>) {
                 literals_in_block(&arm.body, literals);
             }
         }
+        hir::ExprKind::Propagate { operand, .. } => literals_in_expr(operand, literals),
     }
 }
 
@@ -747,6 +749,7 @@ fn traps_in_expr(expr: &hir::Expr, file: &str, messages: &mut Vec<String>) {
                 traps_in_block(&arm.body, file, messages);
             }
         }
+        hir::ExprKind::Propagate { operand, .. } => traps_in_expr(operand, file, messages),
     }
 }
 
@@ -837,6 +840,7 @@ fn mark_assigned_expr(expr: &hir::Expr, assigned: &mut [bool]) {
                 mark_assigned_block(&arm.body, assigned);
             }
         }
+        hir::ExprKind::Propagate { operand, .. } => mark_assigned_expr(operand, assigned),
     }
 }
 
@@ -1003,6 +1007,7 @@ fn widest_print_expr(expr: &hir::Expr, widest: &mut usize) {
                 widest_print_block(&arm.body, widest);
             }
         }
+        hir::ExprKind::Propagate { operand, .. } => widest_print_expr(operand, widest),
     }
 }
 
@@ -1159,6 +1164,7 @@ fn staging_expr_depths(expr: &hir::Expr, depth: usize, depths: &mut Vec<usize>) 
                 staging_block_depths(&arm.body, depth, true, depths);
             }
         }
+        hir::ExprKind::Propagate { operand, .. } => staging_expr_depths(operand, depth, depths),
     }
 }
 
@@ -1965,6 +1971,9 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 arms,
                 completes,
             } => self.match_expression(scrutinee, arms, *completes, expr.ty),
+            hir::ExprKind::Propagate { operand, error_ty } => {
+                self.propagate_expression(operand, *error_ty, expr.ty)
+            }
         }
     }
 
@@ -2703,6 +2712,66 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
 }
 
 impl FunctionGen<'_, '_> {
+    /// Emits postfix `?` (M2 edition): evaluates the operand once, reads its
+    /// tag at offset 0; tag 1 (`Err`) copies the error payload into the
+    /// enclosing function's `Result` return destination (tag `1`) and returns
+    /// early, while tag 0 (`Ok`) continues and yields the `Ok` payload `ty`.
+    fn propagate_expression(&mut self, operand: &hir::Expr, error_ty: HType, ty: HType) -> Value {
+        let source = self.expr(operand);
+        if self.terminated {
+            self.ensure_open();
+        }
+        let return_record = self
+            .return_record
+            .expect("checker guarantees `?` only in a Result-returning function");
+        let tag = self
+            .b
+            .ins()
+            .load(types::I64, MemFlagsData::trusted(), source, 0i32);
+        let one = self.iconst(1);
+        let is_err = self.b.ins().icmp(IntCC::Equal, tag, one);
+        let fail_block = self.b.create_block();
+        let ok_block = self.b.create_block();
+        self.brif(is_err, fail_block, ok_block);
+
+        self.enter(fail_block);
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), one, return_record.dest, 0i32);
+        let src_err = self.record_address(source, 8);
+        let dst_err = self.record_address(return_record.dest, 8);
+        match aggregate_size(error_ty) {
+            Some(size) => {
+                self.copy_bytes(dst_err, src_err, size);
+            }
+            None => {
+                let err_word =
+                    self.b
+                        .ins()
+                        .load(types::I64, MemFlagsData::trusted(), src_err, 0i32);
+                self.b
+                    .ins()
+                    .store(MemFlagsData::trusted(), err_word, dst_err, 0i32);
+            }
+        }
+        self.b.ins().return_(&[]);
+        self.terminated = true;
+
+        self.enter(ok_block);
+        let src_ok = self.record_address(source, 8);
+        match aggregate_size(ty) {
+            Some(size) => {
+                let snapshot = self.value_slot(size);
+                self.copy_bytes(snapshot, src_ok, size);
+                snapshot
+            }
+            None => self
+                .b
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), src_ok, 0i32),
+        }
+    }
+
     /// Emits a variant or `Option` construction: tag word at offset 0, then
     /// payload at offset 8 (inactive payload bytes zeroed first).
     fn construct_variant(

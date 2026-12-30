@@ -183,7 +183,7 @@ impl Walk<'_> {
         let position = match ty {
             Some(Type::Int) => Position::Int,
             Some(Type::Bool) => Position::Bool,
-            Some(Type::Record(..) | Type::Option(..)) => Position::Free,
+            Some(Type::Record(..) | Type::Option(..) | Type::Result(..)) => Position::Free,
             None => Position::Free,
         };
         self.expr(init, position);
@@ -503,7 +503,9 @@ fn find_declaring_expr<'a>(
         }
         ExprKind::Block(body) => find_declaring(body, name, binding_init),
         ExprKind::Paren(inner) => find_declaring_expr(inner, name, binding_init),
-        ExprKind::Unary { operand, .. } => find_declaring_expr(operand, name, binding_init),
+        ExprKind::Unary { operand, .. } | ExprKind::Propagate { operand, .. } => {
+            find_declaring_expr(operand, name, binding_init)
+        }
         ExprKind::Binary { lhs, rhs, .. } => find_declaring_expr(lhs, name, binding_init)
             .or_else(|| find_declaring_expr(rhs, name, binding_init)),
         ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {

@@ -202,7 +202,7 @@ impl Checker<'_> {
         self.record_use(id, hir::BindingUseKind::Declare, *name_loc);
         let (init, binding_type) = match ty {
             Some(annotation) => {
-                let annotation = resolve_type(annotation, self.records, self.names)?;
+                let annotation = resolve_type(annotation, self.records, self.names, self.edition)?;
                 // `expected_let_init` keeps the annotated context
                 // through the unit, print and undefined-name helpers,
                 // so their help names the binding's value.
@@ -353,7 +353,8 @@ impl Checker<'_> {
             self.print_arguments(args)?;
             return Err(discarded_print_value(*kw_loc, is_parenthesised(expr)));
         }
-        let checked = self.value_in(expr, Context::Value)?;
+        let checked =
+            self.infer_with_use(expr, Context::Value, ResultUse::Discard, expr.location)?;
         if checked.ty == HType::Unit {
             return Err(discarded_unit_value(
                 checked.location,
@@ -404,7 +405,8 @@ impl Checker<'_> {
             }
             return Err(print_where_value_in(*kw_loc, Context::Condition, wrapped));
         }
-        let checked = self.value_in(expr, Context::Condition)?;
+        let checked =
+            self.infer_with_use(expr, Context::Condition, ResultUse::Store, expr.location)?;
         if checked.ty != HType::Bool {
             return Err(non_bool_condition(checked.location, keyword, checked.ty));
         }
@@ -420,40 +422,83 @@ impl Checker<'_> {
     /// Checks a value expression in `context` and restores the previous
     /// context afterwards.
     fn value_in(&mut self, expr: &ast::Expr, context: Context) -> Result<hir::Expr, Diagnostic> {
-        let previous = self.context;
+        let rmode = result_mode_for_context(context);
+        self.infer_with_use(expr, context, rmode, expr.location)
+    }
+
+    /// Checks `expr` by inference in `context` and restores the previous
+    /// context afterwards.
+    fn infer_in(&mut self, expr: &ast::Expr, context: Context) -> Result<hir::Expr, Diagnostic> {
+        let rmode = result_mode_for_context(context);
+        self.infer_with_use(expr, context, rmode, expr.location)
+    }
+
+    /// Core expression entry: evaluates `expr` under `context` and `rmode`,
+    /// and applies the `Result` must-use rule (`E1130`/`E1131`) once at the
+    /// outermost result-producing position. Transparent forwarders
+    /// (parentheses, value blocks, continuing `if`/`match` tails) propagate
+    /// `rmode` and `outer_loc` down to their result-producing child without
+    /// re-checking an intermediate wrapper.
+    fn infer_with_use(
+        &mut self,
+        expr: &ast::Expr,
+        context: Context,
+        rmode: ResultUse,
+        outer_loc: Location,
+    ) -> Result<hir::Expr, Diagnostic> {
+        let saved = (
+            self.context,
+            self.parenthesised,
+            self.result_use,
+            self.result_outer_loc,
+        );
         self.context = context;
-        // The flag marks a call or `print` that sits directly inside a
-        // parenthesis group. A value position reached through another
-        // expression (an operand of `(n() + 1) * 2`) is not wrapped itself,
-        // so its help must not say to drop the surrounding group and change
-        // the precedence.
-        let was_parenthesised = self.parenthesised;
+        self.result_use = rmode;
+        self.result_outer_loc = outer_loc;
+
+        if let ExprKind::Paren(inner) = &expr.kind {
+            self.parenthesised = true;
+            let result = self.infer_with_use(inner, context, rmode, outer_loc);
+            self.context = saved.0;
+            self.parenthesised = saved.1;
+            self.result_use = saved.2;
+            self.result_outer_loc = saved.3;
+            return result.map(|mut checked| {
+                checked.location = expr.location;
+                checked
+            });
+        }
+
         self.parenthesised = false;
         let result = match &expr.kind {
             ExprKind::Print { kw_loc, args } => {
-                // Check the arguments before rejecting the result type.
                 let parenthesised = self.parenthesised;
                 self.print_arguments(args)
                     .and_then(|_| Err(print_where_value_in(*kw_loc, context, parenthesised)))
             }
             _ => self.infer(expr),
         };
-        self.context = previous;
-        self.parenthesised = was_parenthesised;
-        result
-    }
+        self.context = saved.0;
+        self.parenthesised = saved.1;
+        self.result_use = saved.2;
+        self.result_outer_loc = saved.3;
 
-    /// Checks `expr` by inference in `context` and restores the previous
-    /// context afterwards.
-    fn infer_in(&mut self, expr: &ast::Expr, context: Context) -> Result<hir::Expr, Diagnostic> {
-        let previous = self.context;
-        self.context = context;
-        let was_parenthesised = self.parenthesised;
-        self.parenthesised = false;
-        let result = self.infer(expr);
-        self.context = previous;
-        self.parenthesised = was_parenthesised;
-        result
+        match result {
+            Ok(checked) => {
+                // Blocks, `if` and `match` enforce on their own branch tails
+                // (already validated before returning) with their `rmode`.
+                if matches!(
+                    expr.kind,
+                    ExprKind::Block(_) | ExprKind::If { .. } | ExprKind::Match { .. }
+                ) {
+                    Ok(checked)
+                } else {
+                    check_result_exit(self.edition, checked.ty, rmode, outer_loc)?;
+                    Ok(checked)
+                }
+            }
+            Err(diagnostic) => Err(diagnostic),
+        }
     }
 
     /// Checks an expression whose value is discarded: an expression statement,
@@ -464,40 +509,36 @@ impl Checker<'_> {
     /// context, so a `print` written in a group keeps the same validity and a
     /// grouped value is reported at the outermost group.
     pub(super) fn discarded(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
-        match &expr.kind {
-            ExprKind::Print { kw_loc, args } => {
-                let args = self.print_arguments(args)?;
-                Ok(hir::Expr {
-                    kind: hir::ExprKind::Print { args },
-                    ty: HType::Unit,
-                    location: *kw_loc,
-                })
-            }
-            ExprKind::Paren(inner) => match self.discarded(inner) {
+        if let ExprKind::Print { kw_loc, args } = &expr.kind {
+            let args = self.print_arguments(args)?;
+            return Ok(hir::Expr {
+                kind: hir::ExprKind::Print { args },
+                ty: HType::Unit,
+                location: *kw_loc,
+            });
+        }
+        if let ExprKind::Paren(inner) = &expr.kind {
+            // Discard the inner expression but report an implicit non-unit
+            // discard at the outermost opening parenthesis.
+            match self.discarded(inner) {
                 Ok(mut checked) => {
                     checked.location = expr.location;
-                    Ok(checked)
+                    return Ok(checked);
                 }
                 Err(mut diagnostic) => {
-                    // The discarded value is the whole group, so a non-unit
-                    // result is reported at the opening parenthesis of the
-                    // outermost group, not inside it.
-                    if diagnostic.code == codes::E1112 {
+                    if diagnostic.code == codes::E1112 || diagnostic.code == codes::E1131 {
                         diagnostic.location = expr.location;
                     }
-                    Err(diagnostic)
+                    return Err(diagnostic);
                 }
-            },
-            _ => {
-                let checked = self.infer_in(expr, Context::Discarded)?;
-                // The M2 edition rejects an implicitly discarded non-unit
-                // value. A unit-returning call keeps the statement position.
-                if self.edition == Edition::M2 && checked.ty != HType::Unit {
-                    return Err(discarded_value(expr.location, checked.ty, self.return_type));
-                }
-                Ok(checked)
             }
         }
+        let checked =
+            self.infer_with_use(expr, Context::Discarded, ResultUse::Discard, expr.location)?;
+        if self.edition == Edition::M2 && checked.ty != HType::Unit {
+            return Err(discarded_value(expr.location, checked.ty, self.return_type));
+        }
+        Ok(checked)
     }
 
     /// Checks an expression against an expected type. The expression's own
@@ -535,7 +576,12 @@ impl Checker<'_> {
             checked.location = expr.location;
             return Ok(checked);
         }
-        let checked = self.infer_in(expr, Context::Expected(expected))?;
+        let checked = self.infer_with_use(
+            expr,
+            Context::Expected(expected),
+            ResultUse::Store,
+            expr.location,
+        )?;
         let found = checked.ty;
         if found == expected {
             return Ok(checked);
@@ -718,7 +764,12 @@ impl Checker<'_> {
                 wrapped,
             ));
         }
-        let checked = self.infer_in(expr, Context::ExpectedInit(expected))?;
+        let checked = self.infer_with_use(
+            expr,
+            Context::ExpectedInit(expected),
+            ResultUse::Store,
+            expr.location,
+        )?;
         let found = checked.ty;
         if found == expected {
             return Ok(checked);
@@ -761,7 +812,12 @@ impl Checker<'_> {
                 false,
             ));
         }
-        let checked = self.infer_in(expr, Context::Tail(expected))?;
+        let rmode = if is_result_type(expected) {
+            ResultUse::Forward
+        } else {
+            ResultUse::Discard
+        };
+        let checked = self.infer_with_use(expr, Context::Tail(expected), rmode, expr.location)?;
         let found = checked.ty;
         if found == expected {
             return Ok(checked);
@@ -802,7 +858,17 @@ impl Checker<'_> {
     /// function including one that returns unit: a return operand is never a
     /// unit-block tail (REQ-031).
     fn return_value(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
-        let checked = self.value_in(expr, Context::Return(self.return_type))?;
+        let rmode = if is_result_type(self.return_type) {
+            ResultUse::Forward
+        } else {
+            ResultUse::Discard
+        };
+        let checked = self.infer_with_use(
+            expr,
+            Context::Return(self.return_type),
+            rmode,
+            expr.location,
+        )?;
         if checked.ty == HType::Unit {
             // No expression of type unit can be a return operand: in a
             // function that returns unit, "call a function that returns a
@@ -876,7 +942,16 @@ impl Checker<'_> {
                     continue;
                 }
             }
-            let value = self.value(arg)?;
+            if self.edition == Edition::M2
+                && let Some(found) = self.probe_type(arg)
+                && is_result_type(found)
+            {
+                return Err(result_discarded(&arg.location, found.name()));
+            }
+            let value = self.value_in(arg, Context::Value)?;
+            if self.edition == Edition::M2 && is_result_type(value.ty) {
+                return Err(result_discarded(&arg.location, value.ty.name()));
+            }
             match value.ty {
                 HType::Int | HType::Bool => checked.push(hir::PrintArg::Expr(value)),
                 HType::Unit => {
@@ -951,6 +1026,10 @@ impl Checker<'_> {
                 };
                 Some(HType::Variant(variant))
             }
+            ExprKind::Propagate { operand, .. } => match self.probe_type(operand)? {
+                HType::Variant(v) if v.is_result() => v.case("Ok").and_then(|c| c.payload),
+                _ => None,
+            },
             ExprKind::Match { .. } => None,
         }
     }
@@ -1284,6 +1363,9 @@ impl Checker<'_> {
                 else_block,
             } => self.infer_if(location, branches, else_block.as_deref()),
             ExprKind::Block(body) => self.infer_block(location, body),
+            ExprKind::Propagate { operand, q_loc } => {
+                self.infer_propagate(location, operand, *q_loc)
+            }
         }
     }
 
@@ -1530,32 +1612,26 @@ impl Checker<'_> {
         location: Location,
         body: &ast::Block,
     ) -> Result<hir::Expr, Diagnostic> {
+        let rmode = self.result_use;
+        let outer_loc = self.result_outer_loc;
+        let context_origin = self.context;
         let statement_like = matches!(
             self.context,
             Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
         );
-        if statement_like {
+        if statement_like || !block_completes(body) {
             let checked = self.discard_block(body)?;
-            return Ok(hir::Expr {
-                kind: hir::ExprKind::Block(Box::new(checked)),
-                ty: HType::Unit,
-                location,
-            });
-        }
-        if !block_completes(body) {
-            let checked = self.discard_block(body)?;
-            let ty = self.fallback_value_type();
+            let ty = if statement_like {
+                HType::Unit
+            } else {
+                self.fallback_value_type()
+            };
             return Ok(hir::Expr {
                 kind: hir::ExprKind::Block(Box::new(checked)),
                 ty,
                 location,
             });
         }
-        // A typed value position checks the block tail against its expected
-        // type here, so a wrong tail is reported at the tail itself. Other
-        // positions (an operand, a condition, a return operand) leave the
-        // block's own type to the surrounding rule, which reports at its own
-        // token as it does for any other expression.
         let wanted = match self.context {
             Context::Expected(ty) | Context::ExpectedInit(ty) | Context::Tail(ty)
                 if ty != HType::Unit =>
@@ -1571,7 +1647,8 @@ impl Checker<'_> {
         }
         let tail = match (&body.tail, wanted) {
             (Some(tail), Some(expected)) => {
-                let checked = self.infer_in(tail, Context::Expected(expected))?;
+                let tail_ctx = forwarding_tail_context(context_origin, expected);
+                let checked = self.infer_with_use(tail, tail_ctx, rmode, outer_loc)?;
                 if checked.ty == HType::Unit {
                     self.pop_scope();
                     return Err(block_unit_value(checked.location, Some(expected)));
@@ -1583,24 +1660,22 @@ impl Checker<'_> {
                 checked
             }
             (Some(tail), None) => {
-                let checked = self.value_in(tail, Context::Value)?;
+                let ctx = untyped_forward_context(rmode);
+                let checked = self.infer_with_use(tail, ctx, rmode, outer_loc)?;
                 if checked.ty == HType::Unit {
                     self.pop_scope();
                     return Err(block_unit_value(checked.location, None));
                 }
                 checked
             }
-            (None, Some(expected)) => {
+            (None, wanted_ty) => {
                 self.pop_scope();
-                return Err(block_unit_value(location, Some(expected)));
-            }
-            (None, None) => {
-                self.pop_scope();
-                return Err(block_unit_value(location, None));
+                return Err(block_unit_value(location, wanted_ty));
             }
         };
         let ty = tail.ty;
         self.pop_scope();
+        check_result_exit(self.edition, ty, rmode, outer_loc)?;
         Ok(hir::Expr {
             kind: hir::ExprKind::Block(Box::new(hir::Block {
                 statements,
@@ -1626,6 +1701,8 @@ impl Checker<'_> {
         branches: &[(ast::Expr, ast::Block)],
         else_block: Option<&ast::Block>,
     ) -> Result<hir::Expr, Diagnostic> {
+        let rmode = self.result_use;
+        let outer_loc = self.result_outer_loc;
         let statement_like = matches!(
             self.context,
             Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
@@ -1650,8 +1727,6 @@ impl Checker<'_> {
                 location,
             });
         }
-        // The surrounding position may fix the branch type; otherwise the
-        // first branch that can complete normally fixes it.
         let wanted = required_type(self.context);
         let change_others = wanted.is_none();
         let mut branch_ty = wanted;
@@ -1665,23 +1740,17 @@ impl Checker<'_> {
             }
             checked.push((cond, body));
         }
-        let else_checked = match else_block {
-            Some(block) => {
-                let completing = block_completes(block);
-                let body = self.if_branch(block, branch_ty, change_others)?;
-                if completing && branch_ty.is_none() {
-                    branch_ty = body.tail.as_ref().map(|tail| tail.ty);
-                }
-                Some(Box::new(body))
-            }
-            None => {
-                return Err(missing_if_value(location, branch_ty));
-            }
+        let Some(else_body) = else_block else {
+            return Err(missing_if_value(location, branch_ty));
         };
-        // When every branch exits, no path produces a value; the expression
-        // can still stand in any value position, so it takes the type that
-        // position requires (or a harmless default) without a join value.
+        let completing = block_completes(else_body);
+        let body = self.if_branch(else_body, branch_ty, change_others)?;
+        if completing && branch_ty.is_none() {
+            branch_ty = body.tail.as_ref().map(|tail| tail.ty);
+        }
+        let else_checked = Some(Box::new(body));
         let ty = branch_ty.unwrap_or_else(|| self.fallback_value_type());
+        check_result_exit(self.edition, ty, rmode, outer_loc)?;
         Ok(hir::Expr {
             kind: hir::ExprKind::If {
                 branches: checked,
@@ -1718,6 +1787,9 @@ impl Checker<'_> {
         if !block_completes(body) {
             return self.discard_block(body);
         }
+        let rmode = self.result_use;
+        let outer_loc = self.result_outer_loc;
+        let context_origin = self.context;
         self.push_scope();
         let mut statements = Vec::with_capacity(body.statements.len());
         for statement in &body.statements {
@@ -1725,7 +1797,8 @@ impl Checker<'_> {
         }
         let tail = match (&body.tail, branch_ty) {
             (Some(tail), Some(expected)) => {
-                let checked = self.infer_in(tail, Context::Expected(expected))?;
+                let tail_ctx = forwarding_tail_context(context_origin, expected);
+                let checked = self.infer_with_use(tail, tail_ctx, rmode, outer_loc)?;
                 if checked.ty == HType::Unit {
                     self.pop_scope();
                     return Err(branch_unit_value(checked.location, Some(expected)));
@@ -1742,20 +1815,17 @@ impl Checker<'_> {
                 Some(checked)
             }
             (Some(tail), None) => {
-                let checked = self.value_in(tail, Context::Value)?;
+                let ctx = untyped_forward_context(rmode);
+                let checked = self.infer_with_use(tail, ctx, rmode, outer_loc)?;
                 if checked.ty == HType::Unit {
                     self.pop_scope();
                     return Err(branch_unit_value(checked.location, None));
                 }
                 Some(checked)
             }
-            (None, Some(expected)) => {
+            (None, expected) => {
                 self.pop_scope();
-                return Err(branch_unit_value(body.location, Some(expected)));
-            }
-            (None, None) => {
-                self.pop_scope();
-                return Err(branch_unit_value(body.location, None));
+                return Err(branch_unit_value(body.location, expected));
             }
         };
         self.pop_scope();
@@ -1766,6 +1836,15 @@ impl Checker<'_> {
 type ArmPayloadBinding = (String, HType, Location);
 type PlannedBinding = Option<ArmPayloadBinding>;
 type PlannedPattern = (hir::MatchSelector, PlannedBinding);
+
+#[derive(Clone, Copy)]
+struct ArmBodySpec {
+    arm_ty: Option<HType>,
+    statement_like: bool,
+    change_others: bool,
+    rmode: ResultUse,
+    outer_loc: Location,
+}
 
 /// Locations and AST pieces of one case constructor expression.
 struct CaseSite<'a> {
@@ -1790,6 +1869,9 @@ impl Checker<'_> {
         };
         if qualifier == "Option" {
             return self.check_option_case(site);
+        }
+        if self.edition == Edition::M2 && qualifier == "Result" {
+            return self.check_result_case(site);
         }
         let variant = if let Some(variant) = self.records.variant(qualifier) {
             variant
@@ -1904,6 +1986,127 @@ impl Checker<'_> {
             },
             ty: HType::Variant(variant),
             location: site.location,
+        })
+    }
+
+    /// Checks `Result::Ok(v)` / `Result::Err(e)` (M2 edition). Both type
+    /// arguments come from the declared `Result<T, E>` return or tail type of
+    /// the surrounding function or branch (`Context::Return` or `Context::Tail`
+    /// propagated through value forwarding); otherwise `E1135`.
+    fn check_result_case(&mut self, site: CaseSite<'_>) -> Result<hir::Expr, Diagnostic> {
+        let Some(case_name) = (match site.case {
+            "Ok" => Some("Ok"),
+            "Err" => Some("Err"),
+            _ => None,
+        }) else {
+            return Err(unknown_case(&site.case_loc, "Result", site.case, true));
+        };
+        // `Result::Ok` and `Result::Err` take both type arguments from the
+        // declared `Result` return or tail of the enclosing function or
+        // branch (`Context::Return` or `Context::Tail`). Positions with an
+        // explicit value type (`Context::Expected`) only reach a constructor
+        // through forwarding when they represent that return/tail type, so
+        // branch/block tails forward `Context::Tail(expected)` when
+        // originating from a return or tail and `Context::Expected` otherwise.
+        let declared_result: Option<&'static crate::hir::VariantType> = match self.context {
+            Context::Return(ty) | Context::Tail(ty) => match ty {
+                HType::Variant(v) if v.is_result() => Some(v),
+                _ => None,
+            },
+            _ => None,
+        };
+        let Some(variant) = declared_result else {
+            return Err(result_constructor_unresolved(&site.location, case_name));
+        };
+        let case = variant
+            .case(case_name)
+            .expect("Result layout always has Ok and Err");
+        let payload = self.check_case_payload_shape(
+            site.value,
+            site.parenthesised,
+            site.location,
+            site.open_loc,
+            variant,
+            case,
+        )?;
+        Ok(hir::Expr {
+            kind: hir::ExprKind::VariantCase {
+                variant,
+                tag: case.tag,
+                payload: payload.map(Box::new),
+            },
+            ty: HType::Variant(variant),
+            location: site.location,
+        })
+    }
+
+    /// Checks postfix `?` (M2 edition):
+    /// 1. the operand is checked as a `?` operand (never `E1130`);
+    /// 2. its type must be `Result<T, E>` (`E1132` at `?`), checked before the
+    ///    enclosing function's return type (`E1133`) and the error domain
+    ///    identity (`E1134`, naming both error types at `?`).
+    fn infer_propagate(
+        &mut self,
+        location: Location,
+        operand: &ast::Expr,
+        q_loc: Location,
+    ) -> Result<hir::Expr, Diagnostic> {
+        // Evaluate operand subexpressions first; its own Result value is
+        // consumed by `?`, so `ResultUse::Consume`.
+        let operand_checked = self.infer_with_use(
+            operand,
+            Context::PropagateResult,
+            ResultUse::Consume,
+            operand.location,
+        )?;
+        let HType::Variant(operand_variant) = operand_checked.ty else {
+            return Err(question_non_result(&q_loc, operand_checked.ty));
+        };
+        if !operand_variant.is_result() {
+            return Err(question_non_result(&q_loc, operand_checked.ty));
+        }
+
+        let enclosing_err = if self.is_main || self.edition != Edition::M2 {
+            None
+        } else {
+            match self.return_type {
+                HType::Variant(v) if v.is_result() => Some(v),
+                _ => None,
+            }
+        };
+        let Some(enclosing_variant) = enclosing_err else {
+            return Err(question_in_non_result_fn(&q_loc, self.return_type));
+        };
+
+        // Tag 1 (`Err`) payload is the operand's error type; tag 1 of the
+        // enclosing `Result` is the function's error type.
+        let operand_err = operand_variant
+            .case("Err")
+            .and_then(|case| case.payload)
+            .unwrap_or(HType::Int);
+        let return_err = enclosing_variant
+            .case("Err")
+            .and_then(|case| case.payload)
+            .unwrap_or(HType::Int);
+        if operand_err != return_err {
+            return Err(question_error_domain(
+                &q_loc,
+                operand_err.name(),
+                return_err.name(),
+            ));
+        }
+
+        let ok_ty = operand_variant
+            .case("Ok")
+            .and_then(|case| case.payload)
+            .unwrap_or(HType::Int);
+        Ok(hir::Expr {
+            kind: hir::ExprKind::Propagate {
+                operand: Box::new(operand_checked),
+                error_ty: operand_err,
+            },
+            ty: ok_ty,
+            location,
         })
     }
 
@@ -2043,74 +2246,61 @@ impl Checker<'_> {
         arms: &[ast::MatchArm],
         _close_loc: &Location,
     ) -> Result<hir::Expr, Diagnostic> {
-        // Check scrutinee in a value position; print gets its own E1111.
-        let scrutinee_hir = self.value(scrutinee)?;
+        let scrutinee_hir = self.infer_with_use(
+            scrutinee,
+            Context::ConsumeResult,
+            ResultUse::Consume,
+            scrutinee.location,
+        )?;
         let scrutinee_ty = scrutinee_hir.ty;
-        let subject_kind = match scrutinee_ty {
-            HType::Int | HType::Bool | HType::Variant(_) => 0,
-            HType::Unit | HType::Record(_) => 1,
-        };
-        if subject_kind == 1 {
+        if matches!(scrutinee_ty, HType::Unit | HType::Record(_)) {
             return Err(invalid_match_target(&scrutinee_hir.location, scrutinee_ty));
         }
-
-        // Pass 1: validate patterns in written order and check coverage
-        // before any arm body is checked.
         let planned = self.plan_match_patterns(scrutinee_ty, arms, &scrutinee_hir, kw_loc)?;
 
-        // Pass 2: coverage succeeded. Check arm bodies in written order.
         let statement_like = matches!(
             self.context,
             Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
         );
-        if statement_like {
-            let mut checked_arms = Vec::with_capacity(arms.len());
-            for (index, arm) in arms.iter().enumerate() {
-                checked_arms.push(self.match_arm_body(
-                    arm,
-                    planned[index].0,
-                    &planned[index].1,
-                    None,
-                    true,
-                    true,
-                )?);
-            }
-            let completes =
-                expr_completes(scrutinee) && arms.iter().any(|arm| block_completes(&arm.body));
-            return Ok(hir::Expr {
-                kind: hir::ExprKind::Match {
-                    scrutinee: Box::new(scrutinee_hir),
-                    arms: checked_arms,
-                    completes,
-                },
-                ty: HType::Unit,
-                location,
-            });
-        }
-
-        let wanted = required_type(self.context);
-        let change_others = wanted.is_none();
+        let rmode = if statement_like {
+            ResultUse::Discard
+        } else {
+            self.result_use
+        };
+        let outer_loc = self.result_outer_loc;
+        let wanted = if statement_like {
+            None
+        } else {
+            required_type(self.context)
+        };
+        let change_others = !statement_like && wanted.is_none();
         let mut arm_ty = wanted;
         let mut checked_arms = Vec::with_capacity(arms.len());
         for (index, arm) in arms.iter().enumerate() {
-            let selector = planned[index].0;
             let completing = block_completes(&arm.body);
-            let hir_arm = self.match_arm_body(
-                arm,
-                selector,
-                &planned[index].1,
+            let spec = ArmBodySpec {
                 arm_ty,
-                false,
+                statement_like,
                 change_others,
-            )?;
-            if completing && arm_ty.is_none() {
+                rmode,
+                outer_loc,
+            };
+            let hir_arm = self.match_arm_body(arm, planned[index].0, &planned[index].1, spec)?;
+            if !statement_like && completing && arm_ty.is_none() {
                 arm_ty = hir_arm.body.tail.as_ref().map(|tail| tail.ty);
             }
             checked_arms.push(hir_arm);
         }
         let completes =
             expr_completes(scrutinee) && arms.iter().any(|arm| block_completes(&arm.body));
-        let ty = arm_ty.unwrap_or_else(|| self.fallback_value_type());
+        let ty = if statement_like {
+            HType::Unit
+        } else {
+            arm_ty.unwrap_or_else(|| self.fallback_value_type())
+        };
+        if !statement_like {
+            check_result_exit(self.edition, ty, rmode, outer_loc)?;
+        }
         Ok(hir::Expr {
             kind: hir::ExprKind::Match {
                 scrutinee: Box::new(scrutinee_hir),
@@ -2127,10 +2317,15 @@ impl Checker<'_> {
         arm: &ast::MatchArm,
         selector: hir::MatchSelector,
         binding: &PlannedBinding,
-        arm_ty: Option<HType>,
-        statement_like: bool,
-        change_others: bool,
+        spec: ArmBodySpec,
     ) -> Result<hir::MatchArm, Diagnostic> {
+        let ArmBodySpec {
+            arm_ty,
+            statement_like,
+            change_others,
+            rmode,
+            outer_loc,
+        } = spec;
         let body = &arm.body;
         if statement_like || !block_completes(body) {
             self.push_scope();
@@ -2143,6 +2338,7 @@ impl Checker<'_> {
                 body: checked,
             });
         }
+        let context_origin = self.context;
         self.push_scope();
         let slot_binding = self.bind_arm_payload(binding);
         let mut statements = Vec::with_capacity(body.statements.len());
@@ -2151,7 +2347,8 @@ impl Checker<'_> {
         }
         let tail = match (&body.tail, arm_ty) {
             (Some(tail), Some(expected)) => {
-                let checked = self.infer_in(tail, Context::Expected(expected))?;
+                let tail_ctx = forwarding_tail_context(context_origin, expected);
+                let checked = self.infer_with_use(tail, tail_ctx, rmode, outer_loc)?;
                 if checked.ty == HType::Unit {
                     self.pop_scope();
                     return Err(branch_unit_value(checked.location, Some(expected)));
@@ -2168,16 +2365,17 @@ impl Checker<'_> {
                 Some(checked)
             }
             (Some(tail), None) => {
-                let checked = self.value_in(tail, Context::Value)?;
+                let ctx = untyped_forward_context(rmode);
+                let checked = self.infer_with_use(tail, ctx, rmode, outer_loc)?;
                 if checked.ty == HType::Unit {
                     self.pop_scope();
                     return Err(branch_unit_value(checked.location, None));
                 }
                 Some(checked)
             }
-            (None, _) => {
+            (None, expected) => {
                 self.pop_scope();
-                return Err(branch_unit_value(body.location, arm_ty));
+                return Err(branch_unit_value(body.location, expected));
             }
         };
         self.pop_scope();
@@ -2274,7 +2472,7 @@ fn plan_variant_pattern(
         ));
     };
     let matches_qualifier = match qualifier.as_deref() {
-        Some(name) if variant.builtin => name == "Option",
+        Some(name) if variant.builtin_name.is_some() => name == variant.qualifier(),
         Some(name) => name == variant.name,
         None => variant.builtin,
     };
@@ -2320,7 +2518,7 @@ fn check_pattern_binding_shape(
     {
         return Err(pattern_payload_shape(
             bloc,
-            variant.name,
+            variant.qualifier(),
             case_decl,
             "underscore",
         ));
@@ -2330,7 +2528,7 @@ fn check_pattern_binding_shape(
             let at = close_loc.unwrap_or(pattern_loc);
             Err(pattern_payload_shape(
                 &at,
-                variant.name,
+                variant.qualifier(),
                 case_decl,
                 "surplus",
             ))
@@ -2345,7 +2543,7 @@ fn check_pattern_binding_shape(
             let at = close_loc.unwrap_or(pattern_loc);
             Err(pattern_payload_shape(
                 &at,
-                variant.name,
+                variant.qualifier(),
                 case_decl,
                 "missing",
             ))
@@ -2366,11 +2564,7 @@ fn missing_gaps(
     let mut sample = String::new();
     match scrutinee_ty {
         HType::Variant(variant) => {
-            let qualifier = if variant.builtin {
-                "Option"
-            } else {
-                variant.name
-            };
+            let qualifier = variant.qualifier();
             for case in variant.cases {
                 if !seen_cases.contains(&case.tag) {
                     let pattern = match case.payload {
@@ -2403,4 +2597,40 @@ fn missing_gaps(
         HType::Unit | HType::Int | HType::Record(_) => {}
     }
     MatchGaps { names, sample }
+}
+
+/// The default `Result` consumption mode for an ordinary `Context` entry.
+fn result_mode_for_context(context: Context) -> ResultUse {
+    match context {
+        Context::Return(ty) | Context::Tail(ty) => {
+            if is_result_type(ty) {
+                ResultUse::Forward
+            } else {
+                ResultUse::Discard
+            }
+        }
+        Context::Discarded => ResultUse::Discard,
+        Context::ConsumeResult | Context::PropagateResult => ResultUse::Consume,
+        _ => ResultUse::Store,
+    }
+}
+
+/// Tail context for a branch tail whose expected type came from `context_origin`.
+/// A return or function tail (`Context::Return` / `Context::Tail`) forwards its
+/// `Result` expectation so `Result::Ok`/`Result::Err` infer from the declared
+/// return type; an explicit non-tail expected type uses `Context::Expected`.
+fn forwarding_tail_context(context_origin: Context, expected: HType) -> Context {
+    match context_origin {
+        Context::Return(_) | Context::Tail(_) => Context::Tail(expected),
+        _ => Context::Expected(expected),
+    }
+}
+
+/// Context for a branch tail whose type is inferred from the tail itself.
+fn untyped_forward_context(rmode: ResultUse) -> Context {
+    match rmode {
+        ResultUse::Forward | ResultUse::Consume => Context::ConsumeResult,
+        ResultUse::Discard => Context::Discarded,
+        ResultUse::Store => Context::Value,
+    }
 }

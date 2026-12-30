@@ -2757,7 +2757,8 @@ fn phase_order_decides_the_first_error() {
 // `docs/spec/conformance.md`). Under the M2 edition a record value reaches
 // it, and the M2 cases below exercise it together with the record
 // diagnostics `E1010` to `E1014`, `E1115` to `E1121`, and the closed-sum
-// diagnostics `E1015` to `E1021` and `E1122` to `E1129`.
+// diagnostics `E1015` to `E1021` and `E1122` to `E1129`, plus the
+// typed-failure diagnostics `E1130` to `E1136` (RFC 0006 step 08).
 
 #[test]
 fn every_registered_code_is_exercised() {
@@ -3056,7 +3057,7 @@ fn every_registered_code_is_exercised() {
         ),
         (
             "result_question_fn.rf",
-            "variant E { A }\nfn f() -> Int { Result::Ok(1)? }\nfn main() {}\n".to_string(),
+            "variant E { A }\nfn p() -> Result<Int, E> { Result::Ok(1) }\nfn f() -> Int { p()? }\nfn main() {}\n".to_string(),
             &["build", "result_question_fn.rf", "--edition=m2", "-o", "prog"][..],
         ),
         (

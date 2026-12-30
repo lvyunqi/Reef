@@ -99,6 +99,8 @@ pub enum TokenKind {
     FatArrow,
     /// `.` (M2 edition only; the M1 lexer reports it as E0101).
     Dot,
+    /// `?` (M2 edition only; the M1 lexer reports it as E0101).
+    Question,
     /// End of input.
     Eof,
 }
@@ -200,6 +202,7 @@ pub fn describe(kind: &TokenKind) -> String {
         TokenKind::DoubleColon => "`::`",
         TokenKind::FatArrow => "`=>`",
         TokenKind::Dot => "`.`",
+        TokenKind::Question => "`?`",
         TokenKind::Eof => "end of file",
     };
     fixed.to_string()
@@ -434,6 +437,7 @@ impl Lexer {
             ';' => Some(TokenKind::Semicolon),
             ':' => Some(TokenKind::Colon),
             '.' if edition == Edition::M2 => Some(TokenKind::Dot),
+            '?' if edition == Edition::M2 => Some(TokenKind::Question),
             _ => None,
         };
         if let Some(kind) = one {
@@ -649,6 +653,8 @@ fn keyword_or_ident(name: String) -> TokenKind {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn m2_edition_lexes_question_mark_and_m1_rejects_it() {
         let tokens = lex_with_edition("f(x)?", Edition::M2).expect("M2 lexes ?");
@@ -659,8 +665,6 @@ mod tests {
         let err = lex("fn main() { f(x)?; }").expect_err("M1 rejects ? with E0101");
         assert_eq!(err.code, codes::E0101);
     }
-
-    use super::*;
 
     fn kinds(source: &str) -> Vec<TokenKind> {
         lex(source)

@@ -90,6 +90,14 @@ fn type_hint(ty: ast::Type, records: &RecordTable) -> Option<HType> {
         ast::Type::Option(inner, _) => {
             type_hint(*inner, records).map(|inner| HType::Variant(records.option(inner)))
         }
+        ast::Type::Result(ok, err, location) => {
+            let ok_ty = type_hint(*ok, records)?;
+            let err_ty = type_hint(*err, records)?;
+            records
+                .result_checked(ok_ty, err_ty, location)
+                .ok()
+                .map(HType::Variant)
+        }
     }
 }
 

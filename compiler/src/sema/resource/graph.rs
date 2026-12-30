@@ -607,7 +607,9 @@ impl GraphBuilder {
 
     fn lower_children(&mut self, expr: &hir::Expr) {
         match &expr.kind {
-            hir::ExprKind::Unary { operand, .. } => self.lower_expr(operand),
+            hir::ExprKind::Unary { operand, .. } | hir::ExprKind::Propagate { operand, .. } => {
+                self.lower_expr(operand)
+            }
             hir::ExprKind::Binary { lhs, rhs, .. } => {
                 self.lower_expr(lhs);
                 self.lower_expr(rhs);

@@ -61,6 +61,29 @@ impl RecordTable {
         variant
     }
 
+    /// Builds (interned) the layout of `Result<ok, err>` or reports `E1014`
+    /// when the inline value exceeds `MAX_INLINE_BYTES`. Interning makes the
+    /// returned reference canonical for a given `(ok, err)` pair.
+    pub(super) fn result_checked(
+        &self,
+        ok: HType,
+        err: HType,
+        location: Location,
+    ) -> Result<&'static VariantType, Diagnostic> {
+        let size = result_total_size(ok, err).ok_or_else(|| {
+            let payload = inline_size(ok).max(inline_size(err));
+            let aligned = align_to_word(payload).unwrap_or(u64::from(MAX_INLINE_BYTES));
+            let total = WORD_SIZE.saturating_add(aligned);
+            layout_too_large(
+                &location,
+                &format!("Result<{}, {}>", ok.name(), err.name()),
+                Some(total),
+                MAX_INLINE_BYTES,
+            )
+        })?;
+        Ok(make_result_type(ok, err, size))
+    }
+
     /// Checked `Option<T>` instantiation for real constructors: rejects a
     /// layout over `MAX_INLINE_BYTES` with E1014 at `location` and caches
     /// the verified layout for later `ast_type` and codegen lookups.
@@ -131,13 +154,13 @@ pub(super) fn build_records(
     // remain legal), and in M2 a function name does not declare a type.
     if edition == Edition::M2 {
         for record in &program.records {
-            if record.name == "Option" {
-                return Err(reserved_type_name(&record.name_loc, "Option"));
+            if record.name == "Option" || record.name == "Result" {
+                return Err(reserved_type_name(&record.name_loc, &record.name));
             }
         }
         for variant in &program.variants {
-            if variant.name == "Option" {
-                return Err(reserved_type_name(&variant.name_loc, "Option"));
+            if variant.name == "Option" || variant.name == "Result" {
+                return Err(reserved_type_name(&variant.name_loc, &variant.name));
             }
         }
     }
@@ -262,12 +285,55 @@ fn make_option_type(inner: HType, size: u32) -> &'static VariantType {
             align: VALUE_ALIGN,
             sample: "Option::None",
             builtin: true,
+            builtin_name: Some("Option"),
+        },
+    )
+}
+
+fn result_total_size(ok: HType, err: HType) -> Option<u32> {
+    let payload_bytes = align_to_word(inline_size(ok).max(inline_size(err)))?;
+    let total = WORD_SIZE.checked_add(payload_bytes)?;
+    if total > u64::from(MAX_INLINE_BYTES) {
+        return None;
+    }
+    Some(total as u32)
+}
+
+fn make_result_type(ok: HType, err: HType, size: u32) -> &'static VariantType {
+    let label = intern::intern(&format!("Result<{}, {}>", ok.name(), err.name()));
+    let sample = intern::intern(&format!("Result::Err({})", sample_value(err)));
+    intern::intern_variant_layout(
+        vec![
+            VariantCase {
+                name: "Ok",
+                tag: 0,
+                payload: Some(ok),
+            },
+            VariantCase {
+                name: "Err",
+                tag: 1,
+                payload: Some(err),
+            },
+        ],
+        |cases| VariantType {
+            name: label,
+            cases,
+            size,
+            align: VALUE_ALIGN,
+            sample,
+            builtin: false,
+            builtin_name: Some("Result"),
         },
     )
 }
 
 impl<'a> LayoutBuilder<'a> {
     fn resolve_type(&mut self, ty: Type, loc: Location) -> Result<HType, Diagnostic> {
+        if let Type::Record(name, _) = ty
+            && name == "Result"
+        {
+            return Err(result_arity(&loc, "a type name without `<T, E>`"));
+        }
         self.resolve_type_inner(ty, loc, false)
     }
 
@@ -290,9 +356,13 @@ impl<'a> LayoutBuilder<'a> {
             }
             Type::Option(inner, location) => {
                 let inner_h = self.resolve_type_inner(*inner, location, true)?;
+                if is_result_type(inner_h) {
+                    return Err(result_stored(&location, inner_h.name()));
+                }
                 let variant = self.build_option(inner_h, location)?;
                 Ok(HType::Variant(variant))
             }
+            Type::Result(_, _, location) => Err(result_stored(&location, "Result")),
         }
     }
 
@@ -503,6 +573,7 @@ impl<'a> LayoutBuilder<'a> {
                 align: VALUE_ALIGN,
                 sample: intern::intern(&first_sample),
                 builtin: false,
+                builtin_name: None,
             });
         self.built_variants.insert(variant.name.clone(), leaked);
         Ok(leaked)

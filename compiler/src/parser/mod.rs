@@ -563,6 +563,22 @@ fn scan_written_type(tokens: &[Token], i: usize, edition: Edition) -> Option<(Ty
                 }
                 let leaked: &'static Type = intern::intern_ast_type(inner);
                 Some((Type::Option(leaked, token.location), after_inner + 1))
+            } else if name == "Result" && tokens.get(i + 1).map(|t| &t.kind) == Some(&TokenKind::Lt)
+            {
+                let (ok_ty, after_ok) = scan_written_type(tokens, i + 2, edition)?;
+                if tokens.get(after_ok).map(|t| &t.kind) != Some(&TokenKind::Comma) {
+                    return None;
+                }
+                let (err_ty, after_err) = scan_written_type(tokens, after_ok + 1, edition)?;
+                if tokens.get(after_err).map(|t| &t.kind) != Some(&TokenKind::Gt) {
+                    return None;
+                }
+                let ok_static = intern::intern_ast_type(ok_ty);
+                let err_static = intern::intern_ast_type(err_ty);
+                Some((
+                    Type::Result(ok_static, err_static, token.location),
+                    after_err + 1,
+                ))
             } else {
                 Some((Type::Record(intern::intern(name), token.location), i + 1))
             }
@@ -1346,6 +1362,43 @@ impl Parser<'_> {
                 let inner_static: &'static Type = intern::intern_ast_type(inner);
                 Ok(Type::Option(inner_static, location))
             }
+            TokenKind::Ident(name) if name == "Result" && self.peek_at(1).kind == TokenKind::Lt => {
+                let location = self.peek().location;
+                self.bump(); // `Result`
+                self.bump(); // `<`
+                let ok_ty = self.type_name()?;
+                if self.peek().kind != TokenKind::Comma {
+                    // Wrong arity `Result<T>`: consume through the matching `>`
+                    // so the surrounding declaration still parses and the
+                    // checker reports E0201 for `Result`'s fixed arity.
+                    self.consume_through_type_gt();
+                    return Ok(Type::Record(intern::intern("Result"), location));
+                }
+                self.bump(); // `,`
+                if self.peek().kind == TokenKind::Gt {
+                    // Trailing comma `Result<T,>`: consume `>` and let sema
+                    // report the arity error at `Result`.
+                    self.bump();
+                    return Ok(Type::Record(intern::intern("Result"), location));
+                }
+                let err_ty = self.type_name()?;
+                if self.peek().kind == TokenKind::Ge {
+                    return Err(Diagnostic::new(
+                        codes::E0201,
+                        self.peek().location,
+                        "expected `>` after the `Result` type arguments, found `>=`",
+                        "the closing `>` of a type argument list must not be merged with `=` into `>=`.",
+                        "put a space before `=` so `>` closes `Result<T, E>` and `=` assigns the value.",
+                    ));
+                }
+                self.expect(
+                    &TokenKind::Gt,
+                    Expected::plain("`>` to close `Result<T, E>`"),
+                )?;
+                let ok_static = intern::intern_ast_type(ok_ty);
+                let err_static = intern::intern_ast_type(err_ty);
+                Ok(Type::Result(ok_static, err_static, location))
+            }
             TokenKind::Ident(name) => {
                 let name = intern::intern(name);
                 let location = self.peek().location;
@@ -1353,6 +1406,26 @@ impl Parser<'_> {
                 Ok(Type::Record(name, location))
             }
             _ => Err(self.unexpected(what)),
+        }
+    }
+
+    /// Consumes tokens until one `>` closes a malformed type argument list
+    /// (bounded so an unterminated list cannot consume past `;` or `}`).
+    fn consume_through_type_gt(&mut self) {
+        let mut depth = 0usize;
+        while self.peek().kind != TokenKind::Eof {
+            match self.peek().kind {
+                TokenKind::Lt => depth += 1,
+                TokenKind::Gt => {
+                    self.bump();
+                    if depth == 0 {
+                        return;
+                    }
+                    depth -= 1;
+                }
+                TokenKind::Semicolon | TokenKind::RBrace if depth == 0 => return,
+                _ => self.bump(),
+            }
         }
     }
 
@@ -1609,7 +1682,7 @@ impl Parser<'_> {
         match ty {
             Type::Int => Some(HType::Int),
             Type::Bool => Some(HType::Bool),
-            Type::Record(_, _) | Type::Option(_, _) => None,
+            Type::Record(_, _) | Type::Option(_, _) | Type::Result(..) => None,
         }
     }
 
@@ -1630,6 +1703,7 @@ impl Parser<'_> {
             Type::Int => "0",
             Type::Bool => "false",
             Type::Option(_, _) => "Option::None",
+            Type::Result(..) => "Result::Err(0)",
             Type::Record(name, _) => {
                 if let Some(sig) = self.variants.get(name)
                     && let Some((first_case, payload)) = sig.cases.first()
@@ -1672,6 +1746,7 @@ impl Parser<'_> {
                 Type::Int => "0".to_string(),
                 Type::Bool => "false".to_string(),
                 Type::Option(..) => "Option::None".to_string(),
+                Type::Result(..) => "Result::Err(0)".to_string(),
                 Type::Record(field_record, _) if self.variants.contains_key(*field_record) => {
                     self.type_sample(*ty).to_string()
                 }

@@ -311,14 +311,30 @@ impl Parser<'_> {
     fn postfix(&mut self) -> Result<(Expr, u32), Diagnostic> {
         let (mut expr, base_height) = self.primary()?;
         let mut charged = 0u32;
-        while self.edition == Edition::M2 && self.peek().kind == TokenKind::Dot {
-            let dot_loc = self.peek().location;
-            if let Err(diagnostic) = self.enter_nesting_at(dot_loc) {
+        while self.edition == Edition::M2
+            && (self.peek().kind == TokenKind::Dot || self.peek().kind == TokenKind::Question)
+        {
+            let op_loc = self.peek().location;
+            if let Err(diagnostic) = self.enter_nesting_at(op_loc) {
                 self.depth -= charged;
                 return Err(diagnostic);
             }
             charged += 1;
+            let is_question = self.peek().kind == TokenKind::Question;
             self.bump();
+            let location = expr.location;
+            let span = Span::new(expr.span.start, self.last_end());
+            if is_question {
+                expr = Expr {
+                    location,
+                    kind: ExprKind::Propagate {
+                        operand: Box::new(expr),
+                        q_loc: op_loc,
+                    },
+                    span,
+                };
+                continue;
+            }
             let (name, name_loc) = match self.identifier(Expected::plain("a field name after `.`"))
             {
                 Ok(found) => found,
@@ -327,8 +343,6 @@ impl Parser<'_> {
                     return Err(diagnostic);
                 }
             };
-            let location = expr.location;
-            let span = Span::new(expr.span.start, self.last_end());
             expr = Expr {
                 location,
                 kind: ExprKind::Field {
@@ -341,6 +355,10 @@ impl Parser<'_> {
         }
         self.depth -= charged;
         Ok((expr, base_height + charged))
+    }
+
+    fn last_token_was_question(&self) -> bool {
+        self.position > 0 && self.tokens[self.position - 1].kind == TokenKind::Question
     }
 
     pub(super) fn primary(&mut self) -> Result<(Expr, u32), Diagnostic> {

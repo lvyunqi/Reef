@@ -114,6 +114,7 @@ fn show(expr: &Expr) -> String {
                 .collect();
             format!("match {} {{ {} }}", show(scrutinee), shown.join(", "))
         }
+        ExprKind::Propagate { operand, .. } => format!("({}?)", show(operand)),
     }
 }
 

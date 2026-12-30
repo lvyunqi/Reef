@@ -640,6 +640,8 @@ pub(super) fn required_type(context: Context) -> Option<HType> {
         }
         Context::OperandSame(Some(ty), _) if ty != HType::Unit => Some(ty),
         Context::OperandCut { needed, .. } => Some(needed),
+        Context::PropagateResult => None,
+        Context::ConsumeResult => None,
         _ => None,
     }
 }

@@ -52,7 +52,9 @@ field (so `record` is a reserved word and `.` is lexed as a token under
 the M2 edition on 2026-12-30: `variant V { A, B(Int) }`, constructors
 `V::A`/`V::B(3)`, `Option::Some(v)`/`Option::None` with an expected `Option<T>`,
 and `match` with `::` and `=>` tokens, with codes `E1015` to `E1021` and
-`E1122` to `E1129`). Thus `fn f(a: Int,) {}`, `f(1,)`,
+`E1122` to `E1129`), plus built-in `Result<T, E>` on function returns and
+postfix `?` propagation (accepted on RFC 0006 for step 08 on 2026-12-30,
+with codes `E1130` to `E1136`). Thus `fn f(a: Int,) {}`, `f(1,)`,
 `discard one();`,
 `let x = if true { 1 } else { 2 };`, `let x = { 1 };`,
 `(print(1));`, `print(("x"))` and

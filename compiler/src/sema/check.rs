@@ -63,6 +63,9 @@ use record::{RecordTable, build_records};
 mod sum_diagnostic;
 use sum_diagnostic::*;
 
+mod result_diagnostic;
+use result_diagnostic::*;
+
 mod record_diagnostic;
 use record_diagnostic::{
     duplicate_declaration, duplicate_field, duplicate_initializer, field_access_non_record,
@@ -138,10 +141,10 @@ pub fn check_with_edition(
     // signature is reported first.
     for function in program.functions.iter() {
         for param in &function.params {
-            resolve_type(param.ty, &records, &names)?;
+            resolve_type(param.ty, &records, &names, edition)?;
         }
         if let Some(returns) = function.return_type {
-            resolve_type(returns, &records, &names)?;
+            resolve_type_pos(returns, &records, &names, edition, true)?;
         }
     }
 
@@ -190,6 +193,11 @@ enum NeedKind {
 /// an edit that is valid at that position (REQ-072).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Context {
+    /// Consumed directly by a `match` or transparently forwarded inside a
+    /// `Result`-consuming context.
+    ConsumeResult,
+    /// The operand of postfix `?`.
+    PropagateResult,
     /// A statement expression or a block tail whose value is discarded.
     Discarded,
     /// The condition of `if` or `while`, which must be `Bool`.
@@ -272,6 +280,46 @@ fn sample_value(ty: HType) -> &'static str {
     }
 }
 
+/// Whether `ty` is a built-in `Result<T, E>` instantiation.
+fn is_result_type(ty: HType) -> bool {
+    matches!(ty, HType::Variant(v) if v.is_result())
+}
+
+/// Applies the `Result` consumption rule for an expression of type `ty`
+/// produced in `rmode` whose outermost start location is `outer_loc`.
+fn check_result_exit(
+    edition: Edition,
+    ty: HType,
+    rmode: ResultUse,
+    outer_loc: Location,
+) -> Result<(), Diagnostic> {
+    if edition != Edition::M2 || !is_result_type(ty) {
+        return Ok(());
+    }
+    match rmode {
+        ResultUse::Forward | ResultUse::Consume => Ok(()),
+        ResultUse::Store => Err(result_stored(&outer_loc, ty.name())),
+        ResultUse::Discard => Err(result_discarded(&outer_loc, ty.name())),
+    }
+}
+
+/// How the surrounding position consumes a `Result` value that an expression
+/// produces. Set at outer expression entries and preserved across transparent
+/// forwarders (parentheses, value-block tails and continuing `if`/`match`
+/// branch tails).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ResultUse {
+    /// Stored in a `let`, parameter, field, payload or operator operand.
+    Store,
+    /// Forwarded as the value of a `Result`-returning `return` or tail.
+    Forward,
+    /// Consumed directly by `match` or by the operand of `?`.
+    Consume,
+    /// Dropped by an implicit discard, `discard`, `print` or a `return`/tail
+    /// of a function that does not return `Result`.
+    Discard,
+}
+
 /// A checker for one function body.
 struct Checker<'a> {
     program: &'a ast::Program,
@@ -309,6 +357,10 @@ struct Checker<'a> {
     /// rejects a duplicate binding in the same block, a parameter shadow and
     /// an implicitly discarded non-unit value.
     edition: Edition,
+    /// How the innermost enclosing expression entry consumes a `Result`.
+    result_use: ResultUse,
+    /// Start location of the outermost expression for an `E1131` report.
+    result_outer_loc: Location,
 }
 
 fn check_function<'a>(
@@ -325,7 +377,7 @@ fn check_function<'a>(
         }
     }
     let return_type = match function.return_type {
-        Some(returns) => resolve_type(returns, records, names)?,
+        Some(returns) => resolve_type_pos(returns, records, names, edition, true)?,
         None => HType::Unit,
     };
 
@@ -336,7 +388,7 @@ fn check_function<'a>(
         params.insert(
             param.name.clone(),
             Binding {
-                ty: resolve_type(param.ty, records, names)?,
+                ty: resolve_type(param.ty, records, names, edition)?,
                 slot: slot as u32,
                 id,
                 mutable: false,
@@ -367,6 +419,8 @@ fn check_function<'a>(
         parenthesised: false,
         body: std::cell::OnceCell::new(),
         edition,
+        result_use: ResultUse::Store,
+        result_outer_loc: function.body.location,
     };
 
     // The function body's own block scope.
@@ -408,28 +462,119 @@ fn check_function<'a>(
     })
 }
 
-/// Maps a written type to its semantic type; an unknown record name or a
-/// function name used as a type is `E1011` at the written name.
+/// Maps a written type in a non-`Result` position (parameter, `let`
+/// annotation or nested `Option` element) to its semantic type; `Result<T, E>`
+/// in any of those positions is `E1130`.
 fn resolve_type(
     ty: Type,
     records: &RecordTable,
     functions: &HashMap<String, usize>,
+    edition: Edition,
+) -> Result<HType, Diagnostic> {
+    resolve_type_pos(ty, records, functions, edition, false)
+}
+
+/// Maps a written type to its semantic type. `Result<T, E>` is accepted only
+/// when `is_return` is true and `edition` is M2 (a function return type, from
+/// which branch tails inherit their expected type).
+fn resolve_type_pos(
+    ty: Type,
+    records: &RecordTable,
+    functions: &HashMap<String, usize>,
+    edition: Edition,
+    is_return: bool,
 ) -> Result<HType, Diagnostic> {
     match ty {
         Type::Int => Ok(HType::Int),
         Type::Bool => Ok(HType::Bool),
-        Type::Record(name, location) => match records.get(name) {
-            Some(record) => Ok(HType::Record(record)),
-            None => match records.variant(name) {
-                Some(variant) => Ok(HType::Variant(variant)),
-                None => Err(unknown_type(&location, name, functions.contains_key(name))),
-            },
-        },
+        Type::Record(name, location) => {
+            if edition == Edition::M2 && name == "Result" {
+                return Err(result_arity(&location, "a type name without `<T, E>`"));
+            }
+            match records.get(name) {
+                Some(record) => Ok(HType::Record(record)),
+                None => match records.variant(name) {
+                    Some(variant) => Ok(HType::Variant(variant)),
+                    None => Err(unknown_type(&location, name, functions.contains_key(name))),
+                },
+            }
+        }
         Type::Option(inner, _location) => {
-            let inner_type = resolve_type(*inner, records, functions)?;
+            let inner_type = resolve_type_pos(*inner, records, functions, edition, false)?;
+            if is_result_type(inner_type) {
+                return Err(result_stored(
+                    &type_written_loc(*inner, _location),
+                    inner_type.name(),
+                ));
+            }
             Ok(HType::Variant(records.option(inner_type)))
         }
+        Type::Result(ok, err, location) => {
+            if edition != Edition::M2 || !is_return {
+                let label = format!("Result<{}, {}>", ok.name(), err.name());
+                return Err(result_stored(&location, &label));
+            }
+            let variant = resolve_result_type(*ok, *err, location, records, functions, edition)?;
+            Ok(HType::Variant(variant))
+        }
     }
+}
+
+fn type_written_loc(ty: Type, fallback: Location) -> Location {
+    match ty {
+        Type::Record(_, loc) | Type::Option(_, loc) | Type::Result(_, _, loc) => loc,
+        Type::Int | Type::Bool => fallback,
+    }
+}
+
+/// Validates `Result<T, E>` type arguments and builds (interned) its layout:
+/// `T` must be storable and neither unit nor `Result`, and `E` must be a
+/// user-declared closed variant (`E1136` otherwise).
+fn resolve_result_type(
+    ok_ast: Type,
+    err_ast: Type,
+    location: Location,
+    records: &RecordTable,
+    functions: &HashMap<String, usize>,
+    edition: Edition,
+) -> Result<&'static crate::hir::VariantType, Diagnostic> {
+    let ok_loc = type_written_loc(ok_ast, location);
+    if matches!(ok_ast, Type::Result(..)) {
+        return Err(result_type_argument(
+            &ok_loc,
+            "T",
+            "`Result` is not a storable success type",
+        ));
+    }
+    let ok_ty = resolve_type_pos(ok_ast, records, functions, edition, false)?;
+    if ok_ty == HType::Unit || is_result_type(ok_ty) {
+        return Err(result_type_argument(
+            &ok_loc,
+            "T",
+            "the success type must not be unit or `Result`",
+        ));
+    }
+
+    let err_loc = type_written_loc(err_ast, location);
+    if matches!(err_ast, Type::Result(..) | Type::Option(..)) {
+        return Err(result_type_argument(
+            &err_loc,
+            "E",
+            "the failure type must be a user-declared closed variant, not `Result` or `Option`",
+        ));
+    }
+    let err_ty = resolve_type_pos(err_ast, records, functions, edition, false)?;
+    match err_ty {
+        HType::Variant(v) if v.builtin_name.is_none() => {}
+        _ => {
+            return Err(result_type_argument(
+                &err_loc,
+                "E",
+                "the failure type must be a user-declared closed variant",
+            ));
+        }
+    }
+    records.result_checked(ok_ty, err_ty, location)
 }
 
 /// Maps a written type to its semantic type for diagnostic help, where an
@@ -447,6 +592,20 @@ fn ast_type(ty: Type, records: &RecordTable) -> HType {
             },
         },
         Type::Option(inner, _) => HType::Variant(records.option(ast_type(*inner, records))),
+        Type::Result(ok, err, location) => {
+            let ok_ty = ast_type(*ok, records);
+            let err_ty = ast_type(*err, records);
+            if let HType::Variant(err_v) = err_ty
+                && err_v.builtin_name.is_none()
+                && ok_ty != HType::Unit
+                && !is_result_type(ok_ty)
+                && let Ok(variant) = records.result_checked(ok_ty, err_ty, location)
+            {
+                HType::Variant(variant)
+            } else {
+                HType::Int
+            }
+        }
     }
 }
 

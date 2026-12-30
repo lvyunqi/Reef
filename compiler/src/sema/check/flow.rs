@@ -169,7 +169,9 @@ impl SummaryWalk<'_> {
                 }
             }
             ExprKind::Paren(inner) => self.consumed(inner),
-            ExprKind::Unary { operand, .. } => self.consumed(operand),
+            ExprKind::Unary { operand, .. } | ExprKind::Propagate { operand, .. } => {
+                self.consumed(operand)
+            }
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.consumed(lhs);
                 self.consumed(rhs);
@@ -226,7 +228,9 @@ impl SummaryWalk<'_> {
                 }
             }
             ExprKind::Paren(inner) => self.discarded(inner),
-            ExprKind::Unary { operand, .. } => self.consumed(operand),
+            ExprKind::Unary { operand, .. } | ExprKind::Propagate { operand, .. } => {
+                self.consumed(operand)
+            }
             ExprKind::Binary { lhs, rhs, .. } => {
                 self.consumed(lhs);
                 self.consumed(rhs);
@@ -353,7 +357,7 @@ fn expr_flow(expr: &ast::Expr) -> Flow {
         } => if_flow(branches, else_block.as_deref()),
         ExprKind::Block(body) => block_flow_with(body, true),
         ExprKind::Paren(inner) => expr_flow(inner),
-        ExprKind::Unary { operand, .. } => expr_flow(operand),
+        ExprKind::Unary { operand, .. } | ExprKind::Propagate { operand, .. } => expr_flow(operand),
         ExprKind::Binary { op, lhs, rhs, .. } => {
             // The left operand always runs. The right operand runs only when
             // the left one completes normally (`next`), and a short-circuit
@@ -507,7 +511,9 @@ fn collect_names_expr(expr: &ast::Expr, names: &mut HashSet<String>) {
             }
         }
         ExprKind::Paren(inner) => collect_names_expr(inner, names),
-        ExprKind::Unary { operand, .. } => collect_names_expr(operand, names),
+        ExprKind::Unary { operand, .. } | ExprKind::Propagate { operand, .. } => {
+            collect_names_expr(operand, names)
+        }
         ExprKind::Binary { lhs, rhs, .. } => {
             collect_names_expr(lhs, names);
             collect_names_expr(rhs, names);
@@ -679,7 +685,9 @@ fn param_expr(
             }
         }
         ExprKind::Paren(inner) => param_expr(inner, params, shadowed, uses),
-        ExprKind::Unary { operand, .. } => param_expr(operand, params, shadowed, uses),
+        ExprKind::Unary { operand, .. } | ExprKind::Propagate { operand, .. } => {
+            param_expr(operand, params, shadowed, uses)
+        }
         ExprKind::Binary { lhs, rhs, .. } => {
             param_expr(lhs, params, shadowed, uses);
             param_expr(rhs, params, shadowed, uses);
