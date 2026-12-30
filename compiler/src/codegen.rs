@@ -1691,31 +1691,48 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         for statement in &function.body.statements {
             self.statement(statement);
         }
+        if self.terminated {
+            return;
+        }
         if let Some(return_record) = self.return_record {
-            if !self.terminated {
-                if let Some(tail) = &function.body.tail {
-                    let source = self.expr(tail);
-                    self.copy_bytes(return_record.dest, source, return_record.size);
-                }
+            if function.completes_normally
+                && let Some(tail) = &function.body.tail
+            {
+                let source = self.expr(tail);
+                self.copy_bytes(return_record.dest, source, return_record.size);
                 self.b.ins().return_(&[]);
                 self.terminated = true;
+                return;
             }
+            // A non-unit `sret` function must never return without writing a
+            // value into the caller's destination buffer.
+            self.trap_missing_return_value();
         } else if self.returns_value {
-            if !self.terminated {
-                let value = match &function.body.tail {
-                    Some(tail) => self.expr(tail),
-                    None => self.iconst(0),
-                };
+            if function.completes_normally
+                && let Some(tail) = &function.body.tail
+            {
+                let value = self.expr(tail);
                 self.b.ins().return_(&[value]);
                 self.terminated = true;
+            } else {
+                // Open blocks left behind by unreachable loop exits or
+                // diverging branches must never synthesize a default `0`.
+                self.trap_missing_return_value();
             }
-        } else if !self.terminated {
+        } else {
             if let Some(tail) = &function.body.tail {
                 let _ = self.expr(tail);
             }
             self.b.ins().return_(&[]);
             self.terminated = true;
         }
+    }
+
+    /// Terminates the current block with a trap when a non-unit value path
+    /// unexpectedly reaches an exit without a value. Never emits a dummy `0`.
+    fn trap_missing_return_value(&mut self) {
+        self.b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+        self.terminated = true;
     }
 
     /// Emits all statements of a block, discarding any tail value.
@@ -1797,21 +1814,26 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                     if let Some(value) = value {
                         let source = self.expr(value);
                         self.copy_bytes(return_record.dest, source, return_record.size);
+                        self.b.ins().return_(&[]);
+                        self.terminated = true;
+                    } else {
+                        self.trap_missing_return_value();
                     }
-                    self.b.ins().return_(&[]);
                 } else if self.returns_value {
-                    let value = match value {
-                        Some(value) => self.expr(value),
-                        None => self.iconst(0),
-                    };
-                    self.b.ins().return_(&[value]);
+                    if let Some(value) = value {
+                        let value = self.expr(value);
+                        self.b.ins().return_(&[value]);
+                        self.terminated = true;
+                    } else {
+                        self.trap_missing_return_value();
+                    }
                 } else {
                     if let Some(value) = value {
                         let _ = self.expr(value);
                     }
                     self.b.ins().return_(&[]);
+                    self.terminated = true;
                 }
-                self.terminated = true;
             }
             hir::Stmt::Break => {
                 if let Some(target) = self.loops.last().copied() {
@@ -2902,6 +2924,96 @@ mod tests {
         let tokens = crate::lexer::lex_with_edition(source, edition).expect("source lexes");
         let program = crate::parser::parse_with_edition(&tokens, edition).expect("source parses");
         sema::check_with_edition(&program, edition).expect("source checks")
+    }
+
+    #[test]
+    fn diverging_non_unit_functions_do_not_lower_bare_return_to_returning_zero() {
+        // Item 4 of the review's correctness plan: if HIR ever reaches the
+        // backend with `Stmt::Return { value: None }` or an open non-unit
+        // function exit, the backend must trap rather than silently returning
+        // `0` (or returning from a record-returning function without
+        // initializing the sret buffer).
+        //
+        // Compare the object code emitted for `Stmt::Return { value: None }`
+        // against a function that explicitly returns literal `0` with
+        // identical `completes_normally: false` metadata: on the buggy
+        // backend both lower to the exact same `iconst(0); return_` sequence.
+        let make_fn = |name: &str, explicit_zero: bool, return_type: HType| {
+            let value = if explicit_zero {
+                Some(hir::Expr {
+                    kind: hir::ExprKind::Int(0),
+                    ty: HType::Int,
+                    location: Location::start(),
+                })
+            } else {
+                None
+            };
+            hir::Function {
+                name: name.to_string(),
+                param_types: if return_type != HType::Int && return_type != HType::Bool {
+                    vec![HType::Int]
+                } else {
+                    Vec::new()
+                },
+                return_type,
+                body: hir::Block {
+                    statements: vec![hir::Stmt::Return { value }],
+                    tail: None,
+                },
+                slot_count: 0,
+                completes_normally: false,
+                binding_count: 0,
+                uses: Vec::new(),
+            }
+        };
+        let build_pair = |return_type: HType| {
+            let main_fn = hir::Function {
+                name: "main".to_string(),
+                param_types: Vec::new(),
+                return_type: HType::Unit,
+                body: hir::Block {
+                    statements: Vec::new(),
+                    tail: None,
+                },
+                slot_count: 0,
+                completes_normally: true,
+                binding_count: 0,
+                uses: Vec::new(),
+            };
+            let bare = hir::Program {
+                functions: vec![make_fn("f", false, return_type), main_fn.clone()],
+            };
+            let zero = hir::Program {
+                functions: vec![make_fn("f", true, return_type), main_fn],
+            };
+            let bare_obj = generate(&bare, "same.rf").expect("bare generates");
+            let zero_obj = generate(&zero, "same.rf").expect("zero generates");
+            assert_ne!(
+                bare_obj, zero_obj,
+                "a bare return in a non-unit function must not emit the exact same machine code as returning an explicit zero ({return_type:?})"
+            );
+        };
+        build_pair(HType::Int);
+        build_pair(HType::Bool);
+    }
+
+    #[test]
+    fn real_diverging_non_unit_sources_check_and_generate_cleanly() {
+        for src in [
+            "fn f() -> Int { loop {} }\nfn main() { print(f()); }\n",
+            "fn f() -> Bool { loop { continue; } }\nfn main() { print(f()); }\n",
+            "fn f(b: Bool) -> Int { if b { return 1; } loop {} }\nfn main() { print(f(true)); }\n",
+            "fn f(b: Bool) -> Int { if b { return 1; } else { loop {} } }\nfn main() { print(f(false)); }\n",
+        ] {
+            let program = checked_m2(src);
+            let f = program.functions.iter().find(|f| f.name == "f").unwrap();
+            assert!(
+                !f.completes_normally,
+                "fixture diverges on open exits: {src}"
+            );
+            let bytes = generate(&program, "diverge.rf").expect("codegen succeeds");
+            assert!(!bytes.is_empty());
+        }
     }
 
     #[test]
