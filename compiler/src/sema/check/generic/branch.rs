@@ -235,6 +235,25 @@ impl<'a> Specializer<'a> {
         }
     }
 
+    pub(super) fn check_stmt_if_bound(
+        &self,
+        branches: &[(Expr, ast::Block)],
+        else_block: Option<&ast::Block>,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<(), Diagnostic> {
+        for (cond, b) in branches {
+            self.check_cond_for_if(cond, env, return_ty, tp, loop_depth)?;
+            self.check_discard_branch_body(b, env, return_ty, tp, loop_depth)?;
+        }
+        if let Some(b) = else_block {
+            self.check_discard_branch_body(b, env, return_ty, tp, loop_depth)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn check_discard_branch_body(
         &self,
         body: &ast::Block,
