@@ -9,7 +9,7 @@
 //! instances. Non-generic functions keep their source order; instances follow
 //! in deterministic discovery order.
 
-use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::ast::{self, BinOp, Expr, ExprKind, PatternKind, Stmt, Type, UnOp};
 use crate::diag::{Diagnostic, Location, codes};
@@ -17,11 +17,14 @@ use crate::edition::Edition;
 use crate::hir::HType;
 use crate::intern;
 
+use super::checker::case_qualifier_matches;
 use super::declaration_diagnostic::{
     duplicate_function, missing_main, redeclare_print, too_many_parameters,
 };
 use super::main_signature::bad_main_signature;
-use super::name_diagnostic::{WrongArgumentCall, undefined_variable, wrong_argument_count};
+use super::name_diagnostic::{
+    WrongArgumentCall, undefined_variable, unknown_callee, wrong_argument_count,
+};
 use super::{Context, RecordTable, ast_type, is_result_type, resolve_type_pos};
 
 /// Maximum number of distinct monomorphized generic instances per program.
@@ -33,7 +36,10 @@ fn type_mentions_param(ty: Type, param: &str) -> bool {
     }
     match ty {
         Type::Record(name, _) => name == param,
-        Type::Option(inner, _) | Type::Result(inner, _, _) => type_mentions_param(*inner, param),
+        Type::Option(inner, _) => type_mentions_param(*inner, param),
+        Type::Result(ok, err, _) => {
+            type_mentions_param(*ok, param) || type_mentions_param(*err, param)
+        }
         Type::Int | Type::Bool => false,
     }
 }
@@ -305,12 +311,23 @@ fn is_copy_substitution(
 }
 
 fn is_copy_htype(ht: HType) -> bool {
+    let mut visited = HashSet::new();
+    is_copy_htype_seen(ht, &mut visited)
+}
+
+fn is_copy_htype_seen(ht: HType, visited: &mut HashSet<HType>) -> bool {
+    if !visited.insert(ht) {
+        return true;
+    }
     match ht {
         HType::Int | HType::Bool => true,
         HType::Unit => false,
-        HType::Record(r) => r.fields.iter().all(|f| is_copy_htype(f.ty)),
+        HType::Record(r) => r.fields.iter().all(|f| is_copy_htype_seen(f.ty, visited)),
         HType::Variant(v) => {
-            !is_result_type(ht) && v.cases.iter().all(|c| c.payload.is_none_or(is_copy_htype))
+            !is_result_type(ht)
+                && v.cases
+                    .iter()
+                    .all(|c| c.payload.is_none_or(|p| is_copy_htype_seen(p, visited)))
         }
     }
 }
@@ -353,9 +370,9 @@ type Env = Vec<HashMap<String, Type>>;
 fn param_result_type_location(ty: Type, param: &str) -> Option<Location> {
     match ty {
         Type::Result(_, _, loc) if type_mentions_param(ty, param) => Some(loc),
-        Type::Option(inner, _) | Type::Result(inner, _, _) => {
-            param_result_type_location(*inner, param)
-        }
+        Type::Option(inner, _) => param_result_type_location(*inner, param),
+        Type::Result(ok, err, _) => param_result_type_location(*ok, param)
+            .or_else(|| param_result_type_location(*err, param)),
         _ => None,
     }
 }
@@ -403,18 +420,11 @@ fn find_unknown_var(
     }
 }
 
-fn option_payload_type(ty: Option<Type>) -> Option<Type> {
-    match ty? {
-        Type::Option(inner, _) => Some(*inner),
-        _ => None,
-    }
-}
-
-/// Payload binding type and name when an arm pattern binds a value out of
-/// `Option<S>`. The container tag is independent of `S`'s concrete type.
 fn arm_pattern_binding(
     pattern: &ast::Pattern,
     scrutinee_ty: Option<Type>,
+    records: &RecordTable,
+    functions: &HashMap<String, usize>,
 ) -> Option<(String, Type)> {
     let PatternKind::Case {
         qualifier,
@@ -425,12 +435,18 @@ fn arm_pattern_binding(
     else {
         return None;
     };
-    let is_option = qualifier.as_deref() == Some("Option")
-        || (qualifier.is_none() && (case == "Some" || case == "None"));
-    if !is_option || case != "Some" {
+    let sty = scrutinee_ty?;
+    let loc = pattern.location;
+    let ht = resolve_type_pos(sty, records, functions, Edition::M2, true).ok()?;
+    let HType::Variant(variant) = ht else {
+        return None;
+    };
+    if !case_qualifier_matches(variant, qualifier.as_deref()) {
         return None;
     }
-    option_payload_type(scrutinee_ty).map(|t| (bname.clone(), t))
+    let decl = variant.case(case)?;
+    decl.payload
+        .map(|pty| (bname.clone(), htype_to_type(pty, loc)))
 }
 
 fn env_with_arm_binding(env: &Env, binding: Option<(String, Type)>) -> Env {
@@ -585,6 +601,7 @@ impl<'a> Specializer<'a> {
                 &Self::param_env(&f.params),
                 f.return_type,
                 &tp.name,
+                true,
             )?;
         }
         Ok(())
@@ -712,7 +729,9 @@ impl<'a> Specializer<'a> {
             } => {
                 let sty = self.expr_type(scrutinee, env, return_ty, tp);
                 arms.iter().find_map(|a| {
-                    let arm_env = env_with_arm_binding(env, arm_pattern_binding(&a.pattern, sty));
+                    let binding =
+                        arm_pattern_binding(&a.pattern, sty, self.records, self.functions);
+                    let arm_env = env_with_arm_binding(env, binding);
                     self.block_tail_type(&a.body, &arm_env, return_ty, tp)
                 })
             }
@@ -742,8 +761,9 @@ impl<'a> Specializer<'a> {
             if self.expr_is_unit(arg, env, return_ty, tp) {
                 return None;
             }
-            let aty = self.expr_type(arg, env, return_ty, tp)?;
-            unify_param_type(param.ty, aty, tname, &mut inferred, arg.location).ok()?;
+            if let Some(aty) = self.expr_type(arg, env, return_ty, tp) {
+                unify_param_type(param.ty, aty, tname, &mut inferred, arg.location).ok()?;
+            }
         }
         let concrete = inferred?;
         tmpl.return_type.map(|rt| subst_type(rt, tname, concrete))
@@ -927,8 +947,9 @@ impl<'a> Specializer<'a> {
                 self.rewrite_expr(scrutinee, env, return_ty, tp)?;
                 let sty = self.expr_type(scrutinee, env, return_ty, tp);
                 for arm in arms {
-                    let mut arm_env =
-                        env_with_arm_binding(env, arm_pattern_binding(&arm.pattern, sty));
+                    let binding =
+                        arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
+                    let mut arm_env = env_with_arm_binding(env, binding);
                     self.rewrite_block(&mut arm.body, &mut arm_env, return_ty, tp)?;
                 }
             }
@@ -1002,10 +1023,10 @@ impl<'a> Specializer<'a> {
                     return Err(undefined_variable(&uloc, &uname, Context::Value));
                 }
                 let Some(aty) = self.expr_type(arg, env, return_ty, tp) else {
-                    return Err(cannot_infer(&arg.location, name, tname));
+                    continue;
                 };
                 if type_mentions_param(aty, tp) {
-                    return Err(cannot_infer(&arg.location, name, tname));
+                    continue;
                 }
                 unify_param_type(param.ty, aty, tname, &mut inferred, arg.location)?;
             }
@@ -1035,6 +1056,7 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
+        check_tail: bool,
     ) -> Result<(), Diagnostic> {
         let mut local = env.clone();
         local.push(HashMap::new());
@@ -1043,19 +1065,8 @@ impl<'a> Specializer<'a> {
         }
         if let Some(tail) = &block.tail {
             self.check_expr_bound(tail, &local, return_ty, tp)?;
-            if self.mentions(tail, &local, return_ty, tp) {
-                match return_ty {
-                    Some(rt) if !type_mentions_param(rt, tp) => {
-                        return Err(bound_concrete_mismatch(&tail.location, rt, tp));
-                    }
-                    None => {
-                        return Err(bound_body_op(
-                            &tail.location,
-                            "a `T` tail value in a function returning no value",
-                        ));
-                    }
-                    _ => {}
-                }
+            if check_tail {
+                self.check_return_value_bound(tail, &local, return_ty, tp)?;
             }
         }
         Ok(())
@@ -1107,18 +1118,18 @@ impl<'a> Specializer<'a> {
             } => {
                 for (cond, b) in branches {
                     self.check_cond_bound(cond, env, return_ty, tp, "an `if` condition on `T`")?;
-                    self.check_body_bound(b, env, return_ty, tp)?;
+                    self.check_body_bound(b, env, return_ty, tp, false)?;
                 }
                 if let Some(b) = else_block {
-                    self.check_body_bound(b, env, return_ty, tp)?;
+                    self.check_body_bound(b, env, return_ty, tp, false)?;
                 }
             }
             Stmt::While { cond, body } => {
                 self.check_cond_bound(cond, env, return_ty, tp, "a `while` condition on `T`")?;
-                self.check_body_bound(body, env, return_ty, tp)?;
+                self.check_body_bound(body, env, return_ty, tp, false)?;
             }
             Stmt::Loop { body } | Stmt::Block(body) => {
-                self.check_body_bound(body, env, return_ty, tp)?;
+                self.check_body_bound(body, env, return_ty, tp, false)?;
             }
             Stmt::Return { value, .. } => {
                 self.check_return_bound(value.as_ref(), env, return_ty, tp)?;
@@ -1181,17 +1192,37 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         self.check_expr_bound(v, env, return_ty, tp)?;
-        if self.mentions(v, env, return_ty, tp) {
+        self.check_return_value_bound(v, env, return_ty, tp)
+    }
+
+    fn check_return_value_bound(
+        &self,
+        value: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        if !tp.is_empty() && self.mentions(value, env, return_ty, tp) {
             return match return_ty {
                 Some(rt) if !type_mentions_param(rt, tp) => {
-                    Err(bound_concrete_mismatch(&v.location, rt, tp))
+                    Err(bound_concrete_mismatch(&value.location, rt, tp))
                 }
                 None => Err(bound_body_op(
-                    &v.location,
+                    &value.location,
                     "a `T` value returned from a function returning no value",
                 )),
                 _ => Ok(()),
             };
+        }
+        let Some(rt) = return_ty else {
+            return Ok(());
+        };
+        if type_mentions_param(rt, tp)
+            && let Some(vt) = self.expr_type(value, env, return_ty, tp)
+            && !type_mentions_param(vt, tp)
+            && !same_type(vt, rt)
+        {
+            return Err(bound_concrete_mismatch(&value.location, rt, &vt.display()));
         }
         Ok(())
     }
@@ -1248,9 +1279,20 @@ impl<'a> Specializer<'a> {
                     return Err(bound_body_op(name_loc, "field access on `T`"));
                 }
             }
-            ExprKind::Case { value, .. } => {
+            ExprKind::Case {
+                qualifier,
+                case,
+                value,
+                ..
+            } => {
                 if let Some(v) = value {
                     self.check_expr_bound(v, env, return_ty, tp)?;
+                    if self.mentions(v, env, return_ty, tp)
+                        && let Some(pty) = self.case_payload_target(qualifier.as_deref(), case, tp)
+                        && !type_mentions_param(pty, tp)
+                    {
+                        return Err(bound_concrete_mismatch(&v.location, pty, tp));
+                    }
                 }
             }
             ExprKind::Construct { .. } | ExprKind::Call { .. } => {
@@ -1261,6 +1303,17 @@ impl<'a> Specializer<'a> {
             }
         }
         Ok(())
+    }
+
+    fn case_payload_target(&self, qualifier: Option<&str>, case: &str, tp: &str) -> Option<Type> {
+        let q = qualifier?;
+        if q == "Option" {
+            return (case == "Some").then_some(Type::Record(intern::intern(tp), Location::start()));
+        }
+        let variant = self.records.variant(q)?;
+        let decl = variant.case(case)?;
+        decl.payload
+            .map(|pty| htype_to_type(pty, Location::start()))
     }
 
     fn check_branch_expr_bound(
@@ -1280,13 +1333,13 @@ impl<'a> Specializer<'a> {
                         return Err(bound_body_op(&cond.location, "an `if` condition on `T`"));
                     }
                     self.check_expr_bound(cond, env, return_ty, tp)?;
-                    self.check_body_bound(b, env, return_ty, tp)?;
+                    self.check_body_bound(b, env, return_ty, tp, false)?;
                 }
                 if let Some(b) = else_block {
-                    self.check_body_bound(b, env, return_ty, tp)?;
+                    self.check_body_bound(b, env, return_ty, tp, false)?;
                 }
             }
-            ExprKind::Block(b) => self.check_body_bound(b, env, return_ty, tp)?,
+            ExprKind::Block(b) => self.check_body_bound(b, env, return_ty, tp, false)?,
             ExprKind::Match {
                 scrutinee,
                 arms,
@@ -1299,8 +1352,10 @@ impl<'a> Specializer<'a> {
                 }
                 self.check_expr_bound(scrutinee, env, return_ty, tp)?;
                 for arm in arms {
-                    let arm_env = env_with_arm_binding(env, arm_pattern_binding(&arm.pattern, sty));
-                    self.check_body_bound(&arm.body, &arm_env, return_ty, tp)?;
+                    let binding =
+                        arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
+                    let arm_env = env_with_arm_binding(env, binding);
+                    self.check_body_bound(&arm.body, &arm_env, return_ty, tp, false)?;
                 }
             }
             _ => {}
@@ -1473,6 +1528,135 @@ pub(super) fn expand_and_precheck(
             )?;
         }
     }
+    reject_internal_instance_calls(program, &names)?;
     let mut s = Specializer::new(program, &records, &names);
     s.run()
+}
+
+fn reject_internal_instance_calls(
+    program: &ast::Program,
+    names: &HashMap<String, usize>,
+) -> Result<(), Diagnostic> {
+    for f in &program.functions {
+        reject_internal_calls_in_block(&f.body, names)?;
+    }
+    Ok(())
+}
+
+fn reject_internal_calls_in_block(
+    block: &ast::Block,
+    names: &HashMap<String, usize>,
+) -> Result<(), Diagnostic> {
+    for stmt in &block.statements {
+        reject_internal_calls_in_stmt(stmt, names)?;
+    }
+    if let Some(tail) = &block.tail {
+        reject_internal_calls_in_expr(tail, names)?;
+    }
+    Ok(())
+}
+
+fn reject_internal_calls_in_stmt(
+    stmt: &Stmt,
+    names: &HashMap<String, usize>,
+) -> Result<(), Diagnostic> {
+    match stmt {
+        Stmt::Let { init, .. }
+        | Stmt::Assign { value: init, .. }
+        | Stmt::Discard { expr: init, .. }
+        | Stmt::Expr { expr: init } => reject_internal_calls_in_expr(init, names)?,
+        Stmt::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, b) in branches {
+                reject_internal_calls_in_expr(cond, names)?;
+                reject_internal_calls_in_block(b, names)?;
+            }
+            if let Some(b) = else_block {
+                reject_internal_calls_in_block(b, names)?;
+            }
+        }
+        Stmt::While { cond, body } => {
+            reject_internal_calls_in_expr(cond, names)?;
+            reject_internal_calls_in_block(body, names)?;
+        }
+        Stmt::Loop { body } | Stmt::Block(body) => reject_internal_calls_in_block(body, names)?,
+        Stmt::Return { value, .. } => {
+            if let Some(v) = value {
+                reject_internal_calls_in_expr(v, names)?;
+            }
+        }
+        Stmt::Break { .. } | Stmt::Continue { .. } => {}
+    }
+    Ok(())
+}
+
+fn reject_internal_calls_in_expr(
+    expr: &Expr,
+    names: &HashMap<String, usize>,
+) -> Result<(), Diagnostic> {
+    match &expr.kind {
+        ExprKind::Call {
+            name,
+            args,
+            callee_loc,
+            ..
+        } => {
+            for a in args {
+                reject_internal_calls_in_expr(a, names)?;
+            }
+            if !names.contains_key(name.as_str()) && name.contains("__mono_") {
+                return Err(unknown_callee(callee_loc, name, Context::Value));
+            }
+        }
+        ExprKind::Paren(inner)
+        | ExprKind::Unary { operand: inner, .. }
+        | ExprKind::Propagate { operand: inner, .. } => {
+            reject_internal_calls_in_expr(inner, names)?;
+        }
+        ExprKind::Binary { lhs, rhs, .. } => {
+            reject_internal_calls_in_expr(lhs, names)?;
+            reject_internal_calls_in_expr(rhs, names)?;
+        }
+        ExprKind::Print { args, .. } => {
+            for a in args {
+                reject_internal_calls_in_expr(a, names)?;
+            }
+        }
+        ExprKind::Construct { fields, .. } => {
+            for field in fields {
+                reject_internal_calls_in_expr(&field.value, names)?;
+            }
+        }
+        ExprKind::Case { value, .. } => {
+            if let Some(v) = value {
+                reject_internal_calls_in_expr(v, names)?;
+            }
+        }
+        ExprKind::Field { base, .. } => reject_internal_calls_in_expr(base, names)?,
+        ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, b) in branches {
+                reject_internal_calls_in_expr(cond, names)?;
+                reject_internal_calls_in_block(b, names)?;
+            }
+            if let Some(b) = else_block {
+                reject_internal_calls_in_block(b, names)?;
+            }
+        }
+        ExprKind::Block(b) => reject_internal_calls_in_block(b, names)?,
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            reject_internal_calls_in_expr(scrutinee, names)?;
+            for arm in arms {
+                reject_internal_calls_in_block(&arm.body, names)?;
+            }
+        }
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
+    }
+    Ok(())
 }

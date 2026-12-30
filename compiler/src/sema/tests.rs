@@ -8246,3 +8246,141 @@ fn short_circuit_operands_preserve_loop_break_and_continue_facts() {
     let d = checked_m2(both).expect_err("loop break on RHS must be recorded when LHS can continue");
     assert_eq!(d.code, codes::E1107, "{d:?}");
 }
+
+#[test]
+fn generic_instances_are_not_callable_by_internal_names_from_source() {
+    for src in [
+        "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(id(1));\n    print(id__mono_0(9));\n}\n",
+        "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(id__mono_0(9));\n}\n",
+        "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(id__mono_7(9));\n}\n",
+    ] {
+        let d = err_m2(src);
+        assert_eq!(
+            d.code,
+            codes::E1002,
+            "expected E1002 for internal name call: {src}: {d:?}"
+        );
+    }
+    // Position points at the user-written callee token, independent of instances.
+    let s1 = "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(1);\n    print(id__mono_0(9));\n}\n";
+    let s2 = "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(2);\n    print(id__mono_0(9));\n}\n";
+    assert_eq!(err_m2(s1).location, err_m2(s2).location);
+}
+
+#[test]
+fn generic_calls_resolve_match_bindings_for_variants_options_and_results() {
+    let clean = concat!(
+        "variant V { A(Int), B }\n",
+        "variant E { Bad(Int) }\n",
+        "fn id<T: Copy>(x: T) -> T { x }\n",
+        "fn get() -> Result<Int, E> { Result::Ok(5) }\n",
+        "fn main() {\n",
+        "    match V::A(7) {\n",
+        "        V::A(x) => { print(id(x)); },\n",
+        "        V::B => { print(0); },\n",
+        "    }\n",
+        "    match get() {\n",
+        "        Result::Ok(value) => { print(id(value)); },\n",
+        "        Result::Err(err) => { match err { E::Bad(n) => { print(id(n)); } } },\n",
+        "    }\n",
+        "}\n",
+    );
+    checked_m2(clean).expect("variant and Result payload bindings infer in generic calls");
+
+    // Shadowing: an outer `x: Bool` must not leak its type into `V::A(x)`'s arm.
+    let shadow = concat!(
+        "variant V { A(Int), B }\n",
+        "fn id<T: Copy>(x: T) -> T { x }\n",
+        "fn main() {\n",
+        "    let x = true;\n",
+        "    match V::A(7) {\n",
+        "        V::A(x) => { print(id(x)); },\n",
+        "        V::B => { print(id(x)); },\n",
+        "    }\n",
+        "}\n",
+    );
+    // Prints 7 from the arm and true from V::B; sema must accept both.
+    checked_m2(shadow).expect("arm binding shadows outer variable of another type");
+}
+
+#[test]
+fn generic_definition_bound_checks_variants_and_return_type_divergence() {
+    // V::N(x) with x: T into concrete Int payload fails E1137 even uncalled.
+    let v1 = "variant V { N(Int) }\nfn wrap<T: Copy>(x: T) -> V { V::N(x) }\nfn main() { discard wrap(1); }\n";
+    let d = err_m2(v1);
+    assert_eq!(d.code, codes::E1137, "V::N(T) must fail E1137: {d:?}");
+
+    // Returning concrete Int 0 from a T-returning template fails E1137 even with Int instantiation.
+    let v2 = "fn zero<T: Copy>(x: T) -> T { 0 }\nfn main() { print(zero(1)); }\n";
+    let d = err_m2(v2);
+    assert_eq!(
+        d.code,
+        codes::E1137,
+        "zero returning Int for T must fail E1137: {d:?}"
+    );
+
+    // Uncalled return-type divergence is also rejected.
+    let v3 = "fn zero<T: Copy>(x: T) -> T { return 42; }\nfn main() {}\n";
+    assert_eq!(err_m2(v3).code, codes::E1137);
+
+    // Valid Option<T>::Some(x) construction with x: T is allowed.
+    let ok = "fn wrap<T: Copy>(x: T) -> Option<T> { Option::Some(x) }\nfn main() {\n    match wrap(3) { Option::Some(v) => { print(v); }, Option::None => { print(0); } }\n}\n";
+    checked_m2(ok).expect("Option::Some(T) is allowed under Copy bound");
+}
+
+#[test]
+fn generic_local_blocks_and_none_first_inference_check_correctly() {
+    // P2-6: nested block tail `{ x }` is a let initializer value, not the
+    // enclosing function's tail/return position.
+    let local_ok = concat!(
+        "fn pick<T: Copy>(x: T) -> Int {\n",
+        "    let y = { x };\n",
+        "    let z = if true { { x } } else { x };\n",
+        "    let w: T = y;\n",
+        "    let n = w;\n",
+        "    1\n",
+        "}\n",
+        "fn main() { print(pick(5)); }\n",
+    );
+    checked_m2(local_ok).expect("local block tails mentioning T are allowed in let initializers");
+
+    // P2-7: Option::None first argument must not block inference from fallback.
+    let p27 = concat!(
+        "fn first_or<T: Copy>(value: Option<T>, fallback: T) -> T {\n",
+        "    match value { Option::Some(v) => { v }, Option::None => { fallback } }\n",
+        "}\n",
+        "fn main() { print(first_or(Option::None, 42)); }\n",
+    );
+    checked_m2(p27).expect("T inferred from second argument when first is Option::None");
+
+    // Without any T-supplying argument, Option::None alone still fails E1138.
+    let none_only =
+        "fn f<T: Copy>(v: Option<T>) -> Int { 0 }\nfn main() { print(f(Option::None)); }\n";
+    assert_eq!(err_m2(none_only).code, codes::E1138);
+
+    // P2-8: Result<Int, T> mentions T in the error type parameter.
+    let v_err_ty = "variant E { Bad }\nfn example<T: Copy>(x: T) -> Result<Int, T> { Result::Err(x) }\nfn main() {}\n";
+    assert_eq!(err_m2(v_err_ty).code, codes::E1137);
+}
+
+#[test]
+fn shared_variant_layouts_do_not_cause_exponential_copy_traversal() {
+    // 35 levels of variant sharing V_{i-1} in two cases: naive recursive
+    // `is_copy_htype` visits 2^35 leaves. Memoization finishes instantly.
+    let mut src = String::from("variant V0 { End }\n");
+    for i in 1..=35 {
+        src.push_str(&format!(
+            "variant V{i} {{ A(V{}), B(V{}) }}\n",
+            i - 1,
+            i - 1
+        ));
+    }
+    let mut construct = String::from("V0::End");
+    for i in 1..=35 {
+        construct = format!("V{i}::A({construct})");
+    }
+    src.push_str(&format!(
+        "fn id<T: Copy>(x: T) -> T {{ x }}\nfn main() {{ discard id({construct}); }}\n"
+    ));
+    checked_m2(&src).expect("35-level shared Copy variant must check in linear time");
+}

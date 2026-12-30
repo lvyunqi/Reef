@@ -4525,3 +4525,61 @@ fn m2_short_circuit_break_after_loop_reaches_missing_return_check() {
 // checked at the backend unit level by inspecting emitted instructions and
 // by constructing a `Result<Big, Err>` return slot pre-filled with nonzero
 // sentinel bytes and checking every byte after propagation.
+
+#[test]
+fn m2_generic_match_bindings_and_none_inference_execute_natively() {
+    require_linux!();
+    let dir = TempDir::new("m2-gen-match-bindings-aot");
+    let src = concat!(
+        "variant V { A(Int), B }\n",
+        "variant E { Bad(Int) }\n",
+        "fn id<T: Copy>(x: T) -> T { x }\n",
+        "fn first_or<T: Copy>(value: Option<T>, fallback: T) -> T {\n",
+        "    match value { Option::Some(v) => { v }, Option::None => { fallback } }\n",
+        "}\n",
+        "fn get(ok: Bool) -> Result<Int, E> {\n",
+        "    if ok { Result::Ok(5) } else { Result::Err(E::Bad(8)) }\n",
+        "}\n",
+        "fn main() {\n",
+        "    match V::A(7) {\n",
+        "        V::A(x) => { print(id(x)); },\n",
+        "        V::B => { print(0); },\n",
+        "    }\n",
+        "    match get(false) {\n",
+        "        Result::Ok(value) => { print(id(value)); },\n",
+        "        Result::Err(err) => { match err { E::Bad(n) => { print(id(n)); } } },\n",
+        "    }\n",
+        "    print(first_or(Option::None, 42));\n",
+        "    print(first_or(Option::Some(17), 42));\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "gen_match.rf", src);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "gen_match"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    let run = run_program(&dir.join("gen_match"));
+    assert_ran(&run, 0, "7\n8\n42\n17\n");
+}
+
+#[test]
+fn m2_internal_generic_instance_names_are_rejected_with_e1002_in_aot_cli() {
+    require_linux!();
+    let dir = TempDir::new("m2-gen-hygiene-aot");
+    for (idx, src) in [
+        "fn id<T: Copy>(x: T) -> T { x }\nfn main() { print(id(1)); print(id__mono_0(9)); }\n",
+        "fn id<T: Copy>(x: T) -> T { x }\nfn main() { print(id__mono_0(9)); }\n",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let name = format!("hyg_{idx}.rf");
+        let input = write_source(&dir, &name, src);
+        let exe = format!("hyg_{idx}");
+        let run = reef(&dir, &["build", &input, "--edition=m2", "-o", &exe]);
+        assert_eq!(run.status, 1, "case {idx} must be rejected");
+        assert!(
+            run.err().contains("error[E1002]"),
+            "case {idx}: {}",
+            run.err()
+        );
+    }
+}

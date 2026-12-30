@@ -17,7 +17,7 @@ use crate::diag::Location;
 
 /// A type in the intermediate representation. `Unit` is the type of a block
 /// or statement that produces no value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy)]
 pub enum HType {
     /// The 64-bit signed integer type.
     Int,
@@ -30,6 +30,43 @@ pub enum HType {
     /// A nominal closed variant type (or built-in `Option<T>`), carrying its
     /// resolved declaration and layout (M2 edition).
     Variant(&'static VariantType),
+}
+
+// Nominal `RecordType` and `VariantType` values are interned canonically
+// (`intern_record_layout` / `intern_variant_layout`), so pointer identity is
+// semantic equality. Comparing pointers avoids walking shared layout DAGs
+// exponentially and keeps `HashMap<HType, _>` lookups constant time.
+impl PartialEq for HType {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (HType::Int, HType::Int) | (HType::Bool, HType::Bool) | (HType::Unit, HType::Unit) => {
+                true
+            }
+            (HType::Record(a), HType::Record(b)) => std::ptr::eq(*a, *b),
+            (HType::Variant(a), HType::Variant(b)) => std::ptr::eq(*a, *b),
+            _ => false,
+        }
+    }
+}
+
+impl Eq for HType {}
+
+impl std::hash::Hash for HType {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        match self {
+            HType::Int => std::hash::Hash::hash(&0_u8, state),
+            HType::Bool => std::hash::Hash::hash(&1_u8, state),
+            HType::Unit => std::hash::Hash::hash(&2_u8, state),
+            HType::Record(r) => {
+                std::hash::Hash::hash(&3_u8, state);
+                std::hash::Hash::hash(&std::ptr::from_ref(*r), state);
+            }
+            HType::Variant(v) => {
+                std::hash::Hash::hash(&4_u8, state);
+                std::hash::Hash::hash(&std::ptr::from_ref(*v), state);
+            }
+        }
+    }
 }
 
 /// One case of a resolved closed variant: its name, zero-based tag and
