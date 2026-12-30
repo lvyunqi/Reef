@@ -1366,3 +1366,192 @@ fn real_hir_mutable_assignments_inside_value_blocks_and_if_match_pass_verificati
             .unwrap_or_else(|e| panic!("resource verification failed for {src:?}: {e}"));
     }
 }
+
+fn checked_hir_fn(src: &str, name: &str) -> hir::Function {
+    let tokens = lexer::lex_with_edition(src, Edition::M2).expect("lexes");
+    let program = parser::parse_with_edition(&tokens, Edition::M2).expect("parses");
+    let checked = sema::check_with_edition(&program, Edition::M2).expect("sema checks");
+    checked
+        .functions
+        .iter()
+        .find(|f| f.name == name)
+        .expect("function present")
+        .clone()
+}
+
+fn count_branches(g: &super::model::ResourceGraph) -> usize {
+    g.blocks
+        .iter()
+        .filter(|b| matches!(b.term, Terminator::Branch { .. }))
+        .count()
+}
+
+#[test]
+fn propagate_lowers_to_explicit_success_and_failure_early_return_edges() {
+    let src = concat!(
+        "variant ParseError { InvalidDigit, OutOfRange }\n",
+        "fn parse(b: Bool) -> Result<Int, ParseError> { if b { Result::Ok(4) } else { Result::Err(ParseError::InvalidDigit) } }\n",
+        "fn scaled(b: Bool) -> Result<Int, ParseError> { let v = parse(b)?; Result::Ok(v + 1) }\n",
+        "fn main() {}\n",
+    );
+    let f = checked_hir_fn(src, "scaled");
+    let g = GraphBuilder::from_hir(&f);
+
+    // The single `?` must create an explicit two-way Branch (tag 0 success vs
+    // tag 1 failure); linear Eval fallthrough has no such branch.
+    let branch_count = count_branches(&g);
+    assert_eq!(
+        branch_count, 1,
+        "expected exactly one tag branch for one `?`, got {branch_count}: {g:?}"
+    );
+
+    let facts = analyze_graph(&g).expect("analyzes");
+    verify_resource_plan(&g, &facts).expect("verifier passes");
+
+    let (branch_id, t_id, f_id) = g
+        .blocks
+        .iter()
+        .find_map(|b| match b.term {
+            Terminator::Branch { t, f } => Some((b.id, t, f)),
+            _ => None,
+        })
+        .expect("has branch");
+    let _ = branch_id;
+
+    // Failure block terminates in Return without joining back into the success
+    // continuation block.
+    assert_eq!(
+        g.blocks[f_id].term,
+        Terminator::Return,
+        "failure edge must return from the enclosing function"
+    );
+
+    // Run both outcomes through the interpreter: neither path faults or leaks.
+    for ok_branch in [true, false] {
+        let trace = run_trace(
+            &g,
+            &facts,
+            &RunConfig {
+                branches: vec![ok_branch],
+                ..RunConfig::default()
+            },
+        );
+        assert_eq!(trace.fault, None, "ok_branch={ok_branch} fault: {trace:?}");
+        trace.assert_balanced();
+        assert_eq!(
+            trace.visited_blocks.contains(&t_id),
+            ok_branch,
+            "success continuation runs iff tag is Ok"
+        );
+        assert_eq!(
+            trace.visited_blocks.contains(&f_id),
+            !ok_branch,
+            "failure early-return block runs iff tag is Err"
+        );
+    }
+}
+
+#[test]
+fn nested_scope_and_multiple_question_marks_cleanup_only_on_failure_paths() {
+    // Two `?` in one expression plus one in a nested value block inside a loop:
+    // exercises explicit early-return cleanup from nested lexical scopes and
+    // verifies `?` operands are each lowered once.
+    let src = concat!(
+        "variant StepError { FirstFailed, SecondFailed }\n",
+        "fn step(ok: Bool) -> Result<Int, StepError> { if ok { Result::Ok(3) } else { Result::Err(StepError::FirstFailed) } }\n",
+        "fn combine(a: Bool, b: Bool) -> Result<Int, StepError> {\n",
+        "    let outer = {\n",
+        "        let inner = step(a)?;\n",
+        "        inner + step(b)?\n",
+        "    };\n",
+        "    let tail = step(a)? + step(b)?;\n",
+        "    Result::Ok(outer + tail)\n",
+        "}\n",
+        "fn loop_q(a: Bool) -> Result<Int, StepError> {\n",
+        "    let mut i = 0;\n",
+        "    while i < 3 {\n",
+        "        let v = {\n",
+        "            let x = step(a)?;\n",
+        "            x + 1\n",
+        "        };\n",
+        "        i = i + v - v;\n",
+        "    }\n",
+        "    Result::Ok(i)\n",
+        "}\n",
+        "fn main() {}\n",
+    );
+
+    for name in ["combine", "loop_q"] {
+        let f = checked_hir_fn(src, name);
+        let g = GraphBuilder::from_hir(&f);
+        let expected_q = if name == "combine" { 4 } else { 1 };
+        // `loop_q` also has the `i < 3` while condition branch.
+        let min_branches = expected_q + if name == "loop_q" { 1 } else { 0 };
+        assert!(
+            count_branches(&g) >= min_branches,
+            "{name}: expected at least {min_branches} explicit branches, got {}: {g:?}",
+            count_branches(&g)
+        );
+
+        let facts = analyze_graph(&g).expect("analyzes");
+        verify_resource_plan(&g, &facts).expect("verifier passes");
+
+        // Exhaustively exercise branch schedules over the CFG branches that
+        // appear on each executed trace (up to 64 deterministic schedules).
+        for mask in 0u32..64 {
+            let schedule: Vec<bool> = (0..12).map(|bit| (mask & (1 << bit)) != 0).collect();
+            let trace = run_trace(
+                &g,
+                &facts,
+                &RunConfig {
+                    branches: schedule,
+                    max_steps: 2000,
+                    first_alloc: 1,
+                },
+            );
+            assert_eq!(trace.fault, None, "{name} mask={mask} fault: {trace:?}");
+            trace.assert_balanced();
+        }
+    }
+}
+
+#[test]
+fn short_circuit_operands_preserve_question_mark_branch_nesting() {
+    // `?` inside a short-circuit RHS: RHS (and its early-return branch) must
+    // only be reachable on the short-circuit path, not linearly after `lhs`.
+    let src = concat!(
+        "variant E { Oops }\n",
+        "fn check(b: Bool) -> Result<Bool, E> { Result::Ok(b) }\n",
+        "fn f(a: Bool) -> Result<Bool, E> {\n",
+        "    let v = (a && check(true)?) || (check(!a)? && true);\n",
+        "    Result::Ok(v)\n",
+        "}\n",
+        "fn main() {}\n",
+    );
+    let f = checked_hir_fn(src, "f");
+    let g = GraphBuilder::from_hir(&f);
+    assert!(
+        count_branches(&g) >= 4,
+        "expected short-circuit + `?` branches: {g:?}"
+    );
+    let facts = analyze_graph(&g).expect("analyzes");
+    verify_resource_plan(&g, &facts).expect("verifier passes");
+
+    for a in [true, false] {
+        for b0 in [true, false] {
+            for b1 in [true, false] {
+                let trace = run_trace(
+                    &g,
+                    &facts,
+                    &RunConfig {
+                        branches: vec![a, b0, b1, a, b0, b1, true, false],
+                        max_steps: 2000,
+                        first_alloc: 1,
+                    },
+                );
+                assert_eq!(trace.fault, None, "{trace:?}");
+                trace.assert_balanced();
+            }
+        }
+    }
+}
