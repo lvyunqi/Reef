@@ -4583,3 +4583,39 @@ fn m2_internal_generic_instance_names_are_rejected_with_e1002_in_aot_cli() {
         );
     }
 }
+
+#[test]
+fn m2_symbolic_generic_bounds_execute_natively_and_reject_invalid_templates() {
+    require_linux!();
+    let dir = TempDir::new("m2-symbolic-generic-bounds-aot");
+    let ok_src = concat!(
+        "fn pick<T: Copy>(o: Option<T>, d: T) -> T {\n",
+        "    match o { Option::Some(x) => { let y: T = x; y }, Option::None => { d } }\n",
+        "}\n",
+        "fn choose<T: Copy>(x: T, b: Bool) -> T { if b { x } else { x } }\n",
+        "fn main() {\n",
+        "    print(pick(Option::Some(7), 0));\n",
+        "    print(pick(Option::None, 11));\n",
+        "    print(choose(5, true));\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "sym_ok.rf", ok_src);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "sym_ok"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    let run = run_program_with_timeout(&dir.join("sym_ok"), std::time::Duration::from_secs(5))
+        .expect("sym_ok must terminate within 5s");
+    assert_ran(&run, 0, "7\n11\n5\n");
+
+    let bad_src = "fn f<T: Copy>(x: T, b: Bool) -> T { if b { x } else { 0 } }\nfn main() { print(f(true, true)); }\n";
+    let bad_input = write_source(&dir, "sym_bad.rf", bad_src);
+    let bad_built = reef(
+        &dir,
+        &["build", &bad_input, "--edition=m2", "-o", "sym_bad"],
+    );
+    assert_eq!(bad_built.status, 1, "branch divergence must fail");
+    assert!(
+        bad_built.err().contains("error[E1137]"),
+        "{}",
+        bad_built.err()
+    );
+}
