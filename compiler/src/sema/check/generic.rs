@@ -1704,19 +1704,18 @@ fn check_types_agree_on_param(tys: &[(Type, Location)], tp: &str) -> Result<(), 
     if tp.is_empty() {
         return Ok(());
     }
-    let mut has_t = false;
-    let mut has_concrete: Option<(Type, Location)> = None;
+    let mut seen_t = false;
+    let mut first_concrete: Option<Type> = None;
     for (vt, loc) in tys {
         if type_mentions_param(*vt, tp) {
-            if let Some((cvt, cloc)) = has_concrete {
-                let _ = cloc;
-                return Err(bound_concrete_mismatch(loc, vt, &cvt.display()));
+            if let Some(cvt) = first_concrete {
+                return Err(bound_concrete_mismatch(loc, cvt, tp));
             }
-            has_t = true;
-        } else if has_t {
+            seen_t = true;
+        } else if seen_t {
             return Err(bound_concrete_mismatch(loc, *vt, tp));
-        } else {
-            has_concrete = Some((*vt, *loc));
+        } else if first_concrete.is_none() {
+            first_concrete = Some(*vt);
         }
     }
     Ok(())
