@@ -4040,10 +4040,11 @@ fn m2_closed_sums_and_exhaustive_match_through_aot() {
     let again = run_program(&dir.join("prog"));
     assert_ran(&again, 0, "42\n0\nscrut\n13\n9\n4\n50,100,200\n20\n0\n");
 
-    // M1 control: the same source is rejected under M1.
+    // M1 control: the same source is rejected under M1 at its first `.`
+    // (`.` is not a token character in the M1 lexer, before parsing).
     let m1 = reef(&dir, &["build", &input, "-o", "m1_prog"]);
     assert_eq!(m1.status, 1);
-    assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
+    assert!(m1.err().contains("error[E0101]"), "{}", m1.err());
 }
 
 // M2 step 06: payload bindings are scoped to their arm (not visible after
