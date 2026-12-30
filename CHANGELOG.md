@@ -10,6 +10,7 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 07, internal resource analysis and cleanup verification (`docs/design/m2/ownership.md`, delivery plan step 07): new internal module `sema::resource` with root places and field projections (`PlacePath`), shared/exclusive loans (`LoanKind`), explicit control-flow graph blocks and labeled edges, forward fixed-point move-state analysis (`Uninit`/`Live`/`Moved`/`MaybeMoved`) and loan-conflict checking, reverse-declaration-order scope cleanups (with `conditional` live-flag releases for `MaybeMoved` owners), an independent cleanup/layout/CFG verifier, and a test-only owner interpreter with unique allocation ids and observable release traces. Wired into the build pipeline for checked HIR functions. This step adds no source syntax, reserves no keywords, adds no diagnostic codes (still 61) and changes no M1 behaviour; public heap types and borrowing syntax remain subject to RFC 0005.
 - M2 step 06, closed variants, `Option<T>` and exhaustive `match` for the M2
   edition (RFC 0006 `REQ-002` to `REQ-005` and `REQ-006` scrutinee part, and
   RFC 0007 `REQ-009`, accepted for `--edition=m2` on 2026-12-30):
