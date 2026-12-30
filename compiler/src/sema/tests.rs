@@ -8727,6 +8727,78 @@ fn uncalled_templates_still_accept_valid_symbolic_and_concrete_mixtures() {
 }
 
 #[test]
+fn uncalled_templates_share_match_coverage_and_pattern_checks() {
+    let cases = [
+        (
+            "fn plain(o: Option<Int>) -> Int { match o { Option::Some(v) => { v } } }\nfn main() {}\n",
+            "fn f<T: Copy>(o: Option<T>) -> Int { match o { Option::Some(v) => { 1 } } }\nfn main() {}\n",
+            codes::E1124,
+        ),
+        (
+            "fn plain(n: Int) -> Int { match n { 0 => { 0 } } }\nfn main() {}\n",
+            "fn f<T: Copy>(n: Int, x: T) -> Int { match n { 0 => { 0 } } }\nfn main() {}\n",
+            codes::E1124,
+        ),
+        (
+            "fn plain(b: Bool) -> Int { match b { true => { 1 }, true => { 0 } } }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Int { match b { true => { 1 }, true => { 0 } } }\nfn main() {}\n",
+            codes::E1123,
+        ),
+        (
+            "fn plain(b: Bool) -> Int { match b { _ => { 1 } } }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Int { match b { _ => { 1 } } }\nfn main() {}\n",
+            codes::E1125,
+        ),
+        (
+            "fn plain(o: Option<Int>) -> Int { match o { Option::Some => { 1 }, Option::None => { 0 } } }\nfn main() {}\n",
+            "fn f<T: Copy>(o: Option<T>) -> Int { match o { Option::Some => { 1 }, Option::None => { 0 } } }\nfn main() {}\n",
+            codes::E1127,
+        ),
+        (
+            "fn plain(n: Int) -> Int { match n { _ => { 0 }, 1 => { 1 } } }\nfn main() {}\n",
+            "fn f<T: Copy>(n: Int, x: T) -> Int { match n { _ => { 0 }, 1 => { 1 } } }\nfn main() {}\n",
+            codes::E1126,
+        ),
+    ];
+    for (plain_src, gen_src, want_code) in cases {
+        let d_plain = err_m2(plain_src);
+        assert_eq!(
+            d_plain.code, want_code,
+            "plain control must produce {want_code}: {d_plain:?}"
+        );
+        let d_gen = err_m2(gen_src);
+        assert_eq!(
+            d_gen.code, want_code,
+            "uncalled template must produce {want_code} for {gen_src}: {d_gen:?}"
+        );
+    }
+
+    // Positive controls: exhaustive Option<T>, Bool, Int and variant matches in uncalled templates.
+    let ok = concat!(
+        "variant V { A(Int), B }\n",
+        "fn f<T: Copy>(o: Option<T>, b: Bool, n: Int, v: V) -> T {\n",
+        "    let _a = match b { true => { 1 }, false => { 0 } };\n",
+        "    let _b = match n { 0 => { 1 }, _ => { 2 } };\n",
+        "    match v { V::A(n) => { print(n); }, V::B => {} }\n",
+        "    match o { Option::Some(x) => { x }, Option::None => { loop {} } }\n",
+        "}\n",
+        "fn main() {}\n",
+    );
+    // Replace loop{} tail (T expected) with an explicit Option<T> fallback parameter instead.
+    let ok = concat!(
+        "variant V { A(Int), B }\n",
+        "fn f<T: Copy>(o: Option<T>, d: T, b: Bool, n: Int, v: V) -> T {\n",
+        "    let _a = match b { true => { 1 }, false => { 0 } };\n",
+        "    let _b = match n { 0 => { 1 }, _ => { 2 } };\n",
+        "    match v { V::A(n) => { print(n); }, V::B => {} }\n",
+        "    match o { Option::Some(x) => { x }, Option::None => { d } }\n",
+        "}\n",
+        "fn main() {}\n",
+    );
+    checked_m2(ok).expect("exhaustive matches on non-T scrutinees in uncalled templates pass");
+}
+
+#[test]
 fn hir_calls_use_function_id_boundary_not_name_strings() {
     let program = checked_m2(
         "fn add(a: Int, b: Int) -> Int { a + b }\nfn main() { print(add(2, 3)); print(add(4, 5)); }\n",

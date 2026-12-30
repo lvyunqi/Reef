@@ -454,6 +454,44 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
+    /// Runs the ordinary match planner on a template `match` whose
+    /// scrutinee type resolves to an `HType` layout without mentioning the
+    /// enclosing template's `T`. `Option<T>` scrutinees use `Option`'s
+    /// `None`/`Some` shape via a placeholder inner layout only when the
+    /// patterns themselves do not rely on inner payload types.
+    fn check_template_match_patterns(
+        &self,
+        scrutinee: &Expr,
+        sty: Option<Type>,
+        arms: &[ast::MatchArm],
+        kw_loc: &Location,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        let Some(sty) = sty else {
+            return Ok(());
+        };
+        if type_mentions_param(sty, tp) {
+            // Option<T> still has the fixed container tag set None/Some, so
+            // pattern tags, shapes and coverage are decidable with an Int
+            // inner placeholder (payload bindings inside arm bodies are
+            // resolved symbolically through `arm_pattern_binding`).
+            if let Type::Option(_, loc) = sty {
+                let opt_ty = Type::Option(intern::intern_ast_type(Type::Int), loc);
+                if let Ok(ht) =
+                    resolve_type_pos(opt_ty, self.records, self.functions, Edition::M2, false)
+                {
+                    super::checker::plan_match_coverage(ht, arms, scrutinee.location, kw_loc)?;
+                }
+            }
+            return Ok(());
+        }
+        let Ok(ht) = resolve_type_pos(sty, self.records, self.functions, Edition::M2, false) else {
+            return Ok(());
+        };
+        super::checker::plan_match_coverage(ht, arms, scrutinee.location, kw_loc)?;
+        Ok(())
+    }
+
     fn case_payload_target(&self, qualifier: Option<&str>, case: &str, tp: &str) -> Option<Type> {
         let q = qualifier?;
         if q == "Option" {
@@ -516,6 +554,7 @@ impl<'a> Specializer<'a> {
                     return Err(bound_body_op(kw_loc, "a `match` scrutinee of type `T`"));
                 }
                 self.check_expr_bound(scrutinee, env, return_ty, tp)?;
+                self.check_template_match_patterns(scrutinee, sty, arms, kw_loc, tp)?;
                 let mut arm_types = Vec::new();
                 for arm in arms {
                     let binding =

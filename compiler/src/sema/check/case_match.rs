@@ -5,9 +5,9 @@
 
 use super::*;
 
-type ArmPayloadBinding = (String, HType, Location);
-type PlannedBinding = Option<ArmPayloadBinding>;
-type PlannedPattern = (hir::MatchSelector, PlannedBinding);
+pub(in crate::sema) type ArmPayloadBinding = (String, HType, Location);
+pub(in crate::sema) type PlannedBinding = Option<ArmPayloadBinding>;
+pub(in crate::sema) type PlannedPattern = (hir::MatchSelector, PlannedBinding);
 
 #[derive(Clone, Copy)]
 struct ArmBodySpec {
@@ -340,80 +340,7 @@ impl Checker<'_> {
         scrutinee_hir: &hir::Expr,
         kw_loc: &Location,
     ) -> Result<Vec<PlannedPattern>, Diagnostic> {
-        let mut seen_cases: Vec<u32> = Vec::new();
-        let mut seen_ints: Vec<i64> = Vec::new();
-        let mut seen_bools: Vec<bool> = Vec::new();
-        let mut wildcard_seen = false;
-        let mut planned = Vec::with_capacity(arms.len());
-        for arm in arms {
-            let p = &arm.pattern;
-            match scrutinee_ty {
-                HType::Variant(variant) => {
-                    if let PatternKind::Wildcard = p.kind {
-                        return Err(wildcard_on_closed(&p.location, scrutinee_ty));
-                    }
-                    let selector = plan_variant_pattern(variant, scrutinee_ty, p, &seen_cases)?;
-                    if let hir::MatchSelector::Tag(tag) = selector.0 {
-                        seen_cases.push(tag);
-                    }
-                    planned.push(selector);
-                }
-                HType::Bool => {
-                    if matches!(p.kind, PatternKind::Wildcard) {
-                        return Err(wildcard_on_closed(&p.location, scrutinee_ty));
-                    }
-                    let PatternKind::Bool(value) = p.kind else {
-                        return Err(pattern_type_mismatch(
-                            &p.location,
-                            scrutinee_ty,
-                            &pattern_description(&p.kind),
-                        ));
-                    };
-                    if seen_bools.contains(&value) {
-                        return Err(redundant_arm(
-                            &p.location,
-                            if value { "`true`" } else { "`false`" },
-                        ));
-                    }
-                    seen_bools.push(value);
-                    planned.push((hir::MatchSelector::Bool(value), None));
-                }
-                HType::Int => match p.kind {
-                    PatternKind::Wildcard => {
-                        if wildcard_seen {
-                            return Err(unreachable_arm(&p.location));
-                        }
-                        wildcard_seen = true;
-                        planned.push((hir::MatchSelector::Wildcard, None));
-                    }
-                    PatternKind::Int(value) => {
-                        if wildcard_seen {
-                            return Err(unreachable_arm(&p.location));
-                        }
-                        if seen_ints.contains(&value) {
-                            return Err(redundant_arm(&p.location, &format!("integer `{value}`")));
-                        }
-                        seen_ints.push(value);
-                        planned.push((hir::MatchSelector::Int(value), None));
-                    }
-                    _ => {
-                        return Err(pattern_type_mismatch(
-                            &p.location,
-                            scrutinee_ty,
-                            &pattern_description(&p.kind),
-                        ));
-                    }
-                },
-                HType::Unit | HType::Record(_) => {
-                    return Err(invalid_match_target(&scrutinee_hir.location, scrutinee_ty));
-                }
-            }
-        }
-        let gaps = missing_gaps(scrutinee_ty, &seen_cases, &seen_bools, wildcard_seen);
-        if !gaps.names.is_empty() {
-            return Err(non_exhaustive_match(kw_loc, scrutinee_ty, &gaps));
-        }
-        Ok(planned)
+        plan_match_coverage(scrutinee_ty, arms, scrutinee_hir.location, kw_loc)
     }
 
     pub(super) fn check_match(
@@ -598,6 +525,93 @@ impl Checker<'_> {
         );
         Some((slot, *ty))
     }
+}
+
+/// Validates `match` patterns, payload binding shapes and exhaustiveness in
+/// written order for `scrutinee_ty` (`docs/design/m2/language.md` REQ-002 to
+/// REQ-005): shared verbatim between the ordinary checker and generic
+/// template definition checks so `Option<T>`, `Bool`, `Int` and variant
+/// patterns report identical diagnostics in both places.
+pub(in crate::sema) fn plan_match_coverage(
+    scrutinee_ty: HType,
+    arms: &[ast::MatchArm],
+    scrutinee_loc: Location,
+    kw_loc: &Location,
+) -> Result<Vec<PlannedPattern>, Diagnostic> {
+    let mut seen_cases: Vec<u32> = Vec::new();
+    let mut seen_ints: Vec<i64> = Vec::new();
+    let mut seen_bools: Vec<bool> = Vec::new();
+    let mut wildcard_seen = false;
+    let mut planned = Vec::with_capacity(arms.len());
+    for arm in arms {
+        let p = &arm.pattern;
+        match scrutinee_ty {
+            HType::Variant(variant) => {
+                if let PatternKind::Wildcard = p.kind {
+                    return Err(wildcard_on_closed(&p.location, scrutinee_ty));
+                }
+                let selector = plan_variant_pattern(variant, scrutinee_ty, p, &seen_cases)?;
+                if let hir::MatchSelector::Tag(tag) = selector.0 {
+                    seen_cases.push(tag);
+                }
+                planned.push(selector);
+            }
+            HType::Bool => {
+                if matches!(p.kind, PatternKind::Wildcard) {
+                    return Err(wildcard_on_closed(&p.location, scrutinee_ty));
+                }
+                let PatternKind::Bool(value) = p.kind else {
+                    return Err(pattern_type_mismatch(
+                        &p.location,
+                        scrutinee_ty,
+                        &pattern_description(&p.kind),
+                    ));
+                };
+                if seen_bools.contains(&value) {
+                    return Err(redundant_arm(
+                        &p.location,
+                        if value { "`true`" } else { "`false`" },
+                    ));
+                }
+                seen_bools.push(value);
+                planned.push((hir::MatchSelector::Bool(value), None));
+            }
+            HType::Int => match p.kind {
+                PatternKind::Wildcard => {
+                    if wildcard_seen {
+                        return Err(unreachable_arm(&p.location));
+                    }
+                    wildcard_seen = true;
+                    planned.push((hir::MatchSelector::Wildcard, None));
+                }
+                PatternKind::Int(value) => {
+                    if wildcard_seen {
+                        return Err(unreachable_arm(&p.location));
+                    }
+                    if seen_ints.contains(&value) {
+                        return Err(redundant_arm(&p.location, &format!("integer `{value}`")));
+                    }
+                    seen_ints.push(value);
+                    planned.push((hir::MatchSelector::Int(value), None));
+                }
+                _ => {
+                    return Err(pattern_type_mismatch(
+                        &p.location,
+                        scrutinee_ty,
+                        &pattern_description(&p.kind),
+                    ));
+                }
+            },
+            HType::Unit | HType::Record(_) => {
+                return Err(invalid_match_target(&scrutinee_loc, scrutinee_ty));
+            }
+        }
+    }
+    let gaps = missing_gaps(scrutinee_ty, &seen_cases, &seen_bools, wildcard_seen);
+    if !gaps.names.is_empty() {
+        return Err(non_exhaustive_match(kw_loc, scrutinee_ty, &gaps));
+    }
+    Ok(planned)
 }
 
 /// Human-readable description of a pattern for E1122 messages.
