@@ -252,6 +252,34 @@ pub enum BindingUseKind {
     Write,
 }
 
+/// Semantic type identity handle backed by a canonical interned [`HType`].
+///
+/// Two `TypeId` values are equal (and hash equally) if and only if they denote
+/// the same semantic type layout: `Int`, `Bool`, `Unit`, or a canonically
+/// interned `RecordType` / `VariantType` layout pointer. Callers key type
+/// tables, generic instance caches and memoization sets by `TypeId` instead
+/// of formatting type names into strings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct TypeId(HType);
+
+impl TypeId {
+    /// Wraps a resolved semantic type as its canonical identity handle.
+    pub fn of(ht: HType) -> Self {
+        Self(ht)
+    }
+
+    /// Unwraps the underlying `HType` for layout and codegen queries.
+    pub fn htype(self) -> HType {
+        self.0
+    }
+}
+
+impl From<HType> for TypeId {
+    fn from(ht: HType) -> Self {
+        Self::of(ht)
+    }
+}
+
 /// Identifier of a checked function in [`Program::functions`].
 ///
 /// Distinct from slot numbers, `BindingId` and raw slice indices so call
