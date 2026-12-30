@@ -5753,18 +5753,18 @@ fn m2_edition_parses_variants_options_and_match() {
         assert_eq!(ok_m1.functions.len(), expected_fns);
     }
 
-    // M1 controls: `variant` top level is E0201 at line 1 col 1; `::` is E0201
-    // at the second colon; `=>` is E0201 at `>`.
+    // M1 controls: `variant` top level is E0201 at line 1 col 1; `::` lexes as
+    // two `:` tokens and is rejected at the first colon (column 22).
     let d = parse_err("variant C { A }\nfn main() { }");
     assert_eq!(d.code, codes::E0201);
     assert_eq!(d.location, Location::new(1, 1));
     let m1_colon_source = "fn main() { let x = A::B; }";
     let d2 = parse_err(m1_colon_source);
     assert_eq!(d2.code, codes::E0201);
-    let second_colon = m1_colon_source.find("::").expect("has ::") + 2;
+    let first_colon = m1_colon_source.find("::").expect("has ::") + 1;
     assert_eq!(
         d2.location,
-        Location::new(1, second_colon as u64),
+        Location::new(1, first_colon as u64),
         "{}",
         d2.message
     );
