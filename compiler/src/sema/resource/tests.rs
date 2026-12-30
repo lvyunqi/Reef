@@ -1004,7 +1004,7 @@ fn real_m1_and_m2_programs_pass_resource_verification_and_hir_lowering() {
     let sources = [
         (
             Edition::M1,
-            "fn fact(n: Int) -> Int {\n    if n <= 1 { 1 } else { n * fact(n - 1) }\n}\nfn main() { print(fact(5)); }\n",
+            "fn fact(n: Int) -> Int {\n    if n <= 1 { return 1; }\n    n * fact(n - 1)\n}\nfn main() { print(fact(5)); }\n",
         ),
         (
             Edition::M1,
