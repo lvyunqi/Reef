@@ -2988,6 +2988,28 @@ mod tests {
         );
     }
 
+    // A `print` nested inside another `print`'s argument evaluation needs its
+    // own staging storage at that active nesting depth, while sequential
+    // sites at the same depth share one slot.
+    #[test]
+    fn nested_print_sites_allocate_one_staging_slot_per_active_depth() {
+        let program = checked(concat!(
+            "fn main() {\n",
+            "    print(1, { print(2); 3 });\n",
+            "    print(4, { print(5, { print(6); 7 }); 8 });\n",
+            "    print(9);\n",
+            "}\n",
+        ));
+        reset_staging_slots();
+        let bytes = generate(&program, "nested_staging.rf").expect("code generation succeeds");
+        assert!(!bytes.is_empty());
+        assert_eq!(
+            staging_slots(),
+            vec![16, 16, 8],
+            "three active depths share three slots sized by widest per depth"
+        );
+    }
+
     // The print buffer is sized to the widest *lowered* line, so a tail that
     // lowering skips cannot inflate the buffer.
     #[test]
