@@ -315,8 +315,17 @@ fn is_copy_htype(ht: HType) -> bool {
     is_copy_htype_seen(ht, &mut visited)
 }
 
-fn is_copy_htype_seen(ht: HType, visited: &mut HashSet<HType>) -> bool {
-    if !visited.insert(ht) {
+/// Memoized by canonical layout pointer so hashing never walks the layout
+/// tree (derived Hash on HType recurses through every nested payload).
+fn is_copy_htype_seen(ht: HType, visited: &mut HashSet<usize>) -> bool {
+    let key = match ht {
+        HType::Int => 1,
+        HType::Bool => 2,
+        HType::Unit => 3,
+        HType::Record(r) => (std::ptr::from_ref(r) as usize) << 2,
+        HType::Variant(v) => (std::ptr::from_ref(v) as usize) << 2 | 2,
+    };
+    if !visited.insert(key) {
         return true;
     }
     match ht {
