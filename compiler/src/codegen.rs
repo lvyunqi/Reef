@@ -1691,31 +1691,48 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         for statement in &function.body.statements {
             self.statement(statement);
         }
+        if self.terminated {
+            return;
+        }
         if let Some(return_record) = self.return_record {
-            if !self.terminated {
-                if let Some(tail) = &function.body.tail {
-                    let source = self.expr(tail);
-                    self.copy_bytes(return_record.dest, source, return_record.size);
-                }
+            if function.completes_normally
+                && let Some(tail) = &function.body.tail
+            {
+                let source = self.expr(tail);
+                self.copy_bytes(return_record.dest, source, return_record.size);
                 self.b.ins().return_(&[]);
                 self.terminated = true;
+                return;
             }
+            // A non-unit `sret` function must never return without writing a
+            // value into the caller's destination buffer.
+            self.trap_missing_return_value();
         } else if self.returns_value {
-            if !self.terminated {
-                let value = match &function.body.tail {
-                    Some(tail) => self.expr(tail),
-                    None => self.iconst(0),
-                };
+            if function.completes_normally
+                && let Some(tail) = &function.body.tail
+            {
+                let value = self.expr(tail);
                 self.b.ins().return_(&[value]);
                 self.terminated = true;
+            } else {
+                // Open blocks left behind by unreachable loop exits or
+                // diverging branches must never synthesize a default `0`.
+                self.trap_missing_return_value();
             }
-        } else if !self.terminated {
+        } else {
             if let Some(tail) = &function.body.tail {
                 let _ = self.expr(tail);
             }
             self.b.ins().return_(&[]);
             self.terminated = true;
         }
+    }
+
+    /// Terminates the current block with a trap when a non-unit value path
+    /// unexpectedly reaches an exit without a value. Never emits a dummy `0`.
+    fn trap_missing_return_value(&mut self) {
+        self.b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+        self.terminated = true;
     }
 
     /// Emits all statements of a block, discarding any tail value.
@@ -1797,21 +1814,26 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                     if let Some(value) = value {
                         let source = self.expr(value);
                         self.copy_bytes(return_record.dest, source, return_record.size);
+                        self.b.ins().return_(&[]);
+                        self.terminated = true;
+                    } else {
+                        self.trap_missing_return_value();
                     }
-                    self.b.ins().return_(&[]);
                 } else if self.returns_value {
-                    let value = match value {
-                        Some(value) => self.expr(value),
-                        None => self.iconst(0),
-                    };
-                    self.b.ins().return_(&[value]);
+                    if let Some(value) = value {
+                        let value = self.expr(value);
+                        self.b.ins().return_(&[value]);
+                        self.terminated = true;
+                    } else {
+                        self.trap_missing_return_value();
+                    }
                 } else {
                     if let Some(value) = value {
                         let _ = self.expr(value);
                     }
                     self.b.ins().return_(&[]);
+                    self.terminated = true;
                 }
-                self.terminated = true;
             }
             hir::Stmt::Break => {
                 if let Some(target) = self.loops.last().copied() {
@@ -2981,7 +3003,7 @@ mod tests {
             "fn f() -> Int { loop {} }\nfn main() { print(f()); }\n",
             "fn f() -> Bool { loop { continue; } }\nfn main() { print(f()); }\n",
             "fn f(b: Bool) -> Int { if b { return 1; } loop {} }\nfn main() { print(f(true)); }\n",
-            "fn f(b: Bool) -> Int { let x = if b { loop {} } else { 7 }; x }\nfn main() { print(f(false)); }\n",
+            "fn f(b: Bool) -> Int { if b { return 1; } else { loop {} } }\nfn main() { print(f(false)); }\n",
         ] {
             let program = checked_m2(src);
             let f = program.functions.iter().find(|f| f.name == "f").unwrap();
