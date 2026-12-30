@@ -370,7 +370,9 @@ parameterized types" non-goal above is narrowed **only** for this one form:
   ordering, boolean logic, `print`, `Bool` truthiness or a closed pattern set.
   Applying `+`, `-`, `*`, `/`, `%`, `<`, `>`, `<=`, `>=`, `==`, `!=`, `&&`,
   `||`, unary `-`/`!`, `?`, `print(...)`, `if`/`while` conditions or `match`
-  scrutinee patterns to a `T`-typed value, or passing/binding a `T`-typed
+  directly on a `T`-typed scrutinee (matching an `Option<T>` value against
+  `Option::Some(v)`/`Option::None` stays allowed: it inspects only the
+  built-in container tag, never `T` itself), or passing/binding a `T`-typed
   value where a non-`T` concrete type is required, is `E1137` (even when all
   eventual instantiations would be `Int`).
 - A call whose `T` cannot be uniquely inferred from its arguments is `E1138`

@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeSet, HashMap, VecDeque};
 
-use crate::ast::{self, BinOp, Expr, ExprKind, Stmt, Type, UnOp};
+use crate::ast::{self, BinOp, Expr, ExprKind, PatternKind, Stmt, Type, UnOp};
 use crate::diag::{Diagnostic, Location, codes};
 use crate::edition::Edition;
 use crate::hir::HType;
@@ -346,6 +346,46 @@ struct Specializer<'a> {
 }
 
 type Env = Vec<HashMap<String, Type>>;
+
+fn option_payload_type(ty: Option<Type>) -> Option<Type> {
+    match ty? {
+        Type::Option(inner, _) => Some(*inner),
+        _ => None,
+    }
+}
+
+/// Payload binding type and name when an arm pattern binds a value out of
+/// `Option<S>`. The container tag is independent of `S`'s concrete type.
+fn arm_pattern_binding(
+    pattern: &ast::Pattern,
+    scrutinee_ty: Option<Type>,
+) -> Option<(String, Type)> {
+    let PatternKind::Case {
+        qualifier,
+        case,
+        binding: Some((bname, _)),
+        ..
+    } = &pattern.kind
+    else {
+        return None;
+    };
+    let is_option = qualifier.as_deref() == Some("Option")
+        || (qualifier.is_none() && (case == "Some" || case == "None"));
+    if !is_option || case != "Some" {
+        return None;
+    }
+    option_payload_type(scrutinee_ty).map(|t| (bname.clone(), t))
+}
+
+fn env_with_arm_binding(env: &Env, binding: Option<(String, Type)>) -> Env {
+    let mut local = env.clone();
+    let mut scope = HashMap::new();
+    if let Some((name, ty)) = binding {
+        scope.insert(name, ty);
+    }
+    local.push(scope);
+    local
+}
 
 impl<'a> Specializer<'a> {
     fn new(
@@ -773,9 +813,12 @@ impl<'a> Specializer<'a> {
             ExprKind::Match {
                 scrutinee, arms, ..
             } => {
+                let sty = self.expr_type(scrutinee, env, return_ty, tp);
                 self.rewrite_expr(scrutinee, env, return_ty, tp)?;
                 for arm in arms {
-                    self.rewrite_block(&mut arm.body, env, return_ty, tp)?;
+                    let mut arm_env =
+                        env_with_arm_binding(env, arm_pattern_binding(&arm.pattern, sty));
+                    self.rewrite_block(&mut arm.body, &mut arm_env, return_ty, tp)?;
                 }
             }
         }
@@ -1067,12 +1110,14 @@ impl<'a> Specializer<'a> {
                 kw_loc,
                 ..
             } => {
-                if self.mentions(scrutinee, env, return_ty, tp) {
+                let sty = self.expr_type(scrutinee, env, return_ty, tp);
+                if sty.is_some_and(|t| matches!(t, Type::Record(name, _) if name == tp)) {
                     return Err(bound_body_op(kw_loc, "a `match` scrutinee of type `T`"));
                 }
                 self.check_expr_bound(scrutinee, env, return_ty, tp)?;
                 for arm in arms {
-                    self.check_body_bound(&arm.body, env, return_ty, tp)?;
+                    let arm_env = env_with_arm_binding(env, arm_pattern_binding(&arm.pattern, sty));
+                    self.check_body_bound(&arm.body, &arm_env, return_ty, tp)?;
                 }
             }
             _ => {}
