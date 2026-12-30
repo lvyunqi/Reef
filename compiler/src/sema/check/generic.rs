@@ -1339,7 +1339,7 @@ impl<'a> Specializer<'a> {
                     self.check_body_bound(b, env, return_ty, tp, false)?;
                 }
             }
-            ExprKind::Block(b) => self.check_body_bound(b, env, return_ty, tp)?,
+            ExprKind::Block(b) => self.check_body_bound(b, env, return_ty, tp, false)?,
             ExprKind::Match {
                 scrutinee,
                 arms,
