@@ -369,6 +369,14 @@ fn function_value_condition(name: &str, function_type: HType) -> (String, bool, 
             false,
             false,
         ),
+        HType::Variant(variant) => (
+            format!(
+                "match the `{}` result of `{name}(...)` to get a `Bool` (or call a field of a payload), or write a `Bool` condition such as `0 < 1`.",
+                variant.name
+            ),
+            false,
+            false,
+        ),
     }
 }
 

@@ -363,8 +363,8 @@ introduced.
 
 ## Registry
 
-Codes in use in the M1 specification; `E0206`, `E1009` to `E1014`,
-`E1108`, `E1112` to `E1121` are reachable only by the M2 edition (`E1108`
+Codes in use in the M1 specification; `E0206`, `E1009` to `E1021`,
+`E1108`, `E1112` to `E1129` are reachable only by the M2 edition (`E1108`
 remains unreachable in M1 because no M1 expression has a non-unit type other
 than `Int` or `Bool`):
 
@@ -390,11 +390,18 @@ than `Int` or `Bool`):
 | `E1007` | A variable is called as if it were a function | The callee name |
 | `E1008` | A function name is used as a value or assignment target | The name |
 | `E1009` | A `let` declares a name already bound in the same block or shadows a function parameter (M2 edition only; see [`REQ-005`](../rfcs/0007-language-consistency-pass.md)) | The `let` name |
-| `E1010` | A record declaration reuses a name already declared by another record or function (M2 edition only; see [`REQ-001`](../rfcs/0006-m2-records-variants-matching.md)) | The later declaration's name |
-| `E1011` | A written type name is neither `Int` nor `Bool` nor a declared record, or is a function name (M2 edition only) | The written type name |
+| `E1010` | A record or variant declaration reuses a name already declared by another record, variant or function (M2 edition only; see [`REQ-001`](../rfcs/0006-m2-records-variants-matching.md)) | The later declaration's name |
+| `E1011` | A written type name is neither `Int` nor `Bool` nor a declared record, variant or `Option<...>` element type, or is a function name (M2 edition only) | The written type name |
 | `E1012` | A record declaration names the same field twice (M2 edition only) | The second field name |
 | `E1013` | A record layout contains itself directly or through other records (M2 edition only) | The field type that closes the cycle |
-| `E1014` | A record declares more fields than the field limit (`MAX_RECORD_FIELDS`, 1024) or its layout exceeds the inline value size limit (`MAX_INLINE_BYTES`, 65536) (M2 edition only) | The first field past the field limit, or the record name when the size limit is exceeded |
+| `E1014` | An aggregate declaration or layout exceeds an implementation limit: more than 1024 record fields (`MAX_RECORD_FIELDS`) or 1024 variant cases (`MAX_VARIANT_CASES`), or an inline value size over 65536 bytes (`MAX_INLINE_BYTES`) (M2 edition only) | The first field or case past its limit, or the type name (or `Option` token) when the size limit is exceeded |
+| `E1015` | A variant declaration names the same case twice (M2 edition only) | The second case name |
+| `E1016` | A record or variant declaration uses the reserved built-in type name `Option` (M2 edition only) | The declared name |
+| `E1017` | A case constructor's payload shape is wrong: a payload-free case is written with parentheses, or a case carrying a payload is written without a payload value (M2 edition only) | The opening `(` (or the case start when parentheses are omitted) |
+| `E1018` | A variant type name is used as a value or assignment target (M2 edition only) | The variant name |
+| `E1019` | A case path `Type::Case` names a case the variant does not declare, or `Type` is not a closed variant (M2 edition only) | The case name after `::` |
+| `E1020` | An aggregate layout contains itself through a variant payload or `Option<T>` element type (pure record cycles remain `E1013`) (M2 edition only) | The written type token that closes the cycle |
+| `E1021` | The element type `T` of an `Option` constructor (`Option::None` or a payload-less `Option::Some`) cannot be inferred from an expected `Option<T>` type (M2 edition only) | The case constructor |
 | `E1101` | Type mismatch where a value of a specific type is expected | The offending expression |
 | `E1102` | `if` or `while` condition is not `Bool` | First token of the condition expression |
 | `E1103` | Call passes a different number of arguments than the declaration has parameters | The callee name |
@@ -416,11 +423,19 @@ than `Int` or `Bool`):
 | `E1119` | A field projection `base.field` is applied to a value that is not a record (M2 edition only) | The field name after `.` |
 | `E1120` | A record constructor is given positional arguments, or a function call is given named field initializers (M2 edition only) | The first positional argument, or the field name of the first named initializer |
 | `E1121` | A record type name is used as a value or assignment target (M2 edition only) | The record name |
+| `E1122` | A match pattern does not match the type of the scrutinee (or names a case of another variant) (M2 edition only; see [`REQ-004`](../rfcs/0006-m2-records-variants-matching.md)) | The pattern's first token |
+| `E1123` | Two arms of a `match` cover the same case or the same mathematical integer value (such as `0` and `00`), or both cover `true` or both cover `false` (M2 edition only) | The later pattern |
+| `E1124` | A `match` on a closed variant misses one or more cases, a match on `Bool` misses `true` or `false`, or a match on `Int` is missing its final `_` arm (M2 edition only) | The `match` keyword |
+| `E1125` | A wildcard `_` arm is used in a `match` on a closed variant or `Bool` (M2 edition only) | The `_` token |
+| `E1126` | An arm of a `match` on `Int` appears after a `_` wildcard arm that already covers every remaining value (M2 edition only) | The later pattern's first token |
+| `E1127` | A case pattern's payload binding shape is wrong: a payload case omits its binding, a payload-free case writes `()` or a binding, or `_` is used as a payload binding name (M2 edition only) | The `)` closing the pattern parentheses, or the offending binding token |
+| `E1128` | The scrutinee of a `match` has type `()` (unit), or the qualifier before `::` in a case path is not a closed variant type name (M2 edition only) | The scrutinee expression (or qualifier) |
+| `E1129` | An arm of a `match` used as a value produces a different type from the other value-producing arms (M2 edition only; see [`REQ-009`](../rfcs/0007-language-consistency-pass.md)) | The arm body's tail expression, or its opening `{` when it has no tail |
 
-Codes `E0106` to `E0199`, `E0207` to `E0999`, `E1015` to `E1099`,
-`E1122` to `E9999` are unassigned in M1 and reserved for future errors.
-`E0206`, `E1009` to `E1014` and `E1112` to `E1121` are used only under
-`--edition=m2`, and `E1108` becomes reachable there for record values.
+Codes `E0106` to `E0199`, `E0207` to `E0999`, `E1022` to `E1099` and
+`E1130` to `E9999` are unassigned in M1 and reserved for future errors.
+`E0206`, `E1009` to `E1021` and `E1112` to `E1129` are used only under
+`--edition=m2`, and `E1108` becomes reachable there for record and variant values.
 Under that edition the `E1106` help for an assignment to a
 parameter also differs, naming an independent mutable local with a fresh
 name instead of a shadowing `let`. The
@@ -569,6 +584,71 @@ edition keeps every one of these rejections unchanged: no `record`
 declaration parses there, `.` is `E0101`, `record` remains an ordinary
 identifier, and `E1108` remains unreachable there.
 
+
+Under `--edition=m2` closed variants, `Option` and `match` exist
+([`REQ-002`](../rfcs/0006-m2-records-variants-matching.md) to
+[`REQ-005`](../rfcs/0006-m2-records-variants-matching.md), and RFC 0007
+[`REQ-009`](../rfcs/0007-language-consistency-pass.md)): a top-level
+`variant Name { Case, Case(Type), ... }` declares a nominal closed sum
+(`variant` and `match` are reserved words under M2 and ordinary names in M1;
+`::` and `=>` are tokens only when lexed under M2, otherwise `:`/`:` and `=`/`>`).
+`Option<T>` is the built-in closed variant with cases `None` (tag 0) and `Some`
+(tag 1); an optional type is written `Option<T>` in annotations and
+signatures. Declaration and layout checks run with record checks before `main`
+existence: variant names share the record and function namespace (`E1010` at
+the later declaration's name), `Option` as a declared type name is `E1016` at
+the name, case names are unique within a variant (`E1015` at the second case),
+payload types resolve like field types (`E1011`), at most 1024 cases and 65536
+bytes per inline value (`E1014`), and layouts are acyclic through record
+fields, variant payloads and `Option` element types (`E1020` for cycles
+involving a variant or `Option`, `E1013` for pure record cycles). Variant
+layout is an 8-byte zero-based declaration-order tag followed by 8-byte-aligned
+storage for the largest payload (`None` and `Some` tags 0 and 1).
+
+A variant value is constructed with `Variant::Case` (payload-free) or
+`Variant::Case(value)` (one payload value), and `Option::None` /
+`Option::Some(value)` for `Option`. A payload-free case written with `()` and
+a payload case missing its value are `E1017` at the `(` (or at the case
+expression when the `()` is omitted); a wrong payload type is `E1101` at the
+payload expression. `Option::Some(v)` infers `T` from `v` unless an expected
+`Option<T>` fixes it, and `Option::None` requires an expected `Option<T>` (a
+binding annotation, parameter, return or expected context) or is `E1021` at
+the constructor. An unknown case is `E1019` at the case name after `::`, a
+qualifier that is not a variant type name is `E1128` at the qualifier, and a
+bare variant type name used as a value is `E1018`.
+
+A `match` expression is `match scrutinee { pattern => { ... }, ... }` with a
+nonempty arm list and one optional trailing comma (`match` is an expression
+in value and discarded positions; a bare `match` statement followed by
+another statement takes no `;`, and `;` after it is `E0201`). The scrutinee
+must have type `Int`, `Bool` or a closed variant (`E1128` for `()`). Patterns
+are checked in written order before arm bodies: a pattern is `true`, `false`,
+an integer literal (optionally negated by `-`), `_`, or a case path
+`Variant::Case` / `Variant::Case(binding)`. A pattern of the wrong type or
+variant is `E1122` at its first token; a case pattern's binding shape must
+match its case (`E1127` at the closing `)` or binding); two arms covering the
+same case or integer value are `E1123` at the later pattern (leading zeros do
+not distinguish `00` from `0`); a `_` pattern on a variant or `Bool` is
+`E1125` at `_`; and an arm after `_` on `Int` is `E1126` at its pattern.
+When no pattern error occurs, coverage is checked: a missing case on a
+variant (listed in declaration order with a sample binding for payloads),
+a missing `true` or `false` on `Bool`, or a missing `_` on `Int` is `E1124`
+at the `match` keyword, listing every missing case. Only after coverage
+succeeds are arm bodies checked in written order. Each case payload binding
+introduces an immutable local of the payload type scoped to that arm. A
+continuing arm in a value position produces the expected type (or the first
+continuing arm's type): a branch of another type is `E1129` at its tail (or
+opening `{`) and a unit tail is `E1105` at the tail or `{`. Arms that always
+`return`, `break` or `continue` add no join value; if every arm exits, the
+`match` does not continue. At runtime the scrutinee is evaluated once, only
+the selected arm runs, and `match` binds no payload outside its arm. Aggregates
+(variants, `Option` and records containing them) copy by value on `let`,
+assignment, argument passing and return, reject operators with `E1104`,
+reject `print` with `E1108`, and are `E1112` (without a `print` suggestion)
+when discarded implicitly. The M1 edition keeps every one of these
+rejections unchanged (`variant` and `match` ordinary identifiers, `::` and
+`=>` unlexed, `E1122`–`E1129` unreachable).
+
 **REQ-090.** In text output, a path that contains a backslash, a line feed
 (U+000A), or a carriage return (U+000D) is written with those characters as
 the two-character escapes `\\`, `\n`, and `\r`, in every text message a path
@@ -586,7 +666,7 @@ type checking. The first error found ends the build, so later errors are never
 reported. Within declaration checks the order is: duplicate function names in
 source order (including a function declared with the reserved builtin name
 `print`); under `--edition=m2` then record declarations and record
-layouts (`E1010` to `E1014`); then `main` existence; then the `main`
+layouts (`E1010` to `E1020`); then `main` existence; then the `main`
 signature; then the parameter-count limit over every declaration; under
 `--edition=m2` then parameter and return type resolution over every
 signature (`E1011`); then, for each function in source order, parameter

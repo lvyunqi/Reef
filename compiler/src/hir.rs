@@ -17,7 +17,7 @@ use crate::diag::Location;
 
 /// A type in the intermediate representation. `Unit` is the type of a block
 /// or statement that produces no value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum HType {
     /// The 64-bit signed integer type.
     Int,
@@ -27,11 +27,61 @@ pub enum HType {
     Unit,
     /// A nominal record type, carrying its resolved declaration and layout.
     Record(&'static RecordType),
+    /// A nominal closed variant type (or built-in `Option<T>`), carrying its
+    /// resolved declaration and layout (M2 edition).
+    Variant(&'static VariantType),
+}
+
+/// One case of a resolved closed variant: its name, zero-based tag and
+/// optional payload type (M2 edition).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VariantCase {
+    /// Case name (e.g. `Red`, `Some`).
+    pub name: &'static str,
+    /// Zero-based declaration-order tag (`None` is 0 and `Some` is 1 for `Option`).
+    pub tag: u32,
+    /// Payload type when the case carries one value.
+    pub payload: Option<HType>,
+}
+
+/// A resolved closed variant type: its name, cases, size, alignment and a
+/// sample value for diagnostic help.
+///
+/// For `Option<T>`, `name` is `Option<T>`, `builtin` is `true` and
+/// `inner` holds `T`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct VariantType {
+    /// Display name of the type, such as `Color` or `Option<Int>`.
+    pub name: &'static str,
+    /// Cases in declaration order (or `[None, Some]` for `Option`).
+    pub cases: &'static [VariantCase],
+    /// Size of one value in bytes: 8-byte tag + largest payload area.
+    pub size: u32,
+    /// Alignment in bytes (always 8 in M2).
+    pub align: u32,
+    /// A sample value for help sentences, such as `Color::Red` or `Option::None`.
+    pub sample: &'static str,
+    /// Set for the built-in `Option<T>` instantiation.
+    pub builtin: bool,
+}
+
+impl VariantType {
+    /// The case named `name`, if declared by this variant.
+    pub fn case(&self, name: &str) -> Option<&'static VariantCase> {
+        let cases: &'static [VariantCase] = self.cases;
+        cases.iter().find(|case| case.name == name)
+    }
+
+    /// The case at zero-based tag `tag`, if present.
+    pub fn case_by_tag(&self, tag: u32) -> Option<&'static VariantCase> {
+        let cases: &'static [VariantCase] = self.cases;
+        cases.get(tag as usize)
+    }
 }
 
 /// One field of a nominal record type: its name, type and byte offset within
 /// the record value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RecordField {
     /// The declared field name.
     pub name: &'static str,
@@ -49,7 +99,7 @@ pub struct RecordField {
 /// `Copy` types carry the full declaration without a lookup table. Two
 /// records are equal only when their names and layouts agree, which keeps
 /// same-shaped records distinct.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RecordType {
     /// The declared record name.
     pub name: &'static str,
@@ -71,6 +121,7 @@ impl HType {
             HType::Bool => "Bool",
             HType::Unit => "()",
             HType::Record(record) => record.name,
+            HType::Variant(variant) => variant.name,
         }
     }
 
@@ -325,6 +376,49 @@ pub enum ExprKind {
         /// Byte offset of the field within the record.
         offset: u32,
     },
+    /// A case construction of a closed variant (M2 edition).
+    VariantCase {
+        /// The constructed variant type.
+        variant: &'static VariantType,
+        /// Zero-based tag of the case.
+        tag: u32,
+        /// Optional payload value.
+        payload: Option<Box<Expr>>,
+    },
+    /// A checked `match` expression (M2 edition).
+    Match {
+        /// The scrutinee, evaluated once.
+        scrutinee: Box<Expr>,
+        /// Arms in written order.
+        arms: Vec<MatchArm>,
+        /// Whether control can continue after the match (at least one arm
+        /// completes normally).
+        completes: bool,
+    },
+}
+
+/// How a checked `match` arm is selected at run time.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MatchSelector {
+    /// A variant tag.
+    Tag(u32),
+    /// A `Bool` scrutinee value (false = 0, true = 1).
+    Bool(bool),
+    /// An `Int` literal value.
+    Int(i64),
+    /// The final wildcard arm on `Int`.
+    Wildcard,
+}
+
+/// One checked arm of a `match` expression (M2 edition).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MatchArm {
+    /// Which values select this arm.
+    pub selector: MatchSelector,
+    /// For a payload binding pattern, the slot and type of the arm local.
+    pub binding: Option<(u32, HType)>,
+    /// The arm body.
+    pub body: Block,
 }
 
 /// One argument of `print`.

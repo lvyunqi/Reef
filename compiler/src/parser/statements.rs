@@ -10,7 +10,7 @@ use crate::source::Span;
 /// One item produced while parsing a block body: a statement, or the
 /// block's tail expression.
 enum BlockItem {
-    Statement(Stmt),
+    Statement(Box<Stmt>),
     Tail(Expr),
 }
 
@@ -91,7 +91,7 @@ impl Parser<'_> {
                     statements.push(self.assignment_statement()?);
                 }
                 _ => match self.block_expression_or_tail()? {
-                    BlockItem::Statement(stmt) => statements.push(stmt),
+                    BlockItem::Statement(stmt) => statements.push(*stmt),
                     BlockItem::Tail(expr) => {
                         tail = Some(expr);
                         break;
@@ -135,6 +135,7 @@ impl Parser<'_> {
         };
         let block_if = matches!(block_like, ExprKind::If { .. });
         let block_expr = matches!(block_like, ExprKind::Block(_));
+        let block_match = matches!(block_like, ExprKind::Match { .. });
         if self.peek().kind == TokenKind::Semicolon {
             // Under M2 a block-like `if` or block expression takes no
             // semicolon (RFC 0007 REQ-001): the semicolon itself is rejected
@@ -142,6 +143,11 @@ impl Parser<'_> {
             if self.edition == Edition::M2 && block_if {
                 return Err(self.unexpected(Expected::alternative(
                     "`}` to close the block or another statement after the `if`",
+                )));
+            }
+            if self.edition == Edition::M2 && block_match {
+                return Err(self.unexpected(Expected::alternative(
+                    "`}` to close the block or another statement after the `match`",
                 )));
             }
             if self.edition == Edition::M2 && block_expr {
@@ -162,7 +168,7 @@ impl Parser<'_> {
                 ExprKind::Call { .. } | ExprKind::Construct { .. } | ExprKind::Print { .. }
             );
             if call_statement {
-                return Ok(BlockItem::Statement(Stmt::Expr { expr }));
+                return Ok(BlockItem::Statement(Box::new(Stmt::Expr { expr })));
             }
             return Err(expression_statement(&expr));
         }
@@ -173,10 +179,10 @@ impl Parser<'_> {
         if self.peek().kind == TokenKind::Eof {
             return Err(self.value_tail_eof(&expr));
         }
-        if self.edition == Edition::M2 && (block_if || block_expr) {
+        if self.edition == Edition::M2 && (block_if || block_expr || block_match) {
             // Under M2 a block-like `if` or block expression used as a
             // statement needs no terminator; another statement follows it.
-            return Ok(BlockItem::Statement(Stmt::Expr { expr }));
+            return Ok(BlockItem::Statement(Box::new(Stmt::Expr { expr })));
         }
         Err(self.unexpected(Expected::alternative(
             "`;` after the statement or `}` to close the block",
@@ -276,15 +282,21 @@ impl Parser<'_> {
             TokenKind::Eof if !self.function_is_main => Err(self.return_type_eof()),
             _ => {
                 let token = self.peek().clone();
+                let m1_list = "`Int` or `Bool`";
+                let m2_list = "`Int`, `Bool`, a declared type or `Option<T>`";
+                let list = if self.edition == Edition::M2 {
+                    m2_list
+                } else {
+                    m1_list
+                };
                 Err(Diagnostic::new(
                     codes::E0201,
                     token.location,
-                    format!(
-                        "expected a type, `Int` or `Bool`, found {}",
-                        describe(&token.kind)
-                    ),
+                    format!("expected a type, {list}, found {}", describe(&token.kind)),
                     "the grammar of Reef does not allow this token here.",
-                    "write `Int` or `Bool` after `->`, or remove the whole `->` return type; `()` is written by omitting it.",
+                    format!(
+                        "write {list} after `->`, or remove the whole `->` return type; `()` is written by omitting it."
+                    ),
                 ))
             }
         }

@@ -345,6 +345,15 @@ fn define_main_wrapper(
         .map_err(|e| e.to_string())
 }
 
+/// Size in bytes of one inline aggregate value (`Record` or `Variant`).
+fn aggregate_size(ty: HType) -> Option<u32> {
+    match ty {
+        HType::Record(record) => Some(record.size),
+        HType::Variant(variant) => Some(variant.size),
+        HType::Int | HType::Bool | HType::Unit => None,
+    }
+}
+
 /// Builds the machine signature of a Reef function.
 ///
 /// Every Reef value travels as `i64`; a unit return has no return value, and
@@ -355,7 +364,7 @@ fn function_signature(function: &hir::Function) -> Signature {
     for _ in &function.param_types {
         signature.params.push(AbiParam::new(types::I64));
     }
-    if matches!(function.return_type, HType::Record(_)) {
+    if aggregate_size(function.return_type).is_some() {
         signature.params.push(AbiParam::new(types::I64));
     } else if function.return_type != HType::Unit {
         signature.returns.push(AbiParam::new(types::I64));
@@ -454,6 +463,19 @@ fn collect_expr(expr: &hir::Expr, called: &mut Vec<usize>) {
             }
         }
         hir::ExprKind::Field { base, .. } => collect_expr(base, called),
+        hir::ExprKind::VariantCase { payload, .. } => {
+            if let Some(payload) = payload {
+                collect_expr(payload, called);
+            }
+        }
+        hir::ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            collect_expr(scrutinee, called);
+            for arm in arms {
+                collect_block(&arm.body, called);
+            }
+        }
     }
 }
 
@@ -550,6 +572,19 @@ fn literals_in_expr(expr: &hir::Expr, literals: &mut Vec<Vec<u8>>) {
             }
         }
         hir::ExprKind::Field { base, .. } => literals_in_expr(base, literals),
+        hir::ExprKind::VariantCase { payload, .. } => {
+            if let Some(payload) = payload {
+                literals_in_expr(payload, literals);
+            }
+        }
+        hir::ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            literals_in_expr(scrutinee, literals);
+            for arm in arms {
+                literals_in_block(&arm.body, literals);
+            }
+        }
     }
 }
 
@@ -699,6 +734,19 @@ fn traps_in_expr(expr: &hir::Expr, file: &str, messages: &mut Vec<String>) {
             }
         }
         hir::ExprKind::Field { base, .. } => traps_in_expr(base, file, messages),
+        hir::ExprKind::VariantCase { payload, .. } => {
+            if let Some(payload) = payload {
+                traps_in_expr(payload, file, messages);
+            }
+        }
+        hir::ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            traps_in_expr(scrutinee, file, messages);
+            for arm in arms {
+                traps_in_block(&arm.body, file, messages);
+            }
+        }
     }
 }
 
@@ -776,6 +824,19 @@ fn mark_assigned_expr(expr: &hir::Expr, assigned: &mut [bool]) {
             }
         }
         hir::ExprKind::Field { base, .. } => mark_assigned_expr(base, assigned),
+        hir::ExprKind::VariantCase { payload, .. } => {
+            if let Some(payload) = payload {
+                mark_assigned_expr(payload, assigned);
+            }
+        }
+        hir::ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            mark_assigned_expr(scrutinee, assigned);
+            for arm in arms {
+                mark_assigned_block(&arm.body, assigned);
+            }
+        }
     }
 }
 
@@ -929,6 +990,19 @@ fn widest_print_expr(expr: &hir::Expr, widest: &mut usize) {
             }
         }
         hir::ExprKind::Field { base, .. } => widest_print_expr(base, widest),
+        hir::ExprKind::VariantCase { payload, .. } => {
+            if let Some(payload) = payload {
+                widest_print_expr(payload, widest);
+            }
+        }
+        hir::ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            widest_print_expr(scrutinee, widest);
+            for arm in arms {
+                widest_print_block(&arm.body, widest);
+            }
+        }
     }
 }
 
@@ -943,7 +1017,7 @@ fn print_line_width(args: &[hir::PrintArg]) -> usize {
                 HType::Int => PRINT_INT_WIDTH,
                 HType::Bool => PRINT_BOOL_WIDTH,
                 HType::Unit => 0,
-                HType::Record(_) => 0,
+                HType::Record(_) | HType::Variant(_) => 0,
             },
         };
         width = width.saturating_add(added);
@@ -1077,6 +1151,19 @@ fn widest_staging_expr(expr: &hir::Expr, widest: &mut usize) {
             }
         }
         hir::ExprKind::Field { base, .. } => widest_staging_expr(base, widest),
+        hir::ExprKind::VariantCase { payload, .. } => {
+            if let Some(payload) = payload {
+                widest_staging_expr(payload, widest);
+            }
+        }
+        hir::ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            widest_staging_expr(scrutinee, widest);
+            for arm in arms {
+                widest_staging_block(&arm.body, widest);
+            }
+        }
     }
 }
 
@@ -1333,13 +1420,10 @@ fn emit_function(
                 }
             }
         }
-        let return_record = match function.return_type {
-            HType::Record(record) => Some(RecordReturn {
-                size: record.size,
-                dest: param_values[declared_params],
-            }),
-            _ => None,
-        };
+        let return_record = aggregate_size(function.return_type).map(|size| RecordReturn {
+            size,
+            dest: param_values[declared_params],
+        });
         let temps = Temps {
             and_tmp: b.declare_var(types::I64),
             or_tmp: b.declare_var(types::I64),
@@ -1660,30 +1744,30 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         match statement {
             hir::Stmt::Let { slot, init } => {
                 let value = self.expr(init);
-                let value = match init.ty {
-                    HType::Record(record) => {
-                        // A record binding owns its own storage: copy the
+                let value = match aggregate_size(init.ty) {
+                    Some(size) => {
+                        // An aggregate binding owns its own storage: copy the
                         // initializer's bytes into a fresh slot and keep the
                         // address as the binding's value.
-                        let dest = self.record_slot(record);
-                        self.copy_bytes(dest, value, record.size);
+                        let dest = self.value_slot(size);
+                        self.copy_bytes(dest, value, size);
                         dest
                     }
-                    _ => value,
+                    None => value,
                 };
                 self.define_slot(*slot, value);
             }
             hir::Stmt::Assign { slot, value } => {
                 let checked = self.expr(value);
-                match value.ty {
-                    HType::Record(record) => {
-                        // Assigning a record replaces the bytes in the
+                match aggregate_size(value.ty) {
+                    Some(size) => {
+                        // Assigning an aggregate replaces the bytes in the
                         // binding's own storage, so other bindings copied
                         // from it keep their values.
                         let dest = self.read_slot(*slot);
-                        self.copy_bytes(dest, checked, record.size);
+                        self.copy_bytes(dest, checked, size);
                     }
-                    _ => self.define_slot(*slot, checked),
+                    None => self.define_slot(*slot, checked),
                 }
             }
             hir::Stmt::If {
@@ -1833,6 +1917,16 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
             hir::ExprKind::Block(block) => self.block_expression(block),
             hir::ExprKind::Construct { record, args } => self.construct(record, args),
             hir::ExprKind::Field { base, offset } => self.field(base, *offset, expr.ty),
+            hir::ExprKind::VariantCase {
+                variant,
+                tag,
+                payload,
+            } => self.construct_variant(variant, *tag, payload.as_deref()),
+            hir::ExprKind::Match {
+                scrutinee,
+                arms,
+                completes,
+            } => self.match_expression(scrutinee, arms, *completes, expr.ty),
         }
     }
 
@@ -1844,10 +1938,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         for arg in args {
             values.push(self.expr(arg));
         }
-        let dest = match ty {
-            HType::Record(record) => Some(self.record_slot(record)),
-            _ => None,
-        };
+        let dest = aggregate_size(ty).map(|size| self.value_slot(size));
         if let Some(dest) = dest {
             values.push(dest);
         }
@@ -1883,12 +1974,12 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
         let dest = self.record_slot(record);
         for (field, value) in record.fields.iter().zip(values.iter()) {
-            match field.ty {
-                HType::Record(inner) => {
+            match aggregate_size(field.ty) {
+                Some(size) => {
                     let field_dest = self.record_address(dest, field.offset);
-                    self.copy_bytes(field_dest, *value, inner.size);
+                    self.copy_bytes(field_dest, *value, size);
                 }
-                _ => {
+                None => {
                     self.b
                         .ins()
                         .store(MemFlagsData::trusted(), *value, dest, field.offset as i32);
@@ -1902,8 +1993,11 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     /// of a nested record field.
     fn field(&mut self, base: &hir::Expr, offset: u32, ty: HType) -> Value {
         let base_ptr = self.expr(base);
-        match ty {
-            HType::Record(_) => self.record_address(base_ptr, offset),
+        if self.terminated {
+            self.ensure_open();
+        }
+        match aggregate_size(ty) {
+            Some(_) => self.record_address(base_ptr, offset),
             _ => self
                 .b
                 .ins()
@@ -1914,9 +2008,15 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
     /// Creates a stack slot for one record value, aligned to 8 bytes, and
     /// returns its address as an `I64` pointer.
     fn record_slot(&mut self, record: &'static RecordType) -> Value {
+        self.value_slot(record.size)
+    }
+
+    /// Creates a stack slot of `size` bytes aligned to 8 bytes, returning its
+    /// address as an `I64` pointer.
+    fn value_slot(&mut self, size: u32) -> Value {
         let slot = self.b.create_sized_stack_slot(StackSlotData::new(
             StackSlotKind::ExplicitSlot,
-            record.size,
+            size.max(8),
             3,
         ));
         self.b.ins().stack_addr(types::I64, slot, 0i32)
@@ -2276,7 +2376,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                             }
                             self.print_int(base, value);
                         }
-                        HType::Unit | HType::Record(_) => {}
+                        HType::Unit | HType::Record(_) | HType::Variant(_) => {}
                     }
                 }
             }
@@ -2535,6 +2635,202 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         let below = self.b.ins().icmp(IntCC::SignedLessThan, idx, twenty_four);
         self.brif(below, copy_block, done_block);
         self.enter(done_block);
+    }
+}
+
+impl FunctionGen<'_, '_> {
+    /// Emits a variant or `Option` construction: tag word at offset 0, then
+    /// payload at offset 8 (inactive payload bytes zeroed first).
+    fn construct_variant(
+        &mut self,
+        variant: &'static crate::hir::VariantType,
+        tag: u32,
+        payload: Option<&hir::Expr>,
+    ) -> Value {
+        let value = payload.map(|expr| self.expr(expr));
+        if self.terminated {
+            self.ensure_open();
+        }
+        let dest = self.value_slot(variant.size);
+        let tag_val = self.iconst(i64::from(tag));
+        self.b
+            .ins()
+            .store(MemFlagsData::trusted(), tag_val, dest, 0i32);
+        if variant.size > 8 {
+            self.zero_bytes(dest, variant.size - 8);
+        }
+        if let Some(value) = value {
+            let payload_ty = variant
+                .case_by_tag(tag)
+                .and_then(|case| case.payload)
+                .unwrap_or(HType::Int);
+            if let Some(size) = aggregate_size(payload_ty) {
+                let field_dest = self.record_address(dest, 8);
+                self.copy_bytes(field_dest, value, size);
+            } else {
+                self.b
+                    .ins()
+                    .store(MemFlagsData::trusted(), value, dest, 8i32);
+            }
+        }
+        dest
+    }
+
+    /// Zeroes the payload area (after the 8-byte tag) of `size - 8` bytes at
+    /// `base` in 8-byte words.
+    fn zero_bytes(&mut self, base: Value, bytes: u32) {
+        let zero = self.iconst(0);
+        let mut offset = 0u32;
+        while offset < bytes {
+            let addr = self.record_address(base, offset + 8);
+            self.b
+                .ins()
+                .store(MemFlagsData::trusted(), zero, addr, 0i32);
+            offset += 8;
+        }
+    }
+
+    /// Emits a checked `match` expression: the scrutinee is evaluated once,
+    /// its tag (or `Bool`/`Int` value) branches to the matching arm block, and
+    /// continuing arms join into `join_block`.
+    fn match_expression(
+        &mut self,
+        scrutinee: &hir::Expr,
+        arms: &[hir::MatchArm],
+        completes: bool,
+        ty: HType,
+    ) -> Value {
+        let scrutinee_val = self.expr(scrutinee);
+        if self.terminated {
+            self.ensure_open();
+        }
+        let is_variant = matches!(scrutinee.ty, HType::Variant(_));
+        let discriminant = if is_variant {
+            self.b
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), scrutinee_val, 0i32)
+        } else {
+            scrutinee_val
+        };
+        let result_slot: Option<Value> = aggregate_size(ty).map(|size| self.value_slot(size));
+        let join_block = self.b.create_block();
+        let wants_value = ty != HType::Unit && result_slot.is_none() && completes;
+        if wants_value {
+            self.b.append_block_param(join_block, types::I64);
+        }
+
+        let n = arms.len();
+        let chain_blocks: Vec<Block> = (0..n).map(|_| self.b.create_block()).collect();
+        let body_blocks: Vec<Block> = (0..n).map(|_| self.b.create_block()).collect();
+
+        // Jump into the comparison chain from the scrutinee block.
+        if let Some(&first) = chain_blocks.first() {
+            self.jump(first);
+        }
+        for index in 0..n {
+            self.enter(chain_blocks[index]);
+            let is_last = index + 1 == n;
+            match arms[index].selector {
+                hir::MatchSelector::Wildcard => {
+                    self.jump(body_blocks[index]);
+                }
+                selector => {
+                    if is_last {
+                        // Exhaustiveness guarantees the last arm matches every
+                        // remaining value, so no extra comparison is needed.
+                        self.jump(body_blocks[index]);
+                    } else {
+                        let target_value = match selector {
+                            hir::MatchSelector::Tag(tag) => i64::from(tag),
+                            hir::MatchSelector::Bool(b) => i64::from(u8::from(b)),
+                            hir::MatchSelector::Int(v) => v,
+                            hir::MatchSelector::Wildcard => 0,
+                        };
+                        let constant = self.iconst(target_value);
+                        let eq = self.b.ins().icmp(IntCC::Equal, discriminant, constant);
+                        self.brif(eq, body_blocks[index], chain_blocks[index + 1]);
+                    }
+                }
+            }
+        }
+
+        for index in 0..n {
+            self.enter(body_blocks[index]);
+            self.emit_match_arm(&arms[index], scrutinee_val, result_slot, join_block, ty);
+        }
+
+        if !completes {
+            // Every arm left the function or loop: nothing joins.
+            self.ensure_open();
+            return self.iconst(0);
+        }
+        self.enter(join_block);
+        if let Some(slot) = result_slot {
+            return slot;
+        }
+        if wants_value {
+            self.b.block_params(join_block)[0]
+        } else {
+            self.iconst(0)
+        }
+    }
+
+    /// Emits one arm of a `match`: binds the payload local (pointing at the
+    /// payload bytes inside the scrutinee storage at offset 8), emits the arm
+    /// statements and tail, and joins the tail value.
+    fn emit_match_arm(
+        &mut self,
+        arm: &hir::MatchArm,
+        scrutinee_addr: Value,
+        result_slot: Option<Value>,
+        join_block: Block,
+        ty: HType,
+    ) {
+        if let Some((slot, binding_ty)) = arm.binding {
+            let payload_addr = self.record_address(scrutinee_addr, 8);
+            let bound_value = match aggregate_size(binding_ty) {
+                Some(_) => payload_addr,
+                None => self
+                    .b
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), payload_addr, 0i32),
+            };
+            self.define_slot(slot, bound_value);
+        }
+        for statement in &arm.body.statements {
+            self.statement(statement);
+        }
+        if self.terminated {
+            return;
+        }
+        if let Some(tail) = &arm.body.tail {
+            let tail_value = self.expr(tail);
+            if self.terminated {
+                return;
+            }
+            if let Some(slot) = result_slot
+                && let Some(size) = aggregate_size(ty)
+            {
+                self.copy_bytes(slot, tail_value, size);
+                self.jump(join_block);
+                return;
+            }
+            if ty != HType::Unit {
+                self.b
+                    .ins()
+                    .jump(join_block, &[BlockArg::Value(tail_value)]);
+                self.terminated = true;
+                return;
+            }
+        }
+        if ty == HType::Unit || result_slot.is_some() {
+            self.jump(join_block);
+        } else {
+            // A completing arm without a tail in a value match only happens
+            // when its statements terminated on unreachable paths.
+            self.b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+            self.terminated = true;
+        }
     }
 }
 

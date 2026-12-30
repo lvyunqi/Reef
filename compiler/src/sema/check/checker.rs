@@ -243,6 +243,9 @@ impl Checker<'_> {
             if let Some(record) = self.records.get(name) {
                 return Err(record_as_value(name_loc, record));
             }
+            if let Some(variant) = self.records.variant(name) {
+                return Err(variant_as_value(name_loc, variant));
+            }
             return Err(if self.names.contains_key(name) {
                 function_as_assignment_target(name_loc, name)
             } else {
@@ -879,7 +882,7 @@ impl Checker<'_> {
                         arg,
                     ));
                 }
-                HType::Record(_) => {
+                HType::Record(_) | HType::Variant(_) => {
                     return Err(print_argument_type(value.location, value.ty));
                 }
             }
@@ -925,6 +928,26 @@ impl Checker<'_> {
                     .find(|field| field.name == name.as_str())
                     .map(|field| field.ty)
             }
+            ExprKind::Case {
+                qualifier, value, ..
+            } => {
+                let variant = match qualifier.as_deref() {
+                    Some("Option") => {
+                        let inner = match value {
+                            Some(inner_expr) => self.probe_type(inner_expr)?,
+                            None => match required_type(self.context)? {
+                                HType::Variant(v) if v.builtin => v.case("Some")?.payload?,
+                                _ => return None,
+                            },
+                        };
+                        self.records.option(inner)
+                    }
+                    Some(name) => self.records.variant(name)?,
+                    None => return None,
+                };
+                Some(HType::Variant(variant))
+            }
+            ExprKind::Match { .. } => None,
         }
     }
 
@@ -951,7 +974,7 @@ impl Checker<'_> {
         let replacement = match wanted {
             HType::Int => "an `Int` expression",
             HType::Bool => "a `Bool` expression such as `0 < 1`",
-            HType::Unit | HType::Record(_) => return,
+            HType::Unit | HType::Record(_) | HType::Variant(_) => return,
         };
         diagnostic.push_help(&format!(
             "replace the other operand of the enclosing operator with {replacement}"
@@ -1030,6 +1053,9 @@ impl Checker<'_> {
                     return Err(missing_fields(close_loc, record, record.fields));
                 }
                 return Err(positional_record(&args[0].location, record));
+            }
+            if let Some(variant) = self.records.variant(name) {
+                return Err(variant_as_value(callee_loc, variant));
             }
             return Err(if let Some(binding) = self.lookup(name) {
                 variable_called_as_function(callee_loc, name, binding.ty, self.context)
@@ -1211,6 +1237,31 @@ impl Checker<'_> {
                 name,
                 name_loc,
             } => self.check_field(location, base, name, name_loc),
+            ExprKind::Case {
+                qualifier,
+                qualifier_loc,
+                case,
+                case_loc,
+                value,
+                parenthesised,
+                open_loc,
+                ..
+            } => self.check_case(CaseSite {
+                location,
+                qualifier: qualifier.as_deref(),
+                qualifier_loc: *qualifier_loc,
+                case,
+                case_loc: *case_loc,
+                value: value.as_deref(),
+                parenthesised: *parenthesised,
+                open_loc: *open_loc,
+            }),
+            ExprKind::Match {
+                scrutinee,
+                kw_loc,
+                arms,
+                close_loc,
+            } => self.check_match(location, scrutinee, kw_loc, arms, close_loc),
             ExprKind::Print { kw_loc, args } => self.infer_print(kw_loc, args),
             ExprKind::Unary {
                 op,
@@ -1367,6 +1418,9 @@ impl Checker<'_> {
         }
         if let Some(record) = self.records.get(name) {
             return Err(record_as_value(name_loc, record));
+        }
+        if let Some(variant) = self.records.variant(name) {
+            return Err(variant_as_value(name_loc, variant));
         }
         Err(undefined_variable(name_loc, name, self.context))
     }
@@ -1703,4 +1757,646 @@ impl Checker<'_> {
         self.pop_scope();
         Ok(hir::Block { statements, tail })
     }
+}
+
+type ArmPayloadBinding = (String, HType, Location);
+type PlannedBinding = Option<ArmPayloadBinding>;
+type PlannedPattern = (hir::MatchSelector, PlannedBinding);
+
+/// Locations and AST pieces of one case constructor expression.
+struct CaseSite<'a> {
+    location: Location,
+    qualifier: Option<&'a str>,
+    qualifier_loc: Location,
+    case: &'a str,
+    case_loc: Location,
+    value: Option<&'a ast::Expr>,
+    parenthesised: bool,
+    open_loc: Option<Location>,
+}
+
+impl Checker<'_> {
+    /// Checks a case constructor `Variant::Case` / `Variant::Case(v)` or
+    /// `Option::None` / `Option::Some(v)` (M2 edition).
+    fn check_case(&mut self, site: CaseSite<'_>) -> Result<hir::Expr, Diagnostic> {
+        let Some(qualifier) = site.qualifier else {
+            // Unqualified cases are not produced by the parser today; keep a
+            // deterministic diagnostic if called programmatically.
+            return Err(unknown_callee(&site.case_loc, site.case, self.context));
+        };
+        if qualifier == "Option" {
+            return self.check_option_case(site);
+        }
+        let variant = if let Some(variant) = self.records.variant(qualifier) {
+            variant
+        } else {
+            return Err(case_path_error(&site.qualifier_loc, qualifier));
+        };
+        let Some(case) = variant.case(site.case) else {
+            return Err(unknown_case(&site.case_loc, variant.name, site.case, true));
+        };
+        let payload = self.check_case_payload_shape(
+            site.value,
+            site.parenthesised,
+            site.location,
+            site.open_loc,
+            variant,
+            case,
+        )?;
+        Ok(hir::Expr {
+            kind: hir::ExprKind::VariantCase {
+                variant,
+                tag: case.tag,
+                payload: payload.map(Box::new),
+            },
+            ty: HType::Variant(variant),
+            location: site.location,
+        })
+    }
+
+    fn check_option_case(&mut self, site: CaseSite<'_>) -> Result<hir::Expr, Diagnostic> {
+        // Resolve `Option<T>`: `Some(v)` infers T from v when unannotated (or
+        // uses the expected Option<T>'s T when present); `None` requires an
+        // expected Option<T>.
+        let expected_option: Option<HType> = match required_type(self.context) {
+            Some(h @ HType::Variant(v)) if v.builtin => Some(h),
+            _ => None,
+        };
+        if site.case != "None" && site.case != "Some" {
+            return Err(unknown_case(&site.case_loc, "Option", site.case, true));
+        }
+        if site.case == "None" {
+            let inner = match expected_option {
+                Some(HType::Variant(v)) => v
+                    .case("Some")
+                    .and_then(|case| case.payload)
+                    .unwrap_or(HType::Int),
+                _ => return Err(unresolved_option_type(&site.location, "None")),
+            };
+            let variant = self.records.option_checked(inner, site.location)?;
+            let case = variant.case("None").expect("Option has None");
+            let payload = self.check_case_payload_shape(
+                site.value,
+                site.parenthesised,
+                site.location,
+                site.open_loc,
+                variant,
+                case,
+            )?;
+            return Ok(hir::Expr {
+                kind: hir::ExprKind::VariantCase {
+                    variant,
+                    tag: 0,
+                    payload: payload.map(Box::new),
+                },
+                ty: HType::Variant(variant),
+                location: site.location,
+            });
+        }
+
+        // `Some`: check payload against inner type when known from context,
+        // otherwise infer from the payload itself (which must be non-unit).
+        if site.value.is_none() {
+            if expected_option.is_some() {
+                let inner = expected_option
+                    .and_then(|ty| match ty {
+                        HType::Variant(v) => v.case("Some").and_then(|case| case.payload),
+                        _ => None,
+                    })
+                    .unwrap_or(HType::Int);
+                let variant = self.records.option_checked(inner, site.location)?;
+                let case = variant.case("Some").expect("Option has Some");
+                return Err(case_payload_shape(&site.location, variant, case, false));
+            }
+            return Err(unresolved_option_type(&site.location, "Some"));
+        }
+        let value_ast = site.value.expect("checked above");
+        let inner_ty: Option<HType> = expected_option.and_then(|ty| match ty {
+            HType::Variant(v) => v.case("Some").and_then(|case| case.payload),
+            _ => None,
+        });
+        let value_hir = match inner_ty {
+            Some(expected_inner) => {
+                let checked = self.expected(value_ast, expected_inner)?;
+                if checked.ty != expected_inner {
+                    return Err(type_mismatch(checked.location, expected_inner, checked.ty));
+                }
+                checked
+            }
+            None => {
+                let checked = self.value(value_ast)?;
+                if checked.ty == HType::Unit {
+                    return Err(unit_where_value_for_init(checked.location, value_ast));
+                }
+                checked
+            }
+        };
+        let variant = self.records.option_checked(value_hir.ty, site.location)?;
+        Ok(hir::Expr {
+            kind: hir::ExprKind::VariantCase {
+                variant,
+                tag: 1,
+                payload: Some(Box::new(value_hir)),
+            },
+            ty: HType::Variant(variant),
+            location: site.location,
+        })
+    }
+
+    /// Checks the one-payload or zero-payload shape of a case constructor
+    /// (or a `Some`/`None` when built through a known variant).
+    fn check_case_payload_shape(
+        &mut self,
+        value: Option<&ast::Expr>,
+        parenthesised: bool,
+        location: Location,
+        open_loc: Option<Location>,
+        variant: &'static crate::hir::VariantType,
+        case: &'static crate::hir::VariantCase,
+    ) -> Result<Option<hir::Expr>, Diagnostic> {
+        match (case.payload, value) {
+            (None, Some(inner)) => {
+                // Evaluate/typecheck nothing unnecessary: report surplus `()`
+                // or surplus argument at the opening `(` (or expression).
+                let at = open_loc.unwrap_or(inner.location);
+                Err(case_payload_shape(&at, variant, case, true))
+            }
+            (None, None) if parenthesised => {
+                let at = open_loc.unwrap_or(location);
+                Err(case_payload_shape(&at, variant, case, true))
+            }
+            (None, None) => Ok(None),
+            (Some(_), None) => {
+                let at = open_loc.unwrap_or(location);
+                Err(case_payload_shape(&at, variant, case, false))
+            }
+            (Some(expected), Some(inner)) => {
+                let wanted = expected;
+                let checked = self.expected(inner, wanted)?;
+                if checked.ty != wanted {
+                    return Err(type_mismatch(checked.location, wanted, checked.ty));
+                }
+                Ok(Some(checked))
+            }
+        }
+    }
+
+    /// Checks a `match` expression (M2 edition, `docs/design/m2/language.md`):
+    ///
+    /// 1. scrutinee checked once;
+    /// 2. patterns validated in written order and coverage checked
+    ///    (reporting at `match` / later pattern);
+    /// 3. only after coverage succeeds, arm bodies checked in written
+    ///    order with typed joins.
+    fn plan_match_patterns(
+        &self,
+        scrutinee_ty: HType,
+        arms: &[ast::MatchArm],
+        scrutinee_hir: &hir::Expr,
+        kw_loc: &Location,
+    ) -> Result<Vec<PlannedPattern>, Diagnostic> {
+        let mut seen_cases: Vec<u32> = Vec::new();
+        let mut seen_ints: Vec<i64> = Vec::new();
+        let mut seen_bools: Vec<bool> = Vec::new();
+        let mut wildcard_seen = false;
+        let mut planned = Vec::with_capacity(arms.len());
+        for arm in arms {
+            let p = &arm.pattern;
+            match scrutinee_ty {
+                HType::Variant(variant) => {
+                    if let PatternKind::Wildcard = p.kind {
+                        return Err(wildcard_on_closed(&p.location, scrutinee_ty));
+                    }
+                    let selector = plan_variant_pattern(variant, scrutinee_ty, p, &seen_cases)?;
+                    if let hir::MatchSelector::Tag(tag) = selector.0 {
+                        seen_cases.push(tag);
+                    }
+                    planned.push(selector);
+                }
+                HType::Bool => {
+                    if matches!(p.kind, PatternKind::Wildcard) {
+                        return Err(wildcard_on_closed(&p.location, scrutinee_ty));
+                    }
+                    let PatternKind::Bool(value) = p.kind else {
+                        return Err(pattern_type_mismatch(
+                            &p.location,
+                            scrutinee_ty,
+                            &pattern_description(&p.kind),
+                        ));
+                    };
+                    if seen_bools.contains(&value) {
+                        return Err(redundant_arm(
+                            &p.location,
+                            if value { "`true`" } else { "`false`" },
+                        ));
+                    }
+                    seen_bools.push(value);
+                    planned.push((hir::MatchSelector::Bool(value), None));
+                }
+                HType::Int => match p.kind {
+                    PatternKind::Wildcard => {
+                        if wildcard_seen {
+                            return Err(unreachable_arm(&p.location));
+                        }
+                        wildcard_seen = true;
+                        planned.push((hir::MatchSelector::Wildcard, None));
+                    }
+                    PatternKind::Int(value) => {
+                        if wildcard_seen {
+                            return Err(unreachable_arm(&p.location));
+                        }
+                        if seen_ints.contains(&value) {
+                            return Err(redundant_arm(&p.location, &format!("integer `{value}`")));
+                        }
+                        seen_ints.push(value);
+                        planned.push((hir::MatchSelector::Int(value), None));
+                    }
+                    _ => {
+                        return Err(pattern_type_mismatch(
+                            &p.location,
+                            scrutinee_ty,
+                            &pattern_description(&p.kind),
+                        ));
+                    }
+                },
+                HType::Unit | HType::Record(_) => {
+                    return Err(invalid_match_target(&scrutinee_hir.location, scrutinee_ty));
+                }
+            }
+        }
+        let gaps = missing_gaps(scrutinee_ty, &seen_cases, &seen_bools, wildcard_seen);
+        if !gaps.names.is_empty() {
+            return Err(non_exhaustive_match(kw_loc, scrutinee_ty, &gaps));
+        }
+        Ok(planned)
+    }
+
+    fn check_match(
+        &mut self,
+        location: Location,
+        scrutinee: &ast::Expr,
+        kw_loc: &Location,
+        arms: &[ast::MatchArm],
+        _close_loc: &Location,
+    ) -> Result<hir::Expr, Diagnostic> {
+        // Check scrutinee in a value position; print gets its own E1111.
+        let scrutinee_hir = self.value(scrutinee)?;
+        let scrutinee_ty = scrutinee_hir.ty;
+        let subject_kind = match scrutinee_ty {
+            HType::Int | HType::Bool | HType::Variant(_) => 0,
+            HType::Unit | HType::Record(_) => 1,
+        };
+        if subject_kind == 1 {
+            return Err(invalid_match_target(&scrutinee_hir.location, scrutinee_ty));
+        }
+
+        // Pass 1: validate patterns in written order and check coverage
+        // before any arm body is checked.
+        let planned = self.plan_match_patterns(scrutinee_ty, arms, &scrutinee_hir, kw_loc)?;
+
+        // Pass 2: coverage succeeded. Check arm bodies in written order.
+        let statement_like = matches!(
+            self.context,
+            Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
+        );
+        if statement_like {
+            let mut checked_arms = Vec::with_capacity(arms.len());
+            for (index, arm) in arms.iter().enumerate() {
+                checked_arms.push(self.match_arm_body(
+                    arm,
+                    planned[index].0,
+                    &planned[index].1,
+                    None,
+                    true,
+                    true,
+                )?);
+            }
+            let completes =
+                expr_completes(scrutinee) && arms.iter().any(|arm| block_completes(&arm.body));
+            return Ok(hir::Expr {
+                kind: hir::ExprKind::Match {
+                    scrutinee: Box::new(scrutinee_hir),
+                    arms: checked_arms,
+                    completes,
+                },
+                ty: HType::Unit,
+                location,
+            });
+        }
+
+        let wanted = required_type(self.context);
+        let change_others = wanted.is_none();
+        let mut arm_ty = wanted;
+        let mut checked_arms = Vec::with_capacity(arms.len());
+        for (index, arm) in arms.iter().enumerate() {
+            let selector = planned[index].0;
+            let completing = block_completes(&arm.body);
+            let hir_arm = self.match_arm_body(
+                arm,
+                selector,
+                &planned[index].1,
+                arm_ty,
+                false,
+                change_others,
+            )?;
+            if completing && arm_ty.is_none() {
+                arm_ty = hir_arm.body.tail.as_ref().map(|tail| tail.ty);
+            }
+            checked_arms.push(hir_arm);
+        }
+        let completes =
+            expr_completes(scrutinee) && arms.iter().any(|arm| block_completes(&arm.body));
+        let ty = arm_ty.unwrap_or_else(|| self.fallback_value_type());
+        Ok(hir::Expr {
+            kind: hir::ExprKind::Match {
+                scrutinee: Box::new(scrutinee_hir),
+                arms: checked_arms,
+                completes,
+            },
+            ty,
+            location,
+        })
+    }
+
+    fn match_arm_body(
+        &mut self,
+        arm: &ast::MatchArm,
+        selector: hir::MatchSelector,
+        binding: &PlannedBinding,
+        arm_ty: Option<HType>,
+        statement_like: bool,
+        change_others: bool,
+    ) -> Result<hir::MatchArm, Diagnostic> {
+        let body = &arm.body;
+        if statement_like || !block_completes(body) {
+            self.push_scope();
+            let slot_binding = self.bind_arm_payload(binding);
+            let checked = self.discard_block_without_new_scope(body)?;
+            self.pop_scope();
+            return Ok(hir::MatchArm {
+                selector,
+                binding: slot_binding,
+                body: checked,
+            });
+        }
+        self.push_scope();
+        let slot_binding = self.bind_arm_payload(binding);
+        let mut statements = Vec::with_capacity(body.statements.len());
+        for statement in &body.statements {
+            statements.push(self.statement(statement)?);
+        }
+        let tail = match (&body.tail, arm_ty) {
+            (Some(tail), Some(expected)) => {
+                let checked = self.infer_in(tail, Context::Expected(expected))?;
+                if checked.ty == HType::Unit {
+                    self.pop_scope();
+                    return Err(branch_unit_value(checked.location, Some(expected)));
+                }
+                if checked.ty != expected {
+                    self.pop_scope();
+                    return Err(match_branch_type_mismatch(
+                        &checked.location,
+                        expected,
+                        checked.ty,
+                        change_others,
+                    ));
+                }
+                Some(checked)
+            }
+            (Some(tail), None) => {
+                let checked = self.value_in(tail, Context::Value)?;
+                if checked.ty == HType::Unit {
+                    self.pop_scope();
+                    return Err(branch_unit_value(checked.location, None));
+                }
+                Some(checked)
+            }
+            (None, _) => {
+                self.pop_scope();
+                return Err(branch_unit_value(body.location, arm_ty));
+            }
+        };
+        self.pop_scope();
+        Ok(hir::MatchArm {
+            selector,
+            binding: slot_binding,
+            body: hir::Block { statements, tail },
+        })
+    }
+
+    fn discard_block_without_new_scope(
+        &mut self,
+        block: &ast::Block,
+    ) -> Result<hir::Block, Diagnostic> {
+        let mut statements = Vec::with_capacity(block.statements.len());
+        for statement in &block.statements {
+            statements.push(self.statement(statement)?);
+        }
+        let tail = match &block.tail {
+            Some(tail) => Some(self.discarded(tail)?),
+            None => None,
+        };
+        Ok(hir::Block { statements, tail })
+    }
+
+    /// Introduces the payload binding of a match arm into the current scope,
+    /// allocating a fresh slot and BindingId and recording the Declare use.
+    fn bind_arm_payload(&mut self, binding: &PlannedBinding) -> Option<(u32, HType)> {
+        let (name, ty, loc) = binding.as_ref()?;
+        let slot = self.allocate_slot();
+        let id = self.allocate_binding();
+        self.record_use(id, hir::BindingUseKind::Declare, *loc);
+        self.bind(
+            name.clone(),
+            Binding {
+                ty: *ty,
+                slot,
+                id,
+                mutable: false,
+                parameter: false,
+            },
+        );
+        Some((slot, *ty))
+    }
+}
+
+/// Human-readable description of a pattern for E1122 messages.
+fn pattern_description(kind: &PatternKind) -> String {
+    match kind {
+        PatternKind::Bool(true) => "`true`".to_string(),
+        PatternKind::Bool(false) => "`false`".to_string(),
+        PatternKind::Int(value) => format!("integer `{value}`"),
+        PatternKind::Wildcard => "wildcard `_`".to_string(),
+        PatternKind::Case {
+            qualifier, case, ..
+        } => match qualifier {
+            Some(q) => format!("case pattern `{q}::{case}`"),
+            None => format!("case pattern `{case}`"),
+        },
+    }
+}
+
+/// Sample binding name for a missing payload pattern in the E1124 help.
+fn pattern_sample_name(ty: HType) -> &'static str {
+    match ty {
+        HType::Int => "n",
+        HType::Bool => "flag",
+        _ => "value",
+    }
+}
+
+/// Validates one case pattern against variant `variant` and returns its
+/// selector and optional binding (pushing coverage in the caller).
+fn plan_variant_pattern(
+    variant: &'static crate::hir::VariantType,
+    scrutinee_ty: HType,
+    p: &ast::Pattern,
+    seen_cases: &[u32],
+) -> Result<PlannedPattern, Diagnostic> {
+    let PatternKind::Case {
+        qualifier,
+        case,
+        case_loc,
+        binding,
+        parenthesised,
+        close_loc,
+        ..
+    } = &p.kind
+    else {
+        return Err(pattern_type_mismatch(
+            &p.location,
+            scrutinee_ty,
+            &pattern_description(&p.kind),
+        ));
+    };
+    let matches_qualifier = match qualifier.as_deref() {
+        Some(name) if variant.builtin => name == "Option",
+        Some(name) => name == variant.name,
+        None => variant.builtin,
+    };
+    if !matches_qualifier {
+        return Err(pattern_type_mismatch(
+            &p.location,
+            scrutinee_ty,
+            &pattern_description(&p.kind),
+        ));
+    }
+    let Some(case_decl) = variant.case(case) else {
+        return Err(unknown_case(case_loc, variant.name, case, true));
+    };
+    check_pattern_binding_shape(
+        p.location,
+        close_loc,
+        *parenthesised,
+        binding,
+        variant,
+        case_decl,
+    )?;
+    if seen_cases.contains(&case_decl.tag) {
+        return Err(redundant_arm(&p.location, &format!("case `{case}`")));
+    }
+    let binding_info = binding
+        .as_ref()
+        .and_then(|(bname, bloc)| case_decl.payload.map(|ty| (bname.clone(), ty, *bloc)));
+    Ok((hir::MatchSelector::Tag(case_decl.tag), binding_info))
+}
+
+/// Checks payload binding presence, surplus parentheses and `_` names of a
+/// case pattern (E1127).
+fn check_pattern_binding_shape(
+    pattern_loc: Location,
+    close_loc: &Option<Location>,
+    parenthesised: bool,
+    binding: &Option<(String, Location)>,
+    variant: &'static crate::hir::VariantType,
+    case_decl: &'static crate::hir::VariantCase,
+) -> Result<(), Diagnostic> {
+    if let Some((bname, bloc)) = binding
+        && bname == "_"
+    {
+        return Err(pattern_payload_shape(
+            bloc,
+            variant.name,
+            case_decl,
+            "underscore",
+        ));
+    }
+    match (case_decl.payload, binding, parenthesised) {
+        (None, None, true) => {
+            let at = close_loc.unwrap_or(pattern_loc);
+            Err(pattern_payload_shape(
+                &at,
+                variant.name,
+                case_decl,
+                "surplus",
+            ))
+        }
+        (None, Some((_, bloc)), _) => Err(pattern_payload_shape(
+            bloc,
+            variant.name,
+            case_decl,
+            "surplus",
+        )),
+        (Some(_), None, _) => {
+            let at = close_loc.unwrap_or(pattern_loc);
+            Err(pattern_payload_shape(
+                &at,
+                variant.name,
+                case_decl,
+                "missing",
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Returns the missing case / `Bool` names and a sample pattern for the
+/// first missing item for an E1124 diagnostic.
+fn missing_gaps(
+    scrutinee_ty: HType,
+    seen_cases: &[u32],
+    seen_bools: &[bool],
+    wildcard_seen: bool,
+) -> MatchGaps {
+    let mut names: Vec<String> = Vec::new();
+    let mut sample = String::new();
+    match scrutinee_ty {
+        HType::Variant(variant) => {
+            let qualifier = if variant.builtin {
+                "Option"
+            } else {
+                variant.name
+            };
+            for case in variant.cases {
+                if !seen_cases.contains(&case.tag) {
+                    let pattern = match case.payload {
+                        Some(inner) => {
+                            format!("{qualifier}::{}({})", case.name, pattern_sample_name(inner))
+                        }
+                        None => format!("{qualifier}::{}", case.name),
+                    };
+                    if names.is_empty() {
+                        sample = pattern;
+                    }
+                    names.push(case.name.to_string());
+                }
+            }
+        }
+        HType::Bool => {
+            for (value, label) in [(false, "false"), (true, "true")] {
+                if !seen_bools.contains(&value) {
+                    if names.is_empty() {
+                        sample = label.to_string();
+                    }
+                    names.push(label.to_string());
+                }
+            }
+        }
+        HType::Int if !wildcard_seen => {
+            sample = "_".to_string();
+            names.push("_".to_string());
+        }
+        HType::Unit | HType::Int | HType::Record(_) => {}
+    }
+    MatchGaps { names, sample }
 }

@@ -92,6 +92,28 @@ fn show(expr: &Expr) -> String {
             format!("{name}({})", shown.join(","))
         }
         ExprKind::Field { base, name, .. } => format!("{}.{}", show(base), name),
+        ExprKind::Case {
+            qualifier,
+            case,
+            value,
+            ..
+        } => {
+            let q = qualifier.as_deref().unwrap_or("");
+            let sep = if q.is_empty() { "" } else { "::" };
+            match value {
+                Some(inner) => format!("{q}{sep}{case}({})", show(inner)),
+                None => format!("{q}{sep}{case}"),
+            }
+        }
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            let shown: Vec<String> = arms
+                .iter()
+                .map(|arm| format!("{} => {{}}", show_tail(&arm.body)))
+                .collect();
+            format!("match {} {{ {} }}", show(scrutinee), shown.join(", "))
+        }
     }
 }
 
@@ -5643,4 +5665,109 @@ fn m2_edition_parses_record_construction_and_fields() {
     let d = parse_err("fn main() { let p = Point(x: 1); }");
     assert_eq!(d.code, codes::E0201);
     assert_eq!(d.location, Location::new(1, 28));
+}
+
+// M2 step 06: `variant` declarations, `::` case constructors, `Option<T>`
+// annotations and `match` expressions parse under M2; `variant` and `match`
+// are reserved in M2 only, and M1 rejects every new token form.
+#[test]
+fn m2_edition_parses_variants_options_and_match() {
+    let source = "variant Color { Red, Green, Blue(Int), }\nfn pick(o: Option<Int>) -> Int {\n    match o {\n        Option::Some(n) => { n },\n        Option::None => { 0 },\n    }\n}\nfn main() { let c = Color::Blue(3); }\n";
+    let program = parse_m2(source).expect("M2 should parse variants and match");
+    assert_eq!(program.variants.len(), 1);
+    let v = &program.variants[0];
+    assert_eq!(v.name, "Color");
+    assert_eq!(v.cases.len(), 3);
+    assert_eq!(v.cases[2].name, "Blue");
+    assert_eq!(v.cases[2].payload, Some((Type::Int, Location::new(1, 34))));
+
+    let pick = &program.functions[0];
+    let tail = pick.body.tail.as_ref().expect("match tail");
+    let ExprKind::Match {
+        scrutinee,
+        arms,
+        kw_loc,
+        ..
+    } = &tail.kind
+    else {
+        panic!("expected match expression, got {tail:?}");
+    };
+    assert_eq!(kw_loc, &Location::new(3, 5));
+    assert!(matches!(scrutinee.kind, ExprKind::Var { .. }));
+    assert_eq!(arms.len(), 2);
+    assert!(matches!(
+        arms[0].pattern.kind,
+        PatternKind::Case {
+            parenthesised: true,
+            ..
+        }
+    ));
+
+    // Option<T> annotation in params, returns and let.
+    let p2 = parse_m2(
+        "fn f(x: Option<Bool>) -> Option<Int> { let y: Option<Int> = Option::None; Option::Some(x = y) }\n",
+    );
+    assert!(p2.is_err(), "assignment inside Some is not an expression");
+    let ok = parse_m2("fn f(x: Option<Bool>) -> Option<Int> { let y: Option<Int> = Option::None; Option::Some(1) }\nfn main() { }\n")
+        .expect("Option types in signatures and annotations");
+    match ok.functions[0].params[0].ty {
+        Type::Option(inner, _) => assert_eq!(*inner, Type::Bool),
+        other => panic!("expected Option<Bool>, got {other:?}"),
+    }
+
+    // Negative Int patterns and Bool patterns.
+    let ok3 = parse_m2("fn f(n: Int) -> Int { match n { 0 => { 0 }, -1 => { 1 }, _ => { 2 }, } }\nfn g(b: Bool) -> Int { match b { true => { 1 }, false => { 0 }, } }\nfn main() { }\n")
+        .expect("Int and Bool match patterns");
+    assert_eq!(ok3.functions.len(), 3);
+
+    // Syntax errors: bare identifier pattern, missing `=>`, empty arm list,
+    // trailing comma without `}` (two commas), empty variant case list.
+    for bad in [
+        "fn main() { match x { y => { 1 }, } }",
+        "fn main() { match x { _ { 1 } } }",
+        "fn main() { match x {} }",
+        "fn main() { match x { _ => { 1 },, } }",
+        "variant V { } fn main() { }",
+        "fn main() { let x = Option<; }",
+    ] {
+        let d = parse_m2(bad).expect_err("expected syntax rejection");
+        assert_eq!(d.code, codes::E0201, "{bad}: {}", d.message);
+    }
+
+    // Reserved words in M2, ordinary identifiers in M1.
+    for src in [
+        "fn variant() {}\nfn main() { }",
+        "fn match() {}\nfn main() { }",
+        "fn main() { let variant = 1; }",
+        "fn main() { let match = 1; }",
+    ] {
+        let d = parse_m2(src).expect_err("reserved under M2");
+        assert_eq!(d.code, codes::E0201);
+        assert!(d.message.contains("reserved word"), "{}", d.message);
+        let ok_m1 = parse_ok(src);
+        let expected_fns = if src.starts_with("fn variant") || src.starts_with("fn match") {
+            2
+        } else {
+            1
+        };
+        assert_eq!(ok_m1.functions.len(), expected_fns);
+    }
+
+    // M1 controls: `variant` top level is E0201 at line 1 col 1; `::` lexes as
+    // two `:` tokens and is rejected at the first colon (column 22).
+    let d = parse_err("variant C { A }\nfn main() { }");
+    assert_eq!(d.code, codes::E0201);
+    assert_eq!(d.location, Location::new(1, 1));
+    let m1_colon_source = "fn main() { let x = A::B; }";
+    let d2 = parse_err(m1_colon_source);
+    assert_eq!(d2.code, codes::E0201);
+    let first_colon = m1_colon_source.find("::").expect("has ::") + 1;
+    assert_eq!(
+        d2.location,
+        Location::new(1, first_colon as u64),
+        "{}",
+        d2.message
+    );
+    let d3 = lex("fn main() { let x = 1; }").expect("lex");
+    assert!(parse(&d3).is_ok());
 }

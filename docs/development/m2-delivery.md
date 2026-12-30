@@ -54,7 +54,16 @@ whole-record value copy on `let`, assignment and call/return through
 caller-owned storage, `E1010` to `E1014` for declaration/layout errors
 and `E1115` to `E1121` for construction and projection errors, with
 `E1101` for a same-shaped impostor and `E1108` for `print` of a
-record), each paired with an unchanged M1
+record) and closed sums, `Option` and exhaustive `match` (RFC 0006 REQ-002
+to REQ-005, scrutinee REQ-006, and RFC 0007 REQ-009, accepted for `--edition=m2`
+on 2026-12-30: `variant Name { Case, Case(Type), ... }`, `Variant::Case` and
+`Variant::Case(v)` construction, `Option<T>` (`None`/`Some`), `match` over
+variants, `Option`, `Bool` and `Int` with typed joins, coverage checked before
+arm bodies (`E1124` at `match` naming every missing case, `E1123` redundant
+arm, `E1125` wildcard on closed types, `E1126` unreachable arm after `_`),
+declaration and shape codes `E1015`–`E1021`, pattern/match codes `E1122`
+through `E1129`, and 8-byte tag + aligned payload layout passed and returned
+via caller-owned storage), each paired with an unchanged M1
 control; every other rule and diagnostic is shared. Step 02 (binding
 and repair facts) is implemented:
 `hir::Function` lists each resolved binding use with its `BindingId` and
@@ -84,7 +93,7 @@ tool behavior also needs the decisions listed below.
 | 03. Edition and grammar | 01 | Add explicit profile selection and retain trivia. Pair every changed rule with an M1 control. Fix canonical formatting examples before bulk syntax changes. |
 | 04. Scalar branches | 02, 03 | Type and lower value blocks and `if`. Reject implicit loss and chained comparison. Check single evaluation in both taken and skipped paths. |
 | 05. Records | 04 | Resolve nominal types and field order, compute layout, pass and return a two-field record through AOT. Reject a same-shaped impostor and a cycle. |
-| 06. Closed sums | 05 | Add tags, payloads, `Option`, exhaustive matching and typed joins. Add a case and detect the exact stale match. |
+| 06. Closed sums | 05 | Implemented 2026-12-30 (RFC 0006 REQ-002 to REQ-005, scrutinee REQ-006, and RFC 0007 REQ-009 accepted for `--edition=m2`): 8-byte tag + aligned payload layout, `Option<T>` (`None`/`Some`), `Variant::Case`/`Variant::Case(v)`, exhaustive `match` over variants, `Option`, `Bool` and `Int`, redundant/unreachable arm rejection, typed joins and AOT execution. Adding a case to `Reply` fails the old match at `match` (`E1124`, `Added` named) and leaves the old executable intact (`m2_closed_sums_and_exhaustive_match_through_aot`). |
 | 07. Resource analysis | 04, 05 | Introduce places, loans, control-flow edges and a cleanup verifier. Use a test-only owner with observable releases before exposing heap APIs. |
 | 08. Typed failure | 06, 07 | Check `Result` consumption, `?` success and error edges, explicit error translation and cleanup of earlier arguments. |
 | 09. Text and collections | 07, 08 | Implement checked allocation, UTF-8 views, decoding, arrays, slices and vectors. Run a single-file version of the quantity workload. |
@@ -150,7 +159,7 @@ step 04 of the table is complete.
 | --- | --- | --- |
 | Workload and compatibility | RFC 0008, default edition and transition policy | 03 and milestone acceptance |
 | Source syntax | Per-item decisions on [0007](../rfcs/0007-language-consistency-pass.md), grammar delta and migration examples | 03, 04 and formatter |
-| Values and failure | Reconcile [0006](../rfcs/0006-m2-records-variants-matching.md) with nominal construction, closed patterns, result consumption, propagation and bounds (the record slice REQ-001/REQ-006/REQ-007 is recorded as accepted for the M2 edition on 2026-12-30 in RFC 0006; closed sums remain for 06, 08) | 06, 08 and 10 (05 decided) |
+| Values and failure | Reconcile [0006](../rfcs/0006-m2-records-variants-matching.md) with nominal construction, closed patterns, result consumption, propagation and bounds (record REQ-001/REQ-006/REQ-007 and closed sums REQ-002 to REQ-005 are recorded as accepted for the M2 edition on 2026-12-30 in RFC 0006; `Result` and `?` remain for 08) | 08 and 10 (05 and 06 decided) |
 | Ownership and runtime | Reconcile [0005](../rfcs/0005-m2-memory-and-values.md) with explicit transfer, loans, cleanup, UTF-8 and traps | Public parts of 07 through 09 |
 | Module and tooling contracts | Module resolution, edition option, diagnostics, query schema, formatter, tests and persistent cache | Public parts of 03 and 11 through 14 |
 

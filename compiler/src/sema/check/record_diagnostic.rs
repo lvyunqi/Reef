@@ -32,7 +32,7 @@ pub(super) fn duplicate_declaration(location: &Location, name: &str) -> Diagnost
         codes::E1010,
         *location,
         format!("name `{name}` is declared more than once"),
-        "every function and record in a program must have a distinct name, because a path names its declaration by that name alone.",
+        "every function, record and variant in a program must have a distinct name, because a path names its declaration by that name alone.",
         "rename one of the declarations, or remove the duplicate declaration.",
     )
 }

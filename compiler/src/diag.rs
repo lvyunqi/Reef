@@ -71,17 +71,18 @@ diagnostic_codes! {
     /// A `let` declares a name already bound in the same block or shadows a
     /// parameter (M2 edition).
     E1009,
-    /// A record declaration reuses a name already declared by another record
-    /// or function (M2 edition).
+    /// An aggregate declaration reuses a name already declared by another
+    /// record, variant or function (M2 edition).
     E1010,
     /// A written type name is not a declared record type (M2 edition).
     E1011,
     /// A record declaration names the same field twice (M2 edition).
     E1012,
-    /// A record layout contains itself through its fields (M2 edition).
-    E1013,
-    /// A record declaration or layout exceeds an implementation limit (M2
+    /// A record layout contains itself through its record fields (M2
     /// edition).
+    E1013,
+    /// An aggregate declaration or layout exceeds an implementation limit
+    /// (M2 edition).
     E1014,
     /// Type mismatch where a value of a specific type is expected.
     E1101,
@@ -137,6 +138,50 @@ diagnostic_codes! {
     /// A record type name is used as a value or assignment target (M2
     /// edition).
     E1121,
+    /// A variant declaration names the same case twice (M2 edition).
+    E1015,
+    /// A variant declaration uses the reserved built-in type name `Option`
+    /// (M2 edition).
+    E1016,
+    /// A case constructor's payload shape is wrong: a payload-free case
+    /// with parentheses, or a payload case with no payload (M2 edition).
+    E1017,
+    /// A closed variant type name or unbound case constructor is used as a
+    /// value or assignment target (M2 edition).
+    E1018,
+    /// A case path names a case the variant does not declare (M2 edition).
+    E1019,
+    /// A layout contains itself through records, variants or `Option` types
+    /// (M2 edition).
+    E1020,
+    /// The element type `T` of an `Option<T>` constructor such as
+    /// `Option::None` cannot be inferred without an expected type or
+    /// annotation (M2 edition).
+    E1021,
+    /// A pattern does not match the type of the value being matched (M2
+    /// edition).
+    E1122,
+    /// Two match arms cover the same case or the same integer value (M2
+    /// edition).
+    E1123,
+    /// A `match` on a closed variant or `Bool` is missing cases, or an `Int`
+    /// match is missing its final `_` arm (M2 edition).
+    E1124,
+    /// A wildcard `_` arm is used on a closed variant or `Bool` scrutinee
+    /// (M2 edition).
+    E1125,
+    /// An arm appears after a pattern that already covers every remaining
+    /// value, such as `_` on `Int` (M2 edition).
+    E1126,
+    /// A case pattern's payload shape differs from its case (payload
+    /// omitted, surplus parentheses, or `_` as binding) (M2 edition).
+    E1127,
+    /// A `match` scrutinee has a type that cannot be matched (unit), or a
+    /// case path's qualifier is not a variant type name (M2 edition).
+    E1128,
+    /// A branch of a `match` used as a value produces a different type from
+    /// the other value-producing branches (M2 edition).
+    E1129,
 }
 
 /// A one-based source location. Line and column count Unicode scalar values.
