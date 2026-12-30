@@ -390,12 +390,13 @@ fn check_function<'a>(
     let mut params = HashMap::new();
     let mut declaration_uses = Vec::with_capacity(function.params.len());
     for (slot, param) in function.params.iter().enumerate() {
-        let id = hir::BindingId(slot as u32);
+        let (id, slot_u32) = (hir::BindingId(slot as u32), slot as u32);
+        let ty = resolve_type(param.ty, records, names, edition)?;
         params.insert(
             param.name.clone(),
             Binding {
-                ty: resolve_type(param.ty, records, names, edition)?,
-                slot: slot as u32,
+                ty,
+                slot: slot_u32,
                 id,
                 mutable: false,
                 parameter: true,
