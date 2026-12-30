@@ -21,6 +21,8 @@ use crate::intern;
 mod bound;
 #[path = "generic/concrete.rs"]
 mod concrete;
+#[path = "generic/stmts.rs"]
+mod stmts;
 
 use super::check_binary_operand_types;
 use super::checker::case_qualifier_matches;
@@ -756,6 +758,7 @@ impl<'a> Specializer<'a> {
                 f.return_type,
                 &tp.name,
                 true,
+                0,
             )?;
         }
         Ok(())

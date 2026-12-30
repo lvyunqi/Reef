@@ -4,7 +4,9 @@
 //! module. Shares `Specializer::infer_template_call` for calls to other
 //! generic templates so symbolic `T` consistency matches instantiation.
 
-use super::super::diagnostic::{non_bool_condition, string_outside_print};
+use super::super::diagnostic::{
+    loop_control_outside_loop, non_bool_condition, string_outside_print,
+};
 use super::super::name_diagnostic::undefined_assignment_target;
 use super::*;
 
@@ -81,14 +83,15 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         check_tail: bool,
+        loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         let mut local = env.clone();
         local.push(HashMap::new());
         for stmt in &block.statements {
-            self.check_stmt_bound(stmt, &mut local, return_ty, tp)?;
+            self.check_stmt_bound(stmt, &mut local, return_ty, tp, loop_depth)?;
         }
         if let Some(tail) = &block.tail {
-            self.check_expr_bound(tail, &local, return_ty, tp)?;
+            self.check_expr_bound(tail, &local, return_ty, tp, loop_depth)?;
             if check_tail {
                 self.check_return_value_bound(tail, &local, return_ty, tp)?;
             }
@@ -107,41 +110,18 @@ impl<'a> Specializer<'a> {
         env: &mut Env,
         return_ty: Option<Type>,
         tp: &str,
+        loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         match stmt {
-            Stmt::Let {
-                name,
-                ty,
-                init,
-                location,
-                ..
-            } => {
-                self.check_expr_bound(init, env, return_ty, tp)?;
-                let init_t = self.expr_type(init, env, return_ty, tp);
-                if let Some(want) = ty
-                    && let Some(it) = init_t
-                    && (type_mentions_param(*want, tp) || type_mentions_param(it, tp))
-                    && !same_type(*want, it)
-                {
-                    if !type_mentions_param(*want, tp) {
-                        return Err(bound_concrete_mismatch(location, *want, tp));
-                    }
-                    return Err(bound_concrete_mismatch(location, *want, &it.display()));
-                }
-                if let Some(want) = ty {
-                    self.check_concrete_let_init(init, *want, env, return_ty, tp)?;
-                }
-                let bound_ty = *ty.as_ref().or(init_t.as_ref()).unwrap_or(&Type::Int);
-                if let Some(top) = env.last_mut() {
-                    top.insert(name.clone(), bound_ty);
-                }
+            Stmt::Let { .. } => {
+                self.check_let_bound(stmt, env, return_ty, tp, loop_depth)?;
             }
             Stmt::Assign {
                 name,
                 name_loc,
                 value,
             } => {
-                self.check_assign_bound(name, name_loc, value, env, return_ty, tp)?;
+                self.check_assign_bound(name, name_loc, value, env, return_ty, tp, loop_depth)?;
             }
             Stmt::If {
                 branches,
@@ -155,11 +135,12 @@ impl<'a> Specializer<'a> {
                         tp,
                         "if",
                         "an `if` condition on `T`",
+                        loop_depth,
                     )?;
-                    self.check_body_bound(b, env, return_ty, tp, false)?;
+                    self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
                 }
                 if let Some(b) = else_block {
-                    self.check_body_bound(b, env, return_ty, tp, false)?;
+                    self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
                 }
             }
             Stmt::While { cond, body } => {
@@ -170,19 +151,75 @@ impl<'a> Specializer<'a> {
                     tp,
                     "while",
                     "a `while` condition on `T`",
+                    loop_depth,
                 )?;
-                self.check_body_bound(body, env, return_ty, tp, false)?;
+                self.check_body_bound(body, env, return_ty, tp, false, loop_depth + 1)?;
             }
-            Stmt::Loop { body } | Stmt::Block(body) => {
-                self.check_body_bound(body, env, return_ty, tp, false)?;
+            Stmt::Loop { body } => {
+                self.check_body_bound(body, env, return_ty, tp, false, loop_depth + 1)?;
+            }
+            Stmt::Block(body) => {
+                self.check_body_bound(body, env, return_ty, tp, false, loop_depth)?;
             }
             Stmt::Return { value, .. } => {
-                self.check_return_bound(value.as_ref(), env, return_ty, tp)?;
+                self.check_return_bound(value.as_ref(), env, return_ty, tp, loop_depth)?;
             }
-            Stmt::Discard { expr, .. } | Stmt::Expr { expr } => {
-                self.check_expr_bound(expr, env, return_ty, tp)?;
+            Stmt::Discard { expr, .. } => {
+                self.check_discard_stmt(expr, env, return_ty, tp, loop_depth)?;
             }
-            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+            Stmt::Expr { expr } => {
+                self.check_implicit_discard_stmt(expr, env, return_ty, tp, loop_depth)?;
+            }
+            Stmt::Break { kw_loc } => {
+                if loop_depth == 0 {
+                    return Err(loop_control_outside_loop(kw_loc, "break"));
+                }
+            }
+            Stmt::Continue { kw_loc } => {
+                if loop_depth == 0 {
+                    return Err(loop_control_outside_loop(kw_loc, "continue"));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn check_let_bound(
+        &self,
+        stmt: &Stmt,
+        env: &mut Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<(), Diagnostic> {
+        let Stmt::Let {
+            name,
+            ty,
+            init,
+            location,
+            ..
+        } = stmt
+        else {
+            return Ok(());
+        };
+        self.check_expr_bound(init, env, return_ty, tp, loop_depth)?;
+        let init_t = self.expr_type(init, env, return_ty, tp);
+        if let Some(want) = ty
+            && let Some(it) = init_t
+            && (type_mentions_param(*want, tp) || type_mentions_param(it, tp))
+            && !same_type(*want, it)
+        {
+            if !type_mentions_param(*want, tp) {
+                return Err(bound_concrete_mismatch(location, *want, tp));
+            }
+            return Err(bound_concrete_mismatch(location, *want, &it.display()));
+        }
+        if let Some(want) = ty {
+            self.check_concrete_let_init(init, *want, env, return_ty, tp)?;
+        }
+        let bound_ty = *ty.as_ref().or(init_t.as_ref()).unwrap_or(&Type::Int);
+        if let Some(top) = env.last_mut() {
+            top.insert(name.clone(), bound_ty);
         }
         Ok(())
     }
@@ -195,11 +232,12 @@ impl<'a> Specializer<'a> {
         tp: &str,
         keyword: &str,
         label: &str,
+        loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         if self.mentions(cond, env, return_ty, tp) {
             return Err(bound_body_op(&cond.location, label));
         }
-        self.check_expr_bound(cond, env, return_ty, tp)?;
+        self.check_expr_bound(cond, env, return_ty, tp, loop_depth)?;
         self.check_concrete_cond_type(cond, env, return_ty, tp, keyword)
     }
 
@@ -234,8 +272,9 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
+        loop_depth: usize,
     ) -> Result<(), Diagnostic> {
-        self.check_expr_bound(value, env, return_ty, tp)?;
+        self.check_expr_bound(value, env, return_ty, tp, loop_depth)?;
         let Some(target) = Self::env_get(env, name) else {
             if !self.functions.contains_key(name) {
                 return Err(undefined_assignment_target(name_loc, name));
@@ -275,11 +314,12 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
+        loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         let Some(v) = value else {
             return Ok(());
         };
-        self.check_expr_bound(v, env, return_ty, tp)?;
+        self.check_expr_bound(v, env, return_ty, tp, loop_depth)?;
         self.check_return_value_bound(v, env, return_ty, tp)
     }
 
@@ -336,6 +376,7 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
+        loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         match &expr.kind {
             ExprKind::Var { name, name_loc } => {
@@ -351,11 +392,13 @@ impl<'a> Specializer<'a> {
                 return Err(string_outside_print(expr.location, Context::Value));
             }
             ExprKind::Int(_) | ExprKind::Bool(_) => {}
-            ExprKind::Paren(inner) => self.check_expr_bound(inner, env, return_ty, tp)?,
+            ExprKind::Paren(inner) => {
+                self.check_expr_bound(inner, env, return_ty, tp, loop_depth)?
+            }
             ExprKind::Unary {
                 operand, op_loc, ..
             } => {
-                self.check_expr_bound(operand, env, return_ty, tp)?;
+                self.check_expr_bound(operand, env, return_ty, tp, loop_depth)?;
                 if self.mentions(operand, env, return_ty, tp) {
                     return Err(bound_body_op(op_loc, "a unary operator on `T`"));
                 }
@@ -367,8 +410,8 @@ impl<'a> Specializer<'a> {
                 op_loc,
                 op,
             } => {
-                self.check_expr_bound(lhs, env, return_ty, tp)?;
-                self.check_expr_bound(rhs, env, return_ty, tp)?;
+                self.check_expr_bound(lhs, env, return_ty, tp, loop_depth)?;
+                self.check_expr_bound(rhs, env, return_ty, tp, loop_depth)?;
                 if self.mentions(lhs, env, return_ty, tp) || self.mentions(rhs, env, return_ty, tp)
                 {
                     let label = format!("operator `{}` on `T`", op.symbol());
@@ -381,7 +424,7 @@ impl<'a> Specializer<'a> {
                     if self.is_direct_str(a) {
                         continue;
                     }
-                    self.check_expr_bound(a, env, return_ty, tp)?;
+                    self.check_expr_bound(a, env, return_ty, tp, loop_depth)?;
                     if self.mentions(a, env, return_ty, tp) {
                         return Err(bound_body_op(kw_loc, "`print` of a `T` value"));
                     }
@@ -389,7 +432,7 @@ impl<'a> Specializer<'a> {
                 }
             }
             ExprKind::Propagate { operand, q_loc } => {
-                self.check_expr_bound(operand, env, return_ty, tp)?;
+                self.check_expr_bound(operand, env, return_ty, tp, loop_depth)?;
                 if self.mentions(operand, env, return_ty, tp) {
                     return Err(bound_body_op(q_loc, "postfix `?` on `T`"));
                 }
@@ -399,18 +442,18 @@ impl<'a> Specializer<'a> {
                 name,
                 name_loc,
             } => {
-                self.check_expr_bound(base, env, return_ty, tp)?;
+                self.check_expr_bound(base, env, return_ty, tp, loop_depth)?;
                 if self.mentions(base, env, return_ty, tp) {
                     return Err(bound_body_op(name_loc, "field access on `T`"));
                 }
                 self.check_concrete_field(base, name, name_loc, env, return_ty, tp)?;
             }
-            ExprKind::Case { .. } => self.check_case_bound(expr, env, return_ty, tp)?,
+            ExprKind::Case { .. } => self.check_case_bound(expr, env, return_ty, tp, loop_depth)?,
             ExprKind::Construct { .. } | ExprKind::Call { .. } => {
-                self.check_construct_or_call_bound(expr, env, return_ty, tp)?;
+                self.check_construct_or_call_bound(expr, env, return_ty, tp, loop_depth)?;
             }
             ExprKind::If { .. } | ExprKind::Block(_) | ExprKind::Match { .. } => {
-                self.check_branch_expr_bound(expr, env, return_ty, tp)?;
+                self.check_branch_expr_bound(expr, env, return_ty, tp, loop_depth)?;
             }
         }
         Ok(())
@@ -422,6 +465,7 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
+        loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         let ExprKind::Case {
             qualifier,
@@ -435,7 +479,7 @@ impl<'a> Specializer<'a> {
         let Some(v) = value else {
             return Ok(());
         };
-        self.check_expr_bound(v, env, return_ty, tp)?;
+        self.check_expr_bound(v, env, return_ty, tp, loop_depth)?;
         let Some(pty) = self.case_payload_target(qualifier.as_deref(), case, tp) else {
             return Ok(());
         };
@@ -514,6 +558,7 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
+        loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         match &expr.kind {
             ExprKind::If {
@@ -525,11 +570,11 @@ impl<'a> Specializer<'a> {
                         return Err(bound_body_op(&cond.location, "an `if` condition on `T`"));
                     }
                     self.check_concrete_cond_type(cond, env, return_ty, tp, "if")?;
-                    self.check_expr_bound(cond, env, return_ty, tp)?;
-                    self.check_body_bound(b, env, return_ty, tp, false)?;
+                    self.check_expr_bound(cond, env, return_ty, tp, loop_depth)?;
+                    self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
                 }
                 if let Some(b) = else_block {
-                    self.check_body_bound(b, env, return_ty, tp, false)?;
+                    self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
                 }
                 let mut tys = Vec::new();
                 for (_, b) in branches {
@@ -547,7 +592,9 @@ impl<'a> Specializer<'a> {
                 }
                 check_types_agree_on_param(&tys, tp)?;
             }
-            ExprKind::Block(b) => self.check_body_bound(b, env, return_ty, tp, false)?,
+            ExprKind::Block(b) => {
+                self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?
+            }
             ExprKind::Match {
                 scrutinee,
                 arms,
@@ -558,14 +605,14 @@ impl<'a> Specializer<'a> {
                 if sty.is_some_and(|t| matches!(t, Type::Record(name, _) if name == tp)) {
                     return Err(bound_body_op(kw_loc, "a `match` scrutinee of type `T`"));
                 }
-                self.check_expr_bound(scrutinee, env, return_ty, tp)?;
+                self.check_expr_bound(scrutinee, env, return_ty, tp, loop_depth)?;
                 self.check_template_match_patterns(scrutinee, sty, arms, kw_loc, tp)?;
                 let mut arm_types = Vec::new();
                 for arm in arms {
                     let binding =
                         arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
                     let arm_env = env_with_arm_binding(env, binding);
-                    self.check_body_bound(&arm.body, &arm_env, return_ty, tp, false)?;
+                    self.check_body_bound(&arm.body, &arm_env, return_ty, tp, false, loop_depth)?;
                     if let (Some(t), Some(vt)) = (
                         &arm.body.tail,
                         self.block_tail_type(&arm.body, &arm_env, return_ty, tp),
@@ -586,6 +633,7 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
+        loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         match &expr.kind {
             ExprKind::Construct {
@@ -595,7 +643,7 @@ impl<'a> Specializer<'a> {
                 ..
             } => {
                 for f in fields {
-                    self.check_expr_bound(&f.value, env, return_ty, tp)?;
+                    self.check_expr_bound(&f.value, env, return_ty, tp, loop_depth)?;
                     if self.mentions(&f.value, env, return_ty, tp)
                         && let Some(rt) = self.records.get(name)
                     {
@@ -611,7 +659,7 @@ impl<'a> Specializer<'a> {
             }
             ExprKind::Call { name, args, .. } => {
                 for a in args {
-                    self.check_expr_bound(a, env, return_ty, tp)?;
+                    self.check_expr_bound(a, env, return_ty, tp, loop_depth)?;
                 }
                 self.check_template_call_bound(expr, env, return_ty, tp)?;
                 self.check_plain_call_concrete(expr, env, return_ty, tp)?;
