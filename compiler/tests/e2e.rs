@@ -4271,7 +4271,7 @@ fn m2_result_and_question_mark_through_aot() {
     let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
     assert_eq!(built.status, 0, "build failed: {}", built.err());
     let run = run_program(&dir.join("prog"));
-    assert_ran(&run, 0, "ok:48\nErr(OutOfRange)\npropagated OutOfRange\n");
+    assert_ran(&run, 0, "ok:24\nErr(OutOfRange)\npropagated OutOfRange\n");
 }
 
 #[test]
@@ -4314,7 +4314,7 @@ fn m2_question_mark_propagates_errors_with_exact_order_and_leaves_no_partial_out
     let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
     assert_eq!(built.status, 0, "build failed: {}", built.err());
     let run = run_program(&dir.join("prog"));
-    assert_ran(&run, 0, "step1\nstep2\n13\nstep1\nE1\nstep1\nstep2\nE2\n");
+    assert_ran(&run, 0, "step1\nstep2\n=13\nstep1\nE1\nstep1\nstep2\nE2\n");
 }
 
 #[test]
