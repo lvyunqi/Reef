@@ -8854,6 +8854,63 @@ fn uncalled_templates_share_statement_discard_and_loop_rules() {
 }
 
 #[test]
+fn uncalled_templates_distinguish_statement_and_value_if_rules() {
+    let cases = [
+        (
+            "fn plain(b: Bool) -> Int { let x = if b { 1 }; x }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Int { let y = if b { 1 }; 2 }\nfn main() {}\n",
+            codes::E1113,
+        ),
+        (
+            "fn plain(b: Bool) -> Int { if b { return 1; } }\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Int { if b { return 1; } }\nfn main() {}\n",
+            codes::E1107,
+        ),
+        (
+            "fn plain(b: Bool) -> Int { if b { 1 } else { true } }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Int { if b { 1 } else { true } }\nfn main() {}\n",
+            codes::E1114,
+        ),
+        (
+            "fn plain(b: Bool) -> Int { if b { return 1; } else { true } }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Int { if b { return 1; } else { true } }\nfn main() {}\n",
+            codes::E1114,
+        ),
+        (
+            "fn plain() { if true { 1 } }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { if true { 1 } }\nfn main() {}\n",
+            codes::E1112,
+        ),
+    ];
+    for (plain_src, gen_src, want_code) in cases {
+        let d_plain = err_m2(plain_src);
+        assert_eq!(
+            d_plain.code, want_code,
+            "plain control must produce {want_code}: {d_plain:?}"
+        );
+        let d_gen = err_m2(gen_src);
+        assert_eq!(
+            d_gen.code, want_code,
+            "uncalled template must produce {want_code} for {gen_src}: {d_gen:?}"
+        );
+    }
+
+    // Positive controls: statement `if` without `else` with unit branches is allowed even when uncalled;
+    // diverging branch with break/continue does not join a value type.
+    let ok = concat!(
+        "fn u() {}\n",
+        "fn f<T: Copy>(b: Bool, x: T) -> T {\n",
+        "    if b { print(1); }\n",
+        "    if b { u(); } else { print(2); }\n",
+        "    let y = if b { x } else { return x; };\n",
+        "    y\n",
+        "}\n",
+        "fn main() { print(f(true, 9)); }\n",
+    );
+    checked_m2(ok).expect("statement if without else and diverging branch in value if pass");
+}
+
+#[test]
 fn hir_calls_use_function_id_boundary_not_name_strings() {
     let program = checked_m2(
         "fn add(a: Int, b: Int) -> Int { a + b }\nfn main() { print(add(2, 3)); print(add(4, 5)); }\n",

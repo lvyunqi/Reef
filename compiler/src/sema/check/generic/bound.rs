@@ -7,10 +7,11 @@
 use super::super::diagnostic::{
     loop_control_outside_loop, non_bool_condition, string_outside_print,
 };
+use super::super::flow::block_completes;
 use super::super::name_diagnostic::undefined_assignment_target;
 use super::*;
 
-fn bound_body_op(location: &Location, operation: &str) -> Diagnostic {
+pub(super) fn bound_body_op(location: &Location, operation: &str) -> Diagnostic {
     Diagnostic::new(
         codes::E1137,
         *location,
@@ -94,6 +95,7 @@ impl<'a> Specializer<'a> {
             self.check_expr_bound(tail, &local, return_ty, tp, loop_depth)?;
             if check_tail {
                 self.check_return_value_bound(tail, &local, return_ty, tp)?;
+                self.check_return_position_if_value(tail, &local, return_ty, tp)?;
             }
         }
         Ok(())
@@ -183,6 +185,7 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         self.check_expr_bound(init, env, return_ty, tp, loop_depth)?;
+        self.check_value_if_join(init, env, return_ty, tp)?;
         let init_t = self.expr_type(init, env, return_ty, tp);
         if let Some(want) = ty
             && let Some(it) = init_t
@@ -357,6 +360,7 @@ impl<'a> Specializer<'a> {
         {
             return Err(d);
         }
+        self.check_value_if_join(value, env, return_ty, tp)?;
         Ok(())
     }
 
@@ -555,12 +559,8 @@ impl<'a> Specializer<'a> {
                 branches,
                 else_block,
             } => {
-                for (cond, b) in branches {
-                    if self.mentions(cond, env, return_ty, tp) {
-                        return Err(bound_body_op(&cond.location, "an `if` condition on `T`"));
-                    }
-                    self.check_concrete_cond_type(cond, env, return_ty, tp, "if")?;
-                    self.check_expr_bound(cond, env, return_ty, tp, loop_depth)?;
+                self.check_if_conditions(branches, env, return_ty, tp, loop_depth)?;
+                for (_, b) in branches {
                     self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
                 }
                 if let Some(b) = else_block {
@@ -568,13 +568,15 @@ impl<'a> Specializer<'a> {
                 }
                 let mut tys = Vec::new();
                 for (_, b) in branches {
-                    if let (Some(t), Some(vt)) =
-                        (&b.tail, self.block_tail_type(b, env, return_ty, tp))
+                    if block_completes(b)
+                        && let (Some(t), Some(vt)) =
+                            (&b.tail, self.block_tail_type(b, env, return_ty, tp))
                     {
                         tys.push((vt, t.location));
                     }
                 }
                 if let Some(b) = else_block
+                    && block_completes(b)
                     && let (Some(t), Some(vt)) =
                         (&b.tail, self.block_tail_type(b, env, return_ty, tp))
                 {
@@ -603,10 +605,12 @@ impl<'a> Specializer<'a> {
                         arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
                     let arm_env = env_with_arm_binding(env, binding);
                     self.check_body_bound(&arm.body, &arm_env, return_ty, tp, false, loop_depth)?;
-                    if let (Some(t), Some(vt)) = (
-                        &arm.body.tail,
-                        self.block_tail_type(&arm.body, &arm_env, return_ty, tp),
-                    ) {
+                    if block_completes(&arm.body)
+                        && let (Some(t), Some(vt)) = (
+                            &arm.body.tail,
+                            self.block_tail_type(&arm.body, &arm_env, return_ty, tp),
+                        )
+                    {
                         arm_types.push((vt, t.location));
                     }
                 }

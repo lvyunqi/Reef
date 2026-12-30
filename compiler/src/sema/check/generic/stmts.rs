@@ -41,11 +41,18 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
-        self.check_expr_bound(expr, env, return_ty, tp, loop_depth)?;
         let mut inner = expr;
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
         }
+        if matches!(
+            inner.kind,
+            ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_)
+        ) {
+            self.check_statement_like_branch(expr, env, return_ty, tp, loop_depth)?;
+            return Ok(());
+        }
+        self.check_expr_bound(expr, env, return_ty, tp, loop_depth)?;
         if matches!(inner.kind, ExprKind::Print { .. }) {
             return Ok(());
         }
