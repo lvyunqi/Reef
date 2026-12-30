@@ -1610,7 +1610,10 @@ impl Checker<'_> {
             });
         }
         let wanted = match self.context {
-            Context::Expected(ty) | Context::ExpectedInit(ty) | Context::Tail(ty)
+            Context::Return(ty)
+            | Context::Expected(ty)
+            | Context::ExpectedInit(ty)
+            | Context::Tail(ty)
                 if ty != HType::Unit =>
             {
                 Some(ty)
