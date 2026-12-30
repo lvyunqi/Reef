@@ -3591,18 +3591,25 @@ fn test_reference<'a>(root: &Path, token: &'a str) -> TestReference<'a> {
     }
     if let Some((module, _)) = token.split_once("::tests::") {
         let base = root.join("compiler/src");
-        let single = base.join(format!("{module}.rs"));
-        let file = if single.is_file() {
-            single
-        } else {
-            let dir_tests = base.join(module).join("tests.rs");
-            if dir_tests.is_file() {
-                dir_tests
-            } else {
-                base.join(module).join("mod.rs")
+        let candidates = [
+            base.join(format!("{module}.rs")),
+            base.join(module).join("tests.rs"),
+            base.join(module).join("mod.rs"),
+        ];
+        for candidate in &candidates {
+            if let Ok(text) = fs::read_to_string(candidate)
+                && declares_test(&text, name)
+            {
+                return TestReference {
+                    file: candidate.clone(),
+                    name,
+                };
             }
+        }
+        return TestReference {
+            file: candidates[0].clone(),
+            name,
         };
-        return TestReference { file, name };
     }
     TestReference {
         file: root.join("compiler").join("tests").join("diagnostics.rs"),
