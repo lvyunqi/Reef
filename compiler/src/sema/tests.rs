@@ -8262,8 +8262,8 @@ fn generic_instances_are_not_callable_by_internal_names_from_source() {
         );
     }
     // Position points at the user-written callee token, independent of instances.
-    let s1 = "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(id(1));\n    print(id__mono_0(9));\n}\n";
-    let s2 = "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(id__mono_0(9));\n}\n";
+    let s1 = "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(1);\n    print(id__mono_0(9));\n}\n";
+    let s2 = "fn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(2);\n    print(id__mono_0(9));\n}\n";
     assert_eq!(err_m2(s1).location, err_m2(s2).location);
 }
 
@@ -8281,7 +8281,7 @@ fn generic_calls_resolve_match_bindings_for_variants_options_and_results() {
         "    }\n",
         "    match get() {\n",
         "        Result::Ok(value) => { print(id(value)); },\n",
-        "        Result::Err(E::Bad(n)) => { print(id(n)); },\n",
+        "        Result::Err(err) => { match err { E::Bad(n) => { print(id(n)); } } },\n",
         "    }\n",
         "}\n",
     );

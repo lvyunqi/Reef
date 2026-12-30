@@ -2427,6 +2427,20 @@ fn pattern_sample_name(ty: HType) -> &'static str {
     }
 }
 
+/// Whether a pattern's optional qualifier names `variant`, shared by the
+/// ordinary match planner and generic template precheck so both resolve arm
+/// bindings against the same case rules.
+pub(super) fn case_qualifier_matches(
+    variant: &'static crate::hir::VariantType,
+    qualifier: Option<&str>,
+) -> bool {
+    match qualifier {
+        Some(name) if variant.builtin_name.is_some() => name == variant.qualifier(),
+        Some(name) => name == variant.name,
+        None => variant.builtin,
+    }
+}
+
 /// Validates one case pattern against variant `variant` and returns its
 /// selector and optional binding (pushing coverage in the caller).
 fn plan_variant_pattern(
@@ -2451,11 +2465,7 @@ fn plan_variant_pattern(
             &pattern_description(&p.kind),
         ));
     };
-    let matches_qualifier = match qualifier.as_deref() {
-        Some(name) if variant.builtin_name.is_some() => name == variant.qualifier(),
-        Some(name) => name == variant.name,
-        None => variant.builtin,
-    };
+    let matches_qualifier = case_qualifier_matches(variant, qualifier.as_deref());
     if !matches_qualifier {
         return Err(pattern_type_mismatch(
             &p.location,

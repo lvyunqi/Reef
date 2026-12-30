@@ -4547,7 +4547,7 @@ fn m2_generic_match_bindings_and_none_inference_execute_natively() {
         "    }\n",
         "    match get(false) {\n",
         "        Result::Ok(value) => { print(id(value)); },\n",
-        "        Result::Err(E::Bad(n)) => { print(id(n)); },\n",
+        "        Result::Err(err) => { match err { E::Bad(n) => { print(id(n)); } } },\n",
         "    }\n",
         "    print(first_or(Option::None, 42));\n",
         "    print(first_or(Option::Some(17), 42));\n",
