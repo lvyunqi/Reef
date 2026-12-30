@@ -125,13 +125,14 @@ impl<'a> Specializer<'a> {
                 branches,
                 else_block,
             } => {
-                for (cond, b) in branches {
-                    self.check_cond_bound(cond, env, return_ty, tp, "if", loop_depth)?;
-                    self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
-                }
-                if let Some(b) = else_block {
-                    self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
-                }
+                self.check_stmt_if_bound(
+                    branches,
+                    else_block.as_ref(),
+                    env,
+                    return_ty,
+                    tp,
+                    loop_depth,
+                )?;
             }
             Stmt::While { cond, body } => {
                 self.check_cond_bound(cond, env, return_ty, tp, "while", loop_depth)?;

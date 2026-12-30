@@ -235,7 +235,7 @@ impl<'a> Specializer<'a> {
         }
     }
 
-    fn check_discard_branch_body(
+    pub(super) fn check_discard_branch_body(
         &self,
         body: &ast::Block,
         env: &Env,
