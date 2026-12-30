@@ -5671,6 +5671,32 @@ fn m2_edition_parses_record_construction_and_fields() {
 // annotations and `match` expressions parse under M2; `variant` and `match`
 // are reserved in M2 only, and M1 rejects every new token form.
 #[test]
+fn option_ast_inner_types_are_interned_across_parses() {
+    // P2-05: parsing Option<T> annotations repeatedly must not Box::leak a
+    // fresh inner Type allocation on every parse.
+    let mut ptrs = Vec::new();
+    for _ in 0..5 {
+        let src = "fn f(x: Option<Bool>) -> Int { 1 }\nfn main() { }\n";
+        let edition = crate::edition::Edition::M2;
+        let tokens = crate::lexer::lex_with_edition(src, edition).expect("lexes");
+        let program = crate::parser::parse_with_edition(&tokens, edition).expect("parses");
+        let param = &program.functions[0].params[0];
+        let ty = param.ty;
+        match ty {
+            Type::Option(inner, _) => {
+                assert_eq!(*inner, Type::Bool);
+                ptrs.push(inner as *const Type as usize);
+            }
+            other => panic!("expected Option type, got {other:?}"),
+        }
+    }
+    assert!(
+        ptrs.windows(2).all(|w| w[0] == w[1]),
+        "Option<T> inner Type pointers must be interned, got {ptrs:?}"
+    );
+}
+
+#[test]
 fn m2_edition_parses_variants_options_and_match() {
     let source = "variant Color { Red, Green, Blue(Int), }\nfn pick(o: Option<Int>) -> Int {\n    match o {\n        Option::Some(n) => { n },\n        Option::None => { 0 },\n    }\n}\nfn main() { let c = Color::Blue(3); }\n";
     let program = parse_m2(source).expect("M2 should parse variants and match");
