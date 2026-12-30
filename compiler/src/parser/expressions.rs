@@ -322,9 +322,10 @@ impl Parser<'_> {
             charged += 1;
             let is_question = self.peek().kind == TokenKind::Question;
             self.bump();
+            let start = expr.span.start;
             let location = expr.location;
-            let span = Span::new(expr.span.start, self.last_end());
             if is_question {
+                let span = Span::new(start, self.last_end());
                 expr = Expr {
                     location,
                     kind: ExprKind::Propagate {
@@ -343,6 +344,7 @@ impl Parser<'_> {
                     return Err(diagnostic);
                 }
             };
+            let span = Span::new(start, self.last_end());
             expr = Expr {
                 location,
                 kind: ExprKind::Field {

@@ -4477,3 +4477,91 @@ fn same_file_check_follows_links_and_symlink_output_is_replaced_as_a_link() {
     assert_eq!(fs::read(&target).expect("read target"), b"keep");
     assert_prints_hello(&dir, "link.out");
 }
+
+fn reef_build_m2_with_timeout(
+    dir: &TempDir,
+    input: &str,
+    timeout: std::time::Duration,
+) -> Option<Run> {
+    use std::io::Read;
+    use std::process::Stdio;
+    use std::time::Instant;
+
+    let mut child = Command::new(env!("CARGO_BIN_EXE_reef"))
+        .current_dir(dir.path())
+        .args(["build", input, "--edition=m2", "-o", "hang.out"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("spawn reef build");
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => {
+                let mut stdout = Vec::new();
+                let mut stderr = Vec::new();
+                if let Some(mut out) = child.stdout.take() {
+                    let _ = out.read_to_end(&mut stdout);
+                }
+                if let Some(mut err) = child.stderr.take() {
+                    let _ = err.read_to_end(&mut stderr);
+                }
+                return Some(Run {
+                    stdout,
+                    stderr,
+                    status: status.code().unwrap_or(-1),
+                });
+            }
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(error) => panic!("wait reef build: {error}"),
+        }
+    }
+}
+
+#[test]
+fn malformed_nested_result_type_argument_does_not_hang_the_compiler() {
+    let dir = TempDir::new("m2-result-nested-lt-hang");
+    for (index, src) in [
+        "fn f() -> Result<Int<Option<Bool> { Result::Ok(1) }\nfn main() {}\n",
+        "fn f() -> Result<Int<Option<Bool>, ParseError> { Result::Ok(1) }\nfn main() {}\n",
+        "fn f(a: Result<Int<Option<Bool>>) -> Int { 1 }\nfn main() {}\n",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let name = format!("case_{index}.rf");
+        write_source(&dir, &name, src);
+        let run = reef_build_m2_with_timeout(&dir, &name, std::time::Duration::from_secs(10))
+            .unwrap_or_else(|| panic!("reef build hung on malformed type:\n{src}"));
+        assert_eq!(
+            run.status,
+            1,
+            "malformed Result type must fail:\n{src}\nstderr:\n{}",
+            run.err()
+        );
+        assert!(
+            run.err().contains("error[E0201]"),
+            "expected E0201, got:\n{}",
+            run.err()
+        );
+        assert!(!dir.join("hang.out").exists(), "failed build left hang.out");
+    }
+
+    // Recovery stops after the outer `>` of a wrong-arity `Result`, leaving
+    // `{ Result::Ok(1) }` intact for sema to report the `Result` arity error.
+    let recovery_src = "fn f() -> Result<Int<Option<Int>>> { Result::Ok(1) }\nfn main() {}\n";
+    write_source(&dir, "recover.rf", recovery_src);
+    let run = reef_build_m2_with_timeout(&dir, "recover.rf", std::time::Duration::from_secs(10))
+        .expect("parser recovery must terminate");
+    assert_eq!(run.status, 1, "stderr: {}", run.err());
+    assert!(run.err().contains("error[E0201]"), "{}", run.err());
+    assert!(run.err().contains("Result"), "{}", run.err());
+    assert!(!dir.join("hang.out").exists());
+}

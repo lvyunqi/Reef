@@ -5825,3 +5825,40 @@ fn m2_edition_parses_variants_options_and_match() {
     let d3 = lex("fn main() { let x = 1; }").expect("lex");
     assert!(parse(&d3).is_ok());
 }
+
+#[test]
+fn m2_field_and_propagate_spans_cover_last_token() {
+    let src = concat!(
+        "record Point { x: Int, y: Int }\n",
+        "variant ParseError { Bad }\n",
+        "fn get(b: Bool) -> Result<Point, ParseError> { Result::Ok(Point(x: 1, y: 2)) }\n",
+        "fn f(p: Point, b: Bool) -> Int {\n",
+        "    let a = p.x;\n",
+        "    let c = (p).y;\n",
+        "    let d = get(b)?.x;\n",
+        "    a + c + d\n",
+        "}\n",
+        "fn main() {}\n",
+    );
+    let program = parse_m2(src).expect("field access program parses");
+    assert_eq!(program.functions[1].name, "f");
+    let body = &program.functions[1].body;
+    let slice_of = |e: &Expr| &src[e.span.start..e.span.end];
+
+    let init_of = |i: usize| match &body.statements[i] {
+        Stmt::Let { init, .. } => init,
+        other => panic!("expected let statement, got {other:?}"),
+    };
+    assert_eq!(slice_of(init_of(0)), "p.x");
+    assert_eq!(slice_of(init_of(1)), "(p).y");
+    assert_eq!(slice_of(init_of(2)), "get(b)?.x");
+
+    let d_init = init_of(2);
+    let ExprKind::Field { base, name, .. } = &d_init.kind else {
+        panic!("expected field projection, got {d_init:?}");
+    };
+    assert_eq!(name, "x");
+    assert_eq!(&src[base.span.start..base.span.end], "get(b)?");
+    let x_pos = src.rfind("?.x").expect("contains ?.x") + 2;
+    assert_eq!(d_init.span.end, x_pos + 1, "span ends after field name `x`");
+}

@@ -1415,7 +1415,10 @@ impl Parser<'_> {
         let mut depth = 0usize;
         while self.peek().kind != TokenKind::Eof {
             match self.peek().kind {
-                TokenKind::Lt => depth += 1,
+                TokenKind::Lt => {
+                    depth += 1;
+                    self.bump();
+                }
                 TokenKind::Gt => {
                     self.bump();
                     if depth == 0 {
