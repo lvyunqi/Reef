@@ -138,14 +138,29 @@ fn choose<T: Copy>(left: T, right: T, first: Bool) -> T {
 ```
 
 Implementation boundary: generic templates go through a definition-site
-`Copy`-bound precheck (`sema/check/generic.rs`) and structural `T` inference,
-then each reachable `(template, T)` instance is expanded into a concrete AST
-function and re-checked by the ordinary semantic checker (`sema/check.rs`),
-which produces the HIR with typed `FunctionId` call edges. Rule changes to
-ordinary typing must therefore stay mirrored in template precheck (for bound
-checks) and in expansion (for rewriting), and are guarded by differential
+`Copy`-bound precheck (`sema/check/generic.rs` and `sema/check/generic/bound.rs`)
+and structural `T` inference, then each reachable `(template, T)` instance is
+expanded into a concrete AST function and re-checked by the ordinary semantic
+checker (`sema/check.rs`), which produces the HIR with typed `FunctionId` call
+edges. All three `T`-inference consumers — expression typing
+(`infer_template_return_type`), template-definition call validation and AST
+instance rewriting — share one symbolic unifier (`Specializer::infer_template_call`),
+so caller-`T` arguments are unified symbolically rather than skipped or probed
+against `Int`, and template calls never emit instances during definition
+checking. Templates also reuse `infer_template_call` to check argument shapes,
+arity (`E1103`), concrete non-`T` argument types (`E1101`), unit arguments and
+non-`Copy` substitutions before any expansion. Non-branch concrete subexpressions
+inside templates (`let`/`assign`/`return` concrete types, unary/binary operands,
+`print` arguments, field projections, record construction and plain function
+calls) reuse the ordinary checker's operand rules and diagnostic builders
+(`sema/check/generic/concrete.rs`) even when the template is never called;
+`if`/`match` result joins and multi-branch expressions are checked on expanded
+instances by the ordinary checker. Remaining template-specific rules are only
+`Copy`-bound prohibitions on `T` (operators, `print`, `?`, field access, direct
+`T` scrutinee, `T`/`Option<T>` branch and annotation consistency). Differential
 execution tests comparing generic instances against handwritten
-specializations (`compiler/tests/cross_feature_differential.rs`).
+specializations (`compiler/tests/cross_feature_differential.rs`) and
+plain-versus-template diagnostic code comparisons guard these boundaries.
 
 `choose(1, 2, true)` and `choose(false, true, false)` give two instances.
 Repeated calls with the same type in the same graph reuse the same instance.
