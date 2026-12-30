@@ -7540,3 +7540,115 @@ fn m2_match_coverage_unreachable_and_types() {
     // Match as a discarded statement without `;`.
     assert!(checked_m2("variant V { A, B }\nfn main() { let v = V::A; match v { V::A => { print(1); }, V::B => { print(2); } } print(3); }\n").is_ok());
 }
+
+#[test]
+fn m1_builtins_option_result_are_ordinary_function_names() {
+    // In M1 `Option` and `Result` are not reserved type constructor names;
+    // a function may be named either and called normally.
+    let src = "fn Option() -> Int { 42 }\nfn Result() -> Int { Option() }\nfn main() { print(Result()); }\n";
+    assert!(
+        checked(src).is_ok(),
+        "M1 fn Option/Result must stay legal: {:?}",
+        checked(src).err()
+    );
+}
+
+#[test]
+fn option_precollect_does_not_wrap_an_extra_option_layer() {
+    // R1 is 64 Ints = 512 bytes. Big is 127 * R1 (65024) + 63 * Int (504)
+    // = 65528 bytes, so `Option<Big>` is exactly 8 + 65528 = 65536 bytes,
+    // right at MAX_INLINE_BYTES. Pre-collecting `Option<Big>` must not
+    // accidentally instantiate `Option<Option<Big>>` (65544 bytes, E1014).
+    let r1_fields = (0..64)
+        .map(|i| format!("f{i}: Int"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut big_fields: Vec<String> = (0..127).map(|i| format!("p{i}: R1")).collect();
+    for i in 0..63 {
+        big_fields.push(format!("n{i}: Int"));
+    }
+    let src = format!(
+        "record R1 {{ {r1_fields} }}\nrecord Big {{ {} }}\nfn main() {{ let x: Option<Big> = Option::None; }}\n",
+        big_fields.join(", ")
+    );
+    assert!(
+        checked_m2(&src).is_ok(),
+        "Option<Big> of 65536 bytes must be legal: {:?}",
+        checked_m2(&src).err()
+    );
+}
+
+#[test]
+fn break_or_continue_inside_return_operand_keeps_loop_control_flow() {
+    // `return <expr>` evaluates <expr> first: a `break` reached while
+    // evaluating it exits the loop without returning from the function.
+    for src in [
+        "fn f(stop: Bool) -> Int {\n    loop {\n        return if stop { break; } else { 7 };\n    }\n}\nfn main() { }\n",
+        "fn f(stop: Bool) -> Int {\n    loop {\n        let x = 1;\n        return if stop { { break; 0 } } else { 7 };\n    }\n}\nfn main() { }\n",
+        "record P { x: Int }\nfn f(stop: Bool) -> P {\n    loop {\n        return if stop { break; } else { P(x: 7) };\n    }\n}\nfn main() { }\n",
+        "fn f(stop: Bool) -> Int {\n    loop {\n        return (if stop { break; } else { 7 }) + 1;\n    }\n}\nfn main() { }\n",
+    ] {
+        let tokens =
+            crate::lexer::lex_with_edition(src, crate::edition::Edition::M2).expect("lexes");
+        let program = crate::parser::parse_with_edition(&tokens, crate::edition::Edition::M2)
+            .expect("parses");
+        let d = check_with_edition(&program, crate::edition::Edition::M2)
+            .expect_err("loop with reachable break through return operand must not be treated as non-terminating");
+        assert_eq!(
+            d.code,
+            codes::E1107,
+            "expected E1107 for {src:?}, got {d:?}"
+        );
+    }
+    // M1 `return` requires a `return` expression value to be non-unit, and
+    // `if` is a statement in M1, so M2-only break-inside-if-expression forms
+    // stay M2-only. A plain block-less M1 loop with `return` still checks:
+    assert!(checked("fn f() -> Int { loop { return 1; } }\nfn main() { }").is_ok());
+    // Conversely, a `continue` inside the return operand jumps back to the
+    // loop header, so the function still never falls off its end: legal.
+    for src in [
+        "fn f(stop: Bool) -> Int {\n    loop {\n        return if stop { continue; } else { 7 };\n    }\n}\nfn main() { }\n",
+        "fn f(stop: Bool) -> Int {\n    loop {\n        return if stop { { continue; 0 } } else { 7 };\n    }\n}\nfn main() { }\n",
+    ] {
+        checked_m2(src)
+            .unwrap_or_else(|d| panic!("continue inside return operand stays in loop: {d:?}"));
+    }
+}
+
+#[test]
+fn m2_aggregate_call_helps_do_not_suggest_printing_aggregates() {
+    // Discarded aggregate-returning call with wrong argument count: help must
+    // not suggest `print(...)`, which would fail with E1108.
+    let d = err_m2("record P { x: Int }\nfn g(x: Int) -> P { P(x: x) }\nfn main() { g(); }\n");
+    assert_eq!(d.code, codes::E1103);
+    assert!(
+        !d.help.contains("print"),
+        "aggregate E1103 help must not suggest print: {}",
+        d.help
+    );
+    assert!(
+        checked_m2(
+            "record P { x: Int }\nfn g(x: Int) -> P { P(x: x) }\nfn main() { discard g(1); }\n"
+        )
+        .is_ok()
+    );
+
+    // Unit tail where an aggregate-returning call is used: help must not say print.
+    let d = err_m2("variant V { A }\nfn g(x: Int) -> V { V::A }\nfn main() { g(); }\n");
+    assert_eq!(d.code, codes::E1103);
+    assert!(
+        !d.help.contains("print"),
+        "variant unit-tail help must not suggest print: {}",
+        d.help
+    );
+
+    // Return operand in a unit function returning an aggregate call:
+    let d =
+        err_m2("record P { x: Int }\nfn g(x: Int) -> P { P(x: x) }\nfn main() { return g(); }\n");
+    assert_eq!(d.code, codes::E1103);
+    assert!(
+        !d.help.contains("print"),
+        "return-unit aggregate help must not suggest print: {}",
+        d.help
+    );
+}
