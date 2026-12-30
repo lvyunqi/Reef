@@ -17,8 +17,10 @@
 //! differs from the other value-producing branches (REQ-001, `E1114`), and
 //! accepts the explicit `discard expr;` statement that consumes a non-unit
 //! value on purpose (REQ-002, `E1105` for a unit expression, and `discard`
-//! is a reserved word there); every M1 input keeps its M1 diagnostics and
-//! output.
+//! is a reserved word there), and treats parentheses as grouping only
+//! (REQ-011: a parenthesised call is a statement and a parenthesised string
+//! literal is a direct `print` argument); every M1 input keeps its M1
+//! diagnostics and output.
 
 /// The language profile a build runs under.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

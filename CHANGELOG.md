@@ -10,6 +10,28 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ### Added
 
+- M2 step 04, the grouping rule for the M2 edition (RFC 0007 `REQ-011`,
+  accepted for the M2 edition on 2026-12-30): under `--edition=m2`
+  parentheses affect grouping only, never validity. A parenthesised `print`
+  or call is an expression statement like the bare call (`(print(1));`,
+  `((print(1)));`, `(g());`), a string literal wrapped directly in
+  parentheses is still a direct `print` argument (`print(("x"))`,
+  `print((("x")))`), and a block-like `if` or block keeps its statement
+  rule and its `E0201` semicolon rejection through outer parentheses
+  (`(if true { print(1); });`, `({ 1 });`). A non-call expression statement
+  stays `E0202`, a grouped value discarded implicitly is still `E1112` at
+  the outermost parenthesis, and a grouped unit call or grouped string
+  outside `print` keeps `E1105` and `E1109`. The M1 edition keeps
+  rejecting `(print(1));` as `E0202` and `print(("x"))` as `E1109`
+  unchanged. The parser and checker tests
+  (`parser::tests::m2_edition_grouping_preserves_statement_validity`,
+  `sema::tests::m2_edition_grouping_preserves_validity`),
+  `tests/cli.rs::edition_option_selects_a_profile` and
+  `tests/e2e.rs::m2_grouped_calls_are_statements_and_print_strings` pair the
+  editions; docs: `docs/spec/diagnostics.md`, `docs/spec/cli.md`,
+  `docs/rfcs/0007-language-consistency-pass.md`,
+  `docs/development/m2-delivery.md`.
+
 - M2 step 04, value blocks for the M2 edition (RFC 0007 `REQ-001`,
   accepted for the M2 edition on 2026-12-29): under `--edition=m2` a block
   `{ ... tail }` is an expression wherever a value is expected (a `let`

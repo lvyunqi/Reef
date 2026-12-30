@@ -6735,3 +6735,76 @@ fn m2_diverging_expressions_do_not_require_a_tail_value() {
         .is_ok()
     );
 }
+
+// The M2 edition makes parentheses affect grouping only, never validity
+// (RFC 0007 REQ-011): under M2 a parenthesised call or `print` is a statement,
+// a string literal wrapped in parentheses is still a direct `print` argument,
+// and a grouped unit call keeps the discarded rules. The M1 control keeps the
+// E0202 and E1109 diagnostics for the same sources.
+#[test]
+fn m2_edition_grouping_preserves_validity() {
+    for source in [
+        "fn main() { (print(1)); }",
+        "fn main() { ((print(1))); }",
+        "fn main() { print((\"x\")); }",
+        "fn main() { print(((\"x\"))); }",
+        "fn main() { (print((\"x\"))); }",
+        "fn main() { print((\"a\"), (1), true); }",
+        "fn g() { } fn main() { (g()); }",
+        "fn main() { (print(1)); print(2); }",
+        "fn main() { (print(1)) }",
+        "fn g() { } fn main() { if true { (g()); } }",
+        "fn main() { (if true { print(1); } else { print(2); }) }",
+    ] {
+        assert!(
+            checked_m2(source).is_ok(),
+            "M2 should accept {source:?}: {:?}",
+            checked_m2(source)
+                .err()
+                .map(|d| (d.code, d.message, d.help))
+        );
+    }
+    // The grouped string argument is lowered as a string literal.
+    let program = checked_m2("fn main() { print((\"x\")); }")
+        .expect("M2 should lower the grouped string argument");
+    let hir::Stmt::Expr(expr) = &program.functions[0].body.statements[0] else {
+        panic!("expected a print statement");
+    };
+    let hir::ExprKind::Print { args } = &expr.kind else {
+        panic!("expected a print expression: {expr:?}");
+    };
+    assert!(
+        matches!(args.as_slice(), [hir::PrintArg::Str(bytes)] if bytes.len() == 1 && bytes[0] == b'x')
+    );
+
+    // A grouped value call is still discarded implicitly: E1112 at the
+    // outermost parenthesis.
+    let d = checked_m2("fn one() -> Int { 1 } fn main() { (one()); }")
+        .expect_err("M2 should reject the grouped discarded value");
+    assert_eq!(d.code, codes::E1112, "{}", d.help);
+    assert_eq!(d.location, Location::new(1, 35));
+    // A grouped unit call in a value position is still E1105, and a grouped
+    // string outside print is still E1109.
+    let d = checked_m2("fn g() { } fn main() { let x = (g()); }")
+        .expect_err("M2 should reject the grouped unit initializer");
+    assert_eq!(d.code, codes::E1105, "{}", d.help);
+    let d = checked_m2("fn main() { let x = (\"s\"); }")
+        .expect_err("M2 should reject the grouped string outside print");
+    assert_eq!(d.code, codes::E1109, "{}", d.help);
+    let d = checked_m2("fn main() { print((\"x\"), (g())); }\nfn g() { }")
+        .expect_err("M2 should reject a grouped unit print argument");
+    assert_eq!(d.code, codes::E1105, "{}", d.help);
+
+    // The M1 control keeps rejecting a parenthesised call statement and a
+    // parenthesised string print argument with the unchanged diagnostics.
+    assert_eq!(
+        checked("fn main() { (print(1)); }").err().map(|d| d.code),
+        Some(codes::E0202)
+    );
+    assert_eq!(
+        checked("fn main() { print((\"x\")); }")
+            .err()
+            .map(|d| d.code),
+        Some(codes::E1109)
+    );
+}

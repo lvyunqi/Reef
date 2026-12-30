@@ -150,9 +150,15 @@ explicitly: a plain call reads without a marker, while mutation and transfer
 carry a visible marker (`&`, `move` or the owner's choice) and the function
 signature states the same contract.
 
-**REQ-011 (draft).** Parentheses affect grouping only, never validity;
-special forms such as `print` are reduced to the smallest set the grammar
-can justify.
+**REQ-011 (accepted for the M2 edition, 2026-12-30).** Parentheses affect
+grouping only, never validity: under `--edition=m2` a parenthesised `print`
+or call statement is accepted as the bare call is (`(print(1));`, `(g());`)
+and a string literal wrapped directly in parentheses is still a direct
+`print` argument (`print(("x"))`), while a block-like `if` or block keeps
+its statement rule and semicolon rejection through outer parentheses. A
+non-call expression statement stays `E0202`, and the rule applies under
+`--edition=m2` only: the M1 edition keeps rejecting `(print(1));` as
+`E0202` and `print(("x"))` as `E1109`.
 
 **REQ-012 (draft).** An official formatter rule is defined before M2, and
 formatting twice produces the same bytes.
@@ -271,8 +277,9 @@ or the adopting RFC:
   after a wildcard is rejected; the scrutinee runs once.
 - REQ-010: a mutating and a moving call are distinguishable at the call site
   and a mismatched signature is rejected.
-- REQ-011: a parenthesised expression has the same type and validity as the
-  unparenthesised form.
+- REQ-011: a parenthesised expression has the same type and validity as
+  the unparenthesised form: `(print(1));` and `(g());` are statements, and
+  `print(("x"))` accepts the grouped string.
 - REQ-012: formatting twice yields identical bytes, checked in CI.
 
 Before a decision on each item, the review asks for three comparison
@@ -287,15 +294,17 @@ the intended edit.
 
 Pre-1.0. Items REQ-001 to REQ-006 and REQ-011 change rules that M1 programs
 rely on, so each is breaking for the programs it affects; M1 programs that
-do not use the affected shapes keep their behavior. The M1 specification,
-diagnostic corpus, repair table and conformance rows are updated with each
-accepted item, and the CHANGELOG records the break. REQ-007 to REQ-010 are
-M2 additions. No automated migration is planned; the diagnostics name the
-edit.
+do not use the affected shapes keep their behavior. Under M2 the grouping
+rule accepts `(print(1));` and `print(("x"))` that M1 rejected, which
+widens what is valid rather than changing the meaning of an accepted program.
+The M1 specification, diagnostic corpus, repair table and conformance rows
+are updated with each accepted item, and the CHANGELOG records the change.
+REQ-007 to REQ-010 are M2 additions. No automated migration is planned; the
+diagnostics name the edit.
 
 ## Decision
 
-Pending for REQ-007 to REQ-012. The owner decides each item
+Pending for REQ-007 to REQ-010 and REQ-012. The owner decides each item
 separately or as a set, records the date and rationale here, and names
 the RFCs that carry the accepted items (grammar, types, error handling,
 ownership).
@@ -353,3 +362,15 @@ evaluation rule: a value `if` evaluates its condition once and only the
 selected branch, and a value block evaluates its statements and tail once
 (`tests/e2e.rs::m2_if_expression_evaluates_once_in_taken_and_skipped_paths`,
 `tests/e2e.rs::m2_value_blocks_evaluate_and_yield_their_tail`).
+REQ-011 (parentheses affect grouping only, never validity) is accepted for
+the M2 edition on 2026-12-30, under `--edition=m2` only: `(print(1));` and
+`(g());` are statements, `print(("x"))` accepts the grouped string
+argument, a block-like `if` or block keeps its statement rule and semicolon
+rejection through outer parentheses, and a non-call statement stays
+`E0202`. The M1 edition keeps rejecting `(print(1));` as `E0202` and
+`print(("x"))` as `E1109`. The parser and checker tests
+(`parser::tests::m2_edition_grouping_preserves_statement_validity`,
+`sema::tests::m2_edition_grouping_preserves_validity`),
+`tests/cli.rs::edition_option_selects_a_profile` and
+`tests/e2e.rs::m2_grouped_calls_are_statements_and_print_strings` pair the
+editions.
