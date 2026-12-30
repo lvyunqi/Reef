@@ -8078,3 +8078,127 @@ fn m2_bounded_functions_enforce_copy_bound_inference_and_instance_limit() {
     // (Checked via a smaller cap or verifying the limit value is 1024.)
     assert_eq!(MAX_GENERIC_INSTANCES, 1024);
 }
+
+#[test]
+fn m2_generic_precheck_rejects_non_copy_results_units_and_bad_returns() {
+    // Generic-dependent Result is outside the accepted slice (no Result<T, E>).
+    for sig in [
+        "fn g<T: Copy>(x: Result<T, E>) -> T { x }
+",
+        "fn g<T: Copy>(x: T) -> Result<T, E> { Result::Ok(x) }
+",
+    ] {
+        let src = format!("variant E {{ Bad }}\n{sig}fn main() {{}}\n");
+        let d = err_m2(&src);
+        assert_eq!(
+            d.code,
+            codes::E1137,
+            "Result<T,E> must fail E1137: {src}: {d:?}"
+        );
+    }
+
+    // Result or unit arguments fail E1137 at the offending argument expression,
+    // not at the callee, and not with E1138.
+    let non_copy = concat!(
+        "variant E { Bad }\n",
+        "fn ok_f() -> Result<Int, E> { Result::Ok(1) }\n",
+        "fn unit_f() {}\n",
+        "fn id<T: Copy>(x: T) -> T { x }\n",
+        "fn main() {\n",
+        "    let r = ok_f();\n",
+        "    print(id(r));\n",
+        "}\n",
+    );
+    let d = err_m2(non_copy);
+    assert_eq!(d.code, codes::E1137, "{d:?}");
+    assert_eq!(d.location.line, 7, "reported at the r argument: {d:?}");
+
+    let direct_unit = concat!(
+        "fn unit_f() {}\n",
+        "fn id<T: Copy>(x: T) -> T { x }\n",
+        "fn main() {\n",
+        "    id(unit_f());\n",
+        "}\n",
+    );
+    let d = err_m2(direct_unit);
+    assert_eq!(d.code, codes::E1137, "{d:?}");
+    assert_eq!(d.location.line, 4, "reported at unit_f() argument: {d:?}");
+
+    // Genuine unknown variable names still report the ordinary name error.
+    let unknown = concat!(
+        "fn id<T: Copy>(x: T) -> T { x }\n",
+        "fn main() { print(id(missing_name)); }\n",
+    );
+    let d = err_m2(unknown);
+    assert_ne!(d.code, codes::E1137, "{d:?}");
+    assert_ne!(d.code, codes::E1138, "{d:?}");
+
+    // Definition-time bound violations rejected even without any call.
+    for (src, expected) in [
+        (
+            "fn bad<T: Copy>(x: T) -> Int { x }\nfn main() {}\n",
+            codes::E1137,
+        ),
+        (
+            "fn bad<T: Copy>(x: T) -> Int { return x; }\nfn main() {}\n",
+            codes::E1137,
+        ),
+        (
+            "fn bad<T: Copy>(x: T) -> Int { let y = x; y }\nfn main() {}\n",
+            codes::E1137,
+        ),
+        (
+            "record P { a: Int }\nfn bad<T: Copy>(x: T) -> Int { x.a }\nfn main() {}\n",
+            codes::E1137,
+        ),
+        (
+            "fn take_int(v: Int) -> Int { v }\nfn id<T: Copy>(x: T) -> T { take_int(x); x }\nfn main() {}\n",
+            codes::E1137,
+        ),
+        (
+            "fn outer<T: Copy>(x: T) -> T { inner(x, x) }\nfn inner<T: Copy>(y: Int, fallback: T) -> T { print(y); fallback }\nfn main() {}\n",
+            codes::E1137,
+        ),
+    ] {
+        let d = err_m2(src);
+        assert_eq!(d.code, expected, "{src}: {d:?}");
+    }
+
+    // Positive control: generic-to-generic pass-through of matching T works.
+    let pass = concat!(
+        "fn id<T: Copy>(x: T) -> T { x }\n",
+        "fn pass<T: Copy>(x: T) -> T { id(x) }\n",
+        "fn main() { print(pass(42)); }\n",
+    );
+    checked_m2(pass).expect("generic pass-through with matching T checks");
+}
+
+#[test]
+fn m2_generic_inference_sees_rewritten_calls_in_match_and_nested_calls() {
+    let clean = concat!(
+        "fn wrap<T: Copy>(value: T) -> Option<T> { Option::Some(value) }\n",
+        "fn id<T: Copy>(x: T) -> T { x }\n",
+        "fn main() {\n",
+        "    match wrap(1) {\n",
+        "        Option::Some(v) => { print(id(v)); },\n",
+        "        Option::None => { print(0); },\n",
+        "    }\n",
+        "    print(id(id(7)));\n",
+        "}\n",
+    );
+    let program = checked_m2(clean).expect("match payload from generic wrap call infers");
+    assert_eq!(
+        program
+            .functions
+            .iter()
+            .filter(|f| f.name.contains("__mono_"))
+            .count(),
+        2,
+        "wrap<Int> and id<Int>: {:#?}",
+        program
+            .functions
+            .iter()
+            .map(|f| &f.name)
+            .collect::<Vec<_>>()
+    );
+}
