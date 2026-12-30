@@ -242,7 +242,7 @@ fn option_total_size(inner: HType) -> Option<u32> {
 
 fn make_option_type(inner: HType, size: u32) -> &'static VariantType {
     let label = intern::intern(&format!("Option<{}>", inner.name()));
-    let cases = Box::leak(
+    intern::intern_variant_layout(
         vec![
             VariantCase {
                 name: "None",
@@ -254,17 +254,16 @@ fn make_option_type(inner: HType, size: u32) -> &'static VariantType {
                 tag: 1,
                 payload: Some(inner),
             },
-        ]
-        .into_boxed_slice(),
-    );
-    Box::leak(Box::new(VariantType {
-        name: label,
-        cases,
-        size,
-        align: VALUE_ALIGN,
-        sample: "Option::None",
-        builtin: true,
-    }))
+        ],
+        |cases| VariantType {
+            name: label,
+            cases,
+            size,
+            align: VALUE_ALIGN,
+            sample: "Option::None",
+            builtin: true,
+        },
+    )
 }
 
 impl<'a> LayoutBuilder<'a> {
@@ -407,13 +406,14 @@ impl<'a> LayoutBuilder<'a> {
         }
         let size = offset as u32;
         let sample = self.record_sample(&record.name, &fields);
-        let leaked: &'static RecordType = Box::leak(Box::new(RecordType {
-            name: intern::intern(&record.name),
-            fields: Box::leak(fields.into_boxed_slice()),
-            size,
-            align: VALUE_ALIGN,
-            sample: intern::intern(&sample),
-        }));
+        let leaked: &'static RecordType =
+            intern::intern_record_layout(fields, |fields| RecordType {
+                name: intern::intern(&record.name),
+                fields,
+                size,
+                align: VALUE_ALIGN,
+                sample: intern::intern(&sample),
+            });
         self.built_records.insert(record.name.clone(), leaked);
         Ok(leaked)
     }
@@ -495,14 +495,15 @@ impl<'a> LayoutBuilder<'a> {
             },
             None => format!("{}::{}", variant.name, "None"),
         };
-        let leaked: &'static VariantType = Box::leak(Box::new(VariantType {
-            name: intern::intern(&variant.name),
-            cases: Box::leak(cases.into_boxed_slice()),
-            size: total as u32,
-            align: VALUE_ALIGN,
-            sample: intern::intern(&first_sample),
-            builtin: false,
-        }));
+        let leaked: &'static VariantType =
+            intern::intern_variant_layout(cases, |cases| VariantType {
+                name: intern::intern(&variant.name),
+                cases,
+                size: total as u32,
+                align: VALUE_ALIGN,
+                sample: intern::intern(&first_sample),
+                builtin: false,
+            });
         self.built_variants.insert(variant.name.clone(), leaked);
         Ok(leaked)
     }

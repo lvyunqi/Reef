@@ -561,7 +561,7 @@ fn scan_written_type(tokens: &[Token], i: usize, edition: Edition) -> Option<(Ty
                 if tokens.get(after_inner).map(|t| &t.kind) != Some(&TokenKind::Gt) {
                     return None;
                 }
-                let leaked: &'static Type = Box::leak(Box::new(inner));
+                let leaked: &'static Type = intern::intern_ast_type(inner);
                 Some((Type::Option(leaked, token.location), after_inner + 1))
             } else {
                 Some((Type::Record(intern::intern(name), token.location), i + 1))
@@ -1343,7 +1343,7 @@ impl Parser<'_> {
                     &TokenKind::Gt,
                     Expected::plain("`>` to close `Option<...>`"),
                 )?;
-                let inner_static: &'static Type = Box::leak(Box::new(inner));
+                let inner_static: &'static Type = intern::intern_ast_type(inner);
                 Ok(Type::Option(inner_static, location))
             }
             TokenKind::Ident(name) => {
