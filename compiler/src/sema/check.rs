@@ -435,9 +435,15 @@ fn check_function<'a>(
     for statement in &function.body.statements {
         statements.push(checker.statement(statement)?);
     }
-    let completes_normally = checker.body_facts().completes;
+    let facts = checker.body_facts();
+    let completes_normally = facts.completes;
+    // Whether control reaches the tail expression is distinct from whether
+    // evaluating the tail itself completes normally: `if b { return 1; } else {
+    // return 2; }` is reached whenever the statements fall through, even
+    // though it never finishes normally.
+    let reaches_tail = facts.reaches_tail;
     let tail = match &function.body.tail {
-        Some(tail) if completes_normally => Some(checker.expected_tail(tail, return_type)?),
+        Some(tail) if reaches_tail => Some(checker.expected_tail(tail, return_type)?),
         Some(tail) => Some(checker.discarded(tail)?),
         None => {
             if return_type != HType::Unit && completes_normally {

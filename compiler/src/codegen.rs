@@ -82,6 +82,31 @@ fn note_staging_slot(bytes: u32) {
     STAGING_SLOTS.with(|slots| slots.borrow_mut().push(bytes));
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static PROPAGATE_STORES: std::cell::RefCell<Vec<(u32, u32, bool)>> = const { std::cell::RefCell::new(Vec::new()) };
+    static PROPAGATE_TRACE_ACTIVE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+fn begin_propagate_zero_trace(_size: u32) {
+    PROPAGATE_STORES.with(|s| s.borrow_mut().clear());
+    PROPAGATE_TRACE_ACTIVE.with(|a| a.set(true));
+}
+
+#[cfg(test)]
+fn record_propagate_store(offset: u32, width: u32, is_zero: bool) {
+    if PROPAGATE_TRACE_ACTIVE.with(|a| a.get()) {
+        PROPAGATE_STORES.with(|s| s.borrow_mut().push((offset, width, is_zero)));
+    }
+}
+
+#[cfg(test)]
+fn take_propagate_stores() -> Vec<(u32, u32, bool)> {
+    PROPAGATE_TRACE_ACTIVE.with(|a| a.set(false));
+    PROPAGATE_STORES.with(|s| s.borrow_mut().clone())
+}
+
 /// Compiles a checked program to a native relocatable object file.
 ///
 /// `file` is the source path shown verbatim in runtime trap messages. The
@@ -1700,10 +1725,13 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         if self.terminated {
             return;
         }
+        // Statements already returned above (`self.terminated`), so reaching
+        // this point means control can reach the tail expression even when the
+        // tail itself always returns (and `function.completes_normally` is
+        // false). Emit the tail here; when all of its paths leave the function
+        // it jumps straight out and never uses the dummy join value below.
         if let Some(return_record) = self.return_record {
-            if function.completes_normally
-                && let Some(tail) = &function.body.tail
-            {
+            if let Some(tail) = &function.body.tail {
                 let source = self.expr(tail);
                 self.copy_bytes(return_record.dest, source, return_record.size);
                 self.b.ins().return_(&[]);
@@ -1714,9 +1742,7 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
             // value into the caller's destination buffer.
             self.trap_missing_return_value();
         } else if self.returns_value {
-            if function.completes_normally
-                && let Some(tail) = &function.body.tail
-            {
+            if let Some(tail) = &function.body.tail {
                 let value = self.expr(tail);
                 self.b.ins().return_(&[value]);
                 self.terminated = true;
@@ -2735,9 +2761,19 @@ impl FunctionGen<'_, '_> {
         self.brif(is_err, fail_block, ok_block);
 
         self.enter(fail_block);
+        #[cfg(test)]
+        begin_propagate_zero_trace(return_record.size);
+        if return_record.size > 8 {
+            // Zero the entire payload area first so inactive payload bytes
+            // beyond the error value never retain stale destination bytes,
+            // matching ordinary variant construction (compiler.md layout).
+            self.zero_bytes(return_record.dest, return_record.size - 8);
+        }
         self.b
             .ins()
             .store(MemFlagsData::trusted(), one, return_record.dest, 0i32);
+        #[cfg(test)]
+        record_propagate_store(0, 8, false);
         let src_err = self.record_address(source, 8);
         let dst_err = self.record_address(return_record.dest, 8);
         match aggregate_size(error_ty) {
@@ -2754,6 +2790,8 @@ impl FunctionGen<'_, '_> {
                     .store(MemFlagsData::trusted(), err_word, dst_err, 0i32);
             }
         }
+        #[cfg(test)]
+        record_propagate_store(8, 8, false);
         self.b.ins().return_(&[]);
         self.terminated = true;
 
@@ -2815,6 +2853,8 @@ impl FunctionGen<'_, '_> {
         let zero = self.iconst(0);
         let mut offset = 0u32;
         while offset < bytes {
+            #[cfg(test)]
+            record_propagate_store(offset + 8, 8, true);
             let addr = self.record_address(base, offset + 8);
             self.b
                 .ins()
@@ -3528,9 +3568,9 @@ mod tests {
 
     #[test]
     fn propagate_error_path_zeroes_inactive_payload_bytes_before_copying_error() {
-        // Result<Big, SmallErr> has a 32-byte layout (tag + 24-byte payload area).
-        // The Err variant SmallErr has no payload, so `?` failure propagation
-        // must zero all 24 bytes after the tag (matching construct_variant).
+        // Result<Big, SmallErr> has a 32-byte layout (8-byte tag + 24-byte
+        // payload area) while SmallErr::Failed has no payload, so `?` failure
+        // propagation must write zero to every byte in [8, 32).
         let src = concat!(
             "record Big { a: Int, b: Int, c: Int }\n",
             "variant SmallErr { Failed }\n",
@@ -3544,7 +3584,7 @@ mod tests {
             "fn main() {\n",
             "    match outer(false) {\n",
             "        Result::Ok(b) => { print(b.a); },\n",
-            "        Result::Err(SmallErr::Failed) => { print(0); },\n",
+            "        Result::Err(e) => { print(0); },\n",
             "    }\n",
             "}\n",
         );
@@ -3554,13 +3594,25 @@ mod tests {
             .expect("parses");
         let program =
             crate::sema::check_with_edition(&ast, crate::edition::Edition::M2).expect("checks");
-        // Confirm the outer function indeed has a Propagate node over a 32-byte Result.
-        let outer_fn = program
-            .functions
-            .iter()
-            .find(|f| f.name == "outer")
-            .unwrap();
-        assert_eq!(outer_fn.return_type.name(), "Result<Big, SmallErr>");
+        let _ = take_propagate_stores();
         let _ = crate::codegen::generate(&program, "prop_zero.rf").expect("codegen succeeds");
+        let stores = take_propagate_stores();
+        // Every byte offset 8..32 must be covered by a zero write (either a
+        // direct zero store or a store of a zeroed value); non-active bytes
+        // are never written from the source payload.
+        let mut zero_covered = [false; 32];
+        for &(off, width, is_zero) in &stores {
+            for b in off..(off + width).min(32) {
+                if is_zero {
+                    zero_covered[b as usize] = true;
+                }
+            }
+        }
+        for byte in 8..32usize {
+            assert!(
+                zero_covered[byte],
+                "byte {byte} after the tag was not zeroed on ? error propagation: {stores:?}"
+            );
+        }
     }
 }
