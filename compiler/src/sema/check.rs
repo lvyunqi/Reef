@@ -640,7 +640,7 @@ fn is_parenthesised_print(expr: &ast::Expr) -> bool {
 }
 
 /// Checks the operand types of a binary operator and returns the result type.
-fn check_binary_operand_types(
+pub(in crate::sema) fn check_binary_operand_types(
     op_location: Location,
     op: BinOp,
     lhs: HType,

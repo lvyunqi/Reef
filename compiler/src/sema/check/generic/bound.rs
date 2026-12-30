@@ -4,7 +4,8 @@
 //! module. Shares `Specializer::infer_template_call` for calls to other
 //! generic templates so symbolic `T` consistency matches instantiation.
 
-use super::super::diagnostic::non_bool_condition;
+use super::super::diagnostic::{non_bool_condition, string_outside_print, type_mismatch};
+use super::super::name_diagnostic::undefined_assignment_target;
 use super::*;
 
 fn bound_body_op(location: &Location, operation: &str) -> Diagnostic {
@@ -127,6 +128,9 @@ impl<'a> Specializer<'a> {
                     }
                     return Err(bound_concrete_mismatch(location, *want, &it.display()));
                 }
+                if let Some(want) = ty {
+                    self.check_concrete_let_init(init, *want, env, return_ty, tp)?;
+                }
                 let bound_ty = *ty.as_ref().or(init_t.as_ref()).unwrap_or(&Type::Int);
                 if let Some(top) = env.last_mut() {
                     top.insert(name.clone(), bound_ty);
@@ -233,8 +237,19 @@ impl<'a> Specializer<'a> {
     ) -> Result<(), Diagnostic> {
         self.check_expr_bound(value, env, return_ty, tp)?;
         let Some(target) = Self::env_get(env, name) else {
+            if !self.functions.contains_key(name) {
+                return Err(undefined_assignment_target(name_loc, name));
+            }
             return Ok(());
         };
+        if !type_mentions_param(target, tp)
+            && expr_has_single_type(value)
+            && let Some(vt) = self.expr_type(value, env, return_ty, tp)
+            && !type_mentions_param(vt, tp)
+            && let Some(d) = self.ast_type_mismatch(value.location, target, vt)
+        {
+            return Err(d);
+        }
         if type_mentions_param(target, tp) && !self.mentions(value, env, return_ty, tp) {
             let vt = self
                 .expr_type(value, env, return_ty, tp)
@@ -304,6 +319,14 @@ impl<'a> Specializer<'a> {
         {
             return Err(bound_concrete_mismatch(&value.location, rt, &vt.display()));
         }
+        if !type_mentions_param(rt, tp)
+            && expr_has_single_type(value)
+            && let Some(vt) = self.expr_type(value, env, return_ty, tp)
+            && !type_mentions_param(vt, tp)
+            && let Some(d) = self.ast_type_mismatch(value.location, rt, vt)
+        {
+            return Err(d);
+        }
         Ok(())
     }
 
@@ -324,15 +347,21 @@ impl<'a> Specializer<'a> {
                     return Err(undefined_variable(name_loc, name, Context::Value));
                 }
             }
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
+            ExprKind::Str(_) => {
+                return Err(string_outside_print(expr.location, Context::Value));
+            }
+            ExprKind::Int(_) | ExprKind::Bool(_) => {}
             ExprKind::Paren(inner) => self.check_expr_bound(inner, env, return_ty, tp)?,
             ExprKind::Unary {
-                operand, op_loc, ..
+                operand,
+                op_loc,
+                op,
             } => {
                 self.check_expr_bound(operand, env, return_ty, tp)?;
                 if self.mentions(operand, env, return_ty, tp) {
                     return Err(bound_body_op(op_loc, "a unary operator on `T`"));
                 }
+                self.check_concrete_unary(*op_loc, *op, operand, env, return_ty, tp)?;
             }
             ExprKind::Binary {
                 lhs,
@@ -347,13 +376,18 @@ impl<'a> Specializer<'a> {
                     let label = format!("operator `{}` on `T`", op.symbol());
                     return Err(bound_body_op(op_loc, &label));
                 }
+                self.check_concrete_binary(*op_loc, *op, lhs, rhs, env, return_ty, tp)?;
             }
             ExprKind::Print { args, kw_loc } => {
                 for a in args {
+                    if self.is_direct_str(a) {
+                        continue;
+                    }
                     self.check_expr_bound(a, env, return_ty, tp)?;
                     if self.mentions(a, env, return_ty, tp) {
                         return Err(bound_body_op(kw_loc, "`print` of a `T` value"));
                     }
+                    self.check_concrete_print_arg(a, env, return_ty, tp)?;
                 }
             }
             ExprKind::Propagate { operand, q_loc } => {
@@ -362,34 +396,62 @@ impl<'a> Specializer<'a> {
                     return Err(bound_body_op(q_loc, "postfix `?` on `T`"));
                 }
             }
-            ExprKind::Field { base, name_loc, .. } => {
+            ExprKind::Field {
+                base,
+                name,
+                name_loc,
+            } => {
                 self.check_expr_bound(base, env, return_ty, tp)?;
                 if self.mentions(base, env, return_ty, tp) {
                     return Err(bound_body_op(name_loc, "field access on `T`"));
                 }
+                self.check_concrete_field(base, name, name_loc, env, return_ty, tp)?;
             }
-            ExprKind::Case {
-                qualifier,
-                case,
-                value,
-                ..
-            } => {
-                if let Some(v) = value {
-                    self.check_expr_bound(v, env, return_ty, tp)?;
-                    if self.mentions(v, env, return_ty, tp)
-                        && let Some(pty) = self.case_payload_target(qualifier.as_deref(), case, tp)
-                        && !type_mentions_param(pty, tp)
-                    {
-                        return Err(bound_concrete_mismatch(&v.location, pty, tp));
-                    }
-                }
-            }
+            ExprKind::Case { .. } => self.check_case_bound(expr, env, return_ty, tp)?,
             ExprKind::Construct { .. } | ExprKind::Call { .. } => {
                 self.check_construct_or_call_bound(expr, env, return_ty, tp)?;
             }
             ExprKind::If { .. } | ExprKind::Block(_) | ExprKind::Match { .. } => {
                 self.check_branch_expr_bound(expr, env, return_ty, tp)?;
             }
+        }
+        Ok(())
+    }
+
+    fn check_case_bound(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        let ExprKind::Case {
+            qualifier,
+            case,
+            value,
+            ..
+        } = &expr.kind
+        else {
+            return Ok(());
+        };
+        let Some(v) = value else {
+            return Ok(());
+        };
+        self.check_expr_bound(v, env, return_ty, tp)?;
+        let Some(pty) = self.case_payload_target(qualifier.as_deref(), case, tp) else {
+            return Ok(());
+        };
+        if self.mentions(v, env, return_ty, tp) {
+            if !type_mentions_param(pty, tp) {
+                return Err(bound_concrete_mismatch(&v.location, pty, tp));
+            }
+            return Ok(());
+        }
+        if let Some(vt) = self.expr_type(v, env, return_ty, tp)
+            && !type_mentions_param(vt, tp)
+            && let Some(d) = self.ast_type_mismatch(v.location, pty, vt)
+        {
+            return Err(d);
         }
         Ok(())
     }
@@ -503,12 +565,14 @@ impl<'a> Specializer<'a> {
                         }
                     }
                 }
+                self.check_concrete_construct(name, fields, name_loc, env, return_ty, tp)?;
             }
             ExprKind::Call { name, args, .. } => {
                 for a in args {
                     self.check_expr_bound(a, env, return_ty, tp)?;
                 }
                 self.check_template_call_bound(expr, env, return_ty, tp)?;
+                self.check_plain_call_concrete(expr, env, return_ty, tp)?;
                 let callee = self
                     .templates
                     .get(name.as_str())
@@ -569,4 +633,12 @@ fn check_types_agree_on_param(tys: &[(Type, Location)], tp: &str) -> Result<(), 
         return Err(bound_concrete_mismatch(loc, *first, &vt.display()));
     }
     Ok(())
+}
+
+fn expr_has_single_type(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::If { .. } | ExprKind::Match { .. } => false,
+        ExprKind::Paren(inner) => expr_has_single_type(inner),
+        _ => true,
+    }
 }
