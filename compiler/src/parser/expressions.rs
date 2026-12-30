@@ -166,18 +166,18 @@ impl Parser<'_> {
             if self.in_call_argument()
                 && let Some(actual) = self.static_type(&lhs)
             {
-                match HType::binary_operand(op) {
-                    HType::Unit => {
+                match HType::binary_operand_rule(op) {
+                    crate::hir::OperandRule::Exact(required) if actual != required => {
+                        self.note_operand_mismatch(actual, required);
+                    }
+                    crate::hir::OperandRule::SameComparable => {
                         if let Some(required) = rhs_constraint
                             && actual != required
                         {
                             self.note_operand_mismatch(actual, required);
                         }
                     }
-                    required if actual != required => {
-                        self.note_operand_mismatch(actual, required);
-                    }
-                    _ => {}
+                    crate::hir::OperandRule::Exact(_) => {}
                 }
             }
             self.constraints.push(Constraint {
@@ -275,9 +275,9 @@ impl Parser<'_> {
             for (index, (op, _, _)) in operators.iter().enumerate() {
                 // The operand requirement comes from the shared `HType` rule,
                 // so the walk carries no private operator table.
-                let required = HType::unary_result(*op);
+                let required = HType::unary_operand(*op);
                 let actual = match operators.get(index + 1) {
-                    Some((inner_op, _, _)) => Some(HType::unary_result(*inner_op)),
+                    Some((inner_op, _, _)) => Some(HType::unary_operand(*inner_op)),
                     None => self.static_type(operand_expr),
                 };
                 if let Some(actual) = actual

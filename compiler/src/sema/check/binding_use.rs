@@ -324,7 +324,7 @@ impl Walk<'_> {
             ExprKind::Unary { op, operand, .. } => {
                 // The operand requirement comes from the shared `HType`
                 // rule, so the walk carries no private operator table.
-                self.expr(operand, position_for(Some(HType::unary_result(*op))));
+                self.expr(operand, position_for(Some(HType::unary_operand(*op))));
             }
             ExprKind::Binary { op, lhs, rhs, .. } => {
                 if matches!(op, BinOp::Eq | BinOp::Ne) {
@@ -348,7 +348,7 @@ impl Walk<'_> {
                     self.expr(lhs, position_for(rhs_type));
                     self.expr(rhs, position_for(lhs_type));
                 } else {
-                    let operand = position_for(Some(HType::binary_operand(*op)));
+                    let operand = position_for(HType::binary_operand_rule(*op).exact_type());
                     self.expr(lhs, operand);
                     self.expr(rhs, operand);
                 }
