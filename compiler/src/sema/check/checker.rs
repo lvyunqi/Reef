@@ -445,29 +445,14 @@ impl Checker<'_> {
             self.result_outer_loc,
         );
         self.context = context;
+        self.parenthesised = false;
         self.result_use = rmode;
         self.result_outer_loc = outer_loc;
 
-        if let ExprKind::Paren(inner) = &expr.kind {
-            self.parenthesised = true;
-            let result = self.infer_with_use(inner, context, rmode, outer_loc);
-            self.context = saved.0;
-            self.parenthesised = saved.1;
-            self.result_use = saved.2;
-            self.result_outer_loc = saved.3;
-            return result.map(|mut checked| {
-                checked.location = expr.location;
-                checked
-            });
-        }
-
-        self.parenthesised = false;
         let result = match &expr.kind {
-            ExprKind::Print { kw_loc, args } => {
-                let parenthesised = self.parenthesised;
-                self.print_arguments(args)
-                    .and_then(|_| Err(print_where_value_in(*kw_loc, context, parenthesised)))
-            }
+            ExprKind::Print { kw_loc, args } => self
+                .print_arguments(args)
+                .and_then(|_| Err(print_where_value_in(*kw_loc, context, false))),
             _ => self.infer(expr),
         };
         self.context = saved.0;
@@ -477,8 +462,8 @@ impl Checker<'_> {
 
         match result {
             Ok(checked) => {
-                // Blocks, `if` and `match` enforce on their own branch tails
-                // (already validated before returning) with their `rmode`.
+                // Value blocks, `if` and `match` check their own branch tails
+                // with the same `rmode` and `outer_loc` before returning.
                 if matches!(
                     expr.kind,
                     ExprKind::Block(_) | ExprKind::If { .. } | ExprKind::Match { .. }
