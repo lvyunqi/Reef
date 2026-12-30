@@ -437,6 +437,15 @@ fn arm_pattern_binding(
     };
     let sty = scrutinee_ty?;
     let loc = pattern.location;
+    if let Type::Option(inner, _) = sty {
+        let is_option_case =
+            matches!(qualifier.as_deref(), Some("Option") | None) && case == "Some";
+        return if is_option_case {
+            Some((bname.clone(), *inner))
+        } else {
+            None
+        };
+    }
     let ht = resolve_type_pos(sty, records, functions, Edition::M2, true).ok()?;
     let HType::Variant(variant) = ht else {
         return None;
@@ -1100,6 +1109,13 @@ impl<'a> Specializer<'a> {
                 {
                     return Err(bound_concrete_mismatch(location, *want, tp));
                 }
+                if let Some(want) = ty
+                    && type_mentions_param(*want, tp)
+                    && let Some(it) = init_t
+                    && !type_mentions_param(it, tp)
+                {
+                    return Err(bound_concrete_mismatch(location, *want, &it.display()));
+                }
                 let bound_ty = *ty.as_ref().or(init_t.as_ref()).unwrap_or(&Type::Int);
                 if let Some(top) = env.last_mut() {
                     top.insert(name.clone(), bound_ty);
@@ -1338,6 +1354,21 @@ impl<'a> Specializer<'a> {
                 if let Some(b) = else_block {
                     self.check_body_bound(b, env, return_ty, tp, false)?;
                 }
+                let mut tys = Vec::new();
+                for (_, b) in branches {
+                    if let (Some(t), Some(vt)) =
+                        (&b.tail, self.block_tail_type(b, env, return_ty, tp))
+                    {
+                        tys.push((vt, t.location));
+                    }
+                }
+                if let Some(b) = else_block
+                    && let (Some(t), Some(vt)) =
+                        (&b.tail, self.block_tail_type(b, env, return_ty, tp))
+                {
+                    tys.push((vt, t.location));
+                }
+                check_types_agree_on_param(&tys, tp)?;
             }
             ExprKind::Block(b) => self.check_body_bound(b, env, return_ty, tp, false)?,
             ExprKind::Match {
@@ -1351,12 +1382,20 @@ impl<'a> Specializer<'a> {
                     return Err(bound_body_op(kw_loc, "a `match` scrutinee of type `T`"));
                 }
                 self.check_expr_bound(scrutinee, env, return_ty, tp)?;
+                let mut arm_types = Vec::new();
                 for arm in arms {
                     let binding =
                         arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
                     let arm_env = env_with_arm_binding(env, binding);
                     self.check_body_bound(&arm.body, &arm_env, return_ty, tp, false)?;
+                    if let (Some(t), Some(vt)) = (
+                        &arm.body.tail,
+                        self.block_tail_type(&arm.body, &arm_env, return_ty, tp),
+                    ) {
+                        arm_types.push((vt, t.location));
+                    }
                 }
+                check_types_agree_on_param(&arm_types, tp)?;
             }
             _ => {}
         }
@@ -1657,6 +1696,28 @@ fn reject_internal_calls_in_expr(
             }
         }
         ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
+    }
+    Ok(())
+}
+
+fn check_types_agree_on_param(tys: &[(Type, Location)], tp: &str) -> Result<(), Diagnostic> {
+    if tp.is_empty() {
+        return Ok(());
+    }
+    let mut has_t = false;
+    let mut has_concrete: Option<(Type, Location)> = None;
+    for (vt, loc) in tys {
+        if type_mentions_param(*vt, tp) {
+            if let Some((cvt, cloc)) = has_concrete {
+                let _ = cloc;
+                return Err(bound_concrete_mismatch(loc, vt, &cvt.display()));
+            }
+            has_t = true;
+        } else if has_t {
+            return Err(bound_concrete_mismatch(loc, *vt, tp));
+        } else {
+            has_concrete = Some((*vt, *loc));
+        }
     }
     Ok(())
 }
