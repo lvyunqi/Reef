@@ -1245,6 +1245,7 @@ impl Checker<'_> {
                 value,
                 parenthesised,
                 open_loc,
+                ..
             } => self.check_case(CaseSite {
                 location,
                 qualifier: qualifier.as_deref(),
@@ -1887,7 +1888,6 @@ impl Checker<'_> {
             }
         };
         let variant = self.records.option_checked(value_hir.ty, site.location)?;
-        let case = variant.case("Some").expect("Option has Some");
         Ok(hir::Expr {
             kind: hir::ExprKind::VariantCase {
                 variant,
