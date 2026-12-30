@@ -3,6 +3,8 @@
 //! bounds. Keeping pure HIR walkers separate from instruction emission keeps
 //! `codegen.rs` focused on lowering.
 
+use crate::ast::{BinOp, UnOp};
+use crate::diag::Location;
 use crate::hir::{self, HType};
 
 use super::{PRINT_BUFFER_SIZE, PRINT_INT_WIDTH};
