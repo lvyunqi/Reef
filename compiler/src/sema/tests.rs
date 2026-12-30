@@ -7584,7 +7584,7 @@ fn break_or_continue_inside_return_operand_keeps_loop_control_flow() {
     // evaluating it exits the loop without returning from the function.
     for src in [
         "fn f(stop: Bool) -> Int {\n    loop {\n        return if stop { break; } else { 7 };\n    }\n}\nfn main() { }\n",
-        "fn f(stop: Bool) -> Int {\n    loop {\n        let x = 1;\n        return if stop { { break; 0 } } else { 7 };\n    }\n}\nfn main() { }\n",
+        "fn f(stop: Bool) -> Int {\n    loop {\n        let x = 1;\n        return if stop { { break; } } else { 7 };\n    }\n}\nfn main() { }\n",
         "record P { x: Int }\nfn f(stop: Bool) -> P {\n    loop {\n        return if stop { break; } else { P(x: 7) };\n    }\n}\nfn main() { }\n",
         "fn f(stop: Bool) -> Int {\n    loop {\n        return (if stop { break; } else { 7 }) + 1;\n    }\n}\nfn main() { }\n",
     ] {
@@ -7608,7 +7608,7 @@ fn break_or_continue_inside_return_operand_keeps_loop_control_flow() {
     // loop header, so the function still never falls off its end: legal.
     for src in [
         "fn f(stop: Bool) -> Int {\n    loop {\n        return if stop { continue; } else { 7 };\n    }\n}\nfn main() { }\n",
-        "fn f(stop: Bool) -> Int {\n    loop {\n        return if stop { { continue; 0 } } else { 7 };\n    }\n}\nfn main() { }\n",
+        "fn f(stop: Bool) -> Int {\n    loop {\n        return if stop { { continue; } } else { 7 };\n    }\n}\nfn main() { }\n",
     ] {
         checked_m2(src)
             .unwrap_or_else(|d| panic!("continue inside return operand stays in loop: {d:?}"));
