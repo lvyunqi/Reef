@@ -43,7 +43,7 @@ impl<'a> Specializer<'a> {
         let Some(ht) = self.concrete_htype(operand, env, return_ty, tp) else {
             return Ok(());
         };
-        let wanted = HType::unary_operand(op);
+        let wanted = HType::unary_operand(*op);
         if ht != wanted {
             return Err(bad_unary_operand(
                 op_loc,

@@ -353,9 +353,7 @@ impl<'a> Specializer<'a> {
             ExprKind::Int(_) | ExprKind::Bool(_) => {}
             ExprKind::Paren(inner) => self.check_expr_bound(inner, env, return_ty, tp)?,
             ExprKind::Unary {
-                operand,
-                op_loc,
-                op,
+                operand, op_loc, ..
             } => {
                 self.check_expr_bound(operand, env, return_ty, tp)?;
                 if self.mentions(operand, env, return_ty, tp) {
