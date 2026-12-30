@@ -26,13 +26,20 @@ impl<'a> Specializer<'a> {
 
     pub(super) fn check_concrete_unary(
         &self,
-        op_loc: Location,
-        op: ast::UnOp,
-        operand: &Expr,
+        expr: &Expr,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
+        let ExprKind::Unary {
+            operand,
+            op_loc,
+            op,
+        } = &expr.kind
+        else {
+            return Ok(());
+        };
+        let op_loc = *op_loc;
         let Some(ht) = self.concrete_htype(operand, env, return_ty, tp) else {
             return Ok(());
         };
@@ -40,7 +47,7 @@ impl<'a> Specializer<'a> {
         if ht != wanted {
             return Err(bad_unary_operand(
                 op_loc,
-                op,
+                *op,
                 ht,
                 Context::Value,
                 is_parenthesised(operand),
@@ -52,14 +59,20 @@ impl<'a> Specializer<'a> {
 
     pub(super) fn check_concrete_binary(
         &self,
-        op_loc: Location,
-        op: ast::BinOp,
-        lhs: &Expr,
-        rhs: &Expr,
+        expr: &Expr,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
+        let ExprKind::Binary {
+            lhs,
+            rhs,
+            op_loc,
+            op,
+        } = &expr.kind
+        else {
+            return Ok(());
+        };
         let (Some(lht), Some(rht)) = (
             self.concrete_htype(lhs, env, return_ty, tp),
             self.concrete_htype(rhs, env, return_ty, tp),
@@ -67,8 +80,8 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         super::check_binary_operand_types(
-            op_loc,
-            op,
+            *op_loc,
+            *op,
             lht,
             rht,
             is_parenthesised(lhs),

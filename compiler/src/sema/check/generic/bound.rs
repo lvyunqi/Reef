@@ -361,7 +361,7 @@ impl<'a> Specializer<'a> {
                 if self.mentions(operand, env, return_ty, tp) {
                     return Err(bound_body_op(op_loc, "a unary operator on `T`"));
                 }
-                self.check_concrete_unary(*op_loc, *op, operand, env, return_ty, tp)?;
+                self.check_concrete_unary(expr, env, return_ty, tp)?;
             }
             ExprKind::Binary {
                 lhs,
@@ -376,7 +376,7 @@ impl<'a> Specializer<'a> {
                     let label = format!("operator `{}` on `T`", op.symbol());
                     return Err(bound_body_op(op_loc, &label));
                 }
-                self.check_concrete_binary(*op_loc, *op, lhs, rhs, env, return_ty, tp)?;
+                self.check_concrete_binary(expr, env, return_ty, tp)?;
             }
             ExprKind::Print { args, kw_loc } => {
                 for a in args {
