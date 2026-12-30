@@ -43,14 +43,14 @@ impl<'a> Specializer<'a> {
         if mentions {
             return Err(bound_body_op(&cond.location, "an `if` condition on `T`"));
         }
-        if let Some(ht) = self.concrete_cond_htype(cond, env, return_ty, tp) {
-            if ht != HType::Bool {
-                return Err(super::super::diagnostic::non_bool_condition(
-                    cond.location,
-                    "if",
-                    ht,
-                ));
-            }
+        if let Some(ht) = self.concrete_cond_htype(cond, env, return_ty, tp)
+            && ht != HType::Bool
+        {
+            return Err(super::super::diagnostic::non_bool_condition(
+                cond.location,
+                "if",
+                ht,
+            ));
         }
         Ok(())
     }
