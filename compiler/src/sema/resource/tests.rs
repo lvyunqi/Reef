@@ -1335,7 +1335,7 @@ fn independent_verifier_catches_tampered_in_states_and_edge_transfers() {
     // live and ReturnLeaksOwner is bypassed. Independent edge-state verification
     // MUST reject this forged incoming state.
     let mut forged = facts.clone();
-    forged.in_states[b1][a as usize] = ResState::Moved;
+    forged.in_states[b1].as_mut().expect("b1 reachable")[a as usize] = ResState::Moved;
     assert!(
         verify_resource_plan(&g, &forged).is_err(),
         "verifier must reject forged in_states that no predecessor edge produces"
@@ -1343,7 +1343,7 @@ fn independent_verifier_catches_tampered_in_states_and_edge_transfers() {
 
     // Tamper 2: forged out_states inconsistent with simulating the block.
     let mut forged_out = facts.clone();
-    forged_out.out_states[b1][a as usize] = ResState::Live;
+    forged_out.out_states[b1].as_mut().expect("b1 reachable")[a as usize] = ResState::Live;
     assert!(
         verify_resource_plan(&g, &forged_out).is_err(),
         "verifier must cross-check out_states against its own simulation"
