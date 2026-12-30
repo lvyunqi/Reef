@@ -33,6 +33,8 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: python3 scripts/check_repo.py
+      - name: Check complexity ratchet
+        run: python3 scripts/measure_complexity.py --check
 
   compiler:
     name: compiler

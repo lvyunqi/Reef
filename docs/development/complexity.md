@@ -2,9 +2,11 @@
 
 This page records a reproducible baseline for the size and shape of the
 Reef compiler sources, alongside the [AOT build
-measurements](builds.md). Both are observations: `measure_complexity.py`
-reports what the checked-out sources contain and never fails on a
-threshold.
+measurements](builds.md). The default `measure_complexity.py` report is an
+observation, while `measure_complexity.py --check` is a CI gate: the
+ratchet in `scripts/complexity-ratchet.json` forbids files already over
+2000 lines from growing further, forbids new files from reaching 2000
+lines, and forbids new functions from reaching 100 lines.
 
 ## Running the measurement
 
@@ -13,6 +15,7 @@ From a checkout of the revision being compared:
 ```text
 python3 scripts/measure_complexity.py
 python3 scripts/measure_complexity.py --json
+python3 scripts/measure_complexity.py --check
 ```
 
 The script lives in [`scripts/measure_complexity.py`](../../scripts/measure_complexity.py).
@@ -100,3 +103,18 @@ The 3 functions, longest first:
   production function is at or over the threshold.
 - Build-time and runtime measurements are separate: see
   [the AOT build measurement](builds.md) for the CI job and its methods.
+
+## Complexity ratchet (CI gate)
+
+The `repo-checks` job runs `python3 scripts/measure_complexity.py --check`
+against `scripts/complexity-ratchet.json`:
+
+- `large_files` records the current line count of every file at or above
+  `file_line_threshold` (2000). Those files may only shrink; a file not in
+  the map that reaches the threshold fails CI. When a file is split below
+  its cap, lower its entry (or remove it once below the threshold) in the
+  same pull request so the cap ratchets downward.
+- `allowed_long_functions` lists the only functions permitted to be at or
+  over `FUNCTION_LINE_THRESHOLD` (100) lines. Adding a long function,
+  including a `#[test]` function outside `compiler/src/tests.rs` or
+  `tests/` directories, fails CI; extract helpers instead.

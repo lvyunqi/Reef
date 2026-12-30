@@ -252,6 +252,26 @@ pub enum BindingUseKind {
     Write,
 }
 
+/// Identifier of a checked function in [`Program::functions`].
+///
+/// Distinct from slot numbers, `BindingId` and raw slice indices so call
+/// edges are typed as function references from the checker through HIR and
+/// resource analysis to code generation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct FunctionId(pub u32);
+
+impl FunctionId {
+    /// Creates a `FunctionId` from a position in `Program::functions`.
+    pub fn new(index: usize) -> Self {
+        Self(u32::try_from(index).expect("function index fits in u32"))
+    }
+
+    /// Returns the position in `Program::functions` for slice lookup.
+    pub fn index(self) -> usize {
+        usize::try_from(self.0).expect("u32 fits in usize")
+    }
+}
+
 /// One resolved use of a binding in a checked function: which binding it
 /// names, what the use does, and where the name sits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -373,10 +393,10 @@ pub enum ExprKind {
     Bool(bool),
     /// A reference to the value in a slot.
     Var(u32),
-    /// A call to the function at this index.
+    /// A call to the function with this id.
     Call {
-        /// Index into [`Program::functions`].
-        function: usize,
+        /// Identifier of the target function in [`Program::functions`].
+        function: FunctionId,
         /// Arguments in evaluation order.
         args: Vec<Expr>,
     },
