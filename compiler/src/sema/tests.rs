@@ -8380,7 +8380,7 @@ fn shared_variant_layouts_do_not_cause_exponential_copy_traversal() {
         construct = format!("V{i}::A({construct})");
     }
     src.push_str(&format!(
-        "fn id<T: Copy>(x: T) -> T {{ x }}\nfn main() {{ id({construct}); }}\n"
+        "fn id<T: Copy>(x: T) -> T {{ x }}\nfn main() {{ discard id({construct}); }}\n"
     ));
     checked_m2(&src).expect("35-level shared Copy variant must check in linear time");
 }
