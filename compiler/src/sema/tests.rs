@@ -7205,7 +7205,7 @@ fn m2_record_field_access_and_print_are_checked() {
     assert!(d.help.contains("discard expr;"), "{}", d.help);
     // A discarded block tail that is a record is also E1112 without `print`.
     let d =
-        err_m2("record Point { x: Int }\nfn main() {\n    let p = Point(x: 1);\n    { p };\n}\n");
+        err_m2("record Point { x: Int }\nfn main() {\n    let p = Point(x: 1);\n    { p }\n}\n");
     assert_eq!(d.code, codes::E1112, "{}", d.help);
     assert!(!d.help.contains("print"), "{}", d.help);
 }
