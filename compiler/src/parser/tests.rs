@@ -5407,3 +5407,83 @@ fn m2_edition_parses_value_blocks() {
     let d = parse_m2("fn main() { let x = { 1").expect_err("M2 rejects the open block");
     assert_eq!(d.code, codes::E0201, "{}", d.help);
 }
+
+// The M2 edition makes parentheses affect grouping only, never validity
+// (RFC 0007 REQ-011): a parenthesised call or `print` is an expression
+// statement like the unwrapped call, while a block-like `if` or block keeps
+// its statement rule and its semicolon rejection through outer parentheses. A
+// non-call expression statement stays E0202 in both editions, and the M1
+// control keeps rejecting a parenthesised call with E0202 at the opening
+// parenthesis.
+#[test]
+fn m2_edition_grouping_preserves_statement_validity() {
+    for source in [
+        "fn main() { (print(1)); }",
+        "fn main() { ((print(1))); }",
+        "fn g() { } fn main() { (g()); }",
+        "fn g() { } fn main() { ((g())); }",
+        "fn one() -> Int { 1 } fn main() { (one()); }",
+        "fn main() { (print(1)); print(2); }",
+        "fn main() { (print(1)) }",
+        "fn main() { (if true { print(1); } else { print(2); }) print(3); }",
+        "fn main() { ({ print(1); }) print(2); }",
+    ] {
+        assert!(
+            parse_m2(source).is_ok(),
+            "M2 should parse {source:?}: {:?}",
+            parse_m2(source).err()
+        );
+    }
+    // The parsed statement keeps the parenthesised expression.
+    let program =
+        parse_m2("fn main() { (print(1)); }").expect("M2 should parse the grouped print statement");
+    let Stmt::Expr { expr } = &program.functions[0].body.statements[0] else {
+        panic!("expected an expression statement");
+    };
+    assert!(
+        matches!(&expr.kind, ExprKind::Paren(inner) if matches!(inner.kind, ExprKind::Print { .. }))
+    );
+
+    // A non-call expression statement is E0202 in both editions, grouped or
+    // not.
+    for source in [
+        "fn main() { (1 + 2); }",
+        "fn main() { (x); }",
+        "fn main() { (\"a\"); }",
+    ] {
+        let d = parse_m2(source).expect_err("M2 should reject a non-call statement");
+        assert_eq!(d.code, codes::E0202, "{source:?}: {}", d.help);
+    }
+
+    // A semicolon after a parenthesised block-like expression is rejected at
+    // that semicolon, like the bare form.
+    for source in [
+        "fn main() { (if true { print(1); }); }",
+        "fn main() { ({ 1 }); }",
+    ] {
+        let d = parse_m2(source).expect_err("M2 should reject the semicolon");
+        assert_eq!(d.code, codes::E0201, "{source:?}: {}", d.help);
+        assert!(d.message.contains("found `;`"), "{source:?}: {}", d.message);
+    }
+
+    // The M1 control keeps rejecting a parenthesised call with E0202 at the
+    // opening parenthesis and the unchanged message and help.
+    for (source, column) in [
+        ("fn main() { (print(1)); }", 13),
+        ("fn main() { ((print(1))); }", 13),
+        ("fn g() { } fn main() { (g()); }", 24),
+    ] {
+        let d = parse_err(source);
+        assert_eq!(d.code, codes::E0202, "{source:?}");
+        assert_eq!(d.location, Location::new(1, column), "{source:?}");
+        assert_eq!(
+            d.message, "only a call may be used as an expression statement",
+            "{source:?}"
+        );
+        assert!(
+            d.help.contains("remove the parentheses around the call"),
+            "{source:?}: {}",
+            d.help
+        );
+    }
+}

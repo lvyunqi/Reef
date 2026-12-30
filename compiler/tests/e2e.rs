@@ -3696,3 +3696,64 @@ fn m2_value_blocks_evaluate_and_yield_their_tail() {
     assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
     assert!(!dir.join("m1").exists());
 }
+
+// M2, RFC 0007 REQ-011: under --edition=m2 parentheses affect grouping only,
+// never validity. A parenthesised print call is a statement and a
+// parenthesised string literal is still a direct print argument; both run in
+// source order with normal exit status. The M1 edition keeps rejecting
+// (print(1)); as E0202 and print(("x")) as E1109.
+#[test]
+fn m2_grouped_calls_are_statements_and_print_strings() {
+    require_linux!();
+    let dir = TempDir::new("m2-grouping");
+    let source = concat!(
+        "fn tick() -> Int {\n",
+        "    print(\"tick\");\n",
+        "    7\n",
+        "}\n",
+        "fn main() {\n",
+        "    (print(1));\n",
+        "    ((print(2)));\n",
+        "    print((\"x\"), (3));\n",
+        "    print(((\"y\")));\n",
+        "    (if true { print(4); } else { print(5); })\n",
+        "    ({ print(6); })\n",
+        "    discard (tick());\n",
+        "    print(\"done\");\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "grouped.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(
+        built.status,
+        0,
+        "M2 should build the grouped calls: {}",
+        built.err()
+    );
+    assert_eq!(built.out(), "");
+    assert_eq!(built.err(), "");
+    let run = run_program(&dir.join("prog"));
+    assert_ran(&run, 0, "1\n2\nx3\ny\n4\n6\ntick\ndone\n");
+
+    // The M1 control rejects the grouped print statement as E0202 at the
+    // opening parenthesis, without writing an executable.
+    let first = write_source(&dir, "grouped_m1.rf", "fn main() {\n    (print(1));\n}\n");
+    let m1 = reef(&dir, &["build", &first, "-o", "m1"]);
+    assert_eq!(
+        m1.status, 1,
+        "M1 should reject the parenthesised print statement"
+    );
+    assert!(m1.err().contains("error[E0202]"), "{}", m1.err());
+    assert!(!dir.join("m1").exists());
+
+    // The parenthesised string print argument stays E1109 under M1.
+    let second = write_source(
+        &dir,
+        "grouped_string_m1.rf",
+        "fn main() {\n    print((\"x\"));\n}\n",
+    );
+    let m1 = reef(&dir, &["build", &second, "-o", "m1"]);
+    assert_eq!(m1.status, 1, "M1 should reject the parenthesised string");
+    assert!(m1.err().contains("error[E1109]"), "{}", m1.err());
+    assert!(!dir.join("m1").exists());
+}

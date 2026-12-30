@@ -125,27 +125,46 @@ impl Parser<'_> {
         let expr = self.expression();
         self.open_closers.pop();
         let expr = expr?;
+        // Under M2 grouping does not change validity (RFC 0007 REQ-011), so
+        // a block-like expression keeps its statement rule through any outer
+        // parentheses; M1 keeps testing the outermost shape only.
+        let block_like = if self.edition == Edition::M2 {
+            value_kind(&expr)
+        } else {
+            &expr.kind
+        };
+        let block_if = matches!(block_like, ExprKind::If { .. });
+        let block_expr = matches!(block_like, ExprKind::Block(_));
         if self.peek().kind == TokenKind::Semicolon {
             // Under M2 a block-like `if` or block expression takes no
             // semicolon (RFC 0007 REQ-001): the semicolon itself is rejected
             // here, at that token.
-            if self.edition == Edition::M2 && matches!(&expr.kind, ExprKind::If { .. }) {
+            if self.edition == Edition::M2 && block_if {
                 return Err(self.unexpected(Expected::alternative(
                     "`}` to close the block or another statement after the `if`",
                 )));
             }
-            if self.edition == Edition::M2 && matches!(&expr.kind, ExprKind::Block(_)) {
+            if self.edition == Edition::M2 && block_expr {
                 return Err(self.unexpected(Expected::alternative(
                     "`}` to close the block or another statement after the block",
                 )));
             }
             self.bump();
-            match &expr.kind {
-                ExprKind::Call { .. } | ExprKind::Print { .. } => {
-                    return Ok(BlockItem::Statement(Stmt::Expr { expr }));
-                }
-                _ => return Err(expression_statement(&expr)),
+            // Under M2 parentheses affect grouping only, never validity (RFC
+            // 0007 REQ-011): a parenthesised call is a statement like the bare
+            // call. M1 keeps rejecting it with E0202.
+            let call_statement = matches!(
+                if self.edition == Edition::M2 {
+                    inner_kind(&expr)
+                } else {
+                    &expr.kind
+                },
+                ExprKind::Call { .. } | ExprKind::Print { .. }
+            );
+            if call_statement {
+                return Ok(BlockItem::Statement(Stmt::Expr { expr }));
             }
+            return Err(expression_statement(&expr));
         }
         if self.peek().kind == TokenKind::RBrace {
             self.bump();
@@ -154,9 +173,7 @@ impl Parser<'_> {
         if self.peek().kind == TokenKind::Eof {
             return Err(self.value_tail_eof(&expr));
         }
-        if self.edition == Edition::M2
-            && matches!(&expr.kind, ExprKind::If { .. } | ExprKind::Block(_))
-        {
+        if self.edition == Edition::M2 && (block_if || block_expr) {
             // Under M2 a block-like `if` or block expression used as a
             // statement needs no terminator; another statement follows it.
             return Ok(BlockItem::Statement(Stmt::Expr { expr }));

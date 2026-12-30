@@ -23,7 +23,7 @@ as the lexer. Step 03 (edition and grammar) has begun: `lex_with_trivia()` retur
 tokens beside the whitespace runs and line comments between them, covering
 every byte of the source in source order, and `reef build --edition=m1|m2`
 selects one explicit profile per invocation (RFC 0008 accepted 2026-12-29;
-`m1` stays the default). Six M2 rules now change a stage: under
+`m1` stays the default). Seven M2 rules now change a stage: under
 `--edition=m2` the parser accepts one trailing comma in a nonempty
 parameter or call argument list (RFC 0007 REQ-006), requires the semicolon
 on `return`, `break` and `continue` directly before `}` (REQ-003),
@@ -39,9 +39,13 @@ name), and checks a value `if` (REQ-001: a missing `else` is
 `E1113` at the `if`, a branch of another type is `E1114` at its tail, a
 branch that produces no value is `E1105`; a `return`, `break` or
 `continue` branch joins no value, a discarded `if` keeps the statement
-rules, a value block produces its tail and a unit block is `E1105`), all
-accepted 2026-12-29, each paired with an unchanged M1 control;
-every other rule and diagnostic is shared. Step 02 (binding
+rules, a value block produces its tail and a unit block is `E1105`), and
+treats parentheses as grouping only (REQ-011: `(print(1));` and `(g());`
+are statements, `print(("x"))` accepts the grouped string argument, a
+block-like `if` or block keeps its statement rule and semicolon rejection
+through outer parentheses, and a non-call statement stays `E0202`), all
+accepted 2026-12-29 and 2026-12-30, each paired with an unchanged M1
+control; every other rule and diagnostic is shared. Step 02 (binding
 and repair facts) is implemented:
 `hir::Function` lists each resolved binding use with its `BindingId` and
 kind, a test counts the scope visits on repeated names, and

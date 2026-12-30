@@ -852,6 +852,19 @@ impl Checker<'_> {
                 checked.push(hir::PrintArg::Str(bytes.clone()));
                 continue;
             }
+            // Under M2 grouping does not change validity (RFC 0007 REQ-011),
+            // so a string literal wrapped in parentheses is still a direct
+            // print argument; M1 keeps rejecting it with E1109.
+            if self.edition == Edition::M2 {
+                let mut inner = arg;
+                while let ExprKind::Paren(next) = &inner.kind {
+                    inner = next;
+                }
+                if let ExprKind::Str(bytes) = &inner.kind {
+                    checked.push(hir::PrintArg::Str(bytes.clone()));
+                    continue;
+                }
+            }
             let value = self.value(arg)?;
             match value.ty {
                 HType::Int | HType::Bool => checked.push(hir::PrintArg::Expr(value)),

@@ -71,7 +71,9 @@ pub fn check(program: &ast::Program) -> Result<hir::Program, Diagnostic> {
 /// tail, checks `if` and blocks used as values (a missing `else`,
 /// mismatched branch types, a value block that produces no value), and
 /// accepts the explicit `discard expr;` statement for a non-unit value (a
-/// unit expression there is `E1105`). Every other rule is shared.
+/// unit expression there is `E1105`), and keeps parentheses grouping only (a
+/// parenthesised string literal is still a direct `print` argument). Every
+/// other rule is shared.
 pub fn check_with_edition(
     program: &ast::Program,
     edition: Edition,

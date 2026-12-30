@@ -37,9 +37,13 @@ an expression statement or a discarded block tail and accepts the explicit
 `E1105` for a unit expression and `E1111` for a `print` expression), and
 makes `if` and blocks expressions in every value position (`REQ-001`,
 with `E1113` for a missing `else`, `E1114` for a branch of another type
-and `E1105` for a block in a value position that produces no value),
-so `fn f(a: Int,) {}`, `f(1,)`, `discard one();`,
-`let x = if true { 1 } else { 2 };` and `let x = { 1 };` are accepted
+and `E1105` for a block in a value position that produces no value), and
+treats parentheses as grouping only (`REQ-011`: a parenthesised `print` or
+call is an expression statement and a parenthesised string literal is still
+a direct `print` argument), so `fn f(a: Int,) {}`, `f(1,)`,
+`discard one();`,
+`let x = if true { 1 } else { 2 };`, `let x = { 1 };`,
+`(print(1));` and `print(("x"))` are accepted
 under `m2` only (the semicolon form `return 1; }` is accepted in both
 editions), while `return 1 }` (`E0201`), `a == b == c` (`E0206`),
 `let x = 1; let x = 2;` (`E1009`), `one();` where `one` returns

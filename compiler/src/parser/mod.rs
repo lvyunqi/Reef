@@ -44,8 +44,11 @@ pub fn parse(tokens: &[Token]) -> Result<Program, Diagnostic> {
 /// as a block tail) and parses a block `{ ... tail }` as an expression
 /// there (`let x = { 1 };`), and, as a reserved word there, parses the explicit
 /// `discard expr;` statement (`discard` cannot name a function, parameter,
-/// binding or assignment target; a non-name use is `E0201`); every other M1
-/// rule is unchanged, and the M1 edition keeps its M1 diagnostics.
+/// binding or assignment target; a non-name use is `E0201`), and keeps
+/// parentheses grouping only (a parenthesised `print` or call is an
+/// expression statement, and a block-like `if` or block keeps its statement
+/// rule through outer parentheses); every other M1 rule is unchanged, and the
+/// M1 edition keeps its M1 diagnostics.
 pub fn parse_with_edition(tokens: &[Token], edition: Edition) -> Result<Program, Diagnostic> {
     if tokens.is_empty()
         || tokens.last().map(|token| &token.kind) != Some(&TokenKind::Eof)

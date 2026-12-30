@@ -649,6 +649,45 @@ fn edition_option_selects_a_profile() {
         unit_block_m2.err()
     );
     assert!(!dir.join("unit_block.out").exists());
+
+    // The edition reaches the grouping rule too: under M2 parentheses affect
+    // grouping only (RFC 0007 REQ-011), so a parenthesised print statement
+    // and a parenthesised string print argument both build and run, while
+    // the M1 build rejects the same source with E0202 and E1109.
+    let grouped = write_source(
+        &dir,
+        "grouped.rf",
+        "fn main() {\n    (print(1));\n    print((\"x\"));\n    ((print(\"y\")));\n}\n",
+    );
+    let grouped_m2 = reef(
+        &dir,
+        &["build", &grouped, "--edition=m2", "-o", "grouped.out"],
+    );
+    if supported() {
+        assert_eq!(
+            grouped_m2.status,
+            0,
+            "M2 should build the grouped calls: {}",
+            grouped_m2.err()
+        );
+        assert_eq!(grouped_m2.out(), "");
+        assert_eq!(grouped_m2.err(), "");
+        assert_eq!(run_program(&dir.join("grouped.out")).out(), "1\nx\ny\n");
+    } else {
+        assert_driver_error(&grouped_m2, "unsupported host");
+    }
+    fs::remove_file(dir.join("grouped.out")).ok();
+    let grouped_m1 = reef(&dir, &["build", &grouped, "-o", "grouped.out"]);
+    assert_eq!(
+        grouped_m1.status, 1,
+        "M1 should reject the grouped print statement"
+    );
+    assert!(
+        grouped_m1.err().contains("error[E0202]"),
+        "{}",
+        grouped_m1.err()
+    );
+    assert!(!dir.join("grouped.out").exists());
 }
 
 /// Asserts that `run` built `output` successfully: on the supported host the

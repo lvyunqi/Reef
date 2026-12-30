@@ -478,6 +478,20 @@ rules (so a non-unit branch tail is `E1112`), and a semicolon directly
 after a bare `if` statement is `E0201` at that semicolon because a
 block-like statement takes none.
 
+Under `--edition=m2` parentheses affect grouping only, never validity
+([`REQ-011`](../rfcs/0007-language-consistency-pass.md)): a parenthesised
+`print` or call is an expression statement like the bare call
+(`(print(1));`, `(g());`), a string literal wrapped directly in
+parentheses is still a direct `print` argument (`print(("x"))`), and a
+block-like `if` or block keeps its statement rule and semicolon rejection
+(`E0201` at the semicolon) through outer parentheses. A non-call expression
+statement (`(1 + 2);`, `("a");`) stays `E0202` in both editions, a
+parenthesised value call is still discarded implicitly only if it does not
+use `discard` (`E1112` at the outermost parenthesis), a grouped unit call
+in a value position is still `E1105`, and a grouped string outside `print`
+is still `E1109`. The M1 edition keeps rejecting `(print(1));` as `E0202`
+and `print(("x"))` as `E1109`.
+
 **REQ-090.** In text output, a path that contains a backslash, a line feed
 (U+000A), or a carriage return (U+000D) is written with those characters as
 the two-character escapes `\\`, `\n`, and `\r`, in every text message a path
