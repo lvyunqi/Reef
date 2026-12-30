@@ -1,7 +1,5 @@
 use super::*;
 
-use super::*;
-
 /// A fresh directory under the system temp directory for one test.
 ///
 /// The name carries a per-process counter so two tests never share a
