@@ -1546,11 +1546,15 @@ fn nested_scope_and_multiple_question_marks_cleanup_only_on_failure_paths() {
 
         // On a schedule where every `?` fails (false on all tag branches), no
         // success continuation after a failed `?` may be visited.
+        let mut fail_schedule = vec![false; 32];
+        if name == "branch_q" {
+            fail_schedule[0] = true; // enter the `if a` arm that holds the `?`s
+        }
         let all_fail = run_trace(
             &g,
             &facts,
             &RunConfig {
-                branches: vec![false; 32],
+                branches: fail_schedule,
                 max_steps: 2000,
                 first_alloc: 1,
             },
