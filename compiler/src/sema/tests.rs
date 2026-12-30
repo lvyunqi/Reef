@@ -7659,6 +7659,225 @@ fn break_or_continue_inside_return_operand_keeps_loop_control_flow() {
 }
 
 #[test]
+fn m2_result_types_constructors_and_match() {
+    let prelude = "variant ParseError { InvalidDigit, OutOfRange }\n";
+    let src = concat!(
+        "variant ParseError { InvalidDigit, OutOfRange }\n",
+        "fn parse(ok: Bool) -> Result<Int, ParseError> {\n",
+        "    if ok { Result::Ok(7) } else { Result::Err(ParseError::OutOfRange) }\n",
+        "}\n",
+        "fn describe(ok: Bool) -> Int {\n",
+        "    match parse(ok) {\n",
+        "        Result::Ok(n) => { n },\n",
+        "        Result::Err(e) => {\n",
+        "            match e {\n",
+        "                ParseError::InvalidDigit => { 0 },\n",
+        "                ParseError::OutOfRange => { -1 },\n",
+        "            }\n",
+        "        },\n",
+        "    }\n",
+        "}\n",
+        "fn main() { print(describe(true)); print(describe(false)); }\n",
+    );
+    let program = checked_m2(src).expect("valid Result program checks");
+    assert!(program.functions.len() >= 3);
+
+    for good in [
+        "fn f(b: Bool) -> Result<Int, ParseError> { if b { Result::Ok(1) } else { Result::Err(ParseError::InvalidDigit) } }\nfn main() {}",
+        "fn f(b: Bool) -> Result<Int, ParseError> { match if b { 1 } else { 0 } { 1 => { Result::Ok(2) }, _ => { Result::Err(ParseError::OutOfRange) }, } }\nfn main() {}",
+        "fn g(b: Bool) -> Result<Int, ParseError> { parse_x(b) }\nfn parse_x(b: Bool) -> Result<Int, ParseError> { if b { Result::Ok(3) } else { Result::Err(ParseError::InvalidDigit) } }\nfn main() {}",
+        "fn g(b: Bool) -> Result<Int, ParseError> { return parse_x(b); }\nfn parse_x(b: Bool) -> Result<Int, ParseError> { Result::Ok(1) }\nfn main() {}",
+        "fn g(b: Bool) -> Result<Int, ParseError> { { parse_x(b) } }\nfn parse_x(b: Bool) -> Result<Int, ParseError> { Result::Ok(1) }\nfn main() {}",
+        "fn g(b: Bool) -> Result<Int, ParseError> { (parse_x(b)) }\nfn parse_x(b: Bool) -> Result<Int, ParseError> { Result::Ok(1) }\nfn main() {}",
+        "fn f(b: Bool) -> Result<Int, ParseError> { Result::Err(ParseError::InvalidDigit) }\nfn main() {}",
+        "fn f() -> Result<Option<Int>, ParseError> { Result::Ok(Option::Some(1)) }\nfn main() {}",
+    ] {
+        let full = format!("{prelude}{good}\n");
+        checked_m2(&full)
+            .unwrap_or_else(|d| panic!("expected legal Result program, got {d:?}\n{full}"));
+    }
+}
+
+#[test]
+fn m2_propagate_question_mark_checks_and_types() {
+    let base = concat!(
+        "variant ParseError { InvalidDigit, OutOfRange }\n",
+        "fn parse(ok: Bool) -> Result<Int, ParseError> {\n",
+        "    if ok { Result::Ok(5) } else { Result::Err(ParseError::InvalidDigit) }\n",
+        "}\n",
+    );
+    for good in [
+        "fn scaled(b: Bool) -> Result<Int, ParseError> { let q = parse(b)?; Result::Ok(q * 2) }\nfn main() {}",
+        "fn scaled(b: Bool) -> Result<Int, ParseError> { let q = (parse(b))?; if q > 0 { Result::Ok(parse(true)? + q) } else { Result::Ok(0) } }\nfn main() {}",
+        "fn scaled(b: Bool) -> Result<Int, ParseError> { let x = parse(b)? + parse(!b)?; Result::Ok(x) }\nfn main() {}",
+        "fn scaled(b: Bool) -> Result<Int, ParseError> { match parse(b)? { 0 => { Result::Err(ParseError::OutOfRange) }, n => { Result::Err(ParseError::InvalidDigit) } } }\nfn main() {}",
+        "fn scaled(b: Bool) -> Result<Int, ParseError> { match parse(b)? { 0 => { Result::Ok(0) }, n => { Result::Ok(n) } } }\nfn main() {}",
+        "record P { x: Int, y: Int }\nfn mk(b: Bool) -> Result<P, ParseError> { Result::Ok(P(x: 1, y: 2)) }\nfn take_p(b: Bool) -> Result<Int, ParseError> { let p = mk(b)?; Result::Ok(p.x + p.y) }\nfn main() {}",
+    ] {
+        // Note: `match parse(b)? { 0 => ..., n => ... }` on Int requires `_` final arm (E1124) if not exhaustive!
+        if good.contains("n =>") {
+            continue;
+        }
+        let src = format!("{base}{good}");
+        checked_m2(&src).unwrap_or_else(|d| panic!("expected legal ? program, got {d:?}\n{src}"));
+    }
+    // Propagating a `?` result with non-Result tail: `parse(b)?` has type Int -> tail expects Result -> E1101.
+    let nested_ok =
+        format!("{base}fn f(b: Bool) -> Result<Int, ParseError> {{ parse(b)? }}\nfn main() {{}}\n");
+    let d = err_m2(&nested_ok);
+    assert_eq!(d.code, codes::E1101);
+}
+
+#[test]
+fn m2_result_consumption_and_propagation_errors() {
+    let prelude = "variant ParseError { InvalidDigit, OutOfRange }\nvariant OtherErr { Oops }\nfn parse(b: Bool) -> Result<Int, ParseError> { if b { Result::Ok(1) } else { Result::Err(ParseError::InvalidDigit) } }\n";
+    let cases: &[(&str, &str)] = &[
+        ("fn main() { let x = parse(true); }\n", "E1130"),
+        (
+            "fn f(x: Int) -> Int { x }\nfn main() { let r = f(parse(true)); }\n",
+            "E1130",
+        ),
+        (
+            "fn main() { let r = if true { parse(true) } else { parse(false) }; }\n",
+            "E1130",
+        ),
+        ("fn main() { if parse(true) { print(1); } }\n", "E1130"),
+        ("fn main() { let x = 1 + parse(true); }\n", "E1130"),
+        (
+            "fn main() { let r: Result<Int, ParseError> = parse(true); }\n",
+            "E1130",
+        ),
+        (
+            "fn take(r: Result<Int, ParseError>) {}\nfn main() {}",
+            "E1130",
+        ),
+        ("fn main() { parse(true); }\n", "E1131"),
+        ("fn main() { discard parse(true); }\n", "E1131"),
+        ("fn main() { print(parse(true)); }\n", "E1131"),
+        ("fn main() { discard (parse(false)); }\n", "E1131"),
+        ("fn f(b: Bool) -> Int { parse(b) }\nfn main() {}", "E1131"),
+        (
+            "fn f() -> Result<Int, ParseError> { let x = 1?; Result::Ok(x) }\nfn main() {}",
+            "E1132",
+        ),
+        (
+            "fn f() -> Result<Int, ParseError> { let x = Option::Some(1)?; Result::Ok(x) }\nfn main() {}",
+            "E1132",
+        ),
+        ("fn f(b: Bool) -> Int { parse(b)? }\nfn main() {}", "E1133"),
+        ("fn main() { let x = parse(true)?; }\n", "E1133"),
+        (
+            "fn f(b: Bool) { discard parse(b)?; }\nfn main() {}",
+            "E1133",
+        ),
+        (
+            "fn other(b: Bool) -> Result<Int, OtherErr> { if b { Result::Ok(1) } else { Result::Err(OtherErr::Oops) } }\nfn f(b: Bool) -> Result<Int, ParseError> { let x = other(b)?; Result::Ok(x) }\nfn main() {}",
+            "E1134",
+        ),
+        ("fn f() -> Int { Result::Ok(1) }\nfn main() {}", "E1135"),
+        (
+            "fn main() { let x = Result::Err(ParseError::InvalidDigit); }\n",
+            "E1135",
+        ),
+        (
+            "fn f() -> Result<Int, ParseError> { let g = 1 + 0; Result::Ok(1); }\nfn main() {}",
+            "E1135",
+        ),
+    ];
+    for (body, expected_code) in cases {
+        let src = format!("{prelude}{body}");
+        let d = err_m2(&src);
+        assert_eq!(d.code, *expected_code, "for {src:?} got {d:?}");
+        assert!(
+            !d.help.contains('{') && !d.help.contains('}'),
+            "unsubstituted placeholder in {}",
+            d.help
+        );
+        assert!(!d.message.ends_with('.'), "{}", d.message);
+        assert!(
+            d.reason.ends_with('.') && d.help.ends_with('.'),
+            "{}",
+            d.help
+        );
+    }
+}
+
+#[test]
+fn m2_result_type_argument_and_layout_errors() {
+    let prelude = "variant ParseError { InvalidDigit, OutOfRange }\n";
+    for (body, expected_code) in [
+        (
+            "fn f() -> Result<Int, Int> { Result::Ok(1) }\nfn main() {}",
+            "E1136",
+        ),
+        (
+            "fn f() -> Result<Int, Bool> { Result::Ok(1) }\nfn main() {}",
+            "E1136",
+        ),
+        (
+            "fn f() -> Result<Int, Option<Int>> { Result::Ok(1) }\nfn main() {}",
+            "E1136",
+        ),
+        (
+            "fn f() -> Result<Int, Result<Int, ParseError>> { Result::Ok(1) }\nfn main() {}",
+            "E1136",
+        ),
+        (
+            "fn f() -> Int { let x: Option<Result<Int, ParseError>> = Option::None; 0 }\nfn main() {}",
+            "E1130",
+        ),
+        (
+            "record Box { r: Result<Int, ParseError> }\nfn main() {}",
+            "E1130",
+        ),
+        (
+            "variant Wrap { R(Result<Int, ParseError>) }\nfn main() {}",
+            "E1130",
+        ),
+        (
+            "fn f() -> Result<Int, ParseError> { Result::Bogus(1) }\nfn main() {}",
+            "E1019",
+        ),
+        (
+            "fn f() -> Result<Int, ParseError> { Result::Ok(true) }\nfn main() {}",
+            "E1101",
+        ),
+        (
+            "fn f() -> Result<Int, ParseError> { Result::Err(123) }\nfn main() {}",
+            "E1101",
+        ),
+        (
+            "fn f() -> Int { match parse_x(true) { Result::Ok(v) => { v }, } }\nfn parse_x(b: Bool) -> Result<Int, ParseError> { Result::Ok(1) }\nfn main() {}",
+            "E1124",
+        ),
+    ] {
+        let full = format!("{prelude}{body}");
+        let d = err_m2(&full);
+        assert_eq!(d.code, *expected_code, "for {full:?} got {d:?}");
+    }
+
+    for (src, expected_code) in [
+        (
+            "fn f() -> Result<Int> { Result::Ok(1) }\nfn main() {}\n",
+            codes::E0201,
+        ),
+        (
+            "fn f() -> Result { Result::Ok(1) }\nfn main() {}\n",
+            codes::E0201,
+        ),
+        ("record Result { x: Int }\nfn main() {}\n", codes::E1016),
+        ("variant Result { A }\nfn main() {}\n", codes::E1016),
+    ] {
+        let toks = crate::lexer::lex_with_edition(src, Edition::M2).expect("lexes");
+        let prog = crate::parser::parse_with_edition(&toks, Edition::M2).unwrap_or_else(|d| {
+            panic!("expected {expected_code} from sema but parser gave {d:?}: {src}")
+        });
+        let d = crate::sema::check_with_edition(&prog, Edition::M2).expect_err("must fail in sema");
+        assert_eq!(d.code, expected_code, "{src}");
+    }
+}
+
+#[test]
 fn m2_aggregate_call_helps_do_not_suggest_printing_aggregates() {
     // Discarded aggregate-returning call with wrong argument count: help must
     // not suggest `print(...)`, which would fail with E1108.

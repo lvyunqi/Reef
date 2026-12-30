@@ -4215,3 +4215,126 @@ fn m2_break_in_return_operand_is_rejected_and_produces_no_binary() {
     assert!(built.err().contains("error[E1107]"), "{}", built.err());
     assert!(!dir.join("prog").exists());
 }
+
+// Step 08 (M2 typed failure): Result<T, E>, Result::Ok / Result::Err, exhaustive
+// match on Result, and postfix `?` propagation compile and run natively.
+#[test]
+fn m2_result_and_question_mark_through_aot() {
+    require_linux!();
+    let dir = TempDir::new("m2-result-aot");
+    let source = concat!(
+        "variant ParseError { InvalidDigit, OutOfRange }\n",
+        "fn parse(ok: Bool) -> Result<Int, ParseError> {\n",
+        "    if ok { Result::Ok(6) } else { Result::Err(ParseError::OutOfRange) }\n",
+        "}\n",
+        "fn double_it(b: Bool) -> Result<Int, ParseError> {\n",
+        "    let v = parse(b)?;\n",
+        "    if v > 10 { return Result::Err(ParseError::InvalidDigit); }\n",
+        "    Result::Ok(v * 2)\n",
+        "}\n",
+        "fn quad_it(b: Bool) -> Result<Int, ParseError> {\n",
+        "    let a = double_it(b)?;\n",
+        "    let c = double_it(a > 5)?;\n",
+        "    Result::Ok(c * 2)\n",
+        "}\n",
+        "fn main() {\n",
+        "    match quad_it(true) {\n",
+        "        Result::Ok(n) => { print(\"ok:\", n); },\n",
+        "        Result::Err(ParseError::InvalidDigit) => { print(\"err:InvalidDigit\"); },\n",
+        "        Result::Err(ParseError::OutOfRange) => { print(\"err:OutOfRange\"); },\n",
+        "    }\n",
+        "    match double_it(false) {\n",
+        "        Result::Ok(n) => { print(\"unexpected\", n); },\n",
+        "        Result::Err(e) => {\n",
+        "            match e {\n",
+        "                ParseError::InvalidDigit => { print(\"Err(InvalidDigit)\"); },\n",
+        "                ParseError::OutOfRange => { print(\"Err(OutOfRange)\"); },\n",
+        "            }\n",
+        "        },\n",
+        "    }\n",
+        "    match quad_it(false) {\n",
+        "        Result::Ok(n) => { print(n); },\n",
+        "        Result::Err(ParseError::OutOfRange) => { print(\"propagated OutOfRange\"); },\n",
+        "        Result::Err(ParseError::InvalidDigit) => { print(\"propagated InvalidDigit\"); },\n",
+        "    }\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "result.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    let run = run_program(&dir.join("prog"));
+    assert_ran(&run, 0, "ok:48\nErr(OutOfRange)\npropagated OutOfRange\n");
+}
+
+#[test]
+fn m2_question_mark_propagates_errors_with_exact_order_and_leaves_no_partial_output() {
+    require_linux!();
+    let dir = TempDir::new("m2-question-order");
+    let source = concat!(
+        "variant StepError { FirstFailed, SecondFailed }\n",
+        "fn step1(ok: Bool) -> Result<Int, StepError> {\n",
+        "    print(\"step1\");\n",
+        "    if ok { Result::Ok(10) } else { Result::Err(StepError::FirstFailed) }\n",
+        "}\n",
+        "fn step2(ok: Bool) -> Result<Int, StepError> {\n",
+        "    print(\"step2\");\n",
+        "    if ok { Result::Ok(3) } else { Result::Err(StepError::SecondFailed) }\n",
+        "}\n",
+        "fn combine(a: Bool, b: Bool) -> Result<Int, StepError> {\n",
+        "    let x = step1(a)?;\n",
+        "    let y = step2(b)?;\n",
+        "    Result::Ok(x + y)\n",
+        "}\n",
+        "fn report(a: Bool, b: Bool) {\n",
+        "    match combine(a, b) {\n",
+        "        Result::Ok(n) => { print(\"=\", n); },\n",
+        "        Result::Err(StepError::FirstFailed) => { print(\"E1\"); },\n",
+        "        Result::Err(StepError::SecondFailed) => { print(\"E2\"); },\n",
+        "    }\n",
+        "}\n",
+        "fn main() {\n",
+        "    report(true, true);\n",
+        "    report(false, true);\n",
+        "    report(true, false);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "order.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    let run = run_program(&dir.join("prog"));
+    assert_ran(&run, 0, "step1\nstep2\n13\nstep1\nE1\nstep1\nstep2\nE2\n");
+}
+
+#[test]
+fn m2_error_translation_uses_explicit_match() {
+    require_linux!();
+    let dir = TempDir::new("m2-err-translate");
+    let source = concat!(
+        "record Point { x: Int, y: Int }\n",
+        "variant LowErr { Small }\n",
+        "variant HighErr { Overflow, Missing }\n",
+        "fn low(ok: Bool) -> Result<Point, LowErr> {\n",
+        "    if ok { Result::Ok(Point(x: 3, y: 4)) } else { Result::Err(LowErr::Small) }\n",
+        "}\n",
+        "fn high(ok: Bool) -> Result<Int, HighErr> {\n",
+        "    let p = match low(ok) {\n",
+        "        Result::Ok(v) => { v },\n",
+        "        Result::Err(LowErr::Small) => { return Result::Err(HighErr::Missing); },\n",
+        "    };\n",
+        "    if p.x + p.y > 10 { Result::Err(HighErr::Overflow) } else { Result::Ok(p.x + p.y) }\n",
+        "}\n",
+        "fn show(ok: Bool) {\n",
+        "    match high(ok) {\n",
+        "        Result::Ok(n) => { print(\"Ok(\", n, \")\"); },\n",
+        "        Result::Err(HighErr::Overflow) => { print(\"Err(Overflow)\"); },\n",
+        "        Result::Err(HighErr::Missing) => { print(\"Err(Missing)\"); },\n",
+        "    }\n",
+        "}\n",
+        "fn main() { show(true); show(false); }\n",
+    );
+    let input = write_source(&dir, "translate.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    let run = run_program(&dir.join("prog"));
+    assert_ran(&run, 0, "Ok(7)\nErr(Missing)\n");
+}

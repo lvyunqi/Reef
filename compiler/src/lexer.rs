@@ -649,6 +649,17 @@ fn keyword_or_ident(name: String) -> TokenKind {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn m2_edition_lexes_question_mark_and_m1_rejects_it() {
+        let tokens = lex_with_edition("f(x)?", Edition::M2).expect("M2 lexes ?");
+        assert!(
+            tokens.iter().any(|t| t.kind == TokenKind::Question),
+            "{tokens:?}"
+        );
+        let err = lex("fn main() { f(x)?; }").expect_err("M1 rejects ? with E0101");
+        assert_eq!(err.code, codes::E0101);
+    }
+
     use super::*;
 
     fn kinds(source: &str) -> Vec<TokenKind> {
