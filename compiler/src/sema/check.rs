@@ -439,9 +439,7 @@ fn check_function<'a>(
         checker.body_facts().completes,
         checker.body_facts().reaches_tail,
     );
-    // Reaching the tail (statements fall through) is distinct from the tail
-    // completing normally: `if b { return 1; } else { return 2; }` is reached
-    // whenever the statements fall through even though it never finishes.
+    // Reaching the tail (statements fall through) differs from the tail completing.
     let tail = match &function.body.tail {
         Some(tail) if reaches_tail => Some(checker.expected_tail(tail, return_type)?),
         Some(tail) => Some(checker.discarded(tail)?),

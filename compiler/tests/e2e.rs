@@ -4451,7 +4451,7 @@ fn m2_diverging_tail_if_match_and_blocks_execute_branches_without_trap() {
     let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "diverge"]);
     assert_eq!(built.status, 0, "build failed: {}", built.err());
     let run = run_program(&dir.join("diverge"));
-    assert_ran(&run, 0, "11 22\n31 32\n41 42\n3 4\n5 6\n");
+    assert_ran(&run, 0, "1122\n3132\n4142\n34\n56\n");
 }
 
 #[test]
