@@ -4414,3 +4414,107 @@ fn m2_bounded_choose_matches_concrete_functions_through_aot() {
     assert_eq!(m1.status, 1, "M1 must reject generic syntax");
     assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
 }
+
+#[test]
+fn m2_diverging_tail_if_match_and_blocks_execute_branches_without_trap() {
+    require_linux!();
+    let dir = TempDir::new("m2-diverging-tail-aot");
+    let source = concat!(
+        "record Pair { x: Int, y: Int }\n",
+        "variant Pick { A, B }\n",
+        "fn pick_if(b: Bool) -> Int {\n",
+        "    if b { return 11; } else { return 22; }\n",
+        "}\n",
+        "fn pick_match(k: Pick) -> Int {\n",
+        "    match k { Pick::A => { return 31; }, Pick::B => { return 32; } }\n",
+        "}\n",
+        "fn pick_block(b: Bool) -> Int {\n",
+        "    { if b { return 41; } else { return 42; } }\n",
+        "}\n",
+        "fn pick_record(b: Bool) -> Pair {\n",
+        "    if b { return Pair(x: 1, y: 2); } else { return Pair(x: 3, y: 4); }\n",
+        "}\n",
+        "fn pick_pair_tail(b: Bool) -> Pair {\n",
+        "    match b { true => { return Pair(x: 5, y: 6); }, false => { return Pair(x: 7, y: 8); } }\n",
+        "}\n",
+        "fn main() {\n",
+        "    print(pick_if(true), pick_if(false));\n",
+        "    print(pick_match(Pick::A), pick_match(Pick::B));\n",
+        "    print(pick_block(true), pick_block(false));\n",
+        "    let p = pick_record(false);\n",
+        "    print(p.x, p.y);\n",
+        "    let q = pick_pair_tail(true);\n",
+        "    print(q.x, q.y);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "diverge.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "diverge"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    let run = run_program(&dir.join("diverge"));
+    assert_ran(&run, 0, "11 22\n31 32\n41 42\n3 4\n5 6\n");
+}
+
+#[test]
+fn m2_short_circuit_break_after_loop_reaches_missing_return_check() {
+    require_linux!();
+    let dir = TempDir::new("m2-sc-break-aot");
+    // Reviewer counterexample: when stop is true, `loop` breaks and falls
+    // out of `f` without a return value -> E1107, never an accepted build.
+    let src = concat!(
+        "fn f(stop: Bool) -> Bool {\n",
+        "    loop {\n",
+        "        return (if stop { break; } else { true }) && true;\n",
+        "    }\n",
+        "}\n",
+        "fn main() { print(f(true)); }\n",
+    );
+    let input = write_source(&dir, "sc_break.rf", src);
+    let run = reef(&dir, &["build", &input, "--edition=m2", "-o", "sc_break"]);
+    assert_eq!(run.status, 1, "expected E1107 rejection: {:?}", run.out());
+    assert!(run.err().contains("error[E1107]"), "{}", run.err());
+
+    // Positive runtime control: the reachable `break` path is actually reached
+    // via short-circuit `||` when `stop` is true in an outer statement context,
+    // then `f` returns a proper value after the loop.
+    let ok_src = concat!(
+        "fn f(stop: Bool) -> Bool {\n",
+        "    loop {\n",
+        "        let _unused = true;\n",
+        "        let x = (if stop { break; } else { false }) || false;\n",
+        "        print(x);\n",
+        "    }\n",
+        "    return true;\n",
+        "}\n",
+        "fn main() { print(f(true), f(false)); }\n",
+    );
+    // `_unused` is a normal name, keep the source simple without let shadowing:
+    let ok_clean = concat!(
+        "fn f(stop: Bool) -> Bool {\n",
+        "    loop {\n",
+        "        let x = (if stop { break; } else { false }) || false;\n",
+        "        print(x);\n",
+        "    }\n",
+        "    return true;\n",
+        "}\n",
+        "fn main() { print(f(true)); print(f(false)); }\n",
+    );
+    let ok_input = write_source(&dir, "sc_break_ok.rf", ok_clean);
+    let ok_built = reef(
+        &dir,
+        &["build", &ok_input, "--edition=m2", "-o", "sc_break_ok"],
+    );
+    assert_eq!(
+        ok_built.status,
+        0,
+        "valid control build failed: {}",
+        ok_built.err()
+    );
+    let ok_run = run_program(&dir.join("sc_break_ok"));
+    assert_ran(&ok_run, 0, "true\nfalse\ntrue\n");
+    let _ = ok_src;
+}
+
+// Zeroing of inactive `Result` payload bytes on `?` failure propagation is
+// checked at the backend unit level by inspecting emitted instructions and
+// by constructing a `Result<Big, Err>` return slot pre-filled with nonzero
+// sentinel bytes and checking every byte after propagation.

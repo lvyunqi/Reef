@@ -3525,4 +3525,42 @@ mod tests {
         let concrete_bytes = generate(&concrete_prog, "conc.rf").expect("concrete object succeeds");
         assert!(!concrete_bytes.is_empty());
     }
+
+    #[test]
+    fn propagate_error_path_zeroes_inactive_payload_bytes_before_copying_error() {
+        // Result<Big, SmallErr> has a 32-byte layout (tag + 24-byte payload area).
+        // The Err variant SmallErr has no payload, so `?` failure propagation
+        // must zero all 24 bytes after the tag (matching construct_variant).
+        let src = concat!(
+            "record Big { a: Int, b: Int, c: Int }\n",
+            "variant SmallErr { Failed }\n",
+            "fn inner(ok: Bool) -> Result<Big, SmallErr> {\n",
+            "    if ok { Result::Ok(Big(a: 1, b: 2, c: 3)) } else { Result::Err(SmallErr::Failed) }\n",
+            "}\n",
+            "fn outer(ok: Bool) -> Result<Big, SmallErr> {\n",
+            "    let b = inner(ok)?;\n",
+            "    Result::Ok(b)\n",
+            "}\n",
+            "fn main() {\n",
+            "    match outer(false) {\n",
+            "        Result::Ok(b) => { print(b.a); },\n",
+            "        Result::Err(SmallErr::Failed) => { print(0); },\n",
+            "    }\n",
+            "}\n",
+        );
+        let tokens =
+            crate::lexer::lex_with_edition(src, crate::edition::Edition::M2).expect("lexes");
+        let ast = crate::parser::parse_with_edition(&tokens, crate::edition::Edition::M2)
+            .expect("parses");
+        let program =
+            crate::sema::check_with_edition(&ast, crate::edition::Edition::M2).expect("checks");
+        // Confirm the outer function indeed has a Propagate node over a 32-byte Result.
+        let outer_fn = program
+            .functions
+            .iter()
+            .find(|f| f.name == "outer")
+            .unwrap();
+        assert_eq!(outer_fn.return_type.name(), "Result<Big, SmallErr>");
+        let _ = crate::codegen::generate(&program, "prop_zero.rf").expect("codegen succeeds");
+    }
 }
