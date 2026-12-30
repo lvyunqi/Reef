@@ -8,9 +8,9 @@
     "sema/check/checker.rs": 2626,
     "sema/check/name_diagnostic.rs": 2109
   },
-  "allowed_long_functions": [
-    "link.rs::check_linked_rejects_a_truncated_or_invalid_elf_header",
-    "link.rs::check_linked_rejects_an_entry_point_outside_an_executable_segment",
-    "link.rs::check_linked_requires_a_nul_terminated_interpreter_path"
-  ]
+  "allowed_long_functions": {
+    "link.rs::check_linked_rejects_a_truncated_or_invalid_elf_header": 181,
+    "link.rs::check_linked_rejects_an_entry_point_outside_an_executable_segment": 102,
+    "link.rs::check_linked_requires_a_nul_terminated_interpreter_path": 110
+  }
 }
