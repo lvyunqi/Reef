@@ -154,7 +154,10 @@ fn scopes_and_shadowing() {
     let hir::Stmt::Let { slot: first, .. } = &statements[0] else {
         panic!("expected let");
     };
-    let hir::Stmt::Let { init, slot: second } = &statements[1] else {
+    let hir::Stmt::Let {
+        init, slot: second, ..
+    } = &statements[1]
+    else {
         panic!("expected let");
     };
     assert_ne!(first, second, "a shadowing let gets its own slot");

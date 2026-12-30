@@ -5,7 +5,7 @@
 //! `return`, `break`, `continue` and short-circuit operands become explicit
 //! blocks and labeled edges with lexical scope exits.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use crate::ast::BinOp;
 use crate::diag::Location;
@@ -304,9 +304,7 @@ impl GraphBuilder {
             });
             g.bind_slot(i as u32, id);
         }
-        let mut assigned = HashSet::new();
-        collect_assigned(&function.body, &mut assigned);
-        g.lower_root_body(&function.body, &assigned);
+        g.lower_root_body(&function.body);
         g.build(0)
     }
 
