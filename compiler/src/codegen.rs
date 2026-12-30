@@ -1025,20 +1025,141 @@ fn print_line_width(args: &[hir::PrintArg]) -> usize {
     width
 }
 
-/// Returns the largest number of expression arguments any `print` site in
-/// `function` has.
+/// Computes, for one function, the widest `print` expression-argument count
+/// at each *simultaneously active* nesting depth (`depths[0]` is the outermost
+/// depth, `depths[1]` the widest `print` directly nested inside an outer
+/// `print`'s argument evaluation, and so on).
 ///
-/// The function's shared argument-staging slot is sized to this count, so one
-/// site with many arguments does not make the frame grow with every other
-/// `print` site's argument count.
-fn widest_print_staging(function: &hir::Function) -> usize {
-    let mut widest = 0;
+/// Sequential `print` sites have the same active depth, so they keep sharing
+/// one slot per depth. Only a `print` whose evaluation happens *inside* another
+/// `print`'s argument evaluation (through a value block, value `if`, operand or
+/// call argument) needs a separate slot per depth so it cannot overwrite an
+/// outer `print`'s already-staged arguments.
+fn print_staging_by_depth(function: &hir::Function) -> Vec<usize> {
+    let mut depths: Vec<usize> = Vec::new();
     // `compile_body` skips the body's tail once the last statement has already
-    // terminated the function, so a tail `print` that is never lowered must not
-    // size the slot either.
+    // terminated the function, so an unreachable tail `print` never runs.
     let with_tail = !statements_leave_terminated(&function.body);
-    widest_staging_block_ending(&function.body, with_tail, &mut widest);
-    widest
+    staging_block_depths(&function.body, 0, with_tail, &mut depths);
+    depths
+}
+
+fn note_staging_at(depth: usize, count: usize, depths: &mut Vec<usize>) {
+    if depths.len() <= depth {
+        depths.resize(depth + 1, 0);
+    }
+    depths[depth] = depths[depth].max(count);
+}
+
+fn staging_block_depths(
+    block: &hir::Block,
+    depth: usize,
+    with_tail: bool,
+    depths: &mut Vec<usize>,
+) {
+    for statement in &block.statements {
+        staging_statement_depths(statement, depth, depths);
+    }
+    if with_tail && let Some(tail) = &block.tail {
+        staging_expr_depths(tail, depth, depths);
+    }
+}
+
+fn staging_statement_depths(statement: &hir::Stmt, depth: usize, depths: &mut Vec<usize>) {
+    match statement {
+        hir::Stmt::Let { init, .. } => staging_expr_depths(init, depth, depths),
+        hir::Stmt::Assign { value, .. } => staging_expr_depths(value, depth, depths),
+        hir::Stmt::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                staging_expr_depths(cond, depth, depths);
+                staging_block_depths(block, depth, true, depths);
+            }
+            if let Some(block) = else_block {
+                staging_block_depths(block, depth, true, depths);
+            }
+        }
+        hir::Stmt::While { cond, body } => {
+            staging_expr_depths(cond, depth, depths);
+            staging_block_depths(body, depth, true, depths);
+        }
+        hir::Stmt::Loop { body } => staging_block_depths(body, depth, true, depths),
+        hir::Stmt::Return { value } => {
+            if let Some(value) = value {
+                staging_expr_depths(value, depth, depths);
+            }
+        }
+        hir::Stmt::Discard(expr) | hir::Stmt::Expr(expr) => {
+            staging_expr_depths(expr, depth, depths);
+        }
+        hir::Stmt::Block(block) => staging_block_depths(block, depth, true, depths),
+        hir::Stmt::Break | hir::Stmt::Continue => {}
+    }
+}
+
+/// Walks `expr` at active `print` depth `depth`. Every argument of a `print`
+/// is evaluated while that `print` is live, so argument subexpressions are
+/// walked at `depth + 1`.
+fn staging_expr_depths(expr: &hir::Expr, depth: usize, depths: &mut Vec<usize>) {
+    match &expr.kind {
+        hir::ExprKind::Int(_) | hir::ExprKind::Bool(_) | hir::ExprKind::Var(_) => {}
+        hir::ExprKind::Call { args, .. } => {
+            for arg in args {
+                staging_expr_depths(arg, depth, depths);
+            }
+        }
+        hir::ExprKind::Binary { lhs, rhs, .. } => {
+            staging_expr_depths(lhs, depth, depths);
+            staging_expr_depths(rhs, depth, depths);
+        }
+        hir::ExprKind::Unary { operand, .. } => staging_expr_depths(operand, depth, depths),
+        hir::ExprKind::Print { args } => {
+            let count = args
+                .iter()
+                .filter(|arg| matches!(arg, hir::PrintArg::Expr(_)))
+                .count();
+            note_staging_at(depth, count, depths);
+            for arg in args {
+                if let hir::PrintArg::Expr(expr) = arg {
+                    staging_expr_depths(expr, depth + 1, depths);
+                }
+            }
+        }
+        hir::ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, block) in branches {
+                staging_expr_depths(cond, depth, depths);
+                staging_block_depths(block, depth, true, depths);
+            }
+            if let Some(block) = else_block {
+                staging_block_depths(block, depth, true, depths);
+            }
+        }
+        hir::ExprKind::Block(block) => staging_block_depths(block, depth, true, depths),
+        hir::ExprKind::Construct { args, .. } => {
+            for arg in args {
+                staging_expr_depths(arg, depth, depths);
+            }
+        }
+        hir::ExprKind::Field { base, .. } => staging_expr_depths(base, depth, depths),
+        hir::ExprKind::VariantCase { payload, .. } => {
+            if let Some(payload) = payload {
+                staging_expr_depths(payload, depth, depths);
+            }
+        }
+        hir::ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            staging_expr_depths(scrutinee, depth, depths);
+            for arm in arms {
+                staging_block_depths(&arm.body, depth, true, depths);
+            }
+        }
+    }
 }
 
 /// Returns whether emitting `block`'s statements leaves the emitter
@@ -1054,116 +1175,6 @@ fn statements_leave_terminated(block: &hir::Block) -> bool {
         Some(hir::Stmt::Return { .. } | hir::Stmt::Break | hir::Stmt::Continue) => true,
         Some(hir::Stmt::Block(inner)) => inner.tail.is_none() && statements_leave_terminated(inner),
         _ => false,
-    }
-}
-
-/// Counts the print sites of a nested `block` used as a statement, or of a
-/// loop body or branch body: their tail is always emitted.
-fn widest_staging_block(block: &hir::Block, widest: &mut usize) {
-    widest_staging_block_ending(block, true, widest);
-}
-
-/// Counts the print sites of `block`, including its tail only when `with_tail`
-/// is set.
-fn widest_staging_block_ending(block: &hir::Block, with_tail: bool, widest: &mut usize) {
-    for statement in &block.statements {
-        widest_staging_statement(statement, widest);
-    }
-    if with_tail && let Some(tail) = &block.tail {
-        widest_staging_expr(tail, widest);
-    }
-}
-
-fn widest_staging_statement(statement: &hir::Stmt, widest: &mut usize) {
-    match statement {
-        hir::Stmt::Let { init, .. } => widest_staging_expr(init, widest),
-        hir::Stmt::Assign { value, .. } => widest_staging_expr(value, widest),
-        hir::Stmt::If {
-            branches,
-            else_block,
-        } => {
-            for (cond, block) in branches {
-                widest_staging_expr(cond, widest);
-                widest_staging_block(block, widest);
-            }
-            if let Some(block) = else_block {
-                widest_staging_block(block, widest);
-            }
-        }
-        hir::Stmt::While { cond, body } => {
-            widest_staging_expr(cond, widest);
-            widest_staging_block(body, widest);
-        }
-        hir::Stmt::Loop { body } => widest_staging_block(body, widest),
-        hir::Stmt::Return { value } => {
-            if let Some(value) = value {
-                widest_staging_expr(value, widest);
-            }
-        }
-        hir::Stmt::Discard(expr) => widest_staging_expr(expr, widest),
-        hir::Stmt::Expr(expr) => widest_staging_expr(expr, widest),
-        hir::Stmt::Block(block) => widest_staging_block(block, widest),
-        hir::Stmt::Break | hir::Stmt::Continue => {}
-    }
-}
-
-fn widest_staging_expr(expr: &hir::Expr, widest: &mut usize) {
-    match &expr.kind {
-        hir::ExprKind::Int(_) | hir::ExprKind::Bool(_) | hir::ExprKind::Var(_) => {}
-        hir::ExprKind::Call { args, .. } => {
-            for arg in args {
-                widest_staging_expr(arg, widest);
-            }
-        }
-        hir::ExprKind::Binary { lhs, rhs, .. } => {
-            widest_staging_expr(lhs, widest);
-            widest_staging_expr(rhs, widest);
-        }
-        hir::ExprKind::Unary { operand, .. } => widest_staging_expr(operand, widest),
-        hir::ExprKind::Print { args } => {
-            let count = args
-                .iter()
-                .filter(|arg| matches!(arg, hir::PrintArg::Expr(_)))
-                .count();
-            *widest = (*widest).max(count);
-            for arg in args {
-                if let hir::PrintArg::Expr(expr) = arg {
-                    widest_staging_expr(expr, widest);
-                }
-            }
-        }
-        hir::ExprKind::If {
-            branches,
-            else_block,
-        } => {
-            for (cond, block) in branches {
-                widest_staging_expr(cond, widest);
-                widest_staging_block(block, widest);
-            }
-            if let Some(block) = else_block {
-                widest_staging_block(block, widest);
-            }
-        }
-        hir::ExprKind::Block(block) => widest_staging_block(block, widest),
-        hir::ExprKind::Construct { args, .. } => {
-            for arg in args {
-                widest_staging_expr(arg, widest);
-            }
-        }
-        hir::ExprKind::Field { base, .. } => widest_staging_expr(base, widest),
-        hir::ExprKind::VariantCase { payload, .. } => {
-            if let Some(payload) = payload {
-                widest_staging_expr(payload, widest);
-            }
-        }
-        hir::ExprKind::Match {
-            scrutinee, arms, ..
-        } => {
-            widest_staging_expr(scrutinee, widest);
-            for arm in arms {
-                widest_staging_block(&arm.body, widest);
-            }
-        }
     }
 }
 
@@ -1446,8 +1457,9 @@ fn emit_function(
             print_buffer: None,
             print_buffer_size: widest_print_line(function).max(1),
             int_scratch: None,
-            print_staging: None,
-            print_staging_size: widest_print_staging(function),
+            print_staging: Vec::new(),
+            print_staging_sizes: print_staging_by_depth(function),
+            active_print_depth: 0,
             literal_refs: refs.literal_refs,
             memcpy_ref: refs.memcpy_ref,
             literals: context.literals,
@@ -1584,9 +1596,13 @@ struct FunctionGen<'a, 'f> {
     /// Shared stack slot that holds the evaluated result of each expression
     /// argument of one `print` site, so a result is not kept as a live SSA
     /// value across the formatting of the earlier arguments.
-    print_staging: Option<StackSlot>,
-    /// Number of expression arguments of the widest `print` site, in slots.
-    print_staging_size: usize,
+    print_staging: Vec<Option<StackSlot>>,
+    /// Number of expression arguments of the widest `print` site at each
+    /// simultaneously active `print` nesting depth.
+    print_staging_sizes: Vec<usize>,
+    /// Current `print` nesting depth during expression lowering: `0` outside
+    /// any `print` argument, incremented while evaluating `print` arguments.
+    active_print_depth: usize,
     /// The data symbol of each string literal used in this function.
     literal_refs: HashMap<usize, GlobalValue>,
     /// The imported `memcpy` function used to copy literal bytes.
@@ -1930,13 +1946,30 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
     }
 
-    /// Emits a call: arguments are evaluated from left to right. A
-    /// record-returning callee also receives the address of a fresh stack
-    /// destination, and the expression's value is that address.
+    /// Returns an owned snapshot of a value: an aggregate's bytes are copied
+    /// into a fresh stack slot so later side effects cannot mutate a value
+    /// already produced; scalars already travel by SSA value.
+    fn snapshot_value(&mut self, value: Value, ty: HType) -> Value {
+        match aggregate_size(ty) {
+            Some(size) => {
+                let dest = self.value_slot(size);
+                self.copy_bytes(dest, value, size);
+                dest
+            }
+            None => value,
+        }
+    }
+
+    /// Emits a call: arguments are evaluated from left to right, and each
+    /// aggregate argument is copied into its own storage at the moment it is
+    /// evaluated so a later argument's side effect cannot change it (RFC 0006
+    /// value-copy semantics). A record-returning callee also receives the
+    /// address of a fresh stack destination.
     fn call(&mut self, function: usize, args: &[hir::Expr], ty: HType) -> Value {
         let mut values = Vec::with_capacity(args.len() + 1);
         for arg in args {
-            values.push(self.expr(arg));
+            let value = self.expr(arg);
+            values.push(self.snapshot_value(value, arg.ty));
         }
         let dest = aggregate_size(ty).map(|size| self.value_slot(size));
         if let Some(dest) = dest {
@@ -1964,25 +1997,23 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
     }
 
-    /// Emits a record construction: field values are evaluated from left to
-    /// right in declaration order, then stored into a fresh stack slot (by
-    /// `memcpy` for nested records, by word store for scalars).
+    /// Emits a record construction: each field value is evaluated and written
+    /// into the fresh stack slot in declaration order before the next field
+    /// runs (`memcpy` for nested records, word store for scalars), so a later
+    /// field's side effect cannot overwrite a nested field already stored.
     fn construct(&mut self, record: &'static RecordType, args: &[hir::Expr]) -> Value {
-        let mut values = Vec::with_capacity(args.len());
-        for arg in args {
-            values.push(self.expr(arg));
-        }
         let dest = self.record_slot(record);
-        for (field, value) in record.fields.iter().zip(values.iter()) {
+        for (field, arg) in record.fields.iter().zip(args.iter()) {
+            let value = self.expr(arg);
             match aggregate_size(field.ty) {
                 Some(size) => {
                     let field_dest = self.record_address(dest, field.offset);
-                    self.copy_bytes(field_dest, *value, size);
+                    self.copy_bytes(field_dest, value, size);
                 }
                 None => {
                     self.b
                         .ins()
-                        .store(MemFlagsData::trusted(), *value, dest, field.offset as i32);
+                        .store(MemFlagsData::trusted(), value, dest, field.offset as i32);
                 }
             }
         }
@@ -2258,26 +2289,33 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
     }
 
-    /// Returns the function's shared print-argument staging slot, creating it
-    /// on first use. Its size is the widest `print` site's expression
-    /// argument count times one `i64`; a function with no expression
-    /// arguments never calls this.
-    fn print_staging_slot(&mut self) -> StackSlot {
-        match self.print_staging {
-            Some(slot) => slot,
-            None => {
-                let bytes = (std::mem::size_of::<i64>() * self.print_staging_size.max(1)) as u32;
-                let slot = self.b.create_sized_stack_slot(StackSlotData::new(
-                    StackSlotKind::ExplicitSlot,
-                    bytes,
-                    3,
-                ));
-                #[cfg(test)]
-                note_staging_slot(bytes);
-                self.print_staging = Some(slot);
-                slot
-            }
+    /// Returns the shared print-argument staging slot for active nesting
+    /// depth `depth`, creating it on first use. Sequential `print` sites at
+    /// the same depth reuse the same slot; a nested `print` inside an outer
+    /// `print`'s argument evaluation gets a distinct slot for its own depth.
+    fn print_staging_slot(&mut self, depth: usize) -> StackSlot {
+        while self.print_staging.len() <= depth {
+            self.print_staging.push(None);
         }
+        if let Some(slot) = self.print_staging[depth] {
+            return slot;
+        }
+        let count = self
+            .print_staging_sizes
+            .get(depth)
+            .copied()
+            .unwrap_or(1)
+            .max(1);
+        let bytes = (std::mem::size_of::<i64>() * count) as u32;
+        let slot = self.b.create_sized_stack_slot(StackSlotData::new(
+            StackSlotKind::ExplicitSlot,
+            bytes,
+            3,
+        ));
+        #[cfg(test)]
+        note_staging_slot(bytes);
+        self.print_staging[depth] = Some(slot);
+        slot
     }
 
     /// Returns the function's 24-byte integer digit scratch slot, creating
@@ -2297,28 +2335,22 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
         }
     }
 
-    /// Emits a `print` call: formats all arguments into the function's
-    /// fixed-size stack buffer and writes the buffer plus a trailing newline,
-    /// retrying partial writes. A line longer than the buffer is written in
-    /// several chunks, so the stack frame does not grow with the source text.
-    fn print(&mut self, args: &[hir::PrintArg]) -> Value {
-        // Evaluate every non-literal argument first, left to right: a
-        // printing call inside an argument must run before any of this
-        // line's output is flushed to standard output.
-        // Stage each result in a shared stack slot instead of keeping it as a
-        // live SSA value until its argument is formatted. A line with many
-        // arguments would otherwise keep every result live across all the
-        // formatting, width, and flush blocks of the arguments before it, and
-        // the register allocator would process a quadratic number of live
-        // value/block pairs. The slot is shared by every print site in the
-        // function and sized to the widest site's expression argument count,
-        // and only expression arguments take a slot.
+    /// Evaluates the non-literal arguments of a `print` left to right and
+    /// stages them in the stack slot reserved for the current `print` nesting
+    /// depth, so their SSA values do not stay live across all the formatting
+    /// blocks of later arguments. Sequential `print` sites at the same depth
+    /// share one slot; nested `print` calls inside argument evaluation run at
+    /// `active_print_depth + 1` and use their own depth's slot, never
+    /// overwriting an argument already staged for this `print`.
+    /// Returns `None` when there are no expression arguments to stage.
+    fn stage_print_arguments(&mut self, args: &[hir::PrintArg]) -> Option<StackSlot> {
         let staging = if args.iter().any(|arg| matches!(arg, hir::PrintArg::Expr(_))) {
-            Some(self.print_staging_slot())
+            Some(self.print_staging_slot(self.active_print_depth))
         } else {
             None
         };
         let mut staging_index = 0usize;
+        self.active_print_depth += 1;
         for arg in args {
             if let hir::PrintArg::Expr(expr) = arg {
                 let value = self.expr(expr);
@@ -2329,6 +2361,16 @@ impl<'a, 'f> FunctionGen<'a, 'f> {
                 staging_index += 1;
             }
         }
+        self.active_print_depth -= 1;
+        staging
+    }
+
+    /// Emits a `print` call: formats all arguments into the function's
+    /// fixed-size stack buffer and writes the buffer plus a trailing newline,
+    /// retrying partial writes. A line longer than the buffer is written in
+    /// several chunks, so the stack frame does not grow with the source text.
+    fn print(&mut self, args: &[hir::PrintArg]) -> Value {
+        let staging = self.stage_print_arguments(args);
         let slot = self.print_buffer_slot();
         let base = self.b.ins().stack_addr(types::I64, slot, 0i32);
         let zero = self.iconst(0);
@@ -2788,8 +2830,16 @@ impl FunctionGen<'_, '_> {
     ) {
         if let Some((slot, binding_ty)) = arm.binding {
             let payload_addr = self.record_address(scrutinee_addr, 8);
+            // Bind the payload as an independent local value (value copy of
+            // aggregate payloads), not an alias into the scrutinee's storage,
+            // so assigning to the scrutinee binding inside the arm cannot
+            // change the bound payload.
             let bound_value = match aggregate_size(binding_ty) {
-                Some(_) => payload_addr,
+                Some(size) => {
+                    let dest = self.value_slot(size);
+                    self.copy_bytes(dest, payload_addr, size);
+                    dest
+                }
                 None => self
                     .b
                     .ins()
@@ -2845,6 +2895,13 @@ mod tests {
         let tokens = lex(source).expect("source lexes");
         let program = parse(&tokens).expect("source parses");
         sema::check(&program).expect("source checks")
+    }
+
+    fn checked_m2(source: &str) -> hir::Program {
+        let edition = crate::edition::Edition::M2;
+        let tokens = crate::lexer::lex_with_edition(source, edition).expect("source lexes");
+        let program = crate::parser::parse_with_edition(&tokens, edition).expect("source parses");
+        sema::check_with_edition(&program, edition).expect("source checks")
     }
 
     #[test]
@@ -2953,7 +3010,7 @@ mod tests {
             "    print(\"only text\");\n",
             "}\n",
         ));
-        assert_eq!(widest_print_staging(&program.functions[0]), 3);
+        assert_eq!(print_staging_by_depth(&program.functions[0]), vec![3]);
         reset_staging_slots();
         let bytes = generate(&program, "staging.rf").expect("code generation succeeds");
         assert!(!bytes.is_empty());
@@ -2962,7 +3019,7 @@ mod tests {
 
         // A function that prints only literals needs no staging slot at all.
         let literals = checked("fn main() { print(\"only text\", \"more\"); }");
-        assert_eq!(widest_print_staging(&literals.functions[0]), 0);
+        assert_eq!(print_staging_by_depth(&literals.functions[0]), vec![0]);
         reset_staging_slots();
         let bytes = generate(&literals, "literals.rf").expect("code generation succeeds");
         assert!(!bytes.is_empty());
@@ -2977,7 +3034,7 @@ mod tests {
             body.push_str(&format!("    print({index});\n"));
         }
         let many = checked(&format!("fn main() {{\n{body}}}\n"));
-        assert_eq!(widest_print_staging(&many.functions[0]), 1);
+        assert_eq!(print_staging_by_depth(&many.functions[0]), vec![1]);
         reset_staging_slots();
         let bytes = generate(&many, "many.rf").expect("code generation succeeds");
         assert!(!bytes.is_empty());
@@ -2988,6 +3045,32 @@ mod tests {
         );
     }
 
+    // A `print` nested inside another `print`'s argument evaluation needs its
+    // own staging storage at that active nesting depth, while sequential
+    // sites at the same depth share one slot.
+    #[test]
+    fn nested_print_sites_allocate_one_staging_slot_per_active_depth() {
+        let program = checked_m2(concat!(
+            "fn main() {
+",
+            "    print(1, { print(2); 3 });
+",
+            "    print(4, { print(5, { print(6); 7 }); 8 });
+",
+            "    print(9);
+",
+            "}
+",
+        ));
+        reset_staging_slots();
+        let bytes = generate(&program, "nested_staging.rf").expect("code generation succeeds");
+        assert!(!bytes.is_empty());
+        assert_eq!(
+            staging_slots(),
+            vec![16, 16, 8],
+            "three active print depths share three slots sized per depth"
+        );
+    }
     // The print buffer is sized to the widest *lowered* line, so a tail that
     // lowering skips cannot inflate the buffer.
     #[test]
@@ -3018,7 +3101,7 @@ mod tests {
         ));
         // The reachable site has one expression argument (the literal takes no
         // slot); the unreachable tail has 64 and must not count.
-        assert_eq!(widest_print_staging(&program.functions[0]), 1);
+        assert_eq!(print_staging_by_depth(&program.functions[0]), vec![1]);
         reset_staging_slots();
         let bytes = generate(&program, "tail.rf").expect("code generation succeeds");
         assert!(!bytes.is_empty());

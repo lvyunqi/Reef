@@ -4090,3 +4090,82 @@ fn m2_match_scope_and_diverging_arms_through_aot() {
     assert_eq!(m2.status, 1);
     assert!(m2.err().contains("error[E1001]"), "{}", m2.err());
 }
+
+// Correctness regression: aggregate call arguments, record fields and
+// `Variant::Case` payloads take their value copy at the moment they are
+// evaluated (RFC 0006 value semantics, REQ-007), so a later argument, field
+// or arm statement that mutates the source binding cannot change the
+// value already passed or bound. A match payload binding is likewise an
+// independent immutable local value, not an alias into the scrutinee slot.
+#[test]
+fn m2_aggregate_values_snapshot_before_later_effects() {
+    require_linux!();
+    let dir = TempDir::new("m2-value-snapshot");
+    let source = concat!(
+        "record Point { x: Int }\n",
+        "record Boxed { p: Point }\n",
+        "record PairP { a: Point, second: Int }\n",
+        "variant Holder { Wrap(Point), Empty }\n",
+        "fn first(p: Point, ignored: Int) -> Int { p.x }\n",
+        "fn first_boxed(b: Boxed, ignored: Int) -> Int { b.p.x }\n",
+        "fn pick_holder(h: Holder, ignored: Int) -> Int {\n",
+        "    match h {\n",
+        "        Holder::Wrap(p) => { p.x },\n",
+        "        Holder::Empty => { -1 },\n",
+        "    }\n",
+        "}\n",
+        "fn arm_local_copy() -> Int {\n",
+        "    let mut w = Holder::Wrap(Point(x: 3));\n",
+        "    match w {\n",
+        "        Holder::Wrap(p) => {\n",
+        "            w = Holder::Wrap(Point(x: 77));\n",
+        "            p.x\n",
+        "        },\n",
+        "        Holder::Empty => { 0 },\n",
+        "    }\n",
+        "}\n",
+        "fn main() {\n",
+        "    let mut p = Point(x: 1);\n",
+        "    print(first(p, { p = Point(x: 9); 0 }));\n",
+        "    let mut b = Boxed(p: Point(x: 5));\n",
+        "    print(first_boxed(b, { b = Boxed(p: Point(x: 11)); 0 }));\n",
+        "    let mut h = Holder::Wrap(Point(x: 4));\n",
+        "    print(pick_holder(h, { h = Holder::Wrap(Point(x: 8)); 0 }));\n",
+        "    let mut q = Point(x: 2);\n",
+        "    let built = PairP(a: q, second: { q = Point(x: 6); 0 });\n",
+        "    print(built.a.x);\n",
+        "    print(arm_local_copy());\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "snapshot.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    let run = run_program(&dir.join("prog"));
+    assert_ran(&run, 0, "1\n5\n4\n2\n3\n");
+}
+
+// Correctness regression: a `print` nested inside another `print`'s argument
+// evaluation must not overwrite the outer `print`'s already-evaluated
+// arguments. Sequential (non-overlapping) print sites still share storage.
+#[test]
+fn m2_nested_prints_do_not_clobber_outer_arguments() {
+    require_linux!();
+    let dir = TempDir::new("m2-nested-print");
+    let source = concat!(
+        "fn main() {\n",
+        "    print(1, { print(9); 2 });\n",
+        "    print(10, { print(20, 21); 30 }, { print(40); 50 });\n",
+        "    print(1, { print(2, { print(3); 4 }); 5 });\n",
+        "    print(true, { print(false); true });\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "nested_print.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    let run = run_program(&dir.join("prog"));
+    assert_ran(
+        &run,
+        0,
+        "9\n12\n2021\n40\n103050\n3\n24\n15\nfalse\ntruetrue\n",
+    );
+}
