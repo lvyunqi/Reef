@@ -38,14 +38,6 @@ impl Flow {
         }
     }
 
-    fn returns() -> Self {
-        Self {
-            next: false,
-            breaks_loop: false,
-            continues_loop: false,
-        }
-    }
-
     /// Sequential composition: `self` runs first, and `after` only runs on
     /// paths where `self` falls through (`next`).
     fn then(self, after: Self) -> Self {
