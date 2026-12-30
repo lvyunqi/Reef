@@ -8523,15 +8523,15 @@ fn generic_return_and_assign_require_matching_symbolic_shapes() {
     // Assignment between T and Option<T> fails in both directions (called and uncalled).
     for (src, label) in [
         (
-            "fn f<T: Copy>(mut x: T, o: Option<T>) -> T { x = o; x }\nfn main() { discard f(1, Option::Some(2)); }\n",
+            "fn f<T: Copy>(x: T, o: Option<T>) -> T { let mut y: T = x; y = o; y }\nfn main() { discard f(1, Option::Some(2)); }\n",
             "assign Option<T> into T called",
         ),
         (
-            "fn f<T: Copy>(mut x: T, o: Option<T>) -> T { x = o; x }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T, o: Option<T>) -> T { let mut y: T = x; y = o; y }\nfn main() {}\n",
             "assign Option<T> into T uncalled",
         ),
         (
-            "fn f<T: Copy>(o: Option<T>, x: T) -> Option<T> { let mut m = o; m = x; m }\nfn main() {}\n",
+            "fn f<T: Copy>(o: Option<T>, x: T) -> Option<T> { let mut m: Option<T> = o; m = x; m }\nfn main() {}\n",
             "assign T into Option<T> uncalled",
         ),
     ] {
@@ -8542,7 +8542,7 @@ fn generic_return_and_assign_require_matching_symbolic_shapes() {
     // Positive controls: matching Option<T> shapes and explicit Option<T> annotations.
     let ok = concat!(
         "fn f<T: Copy>(x: T) -> Option<T> { Option::Some(x) }\n",
-        "fn g<T: Copy>(mut o: Option<T>, x: T) -> Option<T> { o = Option::Some(x); o }\n",
+        "fn g<T: Copy>(o: Option<T>, x: T) -> Option<T> { let mut m: Option<T> = o; m = Option::Some(x); m }\n",
         "fn main() { discard f(1); discard g(Option::None, true); }\n",
     );
     checked_m2(ok).expect("matching Option<T> return and assignment pass");
