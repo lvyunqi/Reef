@@ -338,3 +338,57 @@ explicitly rather than flipping the whole RFC to Accepted before variants,
 - `tests/diagnostics.rs::every_registered_code_is_exercised`: the registry
   grows to 68 codes (`E1130`–`E1136` documented and exercised through the
   binary under `--edition=m2`).
+
+## Decision (M2 step 10 bounded `Copy` functions)
+
+Accepted for `--edition=m2` on 2026-12-30 as the bounded-functions slice of
+`docs/development/m2-delivery.md` step 10, reconciling RFC 0006 with the
+"Values and failure" bounds item, `docs/design/m2/compiler.md`
+(`### Generic functions`) and RFC 0008 `REQ-208`. The "generics and
+parameterized types" non-goal above is narrowed **only** for this one form:
+
+- A function may declare exactly one type parameter bounded by `Copy`:
+  `fn name<T: Copy>(...) [-> type] { ... }`. More than one type parameter,
+  any bound other than `Copy`, missing `: Copy` and explicit type-argument
+  lists on calls are rejected with `E0201` by the parser (`Copy` is the
+  bound name, not a new statement keyword). Under `--edition=m1`, `<` after
+  the function name stays `E0201`.
+- Only `Copy` types can substitute for `T`: `Int`, `Bool`, scalar `record` and
+  `variant` layouts and `Option` of a `Copy` type (subject to existing layout
+  limits). `()` and `Result` are never `T`. Heap-owning substitutions
+  (`String`, buffers, arrays of owners) belong to RFC 0005 and fail `E1137`.
+  Parameter positions may write `T` or `Option<T>` (nested `Option` allowed);
+  a non-`T` parameter keeps its ordinary concrete type. Return position may
+  be `T` or `Option<T>` (or a concrete non-generic return type), never
+  `Result<T, E>` in this slice.
+- Inference is by structural agreement of all argument types at positions
+  mentioning `T`, with no inference from the return position and no
+  expression-level `<...>` syntax (`choose(1, 2, true)`). Non-generic
+  positions of a call are still type-checked normally (`E1101`).
+- The generic body is checked against the declared `Copy` bound once before
+  instantiation: `Copy` guarantees value copy, not arithmetic, equality,
+  ordering, boolean logic, `print`, `Bool` truthiness or a closed pattern set.
+  Applying `+`, `-`, `*`, `/`, `%`, `<`, `>`, `<=`, `>=`, `==`, `!=`, `&&`,
+  `||`, unary `-`/`!`, `?`, `print(...)`, `if`/`while` conditions or `match`
+  scrutinee patterns to a `T`-typed value, or passing/binding a `T`-typed
+  value where a non-`T` concrete type is required, is `E1137` (even when all
+  eventual instantiations would be `Int`).
+- A call whose `T` cannot be uniquely inferred from its arguments is `E1138`
+  (`CannotInfer`), and a call whose `T`-positions disagree on a concrete type
+  (for example `choose(1, true, true)`) is `E1139`. A generic `main` is still
+  rejected by the ordinary `main` signature rule (`E1006`).
+- Monomorphization runs on the AST before ordinary type checking and lowering:
+  each reachable `(generic definition, concrete T)` pair emits at most one
+  concrete function (repeated calls reuse it; unused generic functions emit
+  nothing), and instance bodies and call arguments are then checked by the
+  ordinary checker and lowered by the existing backend. Non-generic functions
+  keep their source order; instances follow deterministically. At most 1024
+  distinct generic instances per program (`MAX_GENERIC_INSTANCES`), rejected
+  at the 1025th before expanding it (`E1140`). This bounds type-changing
+  recursion (for example `f(x)` calling `f(Option::Some(x))`) as well as
+  fan-out from distinct types.
+- Registry grows from 68 to 72 codes (`E1137`–`E1140`, M2-only), documented in
+  `docs/spec/diagnostics.md` and exercised under `--edition=m2`; M1 `CASES`
+  stays at 143. Multi-parameter generics, non-`Copy` bounds, generic record or
+  variant declarations, trait resolution and explicit call-site `<...>`
+  remain non-goals.

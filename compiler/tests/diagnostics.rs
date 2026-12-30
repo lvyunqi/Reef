@@ -2760,6 +2760,20 @@ fn phase_order_decides_the_first_error() {
 // diagnostics `E1015` to `E1021` and `E1122` to `E1129`, plus the
 // typed-failure diagnostics `E1130` to `E1136` (RFC 0006 step 08).
 
+fn over_generic_instances_source() -> String {
+    let limit = reef::sema::MAX_GENERIC_INSTANCES;
+    let mut src = String::from("fn id<T: Copy>(x: T) -> T { x }\n");
+    for i in 0..=limit {
+        src.push_str(&format!("record R{i} {{ v: Int }}\n"));
+    }
+    src.push_str("fn main() {\n");
+    for i in 0..=limit {
+        src.push_str(&format!("    let v{i} = id(R{i}(v: {i}));\n"));
+    }
+    src.push_str("    print(0);\n}\n");
+    src
+}
+
 #[test]
 fn every_registered_code_is_exercised() {
     let registry: &[&str] = codes::ALL;
@@ -3073,6 +3087,32 @@ fn every_registered_code_is_exercised() {
         (
             "result_args.rf",
             "fn f() -> Result<Int, Int> { Result::Ok(1) }\nfn main() {}\n".to_string(),
+        (
+            "bound_body_op.rf",
+            "fn f<T: Copy>(x: T) -> T { x + 1 }\nfn main() { print(f(1)); }\n".to_string(),
+            &["build", "bound_body_op.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "bound_cannot_infer.rf",
+            "fn f<T: Copy>(x: Int) -> Int { x }\nfn main() { print(f(1)); }\n".to_string(),
+            &["build", "bound_cannot_infer.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "bound_mixed_types.rf",
+            "fn choose<T: Copy>(a: T, b: T, f: Bool) -> T { if f { a } else { b } }\nfn main() { print(choose(1, true, true)); }\n".to_string(),
+            &["build", "bound_mixed_types.rf", "--edition=m2", "-o", "prog"][..],
+        ),
+        (
+            "bound_instance_limit.rf",
+            over_generic_instances_source(),
+            &[
+                "build",
+                "bound_instance_limit.rf",
+                "--edition=m2",
+                "-o",
+                "prog",
+            ][..],
+        ),
             &["build", "result_args.rf", "--edition=m2", "-o", "prog"][..],
         ),
     ] {
