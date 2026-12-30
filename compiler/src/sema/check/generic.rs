@@ -27,13 +27,6 @@ use super::{Context, RecordTable, ast_type, is_result_type, resolve_type_pos};
 /// Maximum number of distinct monomorphized generic instances per program.
 pub const MAX_GENERIC_INSTANCES: usize = 1024;
 
-fn type_loc(ty: Type, fallback: Location) -> Location {
-    match ty {
-        Type::Record(_, loc) | Type::Option(_, loc) | Type::Result(_, _, loc) => loc,
-        Type::Int | Type::Bool => fallback,
-    }
-}
-
 fn type_mentions_param(ty: Type, param: &str) -> bool {
     if param.is_empty() {
         return false;
@@ -106,20 +99,25 @@ fn bound_body_op(location: &Location, operation: &str) -> Diagnostic {
 }
 
 fn bound_concrete_mismatch(location: &Location, expected: Type, found_label: &str) -> Diagnostic {
+    let expected_text = expected.display();
     Diagnostic::new(
         codes::E1137,
         *location,
-        format!("value of type `{found_label}` (involving type parameter) is used where `{expected}` is required"),
+        format!("value of type `{found_label}` (involving type parameter) is used where `{expected_text}` is required"),
         copy_bound_reason(),
         "move this operation to a non-generic caller after the generic call returns, or pass a value of the expected concrete type.".to_string(),
     )
 }
 
 fn type_param_disagree(location: &Location, param: &str, a: Type, b: Type) -> Diagnostic {
+    let a_text = a.display();
+    let b_text = b.display();
     Diagnostic::new(
         codes::E1139,
         *location,
-        format!("type parameter `{param}` is inferred as both `{a}` and `{b}` in one call"),
+        format!(
+            "type parameter `{param}` is inferred as both `{a_text}` and `{b_text}` in one call"
+        ),
         "every argument position that mentions the type parameter must agree on one concrete substitution type.",
         "pass arguments of one consistent type for those positions, or make two separate calls."
             .to_string(),
@@ -132,11 +130,13 @@ fn type_param_structure(
     param_ty: Type,
     arg_ty: Type,
 ) -> Diagnostic {
+    let arg_text = arg_ty.display();
+    let shape_text = param_ty.display();
     Diagnostic::new(
         codes::E1139,
         *location,
         format!(
-            "argument of type `{arg_ty}` does not match the shape `{param_ty}` of type parameter `{param}`"
+            "argument of type `{arg_text}` does not match the shape `{shape_text}` of type parameter `{param}`"
         ),
         "a parameter written `Option<T>` takes an `Option` argument, while `T` takes the value type itself.",
         "wrap the value in `Option::Some(...)` or pass an `Option` argument so the shapes agree."
@@ -157,10 +157,11 @@ fn cannot_infer(location: &Location, fn_name: &str, param: &str) -> Diagnostic {
 }
 
 fn non_copy_substitution(location: &Location, ty: Type) -> Diagnostic {
+    let ty_text = ty.display();
     Diagnostic::new(
         codes::E1137,
         *location,
-        format!("type `{ty}` does not satisfy the `Copy` bound of `T`"),
+        format!("type `{ty_text}` does not satisfy the `Copy` bound of `T`"),
         "`T: Copy` accepts `Int`, `Bool`, scalar records and variants and `Option` of a `Copy` type, never unit or `Result`.",
         "pass a `Copy` value such as an `Int`, `Bool` or scalar record instead.".to_string(),
     )
@@ -181,7 +182,6 @@ fn is_copy_substitution(
     ty: Type,
     records: &RecordTable,
     functions: &HashMap<String, usize>,
-    loc: Location,
 ) -> bool {
     let Ok(ht) = resolve_type_pos(ty, records, functions, Edition::M2, false) else {
         // Unknown names are reported by the ordinary checker later.
@@ -386,8 +386,7 @@ impl<'a> Specializer<'a> {
         concrete: Type,
         call_loc: Location,
     ) -> Result<usize, Diagnostic> {
-        let tloc = type_loc(concrete, call_loc);
-        if !is_copy_substitution(concrete, self.records, self.functions, tloc) {
+        if !is_copy_substitution(concrete, self.records, self.functions) {
             return Err(non_copy_substitution(&tloc, concrete));
         }
         let key = (template_idx, concrete.display());
@@ -554,7 +553,7 @@ impl<'a> Specializer<'a> {
             self.rewrite_stmt(stmt, &mut local, return_ty, tp)?;
         }
         if let Some(tail) = &mut block.tail {
-            self.rewrite_expr(tail, &local, return_ty, tp)?;
+            self.rewrite_expr(tail, &mut local, return_ty, tp)?;
         }
         Ok(())
     }
@@ -954,6 +953,7 @@ impl<'a> Specializer<'a> {
                 scrutinee,
                 arms,
                 kw_loc,
+                ..
             } => {
                 if self.mentions(scrutinee, env, return_ty, tp) {
                     return Err(bound_body_op(kw_loc, "a `match` scrutinee of type `T`"));
@@ -990,7 +990,8 @@ impl<'a> Specializer<'a> {
                         // Field types never contain T; any T value here violates concrete layout.
                         let fty = rt.fields.iter().find(|field| field.name == f.name.as_str());
                         if let Some(field) = fty {
-                            return Err(bound_concrete_mismatch(name_loc, field.ty, tp));
+                            let fty = htype_to_type(field.ty, *name_loc);
+                            return Err(bound_concrete_mismatch(name_loc, fty, tp));
                         }
                     }
                 }
