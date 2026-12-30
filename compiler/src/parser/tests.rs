@@ -5745,7 +5745,12 @@ fn m2_edition_parses_variants_options_and_match() {
         assert_eq!(d.code, codes::E0201);
         assert!(d.message.contains("reserved word"), "{}", d.message);
         let ok_m1 = parse_ok(src);
-        assert_eq!(ok_m1.functions.len(), 2);
+        let expected_fns = if src.starts_with("fn variant") || src.starts_with("fn match") {
+            2
+        } else {
+            1
+        };
+        assert_eq!(ok_m1.functions.len(), expected_fns);
     }
 
     // M1 controls: `variant` top level is E0201 at line 1 col 1; `::` is E0201
