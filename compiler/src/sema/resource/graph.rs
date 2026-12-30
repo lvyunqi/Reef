@@ -20,6 +20,21 @@ use super::model::{
 // Internal while step 07 exposes no heap source syntax.
 #[allow(dead_code)]
 pub(crate) fn value_class_of(ty: HType) -> ValueClass {
+    std::thread_local! {
+        static VALUE_CLASS_CACHE: std::cell::RefCell<HashMap<HType, ValueClass>> =
+            std::cell::RefCell::new(HashMap::new());
+    }
+    if let Some(cached) = VALUE_CLASS_CACHE.with(|c| c.borrow().get(&ty).copied()) {
+        return cached;
+    }
+    let class = compute_value_class(ty);
+    VALUE_CLASS_CACHE.with(|c| {
+        c.borrow_mut().insert(ty, class);
+    });
+    class
+}
+
+fn compute_value_class(ty: HType) -> ValueClass {
     match ty {
         HType::Int | HType::Bool | HType::Unit => ValueClass::Copy,
         HType::Record(record) => {
@@ -66,6 +81,8 @@ pub(crate) struct GraphBuilder {
     loops: Vec<LoopFrame>,
     slot_map: HashMap<u32, LocalId>,
     next_local: LocalId,
+    /// Declarations per lexical scope depth for O(1) ordinal assignment.
+    scope_counts: HashMap<u32, u32>,
 }
 
 // Internal while step 07 exposes no heap source syntax.
@@ -86,6 +103,7 @@ impl GraphBuilder {
             loops: Vec::new(),
             slot_map: HashMap::new(),
             next_local: 0,
+            scope_counts: HashMap::new(),
         }
     }
 
@@ -155,6 +173,7 @@ impl GraphBuilder {
     pub fn end_scope(&mut self) {
         if let Some(depth) = self.scopes.pop()
             && depth != 1
+            && !self.closed
         {
             self.emit(ResourceOp::LeaveScope { scope_depth: depth });
         }
@@ -173,11 +192,9 @@ impl GraphBuilder {
         let id = self.next_local;
         self.next_local += 1;
         let depth = self.current_scope();
-        let ordinal = self
-            .locals
-            .iter()
-            .filter(|l| l.scope_depth == depth)
-            .count() as u32;
+        let next_ord = self.scope_counts.entry(depth).or_insert(0);
+        let ordinal = *next_ord;
+        *next_ord += 1;
         self.locals.push(LocalInfo {
             id,
             ty,
@@ -218,11 +235,9 @@ impl GraphBuilder {
         self.ensure_open();
         let id = self.next_local;
         self.next_local += 1;
-        let ordinal = self
-            .locals
-            .iter()
-            .filter(|l| l.scope_depth == scope_depth)
-            .count() as u32;
+        let next_ord = self.scope_counts.entry(scope_depth).or_insert(0);
+        let ordinal = *next_ord;
+        *next_ord += 1;
         self.locals.push(LocalInfo {
             id,
             ty,
@@ -295,9 +310,9 @@ impl GraphBuilder {
         g.build(0)
     }
 
-    fn lower_root_body(&mut self, block: &hir::Block, assigned: &HashSet<u32>) {
+    fn lower_root_body(&mut self, block: &hir::Block) {
         for statement in &block.statements {
-            self.lower_stmt(statement, assigned);
+            self.lower_stmt(statement);
         }
         if !self.closed {
             if let Some(tail) = &block.tail {
@@ -308,18 +323,24 @@ impl GraphBuilder {
         }
     }
 
-    fn lower_stmt(&mut self, statement: &hir::Stmt, assigned: &HashSet<u32>) {
+    fn lower_stmt(&mut self, statement: &hir::Stmt) {
         if self.closed {
-            self.ensure_open();
+            // Unreachable statements after an unconditional exit never run:
+            // keep them in an isolated block that has no incoming edges.
+            let dead = self.new_block();
+            self.switch_to(dead);
         }
         match statement {
-            hir::Stmt::Let { slot, init } => {
+            hir::Stmt::Let {
+                slot,
+                mutable,
+                init,
+            } => {
                 self.lower_expr(init);
-                let mutable = assigned.contains(slot);
                 let local = self.declare_local(
                     init.ty,
                     value_class_of(init.ty),
-                    mutable,
+                    *mutable,
                     ParamMode::Value,
                     None,
                     init.location,
@@ -339,9 +360,9 @@ impl GraphBuilder {
             hir::Stmt::If {
                 branches,
                 else_block,
-            } => self.lower_if(branches, else_block.as_ref(), assigned),
-            hir::Stmt::While { cond, body } => self.lower_while(cond, body, assigned),
-            hir::Stmt::Loop { body } => self.lower_loop(body, assigned),
+            } => self.lower_if(branches, else_block.as_ref()),
+            hir::Stmt::While { cond, body } => self.lower_while(cond, body),
+            hir::Stmt::Loop { body } => self.lower_loop(body),
             hir::Stmt::Return { value } => {
                 if let Some(value) = value {
                     self.lower_expr(value);
@@ -370,15 +391,15 @@ impl GraphBuilder {
             }
             hir::Stmt::Block(block) => {
                 self.start_scope();
-                self.lower_inner_body(block, assigned);
+                self.lower_inner_body(block);
                 self.end_scope();
             }
         }
     }
 
-    fn lower_inner_body(&mut self, block: &hir::Block, assigned: &HashSet<u32>) {
+    fn lower_inner_body(&mut self, block: &hir::Block) {
         for statement in &block.statements {
-            self.lower_stmt(statement, assigned);
+            self.lower_stmt(statement);
         }
         if !self.closed
             && let Some(tail) = &block.tail
@@ -387,13 +408,9 @@ impl GraphBuilder {
         }
     }
 
-    fn lower_if(
-        &mut self,
-        branches: &[(hir::Expr, hir::Block)],
-        else_block: Option<&hir::Block>,
-        assigned: &HashSet<u32>,
-    ) {
+    fn lower_if(&mut self, branches: &[(hir::Expr, hir::Block)], else_block: Option<&hir::Block>) {
         let join = self.new_block();
+        let mut any_reaches_join = false;
         for (cond, body) in branches {
             self.lower_expr(cond);
             let body_block = self.new_block();
@@ -404,21 +421,39 @@ impl GraphBuilder {
             });
             self.switch_to(body_block);
             self.start_scope();
-            self.lower_inner_body(body, assigned);
+            self.lower_inner_body(body);
             self.end_scope();
-            self.terminate(Terminator::Goto(vec![(join, EdgeKind::Normal)]));
+            if !self.closed {
+                self.terminate(Terminator::Goto(vec![(join, EdgeKind::Normal)]));
+                any_reaches_join = true;
+            }
             self.switch_to(next_block);
         }
         if let Some(else_body) = else_block {
             self.start_scope();
-            self.lower_inner_body(else_body, assigned);
+            self.lower_inner_body(else_body);
             self.end_scope();
+            if !self.closed {
+                self.terminate(Terminator::Goto(vec![(join, EdgeKind::Normal)]));
+                any_reaches_join = true;
+            }
+        } else {
+            self.terminate(Terminator::Goto(vec![(join, EdgeKind::Normal)]));
+            any_reaches_join = true;
         }
-        self.terminate(Terminator::Goto(vec![(join, EdgeKind::Normal)]));
-        self.switch_to(join);
+        if any_reaches_join {
+            self.switch_to(join);
+        } else {
+            // No path reaches the join point: stay in an isolated, unlinked
+            // block (the next statement or `build` sees `self.closed` set on
+            // it) without leaving an unclosed block reachable from entry.
+            self.switch_to(join);
+            self.terminate(Terminator::Return);
+            self.closed = true;
+        }
     }
 
-    fn lower_while(&mut self, cond: &hir::Expr, body: &hir::Block, assigned: &HashSet<u32>) {
+    fn lower_while(&mut self, cond: &hir::Expr, body: &hir::Block) {
         let header = self.new_block();
         let body_block = self.new_block();
         let exit = self.new_block();
@@ -437,14 +472,14 @@ impl GraphBuilder {
         });
         self.switch_to(body_block);
         self.start_scope();
-        self.lower_inner_body(body, assigned);
+        self.lower_inner_body(body);
         self.end_scope();
         self.terminate(Terminator::Goto(vec![(header, EdgeKind::Normal)]));
         self.loops.pop();
         self.switch_to(exit);
     }
 
-    fn lower_loop(&mut self, body: &hir::Block, assigned: &HashSet<u32>) {
+    fn lower_loop(&mut self, body: &hir::Block) {
         let header = self.new_block();
         let exit = self.new_block();
         self.terminate(Terminator::Goto(vec![(header, EdgeKind::Normal)]));
@@ -456,7 +491,7 @@ impl GraphBuilder {
             scope_floor: floor,
         });
         self.start_scope();
-        self.lower_inner_body(body, assigned);
+        self.lower_inner_body(body);
         self.end_scope();
         self.terminate(Terminator::Goto(vec![(header, EdgeKind::Normal)]));
         self.loops.pop();
@@ -488,10 +523,10 @@ impl GraphBuilder {
             hir::ExprKind::If {
                 branches,
                 else_block,
-            } => self.lower_if(branches, else_block.as_deref(), &HashSet::new()),
+            } => self.lower_if(branches, else_block.as_deref()),
             hir::ExprKind::Block(block) => {
                 self.start_scope();
-                self.lower_inner_body(block, &HashSet::new());
+                self.lower_inner_body(block);
                 self.end_scope();
             }
             hir::ExprKind::Match {
@@ -511,27 +546,36 @@ impl GraphBuilder {
         self.lower_expr(scrutinee);
         let scrut_loc = scrutinee.location;
         let join = self.new_block();
-        let arm_blocks: Vec<BlockId> = arms.iter().map(|_| self.new_block()).collect();
-        let chain_blocks: Vec<BlockId> = (1..arms.len()).map(|_| self.new_block()).collect();
+        let n = arms.len();
+        let arm_blocks: Vec<BlockId> = (0..n).map(|_| self.new_block()).collect();
 
-        if let Some(&first) = chain_blocks.first() {
-            self.terminate(Terminator::Goto(vec![(first, EdgeKind::Normal)]));
-        } else if let Some(&only) = arm_blocks.first() {
-            self.terminate(Terminator::Goto(vec![(only, EdgeKind::Normal)]));
-        } else {
+        // Wire the test chain explicitly so EVERY arm (including the last)
+        // has a predecessor edge: the current block is the first test, then
+        // intermediate tests branch between arm[i] and the next test, and the
+        // final test branches between arm[n-2] and arm[n-1].
+        if n == 0 {
             self.terminate(Terminator::Goto(vec![(join, EdgeKind::Normal)]));
+        } else if n == 1 {
+            self.terminate(Terminator::Goto(vec![(arm_blocks[0], EdgeKind::Normal)]));
+        } else {
+            let tests: Vec<BlockId> = (0..(n - 2)).map(|_| self.new_block()).collect();
+            for i in 0..(n - 1) {
+                if i > 0 {
+                    self.switch_to(tests[i - 1]);
+                }
+                let miss_target = if i + 1 < n - 1 {
+                    tests[i]
+                } else {
+                    arm_blocks[n - 1]
+                };
+                self.terminate(Terminator::Branch {
+                    t: arm_blocks[i],
+                    f: miss_target,
+                });
+            }
         }
 
-        for (chain_idx, &chain) in chain_blocks.iter().enumerate() {
-            self.switch_to(chain);
-            let arm_index = chain_idx;
-            let next_chain = chain_blocks.get(chain_idx + 1).copied().unwrap_or(join);
-            self.terminate(Terminator::Goto(vec![
-                (arm_blocks[arm_index], EdgeKind::Normal),
-                (next_chain, EdgeKind::False),
-            ]));
-        }
-
+        let mut any_reaches_join = false;
         for (index, arm) in arms.iter().enumerate() {
             self.switch_to(arm_blocks[index]);
             self.start_scope();
@@ -546,11 +590,21 @@ impl GraphBuilder {
                 );
                 self.bind_slot(slot, local);
             }
-            self.lower_inner_body(&arm.body, &HashSet::new());
+            self.lower_inner_body(&arm.body);
             self.end_scope();
-            self.terminate(Terminator::Goto(vec![(join, EdgeKind::Normal)]));
+            if !self.closed {
+                self.terminate(Terminator::Goto(vec![(join, EdgeKind::Normal)]));
+                any_reaches_join = true;
+            }
         }
         self.switch_to(join);
+        if !any_reaches_join {
+            // Diverging match: no predecessor reaches `join`; mark this block
+            // closed without an incoming edge so later statements stay on an
+            // unreachable block (never linked to a Return from entry).
+            self.terminate(Terminator::Return);
+            self.closed = true;
+        }
     }
 
     fn lower_children(&mut self, expr: &hir::Expr) {
@@ -579,94 +633,5 @@ impl GraphBuilder {
             } => self.lower_expr(payload),
             _ => {}
         }
-    }
-}
-
-fn collect_assigned(block: &hir::Block, out: &mut HashSet<u32>) {
-    for statement in &block.statements {
-        match statement {
-            hir::Stmt::Let { init, .. } => collect_assigned_expr(init, out),
-            hir::Stmt::Assign { slot, value } => {
-                out.insert(*slot);
-                collect_assigned_expr(value, out);
-            }
-            hir::Stmt::If {
-                branches,
-                else_block,
-            } => {
-                for (cond, body) in branches {
-                    collect_assigned_expr(cond, out);
-                    collect_assigned(body, out);
-                }
-                if let Some(body) = else_block {
-                    collect_assigned(body, out);
-                }
-            }
-            hir::Stmt::While { cond, body } => {
-                collect_assigned_expr(cond, out);
-                collect_assigned(body, out);
-            }
-            hir::Stmt::Loop { body } | hir::Stmt::Block(body) => collect_assigned(body, out),
-            hir::Stmt::Return { value } => {
-                if let Some(value) = value {
-                    collect_assigned_expr(value, out);
-                }
-            }
-            hir::Stmt::Discard(expr) | hir::Stmt::Expr(expr) => collect_assigned_expr(expr, out),
-            hir::Stmt::Break | hir::Stmt::Continue => {}
-        }
-    }
-    if let Some(tail) = &block.tail {
-        collect_assigned_expr(tail, out);
-    }
-}
-
-fn collect_assigned_expr(expr: &hir::Expr, out: &mut HashSet<u32>) {
-    match &expr.kind {
-        hir::ExprKind::Unary { operand, .. } => collect_assigned_expr(operand, out),
-        hir::ExprKind::Binary { lhs, rhs, .. } => {
-            collect_assigned_expr(lhs, out);
-            collect_assigned_expr(rhs, out);
-        }
-        hir::ExprKind::Call { args, .. } | hir::ExprKind::Construct { args, .. } => {
-            for arg in args {
-                collect_assigned_expr(arg, out);
-            }
-        }
-        hir::ExprKind::Print { args } => {
-            for arg in args {
-                if let hir::PrintArg::Expr(inner) = arg {
-                    collect_assigned_expr(inner, out);
-                }
-            }
-        }
-        hir::ExprKind::Field { base, .. } => collect_assigned_expr(base, out),
-        hir::ExprKind::VariantCase { payload, .. } => {
-            if let Some(payload) = payload {
-                collect_assigned_expr(payload, out);
-            }
-        }
-        hir::ExprKind::If {
-            branches,
-            else_block,
-        } => {
-            for (cond, body) in branches {
-                collect_assigned_expr(cond, out);
-                collect_assigned(body, out);
-            }
-            if let Some(body) = else_block {
-                collect_assigned(body, out);
-            }
-        }
-        hir::ExprKind::Block(body) => collect_assigned(body, out),
-        hir::ExprKind::Match {
-            scrutinee, arms, ..
-        } => {
-            collect_assigned_expr(scrutinee, out);
-            for arm in arms {
-                collect_assigned(&arm.body, out);
-            }
-        }
-        hir::ExprKind::Int(_) | hir::ExprKind::Bool(_) | hir::ExprKind::Var(_) => {}
     }
 }
