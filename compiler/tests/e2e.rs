@@ -4474,44 +4474,51 @@ fn m2_short_circuit_break_after_loop_reaches_missing_return_check() {
     assert!(run.err().contains("error[E1107]"), "{}", run.err());
 
     // Positive runtime control: the reachable `break` path is actually reached
-    // via short-circuit `||` when `stop` is true in an outer statement context,
-    // then `f` returns a proper value after the loop.
-    let ok_src = concat!(
-        "fn f(stop: Bool) -> Bool {\n",
-        "    loop {\n",
-        "        let _unused = true;\n",
-        "        let x = (if stop { break; } else { false }) || false;\n",
-        "        print(x);\n",
-        "    }\n",
-        "    return true;\n",
-        "}\n",
-        "fn main() { print(f(true), f(false)); }\n",
-    );
-    // `_unused` is a normal name, keep the source simple without let shadowing:
+    // through a short-circuit operand at run time, exits the `loop`, and lets
+    // the function return a proper value afterwards.
     let ok_clean = concat!(
         "fn f(stop: Bool) -> Bool {\n",
+        "    let mut ticks = 0;\n",
         "    loop {\n",
-        "        let x = (if stop { break; } else { false }) || false;\n",
-        "        print(x);\n",
+        "        ticks = ticks + 1;\n",
+        "        let x = (if stop { true } else { false }) || (if ticks >= 2 { true } else { false });\n",
+        "        if x { break; }\n",
         "    }\n",
         "    return true;\n",
         "}\n",
         "fn main() { print(f(true)); print(f(false)); }\n",
     );
-    let ok_input = write_source(&dir, "sc_break_ok.rf", ok_clean);
-    let ok_built = reef(
-        &dir,
-        &["build", &ok_input, "--edition=m2", "-o", "sc_break_ok"],
+    // And an operand-embedded `break` (the exact shape checked in flow.rs)
+    // inside an outer value-returning block statement after the loop:
+    let embedded = concat!(
+        "fn f(stop: Bool) -> Int {\n",
+        "    loop {\n",
+        "        let y = (if stop { break; } else { false }) || false;\n",
+        "        print(y);\n",
+        "    }\n",
+        "    return 7;\n",
+        "}\n",
+        "fn main() {\n",
+        "    print(f(true));\n",
+        "}\n",
     );
-    assert_eq!(
-        ok_built.status,
-        0,
-        "valid control build failed: {}",
-        ok_built.err()
-    );
-    let ok_run = run_program(&dir.join("sc_break_ok"));
-    assert_ran(&ok_run, 0, "true\nfalse\ntrue\n");
-    let _ = ok_src;
+    for (name, body, want) in [
+        ("sc_break_ok.rf", ok_clean, "true\ntrue\n"),
+        ("sc_break_emb.rf", embedded, "7\n"),
+    ] {
+        let ok_input = write_source(&dir, name, body);
+        let exe = name.trim_end_matches(".rf");
+        let ok_built = reef(&dir, &["build", &ok_input, "--edition=m2", "-o", exe]);
+        assert_eq!(
+            ok_built.status,
+            0,
+            "valid control {name} build failed: {}",
+            ok_built.err()
+        );
+        let ok_run = run_program_with_timeout(&dir.join(exe), std::time::Duration::from_secs(5))
+            .expect("positive control must terminate within 5s");
+        assert_ran(&ok_run, 0, want);
+    }
 }
 
 // Zeroing of inactive `Result` payload bytes on `?` failure propagation is
