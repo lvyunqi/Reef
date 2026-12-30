@@ -114,7 +114,8 @@ against `scripts/complexity-ratchet.json`:
   the map that reaches the threshold fails CI. When a file is split below
   its cap, lower its entry (or remove it once below the threshold) in the
   same pull request so the cap ratchets downward.
-- `allowed_long_functions` lists the only functions permitted to be at or
-  over `FUNCTION_LINE_THRESHOLD` (100) lines. Adding a long function,
-  including a `#[test]` function outside `compiler/src/tests.rs` or
-  `tests/` directories, fails CI; extract helpers instead.
+- `allowed_long_functions` maps each function permitted to be at or over
+  `FUNCTION_LINE_THRESHOLD` (100) lines to its current length cap; those
+  functions may only shrink. Adding a long function, including a `#[test]`
+  function outside `compiler/src/tests.rs` or `tests/` directories, fails
+  CI; extract helpers instead.

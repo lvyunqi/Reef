@@ -1104,16 +1104,13 @@ impl<'a> Specializer<'a> {
                 self.check_expr_bound(init, env, return_ty, tp)?;
                 let init_t = self.expr_type(init, env, return_ty, tp);
                 if let Some(want) = ty
-                    && !type_mentions_param(*want, tp)
-                    && init_t.is_some_and(|t| type_mentions_param(t, tp))
-                {
-                    return Err(bound_concrete_mismatch(location, *want, tp));
-                }
-                if let Some(want) = ty
-                    && type_mentions_param(*want, tp)
                     && let Some(it) = init_t
-                    && !type_mentions_param(it, tp)
+                    && (type_mentions_param(*want, tp) || type_mentions_param(it, tp))
+                    && !same_type(*want, it)
                 {
+                    if !type_mentions_param(*want, tp) {
+                        return Err(bound_concrete_mismatch(location, *want, tp));
+                    }
                     return Err(bound_concrete_mismatch(location, *want, &it.display()));
                 }
                 let bound_ty = *ty.as_ref().or(init_t.as_ref()).unwrap_or(&Type::Int);
@@ -1704,19 +1701,25 @@ fn check_types_agree_on_param(tys: &[(Type, Location)], tp: &str) -> Result<(), 
     if tp.is_empty() {
         return Ok(());
     }
-    let mut seen_t = false;
-    let mut first_concrete: Option<Type> = None;
-    for (vt, loc) in tys {
-        if type_mentions_param(*vt, tp) {
-            if let Some(cvt) = first_concrete {
-                return Err(bound_concrete_mismatch(loc, cvt, tp));
-            }
-            seen_t = true;
-        } else if seen_t {
-            return Err(bound_concrete_mismatch(loc, *vt, tp));
-        } else if first_concrete.is_none() {
-            first_concrete = Some(*vt);
+    let Some((first, _)) = tys.first() else {
+        return Ok(());
+    };
+    for (vt, loc) in &tys[1..] {
+        if same_type(*first, *vt) {
+            continue;
         }
+        let first_has = type_mentions_param(*first, tp);
+        let vt_has = type_mentions_param(*vt, tp);
+        if !first_has && !vt_has {
+            continue;
+        }
+        if !first_has {
+            return Err(bound_concrete_mismatch(loc, *first, tp));
+        }
+        if !vt_has {
+            return Err(bound_concrete_mismatch(loc, *vt, tp));
+        }
+        return Err(bound_concrete_mismatch(loc, *first, &vt.display()));
     }
     Ok(())
 }

@@ -8461,6 +8461,38 @@ fn symbolic_option_match_binding_and_branch_consistency_checked_in_templates() {
         );
     }
     // Note: binding a concrete non-T variable is still reported with bound_concrete_mismatch.
+
+    // Structural joins: T vs Option<T> across branches or let annotations must
+    // not be accepted merely because both mention T.
+    for (src, label) in [
+        (
+            "fn f<T: Copy>(x: T, b: Bool) -> T { if b { x } else { Option::Some(x) } }\nfn main() {}\n",
+            "if T else Option<T>",
+        ),
+        (
+            "fn f<T: Copy>(x: T, b: Bool) -> T { if b { Option::Some(x) } else { x } }\nfn main() {}\n",
+            "if Option<T> else T",
+        ),
+        (
+            "fn f<T: Copy>(x: T) -> Int { let y: T = Option::Some(x); let z = y; 1 }\nfn main() {}\n",
+            "let y: T = Option::Some(x)",
+        ),
+        (
+            "fn f<T: Copy>(x: T, b: Bool) -> Option<T> { if b { x } else { Option::Some(x) } }\nfn main() {}\n",
+            "return Option<T> with T branch",
+        ),
+    ] {
+        let d = err_m2(src);
+        assert_eq!(d.code, codes::E1137, "{label}: {d:?}");
+    }
+
+    // Positive: identical Option<T> on both branches and Option<T> local annotation pass.
+    let structural_ok = concat!(
+        "fn f<T: Copy>(x: T, b: Bool) -> Option<T> { if b { Option::Some(x) } else { Option::Some(x) } }\n",
+        "fn g<T: Copy>(x: T) -> Int { let y: Option<T> = Option::Some(x); let z = y; 1 }\n",
+        "fn main() { discard f(1, true); }\n",
+    );
+    checked_m2(structural_ok).expect("identical Option<T> branches and annotations pass");
 }
 
 #[test]

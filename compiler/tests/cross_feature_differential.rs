@@ -214,6 +214,15 @@ fn cross_feature_composition_propagate_match_and_diverging_tails_execute_nativel
         "    let b = twice_or(Option::None, a);\n",
         "    if b > 10 { Result::Ok(b + 2) } else { Result::Err(MyErr::Empty) }\n",
         "}\n",
+        "fn probe(stop: Bool) -> Int {\n",
+        "    let mut steps = 0;\n",
+        "    loop {\n",
+        "        steps = steps + 1;\n",
+        "        let r = (if stop { break; } else { false }) || true;\n",
+        "        if r && (steps >= 2) { break; }\n",
+        "    }\n",
+        "    steps\n",
+        "}\n",
         "fn main() {\n",
         "    match compute(true) {\n",
         "        Result::Ok(v) => { print(v); },\n",
@@ -223,16 +232,11 @@ fn cross_feature_composition_propagate_match_and_diverging_tails_execute_nativel
         "        Result::Ok(v) => { print(v); },\n",
         "        Result::Err(e) => { match e { MyErr::Code(c) => { print(c); }, MyErr::Empty => { print(-1); } } },\n",
         "    }\n",
-        "    let stop = false;\n",
-        "    loop {\n",
-        "        let r = (if stop { break; } else { false }) || true;\n",
-        "        if r { break; }\n",
-        "    }\n",
-        "    print(true);\n",
+        "    print(probe(true), probe(false));\n",
         "}\n",
     );
     let run = build_and_run_timed("m2_cross_compose", src);
     assert_eq!(run.status, 0, "run failed: {}", run.err());
-    assert_eq!(run.out(), "22\n3\ntrue\n");
+    assert_eq!(run.out(), "22\n3\n12\n");
     assert_eq!(run.err(), "");
 }

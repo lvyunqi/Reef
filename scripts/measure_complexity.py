@@ -225,7 +225,6 @@ def main() -> int:
 
 
 
-
 def load_ratchet(path: Path) -> dict[str, object]:
     """Loads the JSON ratchet baseline file."""
     with path.open(encoding="utf-8") as handle:
@@ -241,7 +240,9 @@ def check_ratchet(
     allowed_files: dict[str, int] = {
         str(k): int(v) for k, v in ratchet["large_files"].items()
     }
-    allowed_long: set[str] = set(ratchet["allowed_long_functions"])
+    allowed_long: dict[str, int] = {
+        str(k): int(v) for k, v in ratchet["allowed_long_functions"].items()
+    }
 
     for item in report["files"]:
         path = str(item["path"])
@@ -259,9 +260,14 @@ def check_ratchet(
 
     for fn in report["functions"]:
         key = f"{fn['path']}::{fn['name']}"
+        length = int(fn["length"])
         if key not in allowed_long:
             problems.append(
-                f"`{key}` has {fn['length']} lines (threshold {report['threshold']}) and is not in the baseline"
+                f"`{key}` has {length} lines (threshold {report['threshold']}) and is not in the baseline"
+            )
+        elif length > allowed_long[key]:
+            problems.append(
+                f"`{key}` grew to {length} lines (baseline {allowed_long[key]}); extract helpers instead"
             )
     return problems
 
