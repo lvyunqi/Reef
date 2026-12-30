@@ -8496,6 +8496,139 @@ fn symbolic_option_match_binding_and_branch_consistency_checked_in_templates() {
 }
 
 #[test]
+fn generic_return_and_assign_require_matching_symbolic_shapes() {
+    // T-returning template returning Option<T> fails even when T=Int and uncalled.
+    for (src, label) in [
+        (
+            "fn f<T: Copy>(x: T) -> T { Option::Some(x) }\nfn main() { print(f(1)); }\n",
+            "return tail T from Option<T> called",
+        ),
+        (
+            "fn f<T: Copy>(x: T) -> T { Option::Some(x) }\nfn main() {}\n",
+            "tail Option<T> for T uncalled",
+        ),
+        (
+            "fn f<T: Copy>(x: T) -> T { return Option::Some(x); }\nfn main() {}\n",
+            "explicit return Option<T> for T uncalled",
+        ),
+        (
+            "fn f<T: Copy>(x: T) -> Option<T> { x }\nfn main() { discard f(1); }\n",
+            "tail T for Option<T>",
+        ),
+    ] {
+        let d = err_m2(src);
+        assert_eq!(d.code, codes::E1137, "{label}: {d:?}");
+    }
+
+    // Assignment between T and Option<T> fails in both directions (called and uncalled).
+    for (src, label) in [
+        (
+            "fn f<T: Copy>(x: T, o: Option<T>) -> T { let mut y: T = x; y = o; y }\nfn main() { discard f(1, Option::Some(2)); }\n",
+            "assign Option<T> into T called",
+        ),
+        (
+            "fn f<T: Copy>(x: T, o: Option<T>) -> T { let mut y: T = x; y = o; y }\nfn main() {}\n",
+            "assign Option<T> into T uncalled",
+        ),
+        (
+            "fn f<T: Copy>(o: Option<T>, x: T) -> Option<T> { let mut m: Option<T> = o; m = x; m }\nfn main() {}\n",
+            "assign T into Option<T> uncalled",
+        ),
+    ] {
+        let d = err_m2(src);
+        assert_eq!(d.code, codes::E1137, "{label}: {d:?}");
+    }
+
+    // Positive controls: matching Option<T> shapes and explicit Option<T> annotations.
+    let ok = concat!(
+        "fn f<T: Copy>(x: T) -> Option<T> { Option::Some(x) }\n",
+        "fn g<T: Copy>(o: Option<T>, x: T) -> Option<T> { let mut m: Option<T> = o; m = Option::Some(x); m }\n",
+        "fn main() { discard f(1); discard g(Option::None, true); }\n",
+    );
+    checked_m2(ok).expect("matching Option<T> return and assignment pass");
+}
+
+#[test]
+fn nested_generic_calls_unify_caller_t_symbolically_without_int_probes() {
+    // inner expects Option<U> at position 0 and U at position 1; passing x: T and 0: Int
+    // inside an uncalled outer<T> must NOT unify T with Int by accident.
+    for (src, label) in [
+        (
+            "fn inner<U: Copy>(o: Option<U>, v: U) -> U { v }\nfn outer<T: Copy>(x: T) -> T { inner(Option::Some(x), 0) }\nfn main() {}\n",
+            "inner(Option<T>, Int) uncalled",
+        ),
+        (
+            "fn inner<U: Copy>(o: Option<U>, v: U) -> U { v }\nfn outer<T: Copy>(x: T) -> T { inner(Option::Some(x), 0) }\nfn main() { print(outer(1)); }\n",
+            "inner(Option<T>, Int) called",
+        ),
+        (
+            "fn inner<U: Copy>(a: U, b: U) -> U { a }\nfn outer<T: Copy>(x: T) -> T { inner(x, Option::Some(x)) }\nfn main() {}\n",
+            "inner(T, Option<T>) uncalled",
+        ),
+        (
+            "fn inner<U: Copy>(o: Option<U>) -> Int { 1 }\nfn outer<T: Copy>(x: T) -> Int { inner(x) }\nfn main() {}\n",
+            "inner(Option<U>) given T uncalled",
+        ),
+    ] {
+        let d = err_m2(src);
+        assert!(
+            matches!(d.code, codes::E1137 | codes::E1139),
+            "{label}: expected E1137 or E1139, got {d:?}"
+        );
+    }
+
+    // T flowing into matching nested positions infers the enclosing instance's T.
+    let ok = concat!(
+        "fn inner<U: Copy>(o: Option<U>, fallback: U) -> U {\n",
+        "    match o { Option::Some(v) => { v }, Option::None => { fallback } }\n",
+        "}\n",
+        "fn outer<T: Copy>(x: T) -> T { inner(Option::Some(x), x) }\n",
+        "fn main() { print(outer(41)); print(outer(true)); }\n",
+    );
+    let program = checked_m2(ok).expect("symbolic nested pass-through checks");
+    assert_eq!(
+        program
+            .functions
+            .iter()
+            .filter(|f| f.name.starts_with("outer__mono_"))
+            .count(),
+        2,
+        "outer<T> monomorphizes to Int and Bool without leaking inner<T>",
+    );
+}
+
+#[test]
+fn generic_calls_share_non_param_and_arity_checks_with_plain_calls() {
+    // Non-generic parameter of a generic template: a concrete mismatch fails E1101 at
+    // the argument expression, even when the call sits inside an uncalled template or
+    // when the concrete type happens to be passed from main.
+    let plain = "fn choose<T: Copy>(left: T, right: T, first: Bool) -> T { if first { left } else { right } }\nfn main() { print(choose(1, 2, 3)); }\n";
+    let from_template = "fn choose<T: Copy>(left: T, right: T, first: Bool) -> T { if first { left } else { right } }\nfn outer<U: Copy>(u: U) -> U { choose(u, u, 1) }\nfn main() {}\n";
+    let d_plain = err_m2(plain);
+    let d_outer = err_m2(from_template);
+    assert_eq!(d_plain.code, codes::E1101);
+    assert_eq!(d_outer.code, codes::E1101, "{d_outer:?}");
+
+    // Arity mismatch on a template call inside an uncalled template fails E1103 at callee.
+    let arity = "fn id<T: Copy>(x: T) -> T { x }\nfn outer<U: Copy>(u: U) -> U { id(u, u) }\nfn main() {}\n";
+    let da = err_m2(arity);
+    assert_eq!(da.code, codes::E1103, "{da:?}");
+
+    // Non-Bool condition in an uncalled template fails E1102, matching a plain function.
+    let cond_plain = "fn f() -> Int { if 1 { 1 } else { 2 } }\nfn main() {}\n";
+    let cond_gen = "fn f<T: Copy>(x: T) -> Int { if 1 { 1 } else { 2 } }\nfn main() {}\n";
+    let while_gen = "fn f<T: Copy>(x: T) { while 1 {} }\nfn main() {}\n";
+    assert_eq!(err_m2(cond_plain).code, codes::E1102);
+    assert_eq!(err_m2(cond_gen).code, codes::E1102);
+    assert_eq!(err_m2(while_gen).code, codes::E1102);
+
+    // Undefined variable inside a branch of an uncalled template fails E1001.
+    let undef =
+        "fn f<T: Copy>(x: T) -> Int { if true { missing_local } else { 0 } }\nfn main() {}\n";
+    assert_eq!(err_m2(undef).code, codes::E1001);
+}
+
+#[test]
 fn hir_calls_use_function_id_boundary_not_name_strings() {
     let program = checked_m2(
         "fn add(a: Int, b: Int) -> Int { a + b }\nfn main() { print(add(2, 3)); print(add(4, 5)); }\n",
