@@ -2834,7 +2834,17 @@ impl FunctionGen<'_, '_> {
             // aggregate payloads), not an alias into the scrutinee's storage,
             // so assigning to the scrutinee binding inside the arm cannot
             // change the bound payload.
-            let bound_value = self.snapshot_value(payload_addr, binding_ty);
+            let bound_value = match aggregate_size(binding_ty) {
+                Some(size) => {
+                    let dest = self.value_slot(size);
+                    self.copy_bytes(dest, payload_addr, size);
+                    dest
+                }
+                None => self
+                    .b
+                    .ins()
+                    .load(types::I64, MemFlagsData::trusted(), payload_addr, 0i32),
+            };
             self.define_slot(slot, bound_value);
         }
         for statement in &arm.body.statements {
