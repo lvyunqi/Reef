@@ -530,6 +530,7 @@ impl GraphBuilder {
             hir::ExprKind::Match {
                 scrutinee, arms, ..
             } => self.lower_match(scrutinee, arms),
+            hir::ExprKind::Propagate { operand, .. } => self.lower_propagate(operand, expr),
             _ => {
                 self.lower_children(expr);
                 self.emit(ResourceOp::Eval {
@@ -538,6 +539,33 @@ impl GraphBuilder {
                 });
             }
         }
+    }
+
+    /// Lowers postfix `?` as an explicit tag branch: after evaluating the
+    /// operand once, tag 0 (`Ok`) continues in `success` and tag 1 (`Err`)
+    /// leaves every open lexical scope in reverse order (`leave_scopes_above(0)`)
+    /// and returns from the enclosing function in `failure`. Short-circuit
+    /// operators and nested `?` inside the operand lower their own branches
+    /// before this one, so those paths naturally bypass `?`.
+    fn lower_propagate(&mut self, operand: &hir::Expr, expr: &hir::Expr) {
+        self.lower_expr(operand);
+        if self.closed {
+            return;
+        }
+        self.emit(ResourceOp::Eval {
+            location: expr.location,
+            ty: expr.ty,
+        });
+        let success = self.new_block();
+        let failure = self.new_block();
+        self.terminate(Terminator::Branch {
+            t: success,
+            f: failure,
+        });
+        self.switch_to(failure);
+        self.leave_scopes_above(0);
+        self.terminate(Terminator::Return);
+        self.switch_to(success);
     }
 
     fn lower_match(&mut self, scrutinee: &hir::Expr, arms: &[hir::MatchArm]) {
@@ -607,9 +635,7 @@ impl GraphBuilder {
 
     fn lower_children(&mut self, expr: &hir::Expr) {
         match &expr.kind {
-            hir::ExprKind::Unary { operand, .. } | hir::ExprKind::Propagate { operand, .. } => {
-                self.lower_expr(operand)
-            }
+            hir::ExprKind::Unary { operand, .. } => self.lower_expr(operand),
             hir::ExprKind::Binary { lhs, rhs, .. } => {
                 self.lower_expr(lhs);
                 self.lower_expr(rhs);
