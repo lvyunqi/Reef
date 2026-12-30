@@ -4145,7 +4145,7 @@ fn m2_aggregate_values_snapshot_before_later_effects() {
 }
 
 // Correctness regression: a `print` nested inside another `print`'s argument
-evaluation must not overwrite the outer `print`'s already-evaluated
+// evaluation must not overwrite the outer `print`'s already-evaluated
 // arguments. Sequential (non-overlapping) print sites still share storage.
 #[test]
 fn m2_nested_prints_do_not_clobber_outer_arguments() {
@@ -4163,5 +4163,9 @@ fn m2_nested_prints_do_not_clobber_outer_arguments() {
     let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
     assert_eq!(built.status, 0, "build failed: {}", built.err());
     let run = run_program(&dir.join("prog"));
-    assert_ran(&run, 0, "9\n12\n2021\n40\n103050\n3\n24\n15\nfalse\ntruetrue\n");
+    assert_ran(
+        &run,
+        0,
+        "9\n12\n2021\n40\n103050\n3\n24\n15\nfalse\ntruetrue\n",
+    );
 }
