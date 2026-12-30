@@ -361,7 +361,7 @@ fn function_value_tail(name: &str, function_type: HType, expected: HType) -> (St
     }
 }
 
-pub(super) fn function_used_as_value(
+pub(in super::super) fn function_used_as_value(
     location: &Location,
     name: &str,
     function_type: HType,
@@ -662,7 +662,10 @@ fn function_used_as_value_init(
 /// E1008 at the left side of an assignment statement. Calling the function,
 /// the value-position help, cannot make `f() = 1;` valid, so this help
 /// points at a mutable variable instead.
-pub(super) fn function_as_assignment_target(location: &Location, name: &str) -> Diagnostic {
+pub(in super::super) fn function_as_assignment_target(
+    location: &Location,
+    name: &str,
+) -> Diagnostic {
     Diagnostic::new(
         codes::E1008,
         *location,
