@@ -417,27 +417,8 @@ fn check_function<'a>(
         None => HType::Unit,
     };
 
-    let mut params = HashMap::new();
-    let mut declaration_uses = Vec::with_capacity(function.params.len());
-    for (slot, param) in function.params.iter().enumerate() {
-        let (id, slot_u32) = (hir::BindingId(slot as u32), slot as u32);
-        let ty = resolve_type(param.ty, records, names, edition)?;
-        params.insert(
-            param.name.clone(),
-            Binding {
-                ty,
-                slot: slot_u32,
-                id,
-                mutable: false,
-                parameter: true,
-            },
-        );
-        declaration_uses.push(hir::BindingUse {
-            binding: id,
-            kind: hir::BindingUseKind::Declare,
-            location: param.name_loc,
-        });
-    }
+    let (mut params, mut declaration_uses) =
+        build_function_params(function, records, names, edition)?;
 
     let mut checker = Checker {
         program,
