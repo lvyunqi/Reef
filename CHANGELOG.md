@@ -8,6 +8,10 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Code generation of M2 aggregate values and nested `print` calls (RFC 0006 value-copy semantics): call arguments of record or variant type are now copied into their own storage at the moment they are evaluated (instead of passing the binding's address and observing later arguments' mutations); record constructors evaluate and store each field in order before evaluating the next field; `match` case payload bindings copy aggregate payloads into independent local storage so reassigning the scrutinee inside an arm cannot mutate the bound payload; and `print` argument staging slots are now shared per simultaneously active `print` nesting depth rather than one slot per function, so a nested `print` inside an outer `print`'s argument no longer overwrites the outer `print`'s already-evaluated arguments. Sequential `print` sites at the same depth still share one slot. No diagnostic codes or M1 rules change.
+
 ### Added
 
 - M2 step 07, internal resource analysis and cleanup verification (`docs/design/m2/ownership.md`, delivery plan step 07): new internal module `sema::resource` with root places and field projections (`PlacePath`), shared/exclusive loans (`LoanKind`), explicit control-flow graph blocks and labeled edges, forward fixed-point move-state analysis (`Uninit`/`Live`/`Moved`/`MaybeMoved`) and loan-conflict checking, reverse-declaration-order scope cleanups (with `conditional` live-flag releases for `MaybeMoved` owners), an independent cleanup/layout/CFG verifier, and a test-only owner interpreter with unique allocation ids and observable release traces. Wired into the build pipeline for checked HIR functions. This step adds no source syntax, reserves no keywords, adds no diagnostic codes (still 61) and changes no M1 behaviour; public heap types and borrowing syntax remain subject to RFC 0005.
