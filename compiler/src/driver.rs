@@ -458,6 +458,9 @@ fn pipeline(input: &str, output: &str, edition: Edition) -> Outcome {
             Ok(checked) => checked,
             Err(diagnostic) => return Outcome::Diagnostic(Box::new(diagnostic)),
         };
+        if let Err(detail) = sema::verify_hir_program(&checked) {
+            return Outcome::Error(format!("internal error: {detail}"));
+        }
         emit(&checked, input, output)
     })
 }

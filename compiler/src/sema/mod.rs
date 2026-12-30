@@ -6,8 +6,10 @@
 //! choice of diagnostic follow `docs/spec/diagnostics.md`.
 
 mod check;
+mod resource;
 
 pub use check::*;
+pub(crate) use resource::verify_hir_program;
 
 #[cfg(test)]
 mod tests;
