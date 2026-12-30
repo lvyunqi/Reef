@@ -154,6 +154,19 @@ fn subst_let_types_in_block(block: &mut ast::Block, param: &str, replacement: Ty
     }
 }
 
+/// Structural equality of written types, ignoring source locations.
+fn same_type(a: Type, b: Type) -> bool {
+    match (a, b) {
+        (Type::Int, Type::Int) | (Type::Bool, Type::Bool) => true,
+        (Type::Record(n1, _), Type::Record(n2, _)) => n1 == n2,
+        (Type::Option(i1, _), Type::Option(i2, _)) => same_type(*i1, *i2),
+        (Type::Result(o1, e1, _), Type::Result(o2, e2, _)) => {
+            same_type(*o1, *o2) && same_type(*e1, *e2)
+        }
+        _ => false,
+    }
+}
+
 fn unify_param_type(
     param_ty: Type,
     arg_ty: Type,
@@ -163,7 +176,9 @@ fn unify_param_type(
 ) -> Result<(), Diagnostic> {
     match param_ty {
         Type::Record(name, _) if name == param => match *inferred {
-            Some(prev) if prev != arg_ty => Err(type_param_disagree(&loc, param, prev, arg_ty)),
+            Some(prev) if !same_type(prev, arg_ty) => {
+                Err(type_param_disagree(&loc, param, prev, arg_ty))
+            }
             Some(_) => Ok(()),
             None => {
                 *inferred = Some(arg_ty);
