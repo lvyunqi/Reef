@@ -1837,7 +1837,7 @@ fn wrong_argument_return_help(
             )
         } else if m2_value {
             format!(
-                "pass exactly {expected} argument{plural} to `{name}` and consume its `{}` result with `discard {name}(...);` before a bare `return;`, because a unit function cannot return a value, the M2 edition does not allow its result to be discarded, and records and variants are not printable values.",
+                "pass exactly {expected} argument{plural} to `{name}` and consume its `{}` result with `discard {name}(...);` before a bare `return;`, because a unit function cannot return a value, the M2 edition does not allow its result to be discarded.",
                 callee_return.name()
             )
         } else {
@@ -1858,7 +1858,7 @@ fn wrong_argument_return_help(
         )
     } else if m2_value {
         format!(
-            "pass exactly {expected} argument{plural} to `{name}` and discard its `{}` result with `discard {name}(...);` first (records and variants are not printable values), then return a value of type `{}`.",
+            "pass exactly {expected} argument{plural} to `{name}` and discard its `{}` result with `discard {name}(...);` first, then return a value of type `{}`.",
             callee_return.name(),
             needed.name()
         )
@@ -1886,7 +1886,7 @@ fn wrong_argument_tail_help(
             )
         } else if m2_value {
             format!(
-                "pass exactly {expected} argument{plural} to `{name}` and discard its `{}` result with `discard {name}(...);` first (records and variants are not printable values), because the M2 edition does not allow its result to be discarded.",
+                "pass exactly {expected} argument{plural} to `{name}` and discard its `{}` result with `discard {name}(...);` first, because the M2 edition does not allow its result to be discarded.",
                 callee_return.name()
             )
         } else {
@@ -1905,7 +1905,7 @@ fn wrong_argument_tail_help(
         )
     } else if m2_value {
         format!(
-            "pass exactly {expected} argument{plural} to `{name}` and discard its `{}` result with `discard {name}(...);` first (records and variants are not printable values), then give the function a tail value of type `{}`.",
+            "pass exactly {expected} argument{plural} to `{name}` and discard its `{}` result with `discard {name}(...);` first, then give the function a tail value of type `{}`.",
             callee_return.name(),
             tail.name()
         )
@@ -2030,7 +2030,7 @@ fn wrong_argument_unit_tail_help(
         )
     } else if m2_value {
         format!(
-            "{call} and discard its `{}` result with `discard {name}(...);` instead, because its result cannot be a unit tail, the M2 edition does not allow it to be discarded, and records and variants are not printable values.",
+            "{call} and discard its `{}` result with `discard {name}(...);` instead, because its result cannot be a unit tail, the M2 edition does not allow it to be discarded.",
             callee_return.name()
         )
     } else {
@@ -2068,7 +2068,7 @@ fn wrong_argument_count_help(
             );
         }
         return format!(
-            "pass exactly {expected} argument{plural} to `{name}` and consume its `{}` result: bind it with `let`, discard it with `discard expr;`, or remove the statement (records and variants are not printable values).",
+            "pass exactly {expected} argument{plural} to `{name}` and consume its `{}` result: bind it with `let`, discard it with `discard expr;`, or remove the statement.",
             callee_return.name()
         );
     }
