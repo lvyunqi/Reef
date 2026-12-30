@@ -2807,7 +2807,7 @@ fn every_registered_code_is_exercised() {
     let limit = reef::sema::MAX_FUNCTION_PARAMETERS as usize;
     let params: Vec<String> = (0..=limit).map(|i| format!("p{i}: Int")).collect();
     let over_params = format!("fn f({}) {{ }}\nfn main() {{ }}\n", params.join(", "));
-    let record_limit = reef::sema::MAX_RECORD_FIELDS as usize;
+    let record_limit = reef::sema::MAX_RECORD_FIELDS;
     let record_fields: Vec<String> = (0..=record_limit).map(|i| format!("f{i}: Int")).collect();
     let over_fields = format!(
         "record Big {{ {} }}\nfn main() {{ }}\n",
