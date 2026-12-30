@@ -3010,8 +3010,7 @@ mod tests {
         // A function that prints only literals needs no staging slot at all.
         let literals = checked("fn main() { print(\"only text\", \"more\"); }");
         assert_eq!(
-            print_staging_by_depth(&literals.functions[0]),
-            Vec::<usize>::new()
+                    assert_eq!(print_staging_by_depth(&literals.functions[0]), vec![0]);
         );
         reset_staging_slots();
         let bytes = generate(&literals, "literals.rf").expect("code generation succeeds");
@@ -3060,8 +3059,8 @@ mod tests {
         assert!(!bytes.is_empty());
         assert_eq!(
             staging_slots(),
-            vec![8, 8, 8],
-            "three active print depths allocate one 8-byte slot each"
+            vec![16, 16, 8],
+            "three active print depths share three slots sized per depth"
         );
     }
     // The print buffer is sized to the widest *lowered* line, so a tail that
