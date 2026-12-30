@@ -377,8 +377,8 @@ fn expr_flow(expr: &ast::Expr) -> Flow {
             } else {
                 Flow {
                     next: left.next && right.next,
-                    breaks_loop: right.breaks_loop,
-                    continues_loop: right.continues_loop,
+                    breaks_loop: left.breaks_loop || right.breaks_loop,
+                    continues_loop: left.continues_loop || right.continues_loop,
                 }
             }
         }
