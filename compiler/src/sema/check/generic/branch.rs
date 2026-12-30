@@ -80,6 +80,17 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
+        self.check_value_if_join_with_expected(expr, None, env, return_ty, tp)
+    }
+
+    pub(super) fn check_value_if_join_with_expected(
+        &self,
+        expr: &Expr,
+        expected: Option<Type>,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
         let ExprKind::If {
             branches,
             else_block,
@@ -87,7 +98,12 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        let mut branch_ht: Option<HType> = None;
+        let mut branch_ht: Option<HType> = expected
+            .filter(|want| !type_mentions_param(*want, tp))
+            .and_then(|want| {
+                resolve_type_pos(want, self.records, self.functions, Edition::M2, true).ok()
+            })
+            .filter(|ht| *ht != HType::Unit);
         for (_, b) in branches {
             self.merge_if_branch_ht(b, &mut branch_ht, env, return_ty, tp)?;
         }
@@ -265,6 +281,6 @@ impl<'a> Specializer<'a> {
         {
             return Ok(());
         }
-        self.check_value_if_join(tail, env, return_ty, tp)
+        self.check_value_if_join_with_expected(tail, Some(rt), env, return_ty, tp)
     }
 }

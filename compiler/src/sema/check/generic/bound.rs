@@ -185,7 +185,7 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         self.check_expr_bound(init, env, return_ty, tp, loop_depth)?;
-        self.check_value_if_join(init, env, return_ty, tp)?;
+        self.check_value_if_join_with_expected(init, *ty, env, return_ty, tp)?;
         let init_t = self.expr_type(init, env, return_ty, tp);
         if let Some(want) = ty
             && let Some(it) = init_t
