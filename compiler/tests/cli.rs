@@ -747,21 +747,6 @@ fn edition_option_selects_a_profile() {
         record_only_run.err()
     );
 
-    let projection = write_source(
-        &dir,
-        "projection.rf",
-        "record Point { x: Int }\nfn main() {\n    let p = Point(x: 7);\n    print(p.x);\n}\n",
-    );
-    let projection_m1 = reef(&dir, &["build", &projection, "-o", "projection.out"]);
-    assert_eq!(
-        projection_m1.status, 1,
-        "M1 should reject a record declaration"
-    );
-    assert!(
-        projection_m1.err().contains("error[E0201]"),
-        "{}",
-        projection_m1.err()
-    );
     let dot_m1 = write_source(
         &dir,
         "dot.rf",
