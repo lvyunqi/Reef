@@ -5672,7 +5672,7 @@ fn m2_edition_parses_record_construction_and_fields() {
 // are reserved in M2 only, and M1 rejects every new token form.
 #[test]
 fn m2_edition_parses_variants_options_and_match() {
-    let source = "variant Color { Red, Green, Blue(Int), }\nfn pick(o: Option<Int>) -> Int {\n    match o {\n        Option::Some(n) => { n },\n        Option::None => { 0, },\n    }\n}\nfn main() { let c = Color::Blue(3); }\n";
+    let source = "variant Color { Red, Green, Blue(Int), }\nfn pick(o: Option<Int>) -> Int {\n    match o {\n        Option::Some(n) => { n },\n        Option::None => { 0 },\n    }\n}\nfn main() { let c = Color::Blue(3); }\n";
     let program = parse_m2(source).expect("M2 should parse variants and match");
     assert_eq!(program.variants.len(), 1);
     let v = &program.variants[0];

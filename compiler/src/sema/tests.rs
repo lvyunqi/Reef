@@ -7333,7 +7333,7 @@ fn m2_variants_resolve_layout_and_option() {
         "}\n",
         "fn main() { }\n",
     ));
-    assert_eq!(program.functions.len(), 2);
+    assert_eq!(program.functions.len(), 3);
     let HType::Variant(shape) = program.functions[0].param_types[0] else {
         panic!("expected Shape variant param");
     };
