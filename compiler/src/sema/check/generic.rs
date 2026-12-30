@@ -524,10 +524,10 @@ impl<'a> Specializer<'a> {
             match s {
                 Stmt::Let { name, ty, init, .. } => {
                     let t = ty.or_else(|| self.expr_type(init, env, return_ty, tp));
-                    if let Some(t) = t {
-                        if let Some(top) = env.last_mut() {
-                            top.insert(name.clone(), t);
-                        }
+                    if let Some(t) = t
+                        && let Some(top) = env.last_mut()
+                    {
+                        top.insert(name.clone(), t);
                     }
                 }
                 Stmt::Block(b) => {
