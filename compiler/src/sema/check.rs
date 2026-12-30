@@ -435,13 +435,13 @@ fn check_function<'a>(
     for statement in &function.body.statements {
         statements.push(checker.statement(statement)?);
     }
-    let facts = checker.body_facts();
-    let completes_normally = facts.completes;
-    // Whether control reaches the tail expression is distinct from whether
-    // evaluating the tail itself completes normally: `if b { return 1; } else {
-    // return 2; }` is reached whenever the statements fall through, even
-    // though it never finishes normally.
-    let reaches_tail = facts.reaches_tail;
+    let (completes_normally, reaches_tail) = (
+        checker.body_facts().completes,
+        checker.body_facts().reaches_tail,
+    );
+    // Reaching the tail (statements fall through) is distinct from the tail
+    // completing normally: `if b { return 1; } else { return 2; }` is reached
+    // whenever the statements fall through even though it never finishes.
     let tail = match &function.body.tail {
         Some(tail) if reaches_tail => Some(checker.expected_tail(tail, return_type)?),
         Some(tail) => Some(checker.discarded(tail)?),

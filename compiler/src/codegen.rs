@@ -3608,9 +3608,9 @@ mod tests {
                 }
             }
         }
-        for byte in 8..32usize {
+        for (byte, covered) in zero_covered.iter().enumerate().skip(8) {
             assert!(
-                zero_covered[byte],
+                *covered,
                 "byte {byte} after the tag was not zeroed on ? error propagation: {stores:?}"
             );
         }
