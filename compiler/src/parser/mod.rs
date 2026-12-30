@@ -1670,7 +1670,7 @@ impl Parser<'_> {
                 Type::Int => "0".to_string(),
                 Type::Bool => "false".to_string(),
                 Type::Option(..) => "Option::None".to_string(),
-                Type::Record(field_record, _) if self.variants.contains_key(field_record) => {
+                Type::Record(field_record, _) if self.variants.contains_key(*field_record) => {
                     self.type_sample(*ty).to_string()
                 }
                 Type::Record(field_record, _) => {

@@ -929,10 +929,7 @@ impl Checker<'_> {
                     .map(|field| field.ty)
             }
             ExprKind::Case {
-                qualifier,
-                case,
-                value,
-                ..
+                qualifier, value, ..
             } => {
                 let variant = match qualifier.as_deref() {
                     Some("Option") => {
@@ -1248,7 +1245,6 @@ impl Checker<'_> {
                 value,
                 parenthesised,
                 open_loc,
-                close_loc,
             } => self.check_case(CaseSite {
                 location,
                 qualifier: qualifier.as_deref(),
@@ -1781,7 +1777,7 @@ impl Checker<'_> {
         let Some(qualifier) = site.qualifier else {
             // Unqualified cases are not produced by the parser today; keep a
             // deterministic diagnostic if called programmatically.
-            return Err(unknown_callee(site.case_loc, site.case, self.context));
+            return Err(unknown_callee(&site.case_loc, site.case, self.context));
         };
         if qualifier == "Option" {
             return self.check_option_case(site);
@@ -1822,7 +1818,7 @@ impl Checker<'_> {
             _ => None,
         };
         if site.case != "None" && site.case != "Some" {
-            return Err(unknown_case(site.case_loc, "Option", site.case, true));
+            return Err(unknown_case(&site.case_loc, "Option", site.case, true));
         }
         if site.case == "None" {
             let inner = match expected_option {
@@ -1830,7 +1826,7 @@ impl Checker<'_> {
                     .case("Some")
                     .and_then(|case| case.payload)
                     .unwrap_or(HType::Int),
-                _ => return Err(unresolved_option_type(site.location, "None")),
+                _ => return Err(unresolved_option_type(&site.location, "None")),
             };
             let variant = self.records.option_checked(inner, site.location)?;
             let case = variant.case("None").expect("Option has None");
@@ -1867,7 +1863,7 @@ impl Checker<'_> {
                 let case = variant.case("Some").expect("Option has Some");
                 return Err(case_payload_shape(&site.location, variant, case, false));
             }
-            return Err(unresolved_option_type(site.location, "Some"));
+            return Err(unresolved_option_type(&site.location, "Some"));
         }
         let value_ast = site.value.expect("checked above");
         let inner_ty: Option<HType> = expected_option.and_then(|ty| match ty {
@@ -1926,7 +1922,7 @@ impl Checker<'_> {
                 Err(case_payload_shape(&at, variant, case, true))
             }
             (None, None) => Ok(None),
-            (Some(expected), None) => {
+            (Some(_), None) => {
                 let at = open_loc.unwrap_or(location);
                 Err(case_payload_shape(&at, variant, case, false))
             }
@@ -2154,7 +2150,7 @@ impl Checker<'_> {
                 if checked.ty != expected {
                     self.pop_scope();
                     return Err(match_branch_type_mismatch(
-                        checked.location,
+                        &checked.location,
                         expected,
                         checked.ty,
                         change_others,

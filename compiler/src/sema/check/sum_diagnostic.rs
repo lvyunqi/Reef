@@ -288,7 +288,7 @@ pub(super) fn pattern_payload_shape(
     } else {
         format!("{ty_name}::{}", case.name)
     };
-    let (message, reason, help) = match problem {
+    let (message, reason, help): (String, String, String) = match problem {
         "missing" => {
             let payload = case.payload.unwrap_or(HType::Int);
             (
@@ -313,7 +313,7 @@ pub(super) fn pattern_payload_shape(
         ),
         _ => (
             format!("`_` cannot be a payload binding name in `{full}(_)`"),
-            "the M2 edition uses `_` only as a whole-pattern wildcard (on `Int`), never as a discard name for a payload binding.",
+            "the M2 edition uses `_` only as a whole-pattern wildcard (on `Int`), never as a discard name for a payload binding.".to_string(),
             format!("bind the payload to an ordinary local name, such as `{full}(value)`."),
         ),
     };

@@ -700,8 +700,6 @@ impl Parser<'_> {
             Some(HType::Bool) => ("Bool", "false"),
             Some(HType::Record(record)) => (record.name, record.sample),
             Some(HType::Variant(variant)) => (variant.name, variant.sample),
-            Some(HType::Variant(variant)) => (variant.name, variant.sample),
-            Some(HType::Variant(variant)) => (variant.name, variant.sample),
             _ => ("", ""),
         };
         let (noun, call, before) = if is_print {

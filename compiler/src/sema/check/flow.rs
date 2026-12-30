@@ -180,7 +180,7 @@ impl SummaryWalk<'_> {
             } => {
                 self.consumed(scrutinee);
                 for arm in arms {
-                    self.block(&arm.body, tail_consumed);
+                    self.block(&arm.body, true);
                 }
             }
             ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
@@ -380,7 +380,9 @@ fn expr_flow(expr: &ast::Expr) -> Flow {
             },
             expr_flow,
         ),
-        ExprKind::Match { scrutinee, arms } => match_flow(scrutinee, arms),
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => match_flow(scrutinee, arms),
         _ => Flow {
             completes: true,
             has_break: false,
