@@ -1786,73 +1786,25 @@ fn wrong_argument_count_control_help(
 ) -> Option<String> {
     let m2_value = edition == Edition::M2 && callee_return != HType::Unit;
     match context {
-        Context::Return(needed) => Some({
-            if needed == HType::Unit {
-                // A unit function cannot return a call at all: after fixing
-                // the argument count, `return g();` would be E1105. Under M2
-                // a value-returning call also cannot stay a bare statement.
-                if m2_value {
-                    format!(
-                        "pass exactly {expected} argument{plural} to `{name}` and print its `{}` result in a statement `print({name}(...));` before a bare `return;`, because a unit function cannot return a value and the M2 edition does not allow its result to be discarded.",
-                        callee_return.name()
-                    )
-                } else {
-                    format!(
-                        "pass exactly {expected} argument{plural} to `{name}` and call it as a statement `{name}(...);` before a bare `return;`, because a unit function cannot return a value."
-                    )
-                }
-            } else if callee_return == needed {
-                format!(
-                    "pass exactly {expected} argument{plural} to `{name}` and return its `{}` result.",
-                    needed.name()
-                )
-            } else if m2_value {
-                format!(
-                    "pass exactly {expected} argument{plural} to `{name}` and print its `{}` result in a statement first, then return a value of type `{}`.",
-                    callee_return.name(),
-                    needed.name()
-                )
-            } else {
-                format!(
-                    "pass exactly {expected} argument{plural} to `{name}` and call it as a statement first, then return a value of type `{}`.",
-                    needed.name()
-                )
-            }
-        }),
-        Context::Tail(tail) => Some({
-            if tail == HType::Unit {
-                if m2_value {
-                    format!(
-                        "pass exactly {expected} argument{plural} to `{name}` and print its `{}` result in a statement first, because the M2 edition does not allow its result to be discarded.",
-                        callee_return.name()
-                    )
-                } else {
-                    format!("pass exactly {expected} argument{plural} to `{name}`.")
-                }
-            } else if callee_return == tail {
-                format!(
-                    "pass exactly {expected} argument{plural} to `{name}` and use its `{}` result as the tail value.",
-                    tail.name()
-                )
-            } else if m2_value {
-                format!(
-                    "pass exactly {expected} argument{plural} to `{name}` and print its `{}` result in a statement first, then give the function a tail value of type `{}`.",
-                    callee_return.name(),
-                    tail.name()
-                )
-            } else {
-                format!(
-                    "pass exactly {expected} argument{plural} to `{name}` and call it as a statement first, then give the function a tail value of type `{}`.",
-                    tail.name()
-                )
-            }
-        }),
-        // A position that needs a value type can still reject the call after
-        // its argument count is fixed, when the callee returns another type
-        // (or unit); name that second step too.
-        Context::Condition => Some({
+        Context::Return(needed) => Some(wrong_argument_return_help(
+            name,
+            expected,
+            plural,
+            callee_return,
+            needed,
+            m2_value,
+        )),
+        Context::Tail(tail) => Some(wrong_argument_tail_help(
+            name,
+            expected,
+            plural,
+            callee_return,
+            tail,
+            m2_value,
+        )),
+        Context::Condition => {
             let call = format!("pass exactly {expected} argument{plural} to `{name}`");
-            if callee_return == HType::Bool {
+            Some(if callee_return == HType::Bool {
                 format!("{call}.")
             } else if callee_return == HType::Unit {
                 format!(
@@ -1863,9 +1815,105 @@ fn wrong_argument_count_control_help(
                     "{call} and compare its `{}` result, as in `{name}(...) > 0`, because a condition needs a `Bool`.",
                     callee_return.name()
                 )
-            }
-        }),
+            })
+        }
         _ => None,
+    }
+}
+
+fn wrong_argument_return_help(
+    name: &str,
+    expected: usize,
+    plural: &str,
+    callee_return: HType,
+    needed: HType,
+    m2_value: bool,
+) -> String {
+    if needed == HType::Unit {
+        if m2_value && is_printable_type(callee_return) {
+            format!(
+                "pass exactly {expected} argument{plural} to `{name}` and print its `{}` result in a statement `print({name}(...));` before a bare `return;`, because a unit function cannot return a value and the M2 edition does not allow its result to be discarded.",
+                callee_return.name()
+            )
+        } else if m2_value {
+            format!(
+                "pass exactly {expected} argument{plural} to `{name}` and consume its `{}` result with `discard {name}(...);` before a bare `return;`, because a unit function cannot return a value, the M2 edition does not allow its result to be discarded, and a record or variant cannot be printed.",
+                callee_return.name()
+            )
+        } else {
+            format!(
+                "pass exactly {expected} argument{plural} to `{name}` and call it as a statement `{name}(...);` before a bare `return;`, because a unit function cannot return a value."
+            )
+        }
+    } else if callee_return == needed {
+        format!(
+            "pass exactly {expected} argument{plural} to `{name}` and return its `{}` result.",
+            needed.name()
+        )
+    } else if m2_value && is_printable_type(callee_return) {
+        format!(
+            "pass exactly {expected} argument{plural} to `{name}` and print its `{}` result in a statement first, then return a value of type `{}`.",
+            callee_return.name(),
+            needed.name()
+        )
+    } else if m2_value {
+        format!(
+            "pass exactly {expected} argument{plural} to `{name}` and discard its `{}` result with `discard {name}(...);` first (it cannot be printed), then return a value of type `{}`.",
+            callee_return.name(),
+            needed.name()
+        )
+    } else {
+        format!(
+            "pass exactly {expected} argument{plural} to `{name}` and call it as a statement first, then return a value of type `{}`.",
+            needed.name()
+        )
+    }
+}
+
+fn wrong_argument_tail_help(
+    name: &str,
+    expected: usize,
+    plural: &str,
+    callee_return: HType,
+    tail: HType,
+    m2_value: bool,
+) -> String {
+    if tail == HType::Unit {
+        if m2_value && is_printable_type(callee_return) {
+            format!(
+                "pass exactly {expected} argument{plural} to `{name}` and print its `{}` result in a statement first, because the M2 edition does not allow its result to be discarded.",
+                callee_return.name()
+            )
+        } else if m2_value {
+            format!(
+                "pass exactly {expected} argument{plural} to `{name}` and discard its `{}` result with `discard {name}(...);` first (it cannot be printed), because the M2 edition does not allow its result to be discarded.",
+                callee_return.name()
+            )
+        } else {
+            format!("pass exactly {expected} argument{plural} to `{name}`.")
+        }
+    } else if callee_return == tail {
+        format!(
+            "pass exactly {expected} argument{plural} to `{name}` and use its `{}` result as the tail value.",
+            tail.name()
+        )
+    } else if m2_value && is_printable_type(callee_return) {
+        format!(
+            "pass exactly {expected} argument{plural} to `{name}` and print its `{}` result in a statement first, then give the function a tail value of type `{}`.",
+            callee_return.name(),
+            tail.name()
+        )
+    } else if m2_value {
+        format!(
+            "pass exactly {expected} argument{plural} to `{name}` and discard its `{}` result with `discard {name}(...);` first (it cannot be printed), then give the function a tail value of type `{}`.",
+            callee_return.name(),
+            tail.name()
+        )
+    } else {
+        format!(
+            "pass exactly {expected} argument{plural} to `{name}` and call it as a statement first, then give the function a tail value of type `{}`.",
+            tail.name()
+        )
     }
 }
 
@@ -1975,9 +2023,14 @@ fn wrong_argument_unit_tail_help(
     let call = format!("pass exactly {expected} argument{plural} to `{name}`");
     if callee_return == HType::Unit {
         format!("{call}.")
-    } else if m2_value {
+    } else if m2_value && is_printable_type(callee_return) {
         format!(
             "{call} and print its `{}` result in a statement `print({name}(...));` instead, because its result cannot be a unit tail and the M2 edition does not allow it to be discarded.",
+            callee_return.name()
+        )
+    } else if m2_value {
+        format!(
+            "{call} and discard its `{}` result with `discard {name}(...);` instead, because its result cannot be a unit tail, the M2 edition does not allow it to be discarded, and a record or variant cannot be printed.",
             callee_return.name()
         )
     } else {
@@ -1993,6 +2046,12 @@ fn wrong_argument_unit_tail_help(
 /// Under the M2 edition a discarded call whose result is a non-unit value is
 /// rejected after its argument count is fixed (RFC 0007 REQ-002), so the
 /// help names the discard edit too instead of only the count fix.
+/// Whether a value of `ty` can be printed with `print(...)` (`Int` or `Bool`);
+/// records and closed variants are rejected by `print` (`E1108`).
+fn is_printable_type(ty: HType) -> bool {
+    matches!(ty, HType::Int | HType::Bool)
+}
+
 fn wrong_argument_count_help(
     name: &str,
     expected: usize,
@@ -2002,8 +2061,14 @@ fn wrong_argument_count_help(
     edition: Edition,
 ) -> String {
     if edition == Edition::M2 && context == Context::Discarded && callee_return != HType::Unit {
+        if is_printable_type(callee_return) {
+            return format!(
+                "pass exactly {expected} argument{plural} to `{name}` and consume its `{}` result: bind it with `let`, print it with `print(...)`, discard it with `discard expr;`, or remove the statement.",
+                callee_return.name()
+            );
+        }
         return format!(
-            "pass exactly {expected} argument{plural} to `{name}` and consume its `{}` result: bind it with `let`, print it with `print(...)`, discard it with `discard expr;`, or remove the statement.",
+            "pass exactly {expected} argument{plural} to `{name}` and consume its `{}` result: bind it with `let`, discard it with `discard expr;`, or remove the statement (a record or variant cannot be printed).",
             callee_return.name()
         );
     }

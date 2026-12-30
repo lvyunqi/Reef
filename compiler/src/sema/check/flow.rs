@@ -9,15 +9,52 @@
 use super::scope::VisibleScope;
 use super::*;
 
-/// What one statement or block tells the flow analysis.
+/// What one statement, block or expression tells the flow analysis: which
+/// of the three ways control can leave the construct into the *enclosing*
+/// construct. A function `return` reaches none of these (it exits the
+/// function), whereas evaluating an operand expression can itself execute a
+/// `break` or `continue` targeting the enclosing loop (for example
+/// `return if stop { break; } else { 7 };`).
 #[derive(Clone, Copy)]
 struct Flow {
-    /// Whether the construct can reach its end (closing brace or next
-    /// statement).
-    completes: bool,
-    /// Whether it contains a reachable `break` that targets the loop
-    /// enclosing the construct.
-    has_break: bool,
+    /// Whether control can fall through to the next statement or past the
+    /// block's closing brace (for a loop: exit the loop via a reachable
+    /// `break`).
+    next: bool,
+    /// Whether a reachable `break` inside the construct targets the
+    /// enclosing loop (an inner `loop` absorbs its own `break`s).
+    breaks_loop: bool,
+    /// Whether a reachable `continue` inside the construct targets the
+    /// enclosing loop (an inner `loop` absorbs its own `continue`s).
+    continues_loop: bool,
+}
+
+impl Flow {
+    fn normal() -> Self {
+        Self {
+            next: true,
+            breaks_loop: false,
+            continues_loop: false,
+        }
+    }
+
+    fn returns() -> Self {
+        Self {
+            next: false,
+            breaks_loop: false,
+            continues_loop: false,
+        }
+    }
+
+    /// Sequential composition: `self` runs first, and `after` only runs on
+    /// paths where `self` falls through (`next`).
+    fn then(self, after: Self) -> Self {
+        Self {
+            next: self.next && after.next,
+            breaks_loop: self.breaks_loop || (self.next && after.breaks_loop),
+            continues_loop: self.continues_loop || (self.next && after.continues_loop),
+        }
+    }
 }
 
 /// The facts one pass over a function body gathers for the diagnostics that
@@ -47,7 +84,7 @@ pub(super) fn body_summary(block: &ast::Block, name: &str) -> BodySummary {
     };
     let flow = walk.block(block, true);
     BodySummary {
-        completes: flow.completes,
+        completes: flow.next,
         has_tail: block.tail.is_some(),
         value_returns: walk.value_returns,
         bare_return: walk.bare_return,
@@ -80,7 +117,7 @@ impl SummaryWalk<'_> {
                 self.discarded(tail);
             }
         }
-        block_flow(block)
+        block_flow_with(block, tail_consumed)
     }
 
     /// Walks one statement for the counts in the function body.
@@ -244,210 +281,205 @@ impl SummaryWalk<'_> {
     }
 }
 
-/// Flow facts of a block: whether it can reach its end and whether a
-/// reachable `break` targets the loop enclosing it.
-fn block_flow(block: &ast::Block) -> Flow {
-    let mut flow = Flow {
-        completes: true,
-        has_break: false,
-    };
-    let mut open = true;
+/// Flow facts of a block: `tail_is_value` distinguishes a value-producing
+/// block (whose tail expression evaluates normally and may contain loop
+/// control flow) from a statement block whose tail is discarded — both
+/// evaluate the tail expression when control reaches it, so exits inside
+/// the tail propagate identically.
+fn block_flow_with(block: &ast::Block, _tail_is_value: bool) -> Flow {
+    let mut flow = Flow::normal();
     for statement in &block.statements {
-        if !open {
+        flow = flow.then(statement_flow(statement));
+        if !flow.next {
             break;
         }
-        let statement_flow = statement_flow(statement);
-        flow.has_break |= statement_flow.has_break;
-        if !statement_flow.completes {
-            flow.completes = false;
-            open = false;
-        }
     }
-    if open && let Some(tail) = &block.tail {
-        let tail_flow = expr_flow(tail);
-        flow.completes &= tail_flow.completes;
-        flow.has_break |= tail_flow.has_break;
+    if flow.next
+        && let Some(tail) = &block.tail
+    {
+        flow = flow.then(expr_flow(tail));
     }
     flow
 }
 
-/// Flow facts of one statement.
+/// Flow facts of one statement. `return expr;` first evaluates `expr`, so
+/// exits inside `expr` (`break`/`continue` inside an `if` or block operand)
+/// happen *before* the function returns and must propagate to the enclosing
+/// loop. Only the paths on which `expr` itself finishes normally return from
+/// the function (those contribute no `next` to the enclosing statement).
 fn statement_flow(statement: &Stmt) -> Flow {
-    let leaving = Flow {
-        completes: false,
-        has_break: false,
-    };
     match statement {
         Stmt::Let { init, .. } => expr_flow(init),
         Stmt::Assign { value, .. } => expr_flow(value),
         Stmt::Expr { expr } | Stmt::Discard { expr, .. } => expr_flow(expr),
-        Stmt::Return { .. } | Stmt::Continue { .. } => leaving,
-        Stmt::Break { .. } => Flow {
-            completes: false,
-            has_break: true,
+        Stmt::Return { value, .. } => {
+            let operand = value.as_ref().map_or_else(Flow::normal, expr_flow);
+            Flow {
+                next: false,
+                breaks_loop: operand.breaks_loop,
+                continues_loop: operand.continues_loop,
+            }
+        }
+        Stmt::Continue { .. } => Flow {
+            next: false,
+            breaks_loop: false,
+            continues_loop: true,
         },
-        Stmt::Block(body) => block_flow(body),
+        Stmt::Break { .. } => Flow {
+            next: false,
+            breaks_loop: true,
+            continues_loop: false,
+        },
+        Stmt::Block(body) => block_flow_with(body, false),
         Stmt::If {
             branches,
             else_block,
         } => if_flow(branches, else_block.as_ref()),
         Stmt::While { cond, .. } => expr_flow(cond),
         Stmt::Loop { body } => {
-            // A `loop` completes normally exactly when its body contains
-            // a reachable `break`; that `break` targets this loop, not an
-            // outer one, so it does not propagate further.
-            let flow = block_flow(body);
+            // `loop` only leaves via a reachable `break` targeting this
+            // loop. Every `break` and `continue` inside `body` targets this
+            // innermost loop (not an outer one), so neither propagates
+            // further out.
+            let flow = block_flow_with(body, false);
             Flow {
-                completes: flow.has_break,
-                has_break: false,
+                next: flow.breaks_loop,
+                breaks_loop: false,
+                continues_loop: false,
             }
         }
     }
 }
 
-/// Flow facts of an expression: every form completes normally except an
-/// `if` expression whose every branch leaves the function or the loop, which
-/// is the expression form of the statement rule.
+/// Flow facts of an expression, tracking both normal completion and any
+/// loop-control transfer (`break`/`continue`) reachable during evaluation.
 fn expr_flow(expr: &ast::Expr) -> Flow {
     match &expr.kind {
         ExprKind::If {
             branches,
             else_block,
         } => if_flow(branches, else_block.as_deref()),
-        ExprKind::Block(body) => block_flow(body),
+        ExprKind::Block(body) => block_flow_with(body, true),
         ExprKind::Paren(inner) => expr_flow(inner),
         ExprKind::Unary { operand, .. } => expr_flow(operand),
         ExprKind::Binary { op, lhs, rhs, .. } => {
             // The left operand always runs. The right operand runs only when
-            // the left one completes, and a short-circuit operator may skip
-            // it; an operand that never completes makes the whole expression
-            // diverge, while a skipped right operand does not.
+            // the left one completes normally (`next`), and a short-circuit
+            // operator may skip it. A break/continue inside the right operand
+            // therefore only fires when the right operand is evaluated, and
+            // never makes the expression fall through on that path.
             let left = expr_flow(lhs);
-            let mut completes = left.completes;
-            let mut has_break = left.has_break;
-            if left.completes {
-                let right = expr_flow(rhs);
-                has_break |= right.has_break;
-                if !matches!(op, BinOp::And | BinOp::Or) {
-                    completes &= right.completes;
-                }
+            if !left.next {
+                return left;
             }
-            Flow {
-                completes,
-                has_break,
+            let right = expr_flow(rhs);
+            if matches!(op, BinOp::And | BinOp::Or) {
+                // A skipped right operand leaves the expression completing
+                // normally via the short-circuit path; an evaluated right
+                // operand must complete normally for the binary to complete.
+                Flow {
+                    next: true,
+                    breaks_loop: right.breaks_loop,
+                    continues_loop: right.continues_loop,
+                }
+            } else {
+                Flow {
+                    next: left.next && right.next,
+                    breaks_loop: right.breaks_loop,
+                    continues_loop: right.continues_loop,
+                }
             }
         }
         ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
-            // Arguments are evaluated left to right; an argument that never
-            // completes makes the call never complete.
-            let mut flow = Flow {
-                completes: true,
-                has_break: false,
-            };
+            let mut flow = Flow::normal();
             for arg in args {
-                if !flow.completes {
+                flow = flow.then(expr_flow(arg));
+                if !flow.next {
                     break;
                 }
-                let arg_flow = expr_flow(arg);
-                flow.completes = arg_flow.completes;
-                flow.has_break |= arg_flow.has_break;
             }
             flow
         }
         ExprKind::Construct { fields, .. } => {
-            // Field values are evaluated left to right like call arguments;
-            // a field value that never completes makes the construction never
-            // complete.
-            let mut flow = Flow {
-                completes: true,
-                has_break: false,
-            };
+            let mut flow = Flow::normal();
             for field in fields {
-                if !flow.completes {
+                flow = flow.then(expr_flow(&field.value));
+                if !flow.next {
                     break;
                 }
-                let field_flow = expr_flow(&field.value);
-                flow.completes = field_flow.completes;
-                flow.has_break |= field_flow.has_break;
             }
             flow
         }
         ExprKind::Field { base, .. } => expr_flow(base),
-        ExprKind::Case { value, .. } => value.as_deref().map_or(
-            Flow {
-                completes: true,
-                has_break: false,
-            },
-            expr_flow,
-        ),
+        ExprKind::Case { value, .. } => value.as_deref().map_or_else(Flow::normal, expr_flow),
         ExprKind::Match {
             scrutinee, arms, ..
         } => match_flow(scrutinee, arms),
-        _ => Flow {
-            completes: true,
-            has_break: false,
-        },
+        _ => Flow::normal(),
     }
 }
 
-/// Flow facts of a `match` expression: the scrutinee always runs first; when
-/// it never completes the match never completes. Otherwise the match
-/// completes when at least one arm completes normally.
+/// Flow facts of a `match` expression: the scrutinee always runs first; only
+/// arms reachable after a normally completing scrutinee can run.
 fn match_flow(scrutinee: &ast::Expr, arms: &[ast::MatchArm]) -> Flow {
     let scrutinee_flow = expr_flow(scrutinee);
-    if !scrutinee_flow.completes {
-        return Flow {
-            completes: false,
-            has_break: scrutinee_flow.has_break,
-        };
+    if !scrutinee_flow.next {
+        return scrutinee_flow;
     }
     let mut completes = false;
-    let mut has_break = scrutinee_flow.has_break;
+    let mut breaks_loop = scrutinee_flow.breaks_loop;
+    let mut continues_loop = scrutinee_flow.continues_loop;
     for arm in arms {
-        let flow = block_flow(&arm.body);
-        completes |= flow.completes;
-        has_break |= flow.has_break;
+        let flow = block_flow_with(&arm.body, true);
+        completes |= flow.next;
+        breaks_loop |= flow.breaks_loop;
+        continues_loop |= flow.continues_loop;
     }
     Flow {
-        completes,
-        has_break,
+        next: completes,
+        breaks_loop,
+        continues_loop,
     }
 }
 
 /// Whether `expr` can complete normally (syntactic flow fact).
 pub(super) fn expr_completes(expr: &ast::Expr) -> bool {
-    expr_flow(expr).completes
+    expr_flow(expr).next
 }
 
-/// Flow facts of an `if` chain: it completes normally when some path does, so
-/// a missing `else` completes, as does any branch body or `else` block that
-/// can reach its end; a `break` in any branch propagates to the enclosing
-/// loop.
+/// Flow facts of an `if` chain: it falls through when the `else` is missing
+/// or some branch body falls through, and a `break` or `continue` in any
+/// branch body or condition propagates to the enclosing loop.
 fn if_flow(branches: &[(ast::Expr, ast::Block)], else_block: Option<&ast::Block>) -> Flow {
-    let mut completes = else_block.is_none();
-    let mut has_break = false;
+    let mut next = else_block.is_none();
+    let mut breaks_loop = false;
+    let mut continues_loop = false;
     for (cond, body) in branches {
         let cond_flow = expr_flow(cond);
-        has_break |= cond_flow.has_break;
-        let flow = block_flow(body);
-        completes |= flow.completes;
-        has_break |= flow.has_break;
+        breaks_loop |= cond_flow.breaks_loop;
+        continues_loop |= cond_flow.continues_loop;
+        let flow = block_flow_with(body, true);
+        next |= flow.next;
+        breaks_loop |= flow.breaks_loop;
+        continues_loop |= flow.continues_loop;
     }
     if let Some(body) = else_block {
-        let flow = block_flow(body);
-        completes |= flow.completes;
-        has_break |= flow.has_break;
+        let flow = block_flow_with(body, true);
+        next |= flow.next;
+        breaks_loop |= flow.breaks_loop;
+        continues_loop |= flow.continues_loop;
     }
     Flow {
-        completes,
-        has_break,
+        next,
+        breaks_loop,
+        continues_loop,
     }
 }
 
 /// Whether `block` can complete normally, for the branch of an `if`
 /// expression that takes part in the join value.
 pub(super) fn block_completes(block: &ast::Block) -> bool {
-    block_flow(block).completes
+    block_flow_with(block, true).next
 }
 
 /// How a function body uses each of its parameters while the parameter is

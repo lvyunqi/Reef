@@ -102,6 +102,7 @@ struct StackEntry {
 pub(super) fn build_records(
     program: &ast::Program,
     functions: &HashMap<String, usize>,
+    edition: Edition,
 ) -> Result<RecordTable, Diagnostic> {
     let mut record_decls: HashMap<&str, &ast::Record> = HashMap::new();
     let mut variant_decls: HashMap<&str, &ast::Variant> = HashMap::new();
@@ -124,9 +125,20 @@ pub(super) fn build_records(
             return Err(duplicate_declaration(loc, name));
         }
     }
-    for (name, loc) in &names {
-        if *name == "Option" {
-            return Err(reserved_type_name(loc, "Option"));
+    // `Option` is a reserved built-in type constructor name only under the
+    // M2 edition, and only for record/variant type declarations: in M1
+    // `Option` is an ordinary identifier (so `fn Option()` and calls to it
+    // remain legal), and in M2 a function name does not declare a type.
+    if edition == Edition::M2 {
+        for record in &program.records {
+            if record.name == "Option" {
+                return Err(reserved_type_name(&record.name_loc, "Option"));
+            }
+        }
+        for variant in &program.variants {
+            if variant.name == "Option" {
+                return Err(reserved_type_name(&variant.name_loc, "Option"));
+            }
         }
     }
 
@@ -143,9 +155,13 @@ pub(super) fn build_records(
     // nested Option<Option<T>> types are built bottom-up without surprises.
     let mut option_inners: Vec<(Type, Location)> = Vec::new();
     collect_option_types(program, &mut option_inners);
-    for (inner_ty, loc) in option_inners {
-        let inner = builder.resolve_type(inner_ty, loc)?;
-        builder.build_option(inner, loc)?;
+    for (option_ty, loc) in option_inners {
+        // `resolve_type` on `Type::Option(inner, _)` already resolves the
+        // element type and builds (and caches) `Option<inner>` once. Passing
+        // its resolved `HType` to `build_option` again would wrap a second
+        // `Option<...>` layer (`Option<Option<inner>>`) and wrongly exceed
+        // MAX_INLINE_BYTES near the layout limit.
+        let _ = builder.resolve_type(option_ty, loc)?;
     }
     for record in &program.records {
         builder.visit_record(record)?;
