@@ -5841,7 +5841,8 @@ fn m2_field_and_propagate_spans_cover_last_token() {
         "fn main() {}\n",
     );
     let program = parse_m2(src).expect("field access program parses");
-    let body = &program.functions[2].body;
+    assert_eq!(program.functions[1].name, "f");
+    let body = &program.functions[1].body;
     let slice_of = |e: &Expr| &src[e.span.start..e.span.end];
 
     let init_of = |i: usize| match &body.statements[i] {
