@@ -926,7 +926,7 @@ impl<'a> Specializer<'a> {
                 .map(|rt| ast_type(rt, self.records))
                 .unwrap_or(HType::Unit);
             return Err(wrong_argument_count(WrongArgumentCall {
-                location: callee_loc,
+                location: &callee_loc,
                 name: &tmpl.name,
                 expected: tmpl.params.len(),
                 found: args.len(),

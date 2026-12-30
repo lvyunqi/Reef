@@ -4,6 +4,7 @@
 //! module. Shares `Specializer::infer_template_call` for calls to other
 //! generic templates so symbolic `T` consistency matches instantiation.
 
+use super::super::diagnostic::non_bool_condition;
 use super::*;
 
 fn bound_body_op(location: &Location, operation: &str) -> Diagnostic {
@@ -27,50 +28,50 @@ fn bound_concrete_mismatch(location: &Location, expected: Type, found_label: &st
     )
 }
 
-/// Definition-site validation of a call to another generic template.
-fn check_template_call_bound(
-    &self,
-    expr: &Expr,
-    env: &Env,
-    return_ty: Option<Type>,
-    tp: &str,
-) -> Result<(), Diagnostic> {
-    let ExprKind::Call {
-        name,
-        args,
-        callee_loc,
-        ..
-    } = &expr.kind
-    else {
-        return Ok(());
-    };
-    let Some(&template_idx) = self.templates.get(name.as_str()) else {
-        return Ok(());
-    };
-    let inf = self.infer_template_call(template_idx, *callee_loc, args, env, return_ty, tp)?;
-    let tname = self.program.functions[template_idx]
-        .type_param
-        .as_ref()
-        .map(|t| t.name.as_str())
-        .unwrap_or("T");
-    if let (Some(concrete), Some(symbolic)) = (inf.concrete, inf.symbolic) {
-        // A position fixed to a concrete type cannot also be the caller's T.
-        if !same_type(concrete, symbolic) {
-            return Err(type_param_disagree(
-                &expr.location,
-                tname,
-                concrete,
-                symbolic,
-            ));
-        }
-    }
-    if inf.concrete.is_none() && inf.symbolic.is_none() {
-        return Err(cannot_infer(&expr.location, name, tname));
-    }
-    Ok(())
-}
-
 impl<'a> Specializer<'a> {
+    /// Definition-site validation of a call to another generic template.
+    fn check_template_call_bound(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        let ExprKind::Call {
+            name,
+            args,
+            callee_loc,
+            ..
+        } = &expr.kind
+        else {
+            return Ok(());
+        };
+        let Some(&template_idx) = self.templates.get(name.as_str()) else {
+            return Ok(());
+        };
+        let inf = self.infer_template_call(template_idx, *callee_loc, args, env, return_ty, tp)?;
+        let tname = self.program.functions[template_idx]
+            .type_param
+            .as_ref()
+            .map(|t| t.name.as_str())
+            .unwrap_or("T");
+        if let (Some(concrete), Some(symbolic)) = (inf.concrete, inf.symbolic) {
+            // A position fixed to a concrete type cannot also be the caller's T.
+            if !same_type(concrete, symbolic) {
+                return Err(type_param_disagree(
+                    &expr.location,
+                    tname,
+                    concrete,
+                    symbolic,
+                ));
+            }
+        }
+        if inf.concrete.is_none() && inf.symbolic.is_none() {
+            return Err(cannot_infer(&expr.location, name, tname));
+        }
+        Ok(())
+    }
+
     /// Checks one generic body against only the declared `Copy` bound.
     pub(super) fn check_body_bound(
         &self,
