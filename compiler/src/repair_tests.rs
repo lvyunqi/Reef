@@ -40,7 +40,6 @@ fn recorded_repairs_recheck_cleanly_in_both_editions() {
         ("fn main() {\r\n    let x: Bool = 1", Edition::M1),
         ("fn main() { let x: Bool = 1", Edition::M2),
         ("fn main() {\r\n    let x: Bool = 1", Edition::M2),
-        ("fn zero() {} fn other() { let v: Int = 1", Edition::M1),
     ];
 
     for (source, edition) in samples {
@@ -112,5 +111,22 @@ fn unary_operand_repairs_recheck_cleanly_across_positions() {
         let repaired = apply_actions(source, d.repairs());
         check_source(&repaired, Edition::M1)
             .unwrap_or_else(|e| panic!("{source} repaired to {repaired} failed: {e:?}"));
+    }
+}
+
+#[test]
+fn incomplete_completions_never_emit_partial_repair_actions() {
+    for (source, edition) in [
+        ("fn zero() {} fn other() { let v: Int = 1", Edition::M1),
+        ("fn zero() {} fn other() { let v: Int = 1", Edition::M2),
+        ("fn f(x: Int", Edition::M1),
+        ("fn zero() {} fn f() -> Int { zero(", Edition::M1),
+    ] {
+        let d = check_source(source, edition).expect_err("source must be rejected");
+        assert!(
+            d.repairs().is_empty(),
+            "partial completion must stay prose-only: {source:?} -> {:?}",
+            d.repairs()
+        );
     }
 }
