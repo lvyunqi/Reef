@@ -480,7 +480,12 @@ impl<'a> Specializer<'a> {
                 if let Ok(ht) =
                     resolve_type_pos(opt_ty, self.records, self.functions, Edition::M2, false)
                 {
-                    super::checker::plan_match_coverage(ht, arms, scrutinee.location, kw_loc)?;
+                    super::super::checker::plan_match_coverage(
+                        ht,
+                        arms,
+                        scrutinee.location,
+                        kw_loc,
+                    )?;
                 }
             }
             return Ok(());
@@ -488,7 +493,7 @@ impl<'a> Specializer<'a> {
         let Ok(ht) = resolve_type_pos(sty, self.records, self.functions, Edition::M2, false) else {
             return Ok(());
         };
-        super::checker::plan_match_coverage(ht, arms, scrutinee.location, kw_loc)?;
+        super::super::checker::plan_match_coverage(ht, arms, scrutinee.location, kw_loc)?;
         Ok(())
     }
 
