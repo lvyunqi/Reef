@@ -1701,25 +1701,25 @@ fn check_types_agree_on_param(tys: &[(Type, Location)], tp: &str) -> Result<(), 
     if tp.is_empty() {
         return Ok(());
     }
-    let Some((&first, _)) = tys.first() else {
+    let Some((first, _)) = tys.first() else {
         return Ok(());
     };
     for (vt, loc) in &tys[1..] {
-        if same_type(first, *vt) {
+        if same_type(*first, *vt) {
             continue;
         }
-        let first_has = type_mentions_param(first, tp);
+        let first_has = type_mentions_param(*first, tp);
         let vt_has = type_mentions_param(*vt, tp);
         if !first_has && !vt_has {
             continue;
         }
         if !first_has {
-            return Err(bound_concrete_mismatch(loc, first, tp));
+            return Err(bound_concrete_mismatch(loc, *first, tp));
         }
         if !vt_has {
             return Err(bound_concrete_mismatch(loc, *vt, tp));
         }
-        return Err(bound_concrete_mismatch(loc, first, &vt.display()));
+        return Err(bound_concrete_mismatch(loc, *first, &vt.display()));
     }
     Ok(())
 }
