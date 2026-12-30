@@ -8517,3 +8517,24 @@ fn hir_calls_use_function_id_boundary_not_name_strings() {
     assert_eq!(ids.len(), 2);
     assert_eq!(ids[0], ids[1]);
 }
+
+#[test]
+fn type_id_identity_matches_layout_equality_across_compilations() {
+    use std::collections::HashSet;
+    let src = "record P { x: Int }\nvariant V { A(Int), B }\nfn f(p: P, v: V, o: Option<P>) -> Int { p.x }\nfn main() {}\n";
+    let first = ok_m2(src);
+    let second = ok_m2(src);
+    let mut set = HashSet::new();
+    for ty in first.functions[0].param_types.iter() {
+        set.insert(hir::TypeId::of(*ty));
+    }
+    assert_eq!(set.len(), 3, "P, V and Option<P> have distinct TypeIds");
+    for ty in second.functions[0].param_types.iter() {
+        assert!(
+            set.contains(&hir::TypeId::of(*ty)),
+            "interned layouts share TypeId identity across compilations"
+        );
+    }
+    assert_eq!(hir::TypeId::of(HType::Int), hir::TypeId::of(HType::Int));
+    assert_ne!(hir::TypeId::of(HType::Int), hir::TypeId::of(HType::Bool));
+}

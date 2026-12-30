@@ -11,10 +11,10 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use crate::ast::{self, BinOp, Expr, ExprKind, PatternKind, Stmt, Type, UnOp};
+use crate::ast::{self, Expr, ExprKind, PatternKind, Stmt, Type};
 use crate::diag::{Diagnostic, Location, codes};
 use crate::edition::Edition;
-use crate::hir::HType;
+use crate::hir::{HType, TypeId};
 use crate::intern;
 
 use super::checker::case_qualifier_matches;
@@ -358,8 +358,8 @@ struct Specializer<'a> {
     records: &'a RecordTable,
     functions: &'a HashMap<String, usize>,
     templates: HashMap<String, usize>,
-    instances: Vec<(usize, Type, String)>,
-    keys: HashMap<(usize, String), usize>,
+    instances: Vec<(usize, TypeId, String)>,
+    keys: HashMap<(usize, TypeId), usize>,
     queue: VecDeque<usize>,
     used_names: BTreeSet<String>,
     next_counter: usize,
@@ -518,7 +518,10 @@ impl<'a> Specializer<'a> {
         {
             let f = &self.program.functions[inst.0];
             let tp = f.type_param.as_ref()?;
-            return f.return_type.map(|rt| subst_type(rt, &tp.name, inst.1));
+            let concrete_ast = htype_to_type(inst.1.htype(), Location::start());
+            return f
+                .return_type
+                .map(|rt| subst_type(rt, &tp.name, concrete_ast));
         }
         let f = self.program.functions.iter().find(|f| f.name == name)?;
         if self.templates.contains_key(&f.name) {
@@ -547,7 +550,9 @@ impl<'a> Specializer<'a> {
 
         let mut expanded = Vec::new();
         while let Some(idx) = self.queue.pop_front() {
-            let (template_idx, concrete, mangled) = self.instances[idx].clone();
+            let (template_idx, type_id, mangled) = self.instances[idx].clone();
+            let concrete = type_id.htype();
+            let concrete_ast = htype_to_type(concrete, Location::start());
             let template = &self.program.functions[template_idx];
             let tp_name = template
                 .type_param
@@ -558,12 +563,12 @@ impl<'a> Specializer<'a> {
             f.name = mangled;
             f.type_param = None;
             for param in &mut f.params {
-                param.ty = subst_type(param.ty, tp_name, concrete);
+                param.ty = subst_type(param.ty, tp_name, concrete_ast);
             }
             if let Some(rt) = f.return_type {
-                f.return_type = Some(subst_type(rt, tp_name, concrete));
+                f.return_type = Some(subst_type(rt, tp_name, concrete_ast));
             }
-            subst_let_types_in_block(&mut f.body, tp_name, concrete);
+            subst_let_types_in_block(&mut f.body, tp_name, concrete_ast);
             let mut env = Self::param_env(&f.params);
             let rt = f.return_type;
             self.rewrite_block(&mut f.body, &mut env, rt, "")?;
@@ -625,7 +630,10 @@ impl<'a> Specializer<'a> {
         if !is_copy_substitution(concrete, self.records, self.functions) {
             return Err(non_copy_substitution(&call_loc, concrete));
         }
-        let key = (template_idx, concrete.display());
+        let ht = resolve_type_pos(concrete, self.records, self.functions, Edition::M2, false)
+            .map(TypeId::of)
+            .unwrap_or(TypeId::of(HType::Int));
+        let key = (template_idx, ht);
         if let Some(&existing) = self.keys.get(&key) {
             return Ok(existing);
         }
@@ -695,21 +703,12 @@ impl<'a> Specializer<'a> {
                 }
                 Some(Type::Record(intern::intern(q), expr.location))
             }
-            ExprKind::Unary { op, .. } => Some(match op {
-                UnOp::Neg => Type::Int,
-                UnOp::Not => Type::Bool,
-            }),
-            ExprKind::Binary { op, .. } => Some(match op {
-                BinOp::Eq
-                | BinOp::Ne
-                | BinOp::Lt
-                | BinOp::Le
-                | BinOp::Gt
-                | BinOp::Ge
-                | BinOp::And
-                | BinOp::Or => Type::Bool,
-                _ => Type::Int,
-            }),
+            ExprKind::Unary { op, .. } => {
+                Some(htype_to_type(HType::unary_result(*op), expr.location))
+            }
+            ExprKind::Binary { op, .. } => {
+                Some(htype_to_type(HType::binary_result(*op), expr.location))
+            }
             ExprKind::Print { .. } => None,
             ExprKind::Propagate { operand, .. } => {
                 let oty = self.expr_type(operand, env, return_ty, tp)?;
