@@ -370,7 +370,7 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    fn check_expr_bound(
+    pub(super) fn check_expr_bound(
         &self,
         expr: &Expr,
         env: &Env,
