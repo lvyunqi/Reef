@@ -19,7 +19,7 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
-        self.check_expr_subterms(expr, env, return_ty, tp, loop_depth)?;
+        self.check_expr_bound(expr, env, return_ty, tp, loop_depth)?;
         let mut inner = expr;
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
@@ -41,51 +41,18 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
+        self.check_expr_bound(expr, env, return_ty, tp, loop_depth)?;
         let mut inner = expr;
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
         }
-        if let ExprKind::Print { args, .. } = &inner.kind {
-            for a in args {
-                self.check_expr_bound(a, env, return_ty, tp, loop_depth)?;
-            }
+        if matches!(inner.kind, ExprKind::Print { .. }) {
             return Ok(());
         }
-        // Value-position errors inside the statement's subexpressions come
-        // first; the statement's own discard type is judged on its result.
-        self.check_expr_subterms(expr, env, return_ty, tp, loop_depth)?;
-        if let Some(d) = self.discard_result_diagnostic(expr, env, return_ty, tp) {
+        if let Some(d) = self.discard_result_diagnostic(inner, env, return_ty, tp) {
             return Err(d);
         }
         Ok(())
-    }
-
-    fn check_expr_subterms(
-        &self,
-        expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        loop_depth: usize,
-    ) -> Result<(), Diagnostic> {
-        match &expr.kind {
-            ExprKind::Paren(inner)
-            | ExprKind::Unary { operand: inner, .. }
-            | ExprKind::Propagate { operand: inner, .. } => {
-                self.check_expr_bound(inner, env, return_ty, tp, loop_depth)
-            }
-            ExprKind::Binary { lhs, rhs, .. } => {
-                self.check_expr_bound(lhs, env, return_ty, tp, loop_depth)?;
-                self.check_expr_bound(rhs, env, return_ty, tp, loop_depth)
-            }
-            ExprKind::Call { args, .. } => {
-                for a in args {
-                    self.check_expr_bound(a, env, return_ty, tp, loop_depth)?;
-                }
-                Ok(())
-            }
-            _ => Ok(()),
-        }
     }
 
     fn discard_result_diagnostic(
@@ -99,13 +66,6 @@ impl<'a> Specializer<'a> {
             expr.kind,
             ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) | ExprKind::Paren(_)
         ) {
-            // Blocks and branches have their own discard-tail rules handled
-            // by the expanded instances; avoid double-joining here.
-            if let ExprKind::Block(b) = &expr.kind
-                && b.tail.is_none()
-            {
-                return None;
-            }
             return None;
         }
         if self.expr_is_unit(expr, env, return_ty, tp) {
