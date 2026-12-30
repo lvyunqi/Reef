@@ -1,7 +1,6 @@
 {
   "file_line_threshold": 2000,
   "large_files": {
-    "codegen.rs": 2811,
     "link.rs": 2618,
     "parser/argument_help.rs": 2002,
     "parser/eof.rs": 2087,
