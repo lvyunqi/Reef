@@ -56,6 +56,10 @@ impl Flow {
 pub(super) struct BodySummary {
     /// Whether the body can reach its closing brace.
     pub(super) completes: bool,
+    /// Whether the function body's statements fall through to its tail
+    /// expression, even when evaluating that tail itself never completes
+    /// normally (for example an `if` whose branches all `return`).
+    pub(super) reaches_tail: bool,
     /// Whether the body has a tail expression.
     pub(super) has_tail: bool,
     /// Number of `return expr;` statements anywhere in the body.
@@ -75,8 +79,16 @@ pub(super) fn body_summary(block: &ast::Block, name: &str) -> BodySummary {
         recursive: false,
     };
     let flow = walk.block(block, true);
+    let mut statement_flow_acc = Flow::normal();
+    for statement in &block.statements {
+        statement_flow_acc = statement_flow_acc.then(statement_flow(statement));
+        if !statement_flow_acc.next {
+            break;
+        }
+    }
     BodySummary {
         completes: flow.next,
+        reaches_tail: statement_flow_acc.next,
         has_tail: block.tail.is_some(),
         value_returns: walk.value_returns,
         bare_return: walk.bare_return,
@@ -375,8 +387,8 @@ fn expr_flow(expr: &ast::Expr) -> Flow {
                 // operand must complete normally for the binary to complete.
                 Flow {
                     next: true,
-                    breaks_loop: right.breaks_loop,
-                    continues_loop: right.continues_loop,
+                    breaks_loop: left.breaks_loop || right.breaks_loop,
+                    continues_loop: left.continues_loop || right.continues_loop,
                 }
             } else {
                 Flow {

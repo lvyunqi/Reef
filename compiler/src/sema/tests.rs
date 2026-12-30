@@ -8202,3 +8202,47 @@ fn m2_generic_inference_sees_rewritten_calls_in_match_and_nested_calls() {
             .collect::<Vec<_>>()
     );
 }
+
+#[test]
+fn short_circuit_operands_preserve_loop_break_and_continue_facts() {
+    // Short-circuit `&&` and `||` with a loop exit in the LEFT operand:
+    // when stop is true, `loop` can exit via `break`, so a value-returning
+    // function falling out of the loop must report E1107.
+    for op in ["&&", "||"] {
+        let src = format!(
+            "fn f(stop: Bool) -> Bool {{\n    loop {{\n        return (if stop {{ break; }} else {{ true }}) {op} true;\n    }}\n}}\nfn main() {{ print(f(true)); }}\n"
+        );
+        let d = checked_m2(&src)
+            .expect_err("short-circuit left break must make loop exit fall through");
+        assert_eq!(d.code, codes::E1107, "{op}: {d:?}");
+    }
+
+    // Right operand break/continue also remain tracked (existing behavior).
+    for (op, rhs_exit) in [
+        ("&&", "if true { break; } else { true }"),
+        ("||", "if true { continue; } else { false }"),
+    ] {
+        let src = format!(
+            "fn f() -> Bool {{\n    loop {{\n        return (false) {op} ({rhs_exit});\n    }}\n}}\nfn main() {{}}\n"
+        );
+        // `continue` on RHS: loop does not break, so body never falls through -> accepted!
+        if rhs_exit.contains("continue") {
+            checked_m2(&src).expect("continue-only loop never falls through");
+        } else {
+            let d = checked_m2(&src).expect_err("reachable break in RHS exits loop");
+            assert_eq!(d.code, codes::E1107, "{src}: {d:?}");
+        }
+    }
+
+    // Both operands carry exits: left continue and right break must combine.
+    let both = concat!(
+        "fn f(stop: Bool) -> Int {\n",
+        "    loop {\n",
+        "        let b = (if stop { continue; } else { true }) && (if stop { break; } else { true });\n",
+        "    }\n",
+        "}\n",
+        "fn main() {}\n",
+    );
+    let d = checked_m2(both).expect_err("loop break on RHS must be recorded when LHS can continue");
+    assert_eq!(d.code, codes::E1107, "{d:?}");
+}
