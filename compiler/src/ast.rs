@@ -125,12 +125,25 @@ pub struct Function {
     pub name: String,
     /// Location of the name token.
     pub name_loc: Location,
+    /// Single `Copy`-bounded type parameter `<T: Copy>` (M2 edition only).
+    pub type_param: Option<TypeParam>,
     /// Parameters in declaration order.
     pub params: Vec<Param>,
     /// The declared return type, or `None` for unit.
     pub return_type: Option<Type>,
     /// The function body.
     pub body: Block,
+}
+
+/// A function's single `<T: Copy>` type parameter declaration (M2 edition).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeParam {
+    /// Type parameter name (for example `T`).
+    pub name: String,
+    /// Location of the type parameter name token.
+    pub name_loc: Location,
+    /// Location of the `Copy` bound name token.
+    pub bound_loc: Location,
 }
 
 /// A function parameter.

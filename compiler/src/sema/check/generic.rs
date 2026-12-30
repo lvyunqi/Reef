@@ -1,0 +1,1280 @@
+//! Monomorphization of `Copy`-bounded M2 generic functions (step 10).
+//!
+//! Supports one type parameter `T` bounded by `Copy` per function
+//! (`docs/design/m2/compiler.md` `### Generic functions` and the RFC 0006
+//! step 10 decision). Checks each generic template's body once against only
+//! what `Copy` guarantees, infers `T` structurally from argument positions
+//! (never from the return position), expands each reachable `(definition, T)`
+//! into a concrete AST function and rewrites calls to point at those
+//! instances. Non-generic functions keep their source order; instances follow
+//! in deterministic discovery order.
+
+use std::collections::{BTreeSet, HashMap, VecDeque};
+
+use crate::ast::{self, BinOp, Expr, ExprKind, PatternKind, Stmt, Type, UnOp};
+use crate::diag::{Diagnostic, Location, codes};
+use crate::edition::Edition;
+use crate::hir::HType;
+use crate::intern;
+
+use super::declaration_diagnostic::{
+    duplicate_function, missing_main, redeclare_print, too_many_parameters,
+};
+use super::main_signature::bad_main_signature;
+use super::name_diagnostic::{WrongArgumentCall, wrong_argument_count};
+use super::{Context, RecordTable, ast_type, is_result_type, resolve_type_pos};
+
+/// Maximum number of distinct monomorphized generic instances per program.
+pub const MAX_GENERIC_INSTANCES: usize = 1024;
+
+fn type_mentions_param(ty: Type, param: &str) -> bool {
+    if param.is_empty() {
+        return false;
+    }
+    match ty {
+        Type::Record(name, _) => name == param,
+        Type::Option(inner, _) | Type::Result(inner, _, _) => type_mentions_param(*inner, param),
+        Type::Int | Type::Bool => false,
+    }
+}
+
+fn subst_type(ty: Type, param: &str, replacement: Type) -> Type {
+    match ty {
+        Type::Record(name, _) if name == param => replacement,
+        Type::Option(inner, loc) => {
+            let inner = subst_type(*inner, param, replacement);
+            Type::Option(intern::intern_ast_type(inner), loc)
+        }
+        Type::Result(ok, err, loc) => {
+            let ok = subst_type(*ok, param, replacement);
+            let err = subst_type(*err, param, replacement);
+            Type::Result(
+                intern::intern_ast_type(ok),
+                intern::intern_ast_type(err),
+                loc,
+            )
+        }
+        other => other,
+    }
+}
+
+fn subst_let_types_in_expr(expr: &mut Expr, param: &str, replacement: Type) {
+    match &mut expr.kind {
+        ExprKind::Paren(inner)
+        | ExprKind::Unary { operand: inner, .. }
+        | ExprKind::Propagate { operand: inner, .. } => {
+            subst_let_types_in_expr(inner, param, replacement);
+        }
+        ExprKind::Binary { lhs, rhs, .. } => {
+            subst_let_types_in_expr(lhs, param, replacement);
+            subst_let_types_in_expr(rhs, param, replacement);
+        }
+        ExprKind::Print { args, .. } | ExprKind::Call { args, .. } => {
+            for a in args {
+                subst_let_types_in_expr(a, param, replacement);
+            }
+        }
+        ExprKind::Construct { fields, .. } => {
+            for f in fields {
+                subst_let_types_in_expr(&mut f.value, param, replacement);
+            }
+        }
+        ExprKind::Case { value, .. } => {
+            if let Some(v) = value {
+                subst_let_types_in_expr(v, param, replacement);
+            }
+        }
+        ExprKind::Field { base, .. } => subst_let_types_in_expr(base, param, replacement),
+        ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            for (cond, b) in branches {
+                subst_let_types_in_expr(cond, param, replacement);
+                subst_let_types_in_block(b, param, replacement);
+            }
+            if let Some(b) = else_block {
+                subst_let_types_in_block(b, param, replacement);
+            }
+        }
+        ExprKind::Block(b) => subst_let_types_in_block(b, param, replacement),
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            subst_let_types_in_expr(scrutinee, param, replacement);
+            for arm in arms {
+                subst_let_types_in_block(&mut arm.body, param, replacement);
+            }
+        }
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
+    }
+}
+
+fn subst_let_types_in_block(block: &mut ast::Block, param: &str, replacement: Type) {
+    for stmt in &mut block.statements {
+        match stmt {
+            Stmt::Let { ty, init, .. } => {
+                if let Some(want) = ty {
+                    *want = subst_type(*want, param, replacement);
+                }
+                subst_let_types_in_expr(init, param, replacement);
+            }
+            Stmt::Assign { value, .. }
+            | Stmt::Discard { expr: value, .. }
+            | Stmt::Expr { expr: value } => subst_let_types_in_expr(value, param, replacement),
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, b) in branches {
+                    subst_let_types_in_expr(cond, param, replacement);
+                    subst_let_types_in_block(b, param, replacement);
+                }
+                if let Some(b) = else_block {
+                    subst_let_types_in_block(b, param, replacement);
+                }
+            }
+            Stmt::While { cond, body } => {
+                subst_let_types_in_expr(cond, param, replacement);
+                subst_let_types_in_block(body, param, replacement);
+            }
+            Stmt::Loop { body } | Stmt::Block(body) => {
+                subst_let_types_in_block(body, param, replacement);
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(v) = value {
+                    subst_let_types_in_expr(v, param, replacement);
+                }
+            }
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        }
+    }
+    if let Some(tail) = &mut block.tail {
+        subst_let_types_in_expr(tail, param, replacement);
+    }
+}
+
+/// Structural equality of written types, ignoring source locations.
+fn same_type(a: Type, b: Type) -> bool {
+    match (a, b) {
+        (Type::Int, Type::Int) | (Type::Bool, Type::Bool) => true,
+        (Type::Record(n1, _), Type::Record(n2, _)) => n1 == n2,
+        (Type::Option(i1, _), Type::Option(i2, _)) => same_type(*i1, *i2),
+        (Type::Result(o1, e1, _), Type::Result(o2, e2, _)) => {
+            same_type(*o1, *o2) && same_type(*e1, *e2)
+        }
+        _ => false,
+    }
+}
+
+fn unify_param_type(
+    param_ty: Type,
+    arg_ty: Type,
+    param: &str,
+    inferred: &mut Option<Type>,
+    loc: Location,
+) -> Result<(), Diagnostic> {
+    match param_ty {
+        Type::Record(name, _) if name == param => match *inferred {
+            Some(prev) if !same_type(prev, arg_ty) => {
+                Err(type_param_disagree(&loc, param, prev, arg_ty))
+            }
+            Some(_) => Ok(()),
+            None => {
+                *inferred = Some(arg_ty);
+                Ok(())
+            }
+        },
+        Type::Option(inner, _) => match arg_ty {
+            Type::Option(arg_inner, _) => {
+                unify_param_type(*inner, *arg_inner, param, inferred, loc)
+            }
+            _ => Err(type_param_structure(&loc, param, param_ty, arg_ty)),
+        },
+        _ => Ok(()),
+    }
+}
+
+fn copy_bound_reason() -> &'static str {
+    "a `T: Copy` parameter guarantees value copy only, not arithmetic, comparison, printing, boolean conditions, patterns or `?`."
+}
+
+fn bound_body_op(location: &Location, operation: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1137,
+        *location,
+        format!("type parameter `T` cannot be used with {operation}"),
+        copy_bound_reason(),
+        "use `T` only to copy or return it, or write a separate concrete function for the specific type.".to_string(),
+    )
+}
+
+fn bound_concrete_mismatch(location: &Location, expected: Type, found_label: &str) -> Diagnostic {
+    let expected_text = expected.display();
+    Diagnostic::new(
+        codes::E1137,
+        *location,
+        format!("value of type `{found_label}` (involving type parameter) is used where `{expected_text}` is required"),
+        copy_bound_reason(),
+        "move this operation to a non-generic caller after the generic call returns, or pass a value of the expected concrete type.".to_string(),
+    )
+}
+
+fn type_param_disagree(location: &Location, param: &str, a: Type, b: Type) -> Diagnostic {
+    let a_text = a.display();
+    let b_text = b.display();
+    Diagnostic::new(
+        codes::E1139,
+        *location,
+        format!(
+            "type parameter `{param}` is inferred as both `{a_text}` and `{b_text}` in one call"
+        ),
+        "every argument position that mentions the type parameter must agree on one concrete substitution type.",
+        "pass arguments of one consistent type for those positions, or make two separate calls."
+            .to_string(),
+    )
+}
+
+fn type_param_structure(
+    location: &Location,
+    param: &str,
+    param_ty: Type,
+    arg_ty: Type,
+) -> Diagnostic {
+    let arg_text = arg_ty.display();
+    let shape_text = param_ty.display();
+    Diagnostic::new(
+        codes::E1139,
+        *location,
+        format!(
+            "argument of type `{arg_text}` does not match the shape `{shape_text}` of type parameter `{param}`"
+        ),
+        "a parameter written `Option<T>` takes an `Option` argument, while `T` takes the value type itself.",
+        "wrap the value in `Option::Some(...)` or pass an `Option` argument so the shapes agree."
+            .to_string(),
+    )
+}
+
+fn cannot_infer(location: &Location, fn_name: &str, param: &str) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1138,
+        *location,
+        format!("cannot infer type parameter `{param}` of `{fn_name}` from the arguments"),
+        "`T` is inferred only from argument positions whose written type mentions `T`, never from the return position or `Option::None` alone.",
+        format!(
+            "pass a concrete value at a parameter of type `{param}` or `Option<{param}>` so `{fn_name}` has one unique substitution."
+        ),
+    )
+}
+
+fn non_copy_substitution(location: &Location, ty: Type) -> Diagnostic {
+    let ty_text = ty.display();
+    Diagnostic::new(
+        codes::E1137,
+        *location,
+        format!("type `{ty_text}` does not satisfy the `Copy` bound of `T`"),
+        "`T: Copy` accepts `Int`, `Bool`, scalar records and variants and `Option` of a `Copy` type, never unit or `Result`.",
+        "pass a `Copy` value such as an `Int`, `Bool` or scalar record instead.".to_string(),
+    )
+}
+
+fn instance_limit(location: &Location, limit: usize) -> Diagnostic {
+    Diagnostic::new(
+        codes::E1140,
+        *location,
+        format!("more than {limit} distinct generic instances in one program"),
+        "each distinct `(generic function, T)` substitution emits one monomorphized function, and type-changing recursion can grow without bound.".to_string(),
+        "reduce the number of distinct types passed to generic functions, or use a non-generic function.".to_string(),
+    )
+}
+
+/// Whether a substituted AST type is a `Copy` type (subject to layout checks).
+fn is_copy_substitution(
+    ty: Type,
+    records: &RecordTable,
+    functions: &HashMap<String, usize>,
+) -> bool {
+    let Ok(ht) = resolve_type_pos(ty, records, functions, Edition::M2, false) else {
+        // Unknown names are reported by the ordinary checker later.
+        return true;
+    };
+    is_copy_htype(ht)
+}
+
+fn is_copy_htype(ht: HType) -> bool {
+    match ht {
+        HType::Int | HType::Bool => true,
+        HType::Unit => false,
+        HType::Record(r) => r.fields.iter().all(|f| is_copy_htype(f.ty)),
+        HType::Variant(v) => {
+            !is_result_type(ht) && v.cases.iter().all(|c| c.payload.is_none_or(is_copy_htype))
+        }
+    }
+}
+
+fn htype_to_type(ht: HType, loc: Location) -> Type {
+    match ht {
+        HType::Int => Type::Int,
+        HType::Bool => Type::Bool,
+        HType::Unit => Type::Int,
+        HType::Record(r) => Type::Record(r.name, loc),
+        HType::Variant(v) => {
+            if v.builtin && v.builtin_name == Some("Option") {
+                let inner = v
+                    .case("Some")
+                    .and_then(|c| c.payload)
+                    .map(|t| htype_to_type(t, loc))
+                    .unwrap_or(Type::Int);
+                Type::Option(intern::intern_ast_type(inner), loc)
+            } else {
+                Type::Record(v.name, loc)
+            }
+        }
+    }
+}
+
+struct Specializer<'a> {
+    program: &'a ast::Program,
+    records: &'a RecordTable,
+    functions: &'a HashMap<String, usize>,
+    templates: HashMap<String, usize>,
+    instances: Vec<(usize, Type, String)>,
+    keys: HashMap<(usize, String), usize>,
+    queue: VecDeque<usize>,
+    used_names: BTreeSet<String>,
+    next_counter: usize,
+}
+
+type Env = Vec<HashMap<String, Type>>;
+
+fn option_payload_type(ty: Option<Type>) -> Option<Type> {
+    match ty? {
+        Type::Option(inner, _) => Some(*inner),
+        _ => None,
+    }
+}
+
+/// Payload binding type and name when an arm pattern binds a value out of
+/// `Option<S>`. The container tag is independent of `S`'s concrete type.
+fn arm_pattern_binding(
+    pattern: &ast::Pattern,
+    scrutinee_ty: Option<Type>,
+) -> Option<(String, Type)> {
+    let PatternKind::Case {
+        qualifier,
+        case,
+        binding: Some((bname, _)),
+        ..
+    } = &pattern.kind
+    else {
+        return None;
+    };
+    let is_option = qualifier.as_deref() == Some("Option")
+        || (qualifier.is_none() && (case == "Some" || case == "None"));
+    if !is_option || case != "Some" {
+        return None;
+    }
+    option_payload_type(scrutinee_ty).map(|t| (bname.clone(), t))
+}
+
+fn env_with_arm_binding(env: &Env, binding: Option<(String, Type)>) -> Env {
+    let mut local = env.clone();
+    let mut scope = HashMap::new();
+    if let Some((name, ty)) = binding {
+        scope.insert(name, ty);
+    }
+    local.push(scope);
+    local
+}
+
+impl<'a> Specializer<'a> {
+    fn new(
+        program: &'a ast::Program,
+        records: &'a RecordTable,
+        functions: &'a HashMap<String, usize>,
+    ) -> Self {
+        let mut templates = HashMap::new();
+        let mut used_names = BTreeSet::new();
+        for (i, f) in program.functions.iter().enumerate() {
+            used_names.insert(f.name.clone());
+            if f.type_param.is_some() && f.name != "main" {
+                templates.insert(f.name.clone(), i);
+            }
+        }
+        for r in &program.records {
+            used_names.insert(r.name.clone());
+        }
+        for v in &program.variants {
+            used_names.insert(v.name.clone());
+        }
+        Self {
+            program,
+            records,
+            functions,
+            templates,
+            instances: Vec::new(),
+            keys: HashMap::new(),
+            queue: VecDeque::new(),
+            used_names,
+            next_counter: 0,
+        }
+    }
+
+    fn env_get(env: &Env, name: &str) -> Option<Type> {
+        for scope in env.iter().rev() {
+            if let Some(&t) = scope.get(name) {
+                return Some(t);
+            }
+        }
+        None
+    }
+
+    fn return_type_of(&self, name: &str) -> Option<Type> {
+        if let Some(inst) = self
+            .instances
+            .iter()
+            .find(|(_, _, mangled)| mangled == name)
+        {
+            let f = &self.program.functions[inst.0];
+            let tp = f.type_param.as_ref()?;
+            return f.return_type.map(|rt| subst_type(rt, &tp.name, inst.1));
+        }
+        let f = self.program.functions.iter().find(|f| f.name == name)?;
+        if self.templates.contains_key(&f.name) {
+            return None;
+        }
+        f.return_type
+    }
+
+    /// Builds the concrete AST for `program` with generic calls rewritten.
+    fn run(&mut self) -> Result<ast::Program, Diagnostic> {
+        self.check_templates()?;
+
+        // Rewrite non-generic functions first (their discovery order determines
+        // initial instance creation order deterministically).
+        let mut plain = Vec::new();
+        for f in &self.program.functions {
+            if f.type_param.is_none() || f.name == "main" {
+                let mut cloned = f.clone();
+                cloned.type_param = None;
+                let mut env = Self::param_env(&cloned.params);
+                let rt = cloned.return_type;
+                self.rewrite_block(&mut cloned.body, &mut env, rt, "")?;
+                plain.push(cloned);
+            }
+        }
+
+        let mut expanded = Vec::new();
+        while let Some(idx) = self.queue.pop_front() {
+            let (template_idx, concrete, mangled) = self.instances[idx].clone();
+            let template = &self.program.functions[template_idx];
+            let tp_name = template
+                .type_param
+                .as_ref()
+                .map(|tp| tp.name.as_str())
+                .unwrap_or("");
+            let mut f = template.clone();
+            f.name = mangled;
+            f.type_param = None;
+            for param in &mut f.params {
+                param.ty = subst_type(param.ty, tp_name, concrete);
+            }
+            if let Some(rt) = f.return_type {
+                f.return_type = Some(subst_type(rt, tp_name, concrete));
+            }
+            subst_let_types_in_block(&mut f.body, tp_name, concrete);
+            let mut env = Self::param_env(&f.params);
+            let rt = f.return_type;
+            self.rewrite_block(&mut f.body, &mut env, rt, "")?;
+            expanded.push(f);
+        }
+
+        let mut functions = plain;
+        functions.extend(expanded);
+        Ok(ast::Program {
+            records: self.program.records.clone(),
+            variants: self.program.variants.clone(),
+            functions,
+        })
+    }
+
+    fn param_env(params: &[ast::Param]) -> Env {
+        let mut m = HashMap::new();
+        for p in params {
+            m.insert(p.name.clone(), p.ty);
+        }
+        vec![m]
+    }
+
+    fn check_templates(&self) -> Result<(), Diagnostic> {
+        for idx in self.templates.values() {
+            let f = &self.program.functions[*idx];
+            let tp = f.type_param.as_ref().expect("template has type param");
+            let mut seen = BTreeSet::new();
+            for p in &f.params {
+                if !seen.insert(p.name.as_str()) || p.name == tp.name {
+                    return Err(Diagnostic::new(
+                        codes::E1004,
+                        p.name_loc,
+                        format!("parameter `{}` is declared more than once", p.name),
+                        "parameter names and the type parameter name must be distinct in one function.",
+                        "rename one of the parameters so every name is unique.".to_string(),
+                    ));
+                }
+            }
+            self.check_body_bound(
+                &f.body,
+                &Self::param_env(&f.params),
+                f.return_type,
+                &tp.name,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn ensure_instance(
+        &mut self,
+        template_idx: usize,
+        concrete: Type,
+        call_loc: Location,
+    ) -> Result<usize, Diagnostic> {
+        if !is_copy_substitution(concrete, self.records, self.functions) {
+            return Err(non_copy_substitution(&call_loc, concrete));
+        }
+        let key = (template_idx, concrete.display());
+        if let Some(&existing) = self.keys.get(&key) {
+            return Ok(existing);
+        }
+        if self.instances.len() >= MAX_GENERIC_INSTANCES {
+            return Err(instance_limit(&call_loc, MAX_GENERIC_INSTANCES));
+        }
+        let base = &self.program.functions[template_idx].name;
+        let mangled = loop {
+            let candidate = format!("{base}__mono_{}", self.next_counter);
+            self.next_counter += 1;
+            if self.used_names.insert(candidate.clone()) {
+                break candidate;
+            }
+        };
+        let idx = self.instances.len();
+        self.instances.push((template_idx, concrete, mangled));
+        self.keys.insert(key, idx);
+        self.queue.push_back(idx);
+        Ok(idx)
+    }
+
+    /// Infers the AST type of a pure value expression from `env` and known
+    /// callee/record declarations. Used only for `T` inference and `Copy`
+    /// bound checks; the real checker validates every expression later.
+    fn expr_type(&self, expr: &Expr, env: &Env, return_ty: Option<Type>, tp: &str) -> Option<Type> {
+        match &expr.kind {
+            ExprKind::Int(_) => Some(Type::Int),
+            ExprKind::Bool(_) => Some(Type::Bool),
+            ExprKind::Str(_) => None,
+            ExprKind::Var { name, .. } => Self::env_get(env, name),
+            ExprKind::Paren(inner) => self.expr_type(inner, env, return_ty, tp),
+            ExprKind::Call { name, .. } => {
+                if let Some(tp_name) = self.templates.get(name) {
+                    return self.program.functions[*tp_name].return_type;
+                }
+                self.return_type_of(name)
+            }
+            ExprKind::Construct { name, .. } => {
+                Some(Type::Record(intern::intern(name), expr.location))
+            }
+            ExprKind::Field { base, name, .. } => {
+                let bty = self.expr_type(base, env, return_ty, tp)?;
+                let Type::Record(rname, _) = bty else {
+                    return None;
+                };
+                let r = self.records.get(rname)?;
+                let field = r.fields.iter().find(|f| f.name == name.as_str())?;
+                Some(htype_to_type(field.ty, expr.location))
+            }
+            ExprKind::Case {
+                qualifier,
+                case,
+                value,
+                ..
+            } => {
+                let q = qualifier.as_deref().unwrap_or("Option");
+                if q == "Option" {
+                    if case == "None" {
+                        return None;
+                    }
+                    let v = value.as_ref()?;
+                    let inner = self.expr_type(v, env, return_ty, tp)?;
+                    return Some(Type::Option(intern::intern_ast_type(inner), expr.location));
+                }
+                if q == "Result" {
+                    return return_ty.filter(|rt| matches!(rt, Type::Result(..)));
+                }
+                Some(Type::Record(intern::intern(q), expr.location))
+            }
+            ExprKind::Unary { op, .. } => Some(match op {
+                UnOp::Neg => Type::Int,
+                UnOp::Not => Type::Bool,
+            }),
+            ExprKind::Binary { op, .. } => Some(match op {
+                BinOp::Eq
+                | BinOp::Ne
+                | BinOp::Lt
+                | BinOp::Le
+                | BinOp::Gt
+                | BinOp::Ge
+                | BinOp::And
+                | BinOp::Or => Type::Bool,
+                _ => Type::Int,
+            }),
+            ExprKind::Print { .. } => None,
+            ExprKind::Propagate { operand, .. } => {
+                let oty = self.expr_type(operand, env, return_ty, tp)?;
+                if let Type::Result(ok, _, _) = oty {
+                    Some(*ok)
+                } else {
+                    None
+                }
+            }
+            ExprKind::Block(block) => self.block_tail_type(block, env, return_ty, tp),
+            ExprKind::If {
+                branches,
+                else_block,
+            } => {
+                for (_, b) in branches {
+                    if let Some(t) = self.block_tail_type(b, env, return_ty, tp) {
+                        return Some(t);
+                    }
+                }
+                else_block
+                    .as_deref()
+                    .and_then(|b| self.block_tail_type(b, env, return_ty, tp))
+            }
+            ExprKind::Match { arms, .. } => arms
+                .iter()
+                .find_map(|a| self.block_tail_type(&a.body, env, return_ty, tp)),
+        }
+    }
+
+    fn block_tail_type(
+        &self,
+        block: &ast::Block,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Option<Type> {
+        let mut local = env.clone();
+        local.push(HashMap::new());
+        self.walk_stmt_types(&block.statements, &mut local, return_ty, tp);
+        block
+            .tail
+            .as_ref()
+            .and_then(|t| self.expr_type(t, &local, return_ty, tp))
+    }
+
+    fn walk_stmt_types(&self, stmts: &[Stmt], env: &mut Env, return_ty: Option<Type>, tp: &str) {
+        for s in stmts {
+            match s {
+                Stmt::Let { name, ty, init, .. } => {
+                    let t = ty.or_else(|| self.expr_type(init, env, return_ty, tp));
+                    if let Some(t) = t
+                        && let Some(top) = env.last_mut()
+                    {
+                        top.insert(name.clone(), t);
+                    }
+                }
+                Stmt::Block(b) => {
+                    env.push(HashMap::new());
+                    self.walk_stmt_types(&b.statements, env, return_ty, tp);
+                    env.pop();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn rewrite_block(
+        &mut self,
+        block: &mut ast::Block,
+        env: &mut Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        let mut local = env.clone();
+        local.push(HashMap::new());
+        for stmt in &mut block.statements {
+            self.rewrite_stmt(stmt, &mut local, return_ty, tp)?;
+        }
+        if let Some(tail) = &mut block.tail {
+            self.rewrite_expr(tail, &mut local, return_ty, tp)?;
+        }
+        Ok(())
+    }
+
+    fn rewrite_stmt(
+        &mut self,
+        stmt: &mut Stmt,
+        env: &mut Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        match stmt {
+            Stmt::Let { name, ty, init, .. } => {
+                self.rewrite_expr(init, env, return_ty, tp)?;
+                let inferred = ty.or_else(|| self.expr_type(init, env, return_ty, tp));
+                if let Some(t) = inferred
+                    && let Some(top) = env.last_mut()
+                {
+                    top.insert(name.clone(), t);
+                }
+            }
+            Stmt::Assign { value, .. } => self.rewrite_expr(value, env, return_ty, tp)?,
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, b) in branches {
+                    self.rewrite_expr(cond, env, return_ty, tp)?;
+                    self.rewrite_block(b, env, return_ty, tp)?;
+                }
+                if let Some(b) = else_block {
+                    self.rewrite_block(b, env, return_ty, tp)?;
+                }
+            }
+            Stmt::While { cond, body } => {
+                self.rewrite_expr(cond, env, return_ty, tp)?;
+                self.rewrite_block(body, env, return_ty, tp)?;
+            }
+            Stmt::Loop { body } | Stmt::Block(body) => {
+                self.rewrite_block(body, env, return_ty, tp)?;
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(v) = value {
+                    self.rewrite_expr(v, env, return_ty, tp)?;
+                }
+            }
+            Stmt::Discard { expr, .. } | Stmt::Expr { expr } => {
+                self.rewrite_expr(expr, env, return_ty, tp)?;
+            }
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        }
+        Ok(())
+    }
+
+    fn rewrite_expr(
+        &mut self,
+        expr: &mut Expr,
+        env: &mut Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        match &mut expr.kind {
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
+            ExprKind::Paren(inner) | ExprKind::Unary { operand: inner, .. } => {
+                self.rewrite_expr(inner, env, return_ty, tp)?;
+            }
+            ExprKind::Field { base, .. } => self.rewrite_expr(base, env, return_ty, tp)?,
+            ExprKind::Propagate { operand, .. } => {
+                self.rewrite_expr(operand, env, return_ty, tp)?
+            }
+            ExprKind::Case { value: Some(v), .. } => self.rewrite_expr(v, env, return_ty, tp)?,
+            ExprKind::Case { .. } => {}
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.rewrite_expr(lhs, env, return_ty, tp)?;
+                self.rewrite_expr(rhs, env, return_ty, tp)?;
+            }
+            ExprKind::Print { args, .. } => {
+                for a in args {
+                    self.rewrite_expr(a, env, return_ty, tp)?;
+                }
+            }
+            ExprKind::Construct { fields, .. } => {
+                for f in fields {
+                    self.rewrite_expr(&mut f.value, env, return_ty, tp)?;
+                }
+            }
+            ExprKind::Call { .. } => {
+                self.rewrite_call(expr, env, return_ty, tp)?;
+            }
+            ExprKind::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, b) in branches {
+                    self.rewrite_expr(cond, env, return_ty, tp)?;
+                    self.rewrite_block(b, env, return_ty, tp)?;
+                }
+                if let Some(b) = else_block {
+                    self.rewrite_block(b, env, return_ty, tp)?;
+                }
+            }
+            ExprKind::Block(b) => {
+                self.rewrite_block(b, env, return_ty, tp)?;
+            }
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
+                let sty = self.expr_type(scrutinee, env, return_ty, tp);
+                self.rewrite_expr(scrutinee, env, return_ty, tp)?;
+                for arm in arms {
+                    let mut arm_env =
+                        env_with_arm_binding(env, arm_pattern_binding(&arm.pattern, sty));
+                    self.rewrite_block(&mut arm.body, &mut arm_env, return_ty, tp)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn rewrite_call(
+        &mut self,
+        expr: &mut Expr,
+        env: &mut Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        let ExprKind::Call {
+            name,
+            args,
+            callee_loc,
+            close_loc,
+        } = &mut expr.kind
+        else {
+            return Ok(());
+        };
+        for a in args.iter_mut() {
+            self.rewrite_expr(a, env, return_ty, tp)?;
+        }
+        if self.templates.contains_key(name.as_str()) {
+            let template_idx = self.templates[name.as_str()];
+            let tmpl = &self.program.functions[template_idx];
+            if args.len() != tmpl.params.len() {
+                let callee_ret = tmpl
+                    .return_type
+                    .map(|rt| ast_type(rt, self.records))
+                    .unwrap_or(HType::Unit);
+                return Err(wrong_argument_count(WrongArgumentCall {
+                    location: callee_loc,
+                    name,
+                    expected: tmpl.params.len(),
+                    found: args.len(),
+                    context: Context::Value,
+                    callee_return: callee_ret,
+                    parenthesised: false,
+                    edition: Edition::M2,
+                }));
+            }
+            let tname = tmpl
+                .type_param
+                .as_ref()
+                .map(|p| p.name.as_str())
+                .unwrap_or("");
+            let mut inferred: Option<Type> = None;
+            for (arg, param) in args.iter().zip(&tmpl.params) {
+                if !type_mentions_param(param.ty, tname) {
+                    continue;
+                }
+                let Some(aty) = self.expr_type(arg, env, return_ty, tp) else {
+                    return Err(cannot_infer(&arg.location, name, tname));
+                };
+                if type_mentions_param(aty, tp) {
+                    return Err(cannot_infer(&arg.location, name, tname));
+                }
+                unify_param_type(param.ty, aty, tname, &mut inferred, arg.location)?;
+            }
+            let Some(concrete) = inferred else {
+                return Err(cannot_infer(&expr.location, name, tname));
+            };
+            let inst_idx = self.ensure_instance(template_idx, concrete, *callee_loc)?;
+            let new_name = self.instances[inst_idx].2.clone();
+            let new_args = std::mem::take(args);
+            let cl = *callee_loc;
+            let cls = *close_loc;
+            expr.kind = ExprKind::Call {
+                name: new_name,
+                callee_loc: cl,
+                args: new_args,
+                close_loc: cls,
+            };
+        }
+        Ok(())
+    }
+
+    /// Checks one generic body against only the declared `Copy` bound.
+    fn check_body_bound(
+        &self,
+        block: &ast::Block,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        let mut local = env.clone();
+        local.push(HashMap::new());
+        for stmt in &block.statements {
+            self.check_stmt_bound(stmt, &mut local, return_ty, tp)?;
+        }
+        if let Some(tail) = &block.tail {
+            self.check_expr_bound(tail, &local, return_ty, tp)?;
+        }
+        Ok(())
+    }
+
+    fn mentions(&self, expr: &Expr, env: &Env, return_ty: Option<Type>, tp: &str) -> bool {
+        self.expr_type(expr, env, return_ty, tp)
+            .is_some_and(|t| type_mentions_param(t, tp))
+    }
+
+    fn check_stmt_bound(
+        &self,
+        stmt: &Stmt,
+        env: &mut Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        match stmt {
+            Stmt::Let {
+                name,
+                ty,
+                init,
+                location,
+                ..
+            } => {
+                self.check_expr_bound(init, env, return_ty, tp)?;
+                let init_t = self.expr_type(init, env, return_ty, tp);
+                if let Some(want) = ty
+                    && !type_mentions_param(*want, tp)
+                    && init_t.is_some_and(|t| type_mentions_param(t, tp))
+                {
+                    return Err(bound_concrete_mismatch(location, *want, tp));
+                }
+                let bound_ty = *ty.as_ref().or(init_t.as_ref()).unwrap_or(&Type::Int);
+                if let Some(top) = env.last_mut() {
+                    top.insert(name.clone(), bound_ty);
+                }
+            }
+            Stmt::Assign {
+                name,
+                name_loc,
+                value,
+            } => {
+                self.check_expr_bound(value, env, return_ty, tp)?;
+                if let Some(target) = Self::env_get(env, name)
+                    && type_mentions_param(target, tp)
+                    && !self.mentions(value, env, return_ty, tp)
+                {
+                    let vt = self
+                        .expr_type(value, env, return_ty, tp)
+                        .unwrap_or(Type::Int);
+                    return Err(bound_concrete_mismatch(name_loc, target, &vt.display()));
+                }
+                if let Some(target) = Self::env_get(env, name)
+                    && !type_mentions_param(target, tp)
+                    && self.mentions(value, env, return_ty, tp)
+                {
+                    return Err(bound_concrete_mismatch(name_loc, target, tp));
+                }
+            }
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, b) in branches {
+                    if self.mentions(cond, env, return_ty, tp) {
+                        return Err(bound_body_op(&cond.location, "an `if` condition on `T`"));
+                    }
+                    self.check_expr_bound(cond, env, return_ty, tp)?;
+                    self.check_body_bound(b, env, return_ty, tp)?;
+                }
+                if let Some(b) = else_block {
+                    self.check_body_bound(b, env, return_ty, tp)?;
+                }
+            }
+            Stmt::While { cond, body } => {
+                if self.mentions(cond, env, return_ty, tp) {
+                    return Err(bound_body_op(&cond.location, "a `while` condition on `T`"));
+                }
+                self.check_expr_bound(cond, env, return_ty, tp)?;
+                self.check_body_bound(body, env, return_ty, tp)?;
+            }
+            Stmt::Loop { body } | Stmt::Block(body) => {
+                self.check_body_bound(body, env, return_ty, tp)?;
+            }
+            Stmt::Return { value, .. } => {
+                if let Some(v) = value {
+                    self.check_expr_bound(v, env, return_ty, tp)?;
+                    let vt = self.expr_type(v, env, return_ty, tp);
+                    if vt.is_some_and(|t| type_mentions_param(t, tp))
+                        && let Some(rt) = return_ty
+                        && !type_mentions_param(rt, tp)
+                    {
+                        return Err(bound_concrete_mismatch(&v.location, rt, tp));
+                    }
+                }
+            }
+            Stmt::Discard { expr, .. } | Stmt::Expr { expr } => {
+                self.check_expr_bound(expr, env, return_ty, tp)?;
+            }
+            Stmt::Break { .. } | Stmt::Continue { .. } => {}
+        }
+        Ok(())
+    }
+
+    fn check_expr_bound(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        match &expr.kind {
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
+            ExprKind::Paren(inner) => self.check_expr_bound(inner, env, return_ty, tp)?,
+            ExprKind::Unary {
+                operand, op_loc, ..
+            } => {
+                self.check_expr_bound(operand, env, return_ty, tp)?;
+                if self.mentions(operand, env, return_ty, tp) {
+                    return Err(bound_body_op(op_loc, "a unary operator on `T`"));
+                }
+            }
+            ExprKind::Binary {
+                lhs,
+                rhs,
+                op_loc,
+                op,
+            } => {
+                self.check_expr_bound(lhs, env, return_ty, tp)?;
+                self.check_expr_bound(rhs, env, return_ty, tp)?;
+                if self.mentions(lhs, env, return_ty, tp) || self.mentions(rhs, env, return_ty, tp)
+                {
+                    let label = format!("operator `{}` on `T`", op.symbol());
+                    return Err(bound_body_op(op_loc, &label));
+                }
+            }
+            ExprKind::Print { args, kw_loc } => {
+                for a in args {
+                    self.check_expr_bound(a, env, return_ty, tp)?;
+                    if self.mentions(a, env, return_ty, tp) {
+                        return Err(bound_body_op(kw_loc, "`print` of a `T` value"));
+                    }
+                }
+            }
+            ExprKind::Propagate { operand, q_loc } => {
+                self.check_expr_bound(operand, env, return_ty, tp)?;
+                if self.mentions(operand, env, return_ty, tp) {
+                    return Err(bound_body_op(q_loc, "postfix `?` on `T`"));
+                }
+            }
+            ExprKind::Field { base, .. } => self.check_expr_bound(base, env, return_ty, tp)?,
+            ExprKind::Case { value, .. } => {
+                if let Some(v) = value {
+                    self.check_expr_bound(v, env, return_ty, tp)?;
+                }
+            }
+            ExprKind::Construct { .. } | ExprKind::Call { .. } => {
+                self.check_construct_or_call_bound(expr, env, return_ty, tp)?;
+            }
+            ExprKind::If { .. } | ExprKind::Block(_) | ExprKind::Match { .. } => {
+                self.check_branch_expr_bound(expr, env, return_ty, tp)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn check_branch_expr_bound(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        match &expr.kind {
+            ExprKind::If {
+                branches,
+                else_block,
+            } => {
+                for (cond, b) in branches {
+                    if self.mentions(cond, env, return_ty, tp) {
+                        return Err(bound_body_op(&cond.location, "an `if` condition on `T`"));
+                    }
+                    self.check_expr_bound(cond, env, return_ty, tp)?;
+                    self.check_body_bound(b, env, return_ty, tp)?;
+                }
+                if let Some(b) = else_block {
+                    self.check_body_bound(b, env, return_ty, tp)?;
+                }
+            }
+            ExprKind::Block(b) => self.check_body_bound(b, env, return_ty, tp)?,
+            ExprKind::Match {
+                scrutinee,
+                arms,
+                kw_loc,
+                ..
+            } => {
+                let sty = self.expr_type(scrutinee, env, return_ty, tp);
+                if sty.is_some_and(|t| matches!(t, Type::Record(name, _) if name == tp)) {
+                    return Err(bound_body_op(kw_loc, "a `match` scrutinee of type `T`"));
+                }
+                self.check_expr_bound(scrutinee, env, return_ty, tp)?;
+                for arm in arms {
+                    let arm_env = env_with_arm_binding(env, arm_pattern_binding(&arm.pattern, sty));
+                    self.check_body_bound(&arm.body, &arm_env, return_ty, tp)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn check_construct_or_call_bound(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        match &expr.kind {
+            ExprKind::Construct {
+                fields,
+                name,
+                name_loc,
+                ..
+            } => {
+                for f in fields {
+                    self.check_expr_bound(&f.value, env, return_ty, tp)?;
+                    if self.mentions(&f.value, env, return_ty, tp)
+                        && let Some(rt) = self.records.get(name)
+                    {
+                        // Field types never contain T; any T value here violates concrete layout.
+                        let fty = rt.fields.iter().find(|field| field.name == f.name.as_str());
+                        if let Some(field) = fty {
+                            let fty = htype_to_type(field.ty, *name_loc);
+                            return Err(bound_concrete_mismatch(name_loc, fty, tp));
+                        }
+                    }
+                }
+            }
+            ExprKind::Call { name, args, .. } => {
+                for a in args {
+                    self.check_expr_bound(a, env, return_ty, tp)?;
+                }
+                if !self.templates.contains_key(name.as_str()) {
+                    let params: Vec<Type> = if let Some(idx) = self.functions.get(name.as_str()) {
+                        self.program.functions[*idx]
+                            .params
+                            .iter()
+                            .map(|p| p.ty)
+                            .collect()
+                    } else {
+                        Vec::new()
+                    };
+                    for (i, a) in args.iter().enumerate() {
+                        if self.mentions(a, env, return_ty, tp)
+                            && let Some(pty) = params.get(i)
+                            && !type_mentions_param(*pty, tp)
+                        {
+                            return Err(bound_concrete_mismatch(&a.location, *pty, tp));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}
+
+/// Runs declaration-phase checks on the original program (where `T` is
+/// substituted by `Int` only to validate the remaining signature types),
+/// then expands generic calls into concrete AST functions.
+pub(super) fn expand_and_precheck(
+    program: &ast::Program,
+    edition: Edition,
+) -> Result<ast::Program, Diagnostic> {
+    let mut names: HashMap<String, usize> = HashMap::new();
+    for (index, function) in program.functions.iter().enumerate() {
+        if function.name == "print" {
+            return Err(redeclare_print(&function.name_loc));
+        }
+        if names.contains_key(&function.name) {
+            return Err(duplicate_function(&function.name_loc, &function.name));
+        }
+        names.insert(function.name.clone(), index);
+    }
+    // `build_records` pre-resolves every `Option<...>` mention in signatures,
+    // so hand it a signature view with each type parameter mapped to `Int`
+    // (record/variant declarations themselves never mention `T`).
+    let view = ast::Program {
+        records: program.records.clone(),
+        variants: program.variants.clone(),
+        functions: program
+            .functions
+            .iter()
+            .map(|f| {
+                let mut cloned = f.clone();
+                let tname = f
+                    .type_param
+                    .as_ref()
+                    .map(|tp| tp.name.as_str())
+                    .unwrap_or("");
+                for param in &mut cloned.params {
+                    param.ty = subst_type(param.ty, tname, Type::Int);
+                }
+                if let Some(rt) = cloned.return_type {
+                    cloned.return_type = Some(subst_type(rt, tname, Type::Int));
+                }
+                cloned.type_param = None;
+                cloned
+            })
+            .collect(),
+    };
+    let records = super::build_records(&view, &names, edition)?;
+    let Some(&main_index) = names.get("main") else {
+        return Err(missing_main());
+    };
+    let main_function = &program.functions[main_index];
+    if !main_function.params.is_empty()
+        || main_function.return_type.is_some()
+        || main_function.type_param.is_some()
+    {
+        return Err(bad_main_signature(main_function, program, &records));
+    }
+    for function in &program.functions {
+        if function.params.len() > ast::MAX_FUNCTION_PARAMETERS as usize {
+            return Err(too_many_parameters(
+                &function.params[ast::MAX_FUNCTION_PARAMETERS as usize].name_loc,
+                &function.name,
+                function.params.len(),
+            ));
+        }
+    }
+    // Parameter and return type resolution over every signature: inside a
+    // generic template `T` resolves as a placeholder `Int` so concrete types
+    // such as `Bool` or `Point` are still validated at declaration time.
+    for function in &program.functions {
+        let tname = function
+            .type_param
+            .as_ref()
+            .map(|tp| tp.name.as_str())
+            .unwrap_or("");
+        for param in &function.params {
+            resolve_type_pos(
+                subst_type(param.ty, tname, Type::Int),
+                &records,
+                &names,
+                edition,
+                false,
+            )?;
+        }
+        if let Some(returns) = function.return_type {
+            resolve_type_pos(
+                subst_type(returns, tname, Type::Int),
+                &records,
+                &names,
+                edition,
+                true,
+            )?;
+        }
+    }
+    let mut s = Specializer::new(program, &records, &names);
+    s.run()
+}

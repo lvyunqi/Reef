@@ -3461,4 +3461,68 @@ mod tests {
             "the object does not carry the complete trap message"
         );
     }
+
+    #[test]
+    fn bounded_generic_instances_match_concrete_functions_and_reuse_repeats() {
+        let generic_src = concat!(
+            "fn choose<T: Copy>(left: T, right: T, first: Bool) -> T {\n",
+            "    if first { left } else { right }\n",
+            "}\n",
+            "fn unused<T: Copy>(value: T) -> T { value }\n",
+            "fn main() {\n",
+            "    print(choose(1, 2, true));\n",
+            "    print(choose(3, 4, false));\n",
+            "    print(choose(true, false, true));\n",
+            "}\n",
+        );
+        let program = checked_m2(generic_src);
+        // Two instances of `choose` (Int and Bool) plus `main`; `unused` emits none.
+        let names: Vec<&str> = program.functions.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(program.functions.len(), 3, "functions: {names:?}");
+        assert!(names.contains(&"main"));
+        assert!(!names.iter().any(|n| n.contains("unused")));
+        let mono_count = names.iter().filter(|n| n.contains("__mono_")).count();
+        assert_eq!(mono_count, 2);
+
+        // Repeated calls with the same T share the same function index.
+        let mut called_int_targets = Vec::new();
+        for stmt in &program
+            .functions
+            .iter()
+            .find(|f| f.name == "main")
+            .unwrap()
+            .body
+            .statements
+        {
+            if let hir::Stmt::Expr(expr) = stmt
+                && let hir::ExprKind::Print { args } = &expr.kind
+                && let Some(hir::PrintArg::Expr(arg)) = args.first()
+                && let hir::ExprKind::Call { function, .. } = &arg.kind
+            {
+                called_int_targets.push(*function);
+            }
+        }
+        assert_eq!(called_int_targets.len(), 3);
+        assert_eq!(called_int_targets[0], called_int_targets[1]);
+        assert_ne!(called_int_targets[0], called_int_targets[2]);
+
+        // Object bytes for the monomorphized program are non-empty and identical
+        // for identical inputs (determinism).
+        let bytes_a = generate(&program, "gen.rf").expect("object generation succeeds");
+        let bytes_b = generate(&program, "gen.rf").expect("object generation succeeds");
+        assert!(!bytes_a.is_empty());
+        assert_eq!(bytes_a, bytes_b);
+
+        // A hand-written two-concrete-function program emits the same number of
+        // user functions and generates cleanly for comparison.
+        let concrete_src = concat!(
+            "fn choose_int(left: Int, right: Int, first: Bool) -> Int { if first { left } else { right } }\n",
+            "fn choose_bool(left: Bool, right: Bool, first: Bool) -> Bool { if first { left } else { right } }\n",
+            "fn main() { print(choose_int(1, 2, true)); print(choose_bool(true, false, false)); }\n",
+        );
+        let concrete_prog = checked_m2(concrete_src);
+        assert_eq!(concrete_prog.functions.len(), program.functions.len());
+        let concrete_bytes = generate(&concrete_prog, "conc.rf").expect("concrete object succeeds");
+        assert!(!concrete_bytes.is_empty());
+    }
 }

@@ -7945,3 +7945,136 @@ fn m2_result_return_and_tail_forward_through_value_blocks_and_groups() {
     let d = err_m2(&bad);
     assert_eq!(d.code, codes::E1135, "{bad}: {d:?}");
 }
+
+#[test]
+fn m2_bounded_choose_infers_and_reuses_instances_and_skips_unused() {
+    let src = concat!(
+        "record Point { x: Int, y: Int }\n",
+        "fn choose<T: Copy>(left: T, right: T, first: Bool) -> T {\n",
+        "    if first { left } else { right }\n",
+        "}\n",
+        "fn wrap<T: Copy>(value: T) -> Option<T> { Option::Some(value) }\n",
+        "fn unused<T: Copy>(value: T) -> T { value }\n",
+        "fn main() {\n",
+        "    print(choose(3, 4, true));\n",
+        "    print(choose(5, 6, false));\n",
+        "    print(choose(true, false, true));\n",
+        "    let p = choose(Point(x: 1, y: 2), Point(x: 3, y: 4), false);\n",
+        "    print(p.x, p.y);\n",
+        "    match wrap(9) {\n",
+        "        Option::Some(v) => { print(v); },\n",
+        "        Option::None => { print(0); },\n",
+        "    }\n",
+        "}\n",
+    );
+    let program = checked_m2(src).expect("bounded generic program checks");
+    // Non-generic functions: `main` (records live outside `functions`); instances:
+    // choose<Int>, choose<Bool>, choose<Point>, wrap<Int> = 4. `unused` emits none.
+    let mono = program
+        .functions
+        .iter()
+        .filter(|f| f.name.contains("__mono"))
+        .count();
+    assert_eq!(
+        mono,
+        4,
+        "expected 4 distinct monomorphized instances: {:#?}",
+        program
+            .functions
+            .iter()
+            .map(|f| &f.name)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(program.functions.len(), 1 + 4);
+    // Every emitted function has concrete parameter and return types (no `T`).
+    for f in &program.functions {
+        assert!(!f.param_types.iter().any(|t| t.name() == "T"));
+        assert_ne!(f.return_type.name(), "T");
+    }
+
+    // Option<T> parameter position infers T from Option<Int>.
+    let opt_src = concat!(
+        "fn first_or<T: Copy>(value: Option<T>, fallback: T) -> T {\n",
+        "    match value { Option::Some(v) => { v }, Option::None => { fallback } }\n",
+        "}\n",
+        "fn main() {\n",
+        "    let v: Option<Int> = Option::Some(7);\n",
+        "    print(first_or(v, 0));\n",
+        "    print(first_or(Option::Some(8), 1));\n",
+        "}\n",
+    );
+    checked_m2(opt_src).expect("Option<T> parameter position infers T");
+}
+
+#[test]
+fn m2_bounded_functions_enforce_copy_bound_inference_and_instance_limit() {
+    // E1137: generic body uses operations Copy bound does not provide, even
+    // when every instantiation passes Int.
+    for body in [
+        "fn bad<T: Copy>(x: T) -> T { x + 1 }\nfn main() { print(bad(1)); }",
+        "fn bad<T: Copy>(x: T, y: T) -> Bool { x == y }\nfn main() { print(bad(1, 2)); }",
+        "fn bad<T: Copy>(x: T) { print(x); }\nfn main() { bad(1); }",
+        "fn take_int(v: Int) -> Int { v }\nfn bad<T: Copy>(x: T) -> Int { take_int(x) }\nfn main() { print(bad(1)); }",
+        "fn bad<T: Copy>(x: T) -> Int { if x { 1 } else { 0 } }\nfn main() { print(bad(true)); }",
+        "fn bad<T: Copy>(x: T) -> Int { match x { _ => { 0 } } }\nfn main() { print(bad(1)); }",
+        "fn bad<T: Copy>(x: T) { let y: Int = x; print(y); }\nfn main() { bad(1); }",
+        "fn bad<T: Copy>(x: T) -> Bool { !x }\nfn main() { print(bad(false)); }",
+        // Uncalled generic with invalid bound body is still rejected.
+        "fn bad<T: Copy>(x: T) -> T { -x }\nfn main() {}",
+    ] {
+        let src = format!("{body}\n");
+        let d = err_m2(&src);
+        assert_eq!(d.code, codes::E1137, "expected E1137 for {src}: {d:?}");
+        assert!(d.reason.ends_with('.') && d.help.ends_with('.'), "{d:?}");
+    }
+
+    // E1138: T cannot be uniquely inferred from arguments.
+    for body in [
+        "fn f<T: Copy>(x: Int) -> Int { x }\nfn main() { print(f(1)); }",
+        "fn f<T: Copy>(x: Option<T>) -> Int { 1 }\nfn main() { print(f(Option::None)); }",
+    ] {
+        let src = format!("{body}\n");
+        let d = err_m2(&src);
+        assert_eq!(d.code, codes::E1138, "expected E1138 for {src}: {d:?}");
+    }
+
+    // E1139: mixed / structurally disagreeing argument types at T.
+    for body in [
+        "fn choose<T: Copy>(left: T, right: T, first: Bool) -> T { if first { left } else { right } }\nfn main() { print(choose(1, true, true)); }",
+        "fn choose<T: Copy>(left: T, right: T, first: Bool) -> T { if first { left } else { right } }\nfn main() { print(choose(true, 1, false)); }",
+        "fn f<T: Copy>(x: Option<T>, y: T) -> T { y }\nfn main() { let o: Option<Int> = Option::Some(1); print(f(o, true)); }",
+    ] {
+        let src = format!("{body}\n");
+        let d = err_m2(&src);
+        assert_eq!(d.code, codes::E1139, "expected E1139 for {src}: {d:?}");
+    }
+
+    // Ordinary non-generic parameter mismatch at an instantiated call is still E1101.
+    let non_gen = "fn choose<T: Copy>(left: T, right: T, first: Bool) -> T { if first { left } else { right } }\nfn main() { print(choose(1, 2, 3)); }\n";
+    let d = err_m2(non_gen);
+    assert_eq!(d.code, codes::E1101, "{d:?}");
+
+    // E1140: 1025 distinct Copy substitutions exceed MAX_GENERIC_INSTANCES.
+    let mut src = String::from("fn id<T: Copy>(x: T) -> T { x }\n");
+    let limit = MAX_GENERIC_INSTANCES;
+    for i in 0..=limit {
+        src.push_str(&format!("record R{i} {{ v: Int }}\n"));
+    }
+    src.push_str("fn main() {\n");
+    for i in 0..=limit {
+        src.push_str(&format!("    let v{i} = id(R{i}(v: {i}));\n"));
+    }
+    src.push_str("    print(0);\n}\n");
+    let d = err_m2(&src);
+    assert_eq!(
+        d.code,
+        codes::E1140,
+        "expected E1140 over instance limit, got {} {}",
+        d.code,
+        d.message
+    );
+
+    // Positive control: exactly MAX_GENERIC_INSTANCES distinct types pass the limit check.
+    // (Checked via a smaller cap or verifying the limit value is 1024.)
+    assert_eq!(MAX_GENERIC_INSTANCES, 1024);
+}

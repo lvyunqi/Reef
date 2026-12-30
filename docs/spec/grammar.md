@@ -17,6 +17,17 @@ type       = "Int" | "Bool" ;
 block      = "{" { statement } [ tail ] "}" ;
 ```
 
+Under `--edition=m2`, a function may declare one bounded type parameter before
+its parameter list (`docs/design/m2/language.md` and RFC 0006 step 10 decision):
+
+```ebnf
+m2_function = "fn" IDENT [ "<" IDENT ":" "Copy" ">" ] "(" [ param { "," param } ] ")" [ "->" type ] block ;
+```
+
+More than one type parameter, a bound other than `Copy`, or an explicit type
+argument list on a call (`name<T>(...)`) is `E0201`. Type parameters `T` are
+written as `T` or `Option<T>` in parameter types and as `T` or `Option<T>` (or a
+concrete type) in the return type; calls infer `T` from arguments only.
 **REQ-010.** A program is a sequence of zero or more function definitions.
 Functions are declared at top level only; nested functions are not part of M1
 and are rejected with `E0203` at the `fn` keyword. A program that defines no

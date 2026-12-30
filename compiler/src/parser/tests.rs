@@ -5862,3 +5862,51 @@ fn m2_field_and_propagate_spans_cover_last_token() {
     let x_pos = src.rfind("?.x").expect("contains ?.x") + 2;
     assert_eq!(d_init.span.end, x_pos + 1, "span ends after field name `x`");
 }
+
+#[test]
+fn m2_edition_parses_copy_bounded_generic_functions() {
+    let src = concat!(
+        "fn choose<T: Copy>(left: T, right: T, first: Bool) -> T { if first { left } else { right } }\n",
+        "fn wrap<T: Copy>(v: Option<T>) -> Option<T> { v }\n",
+        "fn concrete(a: Int) -> Int { a }\n",
+        "fn main() {}\n",
+    );
+    let program = parse_m2(src).expect("generic functions parse under M2");
+    assert_eq!(program.functions.len(), 4);
+    let choose = &program.functions[0];
+    let tp = choose
+        .type_param
+        .as_ref()
+        .expect("choose has a type parameter");
+    assert_eq!(tp.name, "T");
+    assert_eq!(choose.params.len(), 3);
+    assert!(matches!(choose.params[0].ty, Type::Record(name, _) if name == "T"));
+    assert!(matches!(choose.params[1].ty, Type::Record(name, _) if name == "T"));
+    assert_eq!(choose.params[2].ty, Type::Bool);
+    assert!(matches!(choose.return_type, Some(Type::Record(name, _)) if name == "T"));
+
+    let wrap = &program.functions[1];
+    assert_eq!(wrap.type_param.as_ref().map(|p| p.name.as_str()), Some("T"));
+    assert!(matches!(wrap.params[0].ty, Type::Option(_, _)));
+
+    assert!(program.functions[2].type_param.is_none());
+    assert!(program.functions[3].type_param.is_none());
+
+    // M1 keeps `<` after a function name invalid with E0201.
+    let m1 = parse_err("fn choose<T: Copy>(left: T) -> T { left }\nfn main() {}");
+    assert_eq!(m1.code, codes::E0201);
+}
+
+#[test]
+fn m2_generic_function_syntax_rejects_bad_bounds_and_arity() {
+    for src in [
+        "fn f<T: Copy, U: Copy>(a: T, b: U) {}\nfn main() {}",
+        "fn f<T: Clone>(a: T) {}\nfn main() {}",
+        "fn f<T>(a: T) {}\nfn main() {}",
+        "fn f<>(a: Int) {}\nfn main() {}",
+        "fn f<T: Copy U: Copy>(a: T) {}\nfn main() {}",
+    ] {
+        let d = parse_m2(src).expect_err("invalid generic syntax is rejected");
+        assert_eq!(d.code, codes::E0201, "for {src}: {d:?}");
+    }
+}

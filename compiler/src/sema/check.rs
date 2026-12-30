@@ -56,6 +56,8 @@ use declaration_diagnostic::{
     shadowed_parameter, too_many_parameters,
 };
 
+mod generic;
+pub use generic::MAX_GENERIC_INSTANCES;
 mod record;
 pub use record::{MAX_INLINE_BYTES, MAX_RECORD_FIELDS, MAX_VARIANT_CASES};
 use record::{RecordTable, build_records};
@@ -99,6 +101,10 @@ pub fn check_with_edition(
     program: &ast::Program,
     edition: Edition,
 ) -> Result<hir::Program, Diagnostic> {
+    if edition == Edition::M2 && program.functions.iter().any(|f| f.type_param.is_some()) {
+        let expanded = generic::expand_and_precheck(program, edition)?;
+        return check_with_edition(&expanded, edition);
+    }
     let mut names: HashMap<String, usize> = HashMap::new();
     for (index, function) in program.functions.iter().enumerate() {
         if function.name == "print" {

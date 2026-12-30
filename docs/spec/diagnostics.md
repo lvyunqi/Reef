@@ -364,7 +364,7 @@ introduced.
 ## Registry
 
 Codes in use in the M1 specification; `E0206`, `E1009` to `E1021`,
-`E1108`, `E1112` to `E1136` are reachable only by the M2 edition (`E1108`
+`E1108`, `E1112` to `E1140` are reachable only by the M2 edition (`E1108`
 remains unreachable in M1 because no M1 expression has a non-unit type other
 than `Int` or `Bool`):
 
@@ -438,10 +438,15 @@ than `Int` or `Bool`):
 | `E1134` | Postfix `?` propagates an operand whose `Result` error type differs from the enclosing function's `Result` error type; the message names both error types (M2 edition only; RFC 0006 step 08 decision) | The `?` token |
 | `E1135` | A `Result::Ok` or `Result::Err` constructor has no expected `Result<T, E>` return or tail type from which to infer its type arguments (M2 edition only; RFC 0006 step 08 decision) | The constructor's first token |
 | `E1136` | A `Result<T, E>` type argument is invalid: `T` is unit, a `Result` or not storable, or `E` is not a user-declared closed variant (M2 edition only; RFC 0006 step 08 decision) | The offending type argument token |
+| `E1137` | A `Copy` bound is violated: a type argument is not `Copy` (for example `Result` or `()`), or a generic body applies an operator, `?`, `print`, `if`/`while` condition, `match` scrutinee or concrete non-`T` position to a `T` value (M2 edition only; RFC 0006 step 10 decision) | The `?`, `print` keyword or operator token (the generic call argument for a non-`Copy` substitution) |
+| `E1138` | A generic call cannot uniquely infer its type parameter from argument positions (M2 edition only; RFC 0006 step 10 decision) | The generic call or the argument whose type cannot supply a unique substitution |
+| `E1139` | A generic call's arguments disagree on the concrete substitution or `Option` shape of a type parameter (M2 edition only; RFC 0006 step 10 decision) | The conflicting argument expression |
+| `E1140` | Generic monomorphization exceeds `MAX_GENERIC_INSTANCES` (1024) distinct instances in one program (M2 edition only; RFC 0006 step 10 decision) | The generic call that requests the 1025th distinct instance |
 
-Codes `E0106` to `E0199`, `E0207` to `E0999`, `E1022` to `E1099` and
-`E1137` to `E9999` are unassigned in M1 and reserved for future errors.
-`E0206`, `E1009` to `E1021` and `E1112` to `E1136` are used only under
+Codes `E0106` to `E0199`, `E0207` to `E0999` and `E1022` to `E1099` are
+unassigned in M1 and reserved for future errors; `E1141` to `E9999` are also
+unassigned.
+`E0206`, `E1009` to `E1021` and `E1112` to `E1140` are used only under
 `--edition=m2`, and `E1108` becomes reachable there for record and variant values.
 Under that edition the `E1106` help for an assignment to a
 parameter also differs, naming an independent mutable local with a fresh
@@ -676,6 +681,23 @@ runtime `?` evaluates its operand once: `Ok(v)` yields `v`, while `Err(e)`
 copies `e` into the enclosing function's `Result` return buffer with tag 1
 and returns early without evaluating later statements. Under `--edition=m1`,
 `?` remains `E0101` and `Result` an ordinary identifier.
+
+Under `--edition=m2` (RFC 0006 step 10 decision, accepted 2026-12-30), a
+function may declare one `Copy`-bounded type parameter as
+`fn name<T: Copy>(...) [-> type] { ... }` (`<T, U>`, a bound other than `Copy`
+or explicit type arguments on a call are `E0201` by the parser). Type
+parameter positions accept `T` and `Option<T>` and infer `T` by structural
+agreement across arguments only (never from the return position). `Copy`
+guarantees value copy only: `Result`/`()` substitutions and generic-body uses
+of `T` in arithmetic, comparison, equality, boolean logic, unary operators,
+`print`, `?`, `if`/`while` conditions, `match` scrutinees or concrete non-`T`
+positions report `E1137`. Uninferable `T` is `E1138`; conflicting `T` types
+or `Option` shapes across arguments are `E1139`. Generic bodies are checked
+against `Copy` once, then each reachable `(function, T)` pair is
+monomorphized into its own concrete function (repeated calls reuse it,
+unused generic functions emit none) and checked by the ordinary rules.
+Exceeding 1024 distinct instances is `E1140`. Under `--edition=m1`, `<` after
+a function name is `E0201`.
 
 **REQ-090.** In text output, a path that contains a backslash, a line feed
 (U+000A), or a carriage return (U+000D) is written with those characters as

@@ -201,9 +201,21 @@ diagnostic_codes! {
     /// A `Result::Ok` or `Result::Err` constructor cannot infer its
     /// `Result<T, E>` type from an expected return or tail type (M2 edition).
     E1135,
-    /// A `Result<T, E>` type argument is invalid: `T` is unit or `Result`,
+    /// `Result` type argument is invalid: `T` is unit or `Result`,
     /// or `E` is not a user-declared closed variant (M2 edition).
     E1136,
+    /// A type parameter substitution or generic body operation violates the
+    /// `Copy` bound (M2 edition).
+    E1137,
+    /// A generic call cannot uniquely infer its type parameter from its
+    /// arguments (M2 edition).
+    E1138,
+    /// A generic call's arguments disagree on the concrete type substitution
+    /// or parameter shape for a type parameter (M2 edition).
+    E1139,
+    /// Generic monomorphization exceeds `MAX_GENERIC_INSTANCES` (1024)
+    /// distinct instances in one program (M2 edition).
+    E1140,
 }
 
 /// A one-based source location. Line and column count Unicode scalar values.

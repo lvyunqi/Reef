@@ -4358,3 +4358,59 @@ fn m2_error_translation_uses_explicit_match() {
     let run = run_program(&dir.join("prog"));
     assert_ran(&run, 0, "Ok(7)\nErr(Missing)\n");
 }
+
+// Step 10 (bounded `Copy` functions): generic `choose<T: Copy>` matches its two
+// concrete hand-written counterparts on the same calls, monomorphizes records
+// and Bool/Int scalars, and runs natively under --edition=m2.
+#[test]
+fn m2_bounded_choose_matches_concrete_functions_through_aot() {
+    require_linux!();
+    let dir = TempDir::new("m2-bounded-choose-aot");
+    let source = concat!(
+        "record Pair { left: Int, right: Int }\n",
+        "fn choose<T: Copy>(left: T, right: T, first: Bool) -> T {\n",
+        "    if first { left } else { right }\n",
+        "}\n",
+        "fn choose_int(left: Int, right: Int, first: Bool) -> Int {\n",
+        "    if first { left } else { right }\n",
+        "}\n",
+        "fn choose_bool(left: Bool, right: Bool, first: Bool) -> Bool {\n",
+        "    if first { left } else { right }\n",
+        "}\n",
+        "fn unused<T: Copy>(x: T) -> T { x }\n",
+        "fn show(flag: Bool) {\n",
+        "    let g = choose(11, 22, flag);\n",
+        "    let c = choose_int(11, 22, flag);\n",
+        "    if g == c { print(\"same-int:\", g); } else { print(\"DIFF\"); }\n",
+        "    let gb = choose(true, false, flag);\n",
+        "    let cb = choose_bool(true, false, flag);\n",
+        "    if gb == cb { print(\"same-bool:\", gb); } else { print(\"DIFF-B\"); }\n",
+        "}\n",
+        "fn main() {\n",
+        "    show(true);\n",
+        "    show(false);\n",
+        "    let p = choose(Pair(left: 7, right: 8), Pair(left: 9, right: 10), false);\n",
+        "    print(p.left, p.right);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "bounded.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "prog"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    assert_eq!(built.err(), "");
+    let run = run_program(&dir.join("prog"));
+    assert_ran(
+        &run,
+        0,
+        "same-int:11\nsame-bool:true\nsame-int:22\nsame-bool:false\n910\n",
+    );
+
+    // M1 rejects generic function syntax unchanged.
+    let m1_input = write_source(
+        &dir,
+        "bounded_m1.rf",
+        "fn choose<T: Copy>(left: T, right: T) -> T { left }\nfn main() { choose(1, 2); }\n",
+    );
+    let m1 = reef(&dir, &["build", &m1_input, "--edition=m1", "-o", "m1.out"]);
+    assert_eq!(m1.status, 1, "M1 must reject generic syntax");
+    assert!(m1.err().contains("error[E0201]"), "{}", m1.err());
+}
