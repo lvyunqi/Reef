@@ -17,7 +17,7 @@ pub fn intern(name: &str) -> &'static str {
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if let Some(existing) = names.get(name) {
-        return *existing;
+        return existing;
     }
     let leaked: &'static str = Box::leak(name.to_string().into_boxed_str());
     names.insert(leaked);

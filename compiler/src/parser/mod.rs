@@ -1435,7 +1435,7 @@ impl Parser<'_> {
                 Type::Int => "0".to_string(),
                 Type::Bool => "false".to_string(),
                 Type::Record(field_record, _) => {
-                    match self.record_sample(*field_record, visiting, budget) {
+                    match self.record_sample(field_record, visiting, budget) {
                         Some(value) => value,
                         None => {
                             visiting.pop();
