@@ -1,13 +1,7 @@
 {
   "file_line_threshold": 2000,
   "large_files": {
-    "link.rs": 2618,
-    "parser/eof.rs": 2087,
     "sema/check/name_diagnostic.rs": 2109
   },
-  "allowed_long_functions": {
-    "link.rs::check_linked_rejects_a_truncated_or_invalid_elf_header": 181,
-    "link.rs::check_linked_rejects_an_entry_point_outside_an_executable_segment": 102,
-    "link.rs::check_linked_requires_a_nul_terminated_interpreter_path": 110
-  }
+  "allowed_long_functions": {}
 }
