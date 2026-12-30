@@ -119,3 +119,11 @@ against `scripts/complexity-ratchet.json`:
   functions may only shrink. Adding a long function, including a `#[test]`
   function outside `compiler/src/tests.rs` or `tests/` directories, fails
   CI; extract helpers instead.
+
+## Current status
+
+After the module splits (PRs #561, #563, #564, #565, #566 and this slice),
+`large_files` and `allowed_long_functions` are both `{}`. Every file scanned
+by `measure_complexity.py` is below 2,000 lines and every function in it is
+below 100 lines. The CI ratchet still runs against this zero-tolerance
+baseline, so a new 2,000-line file or 100-line function fails `repo-checks`.
