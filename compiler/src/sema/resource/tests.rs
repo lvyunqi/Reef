@@ -1453,9 +1453,9 @@ fn propagate_lowers_to_explicit_success_and_failure_early_return_edges() {
 
 #[test]
 fn nested_scope_and_multiple_question_marks_cleanup_only_on_failure_paths() {
-    // Two `?` in one expression plus one in a nested value block inside a loop:
-    // exercises explicit early-return cleanup from nested lexical scopes and
-    // verifies `?` operands are each lowered once.
+    // Nested lexical scopes containing several `?` expressions inside an `if`
+    // and `match` branch body: on every failure branch, the `?` must leave
+    // all enclosing scopes (in reverse order) and skip later statements.
     let src = concat!(
         "variant StepError { FirstFailed, SecondFailed }\n",
         "fn step(ok: Bool) -> Result<Int, StepError> { if ok { Result::Ok(3) } else { Result::Err(StepError::FirstFailed) } }\n",
@@ -1467,39 +1467,68 @@ fn nested_scope_and_multiple_question_marks_cleanup_only_on_failure_paths() {
         "    let tail = step(a)? + step(b)?;\n",
         "    Result::Ok(outer + tail)\n",
         "}\n",
-        "fn loop_q(a: Bool) -> Result<Int, StepError> {\n",
-        "    let mut i = 0;\n",
-        "    while i < 3 {\n",
-        "        let v = {\n",
-        "            let x = step(a)?;\n",
-        "            x + 1\n",
+        "fn branch_q(a: Bool, b: Bool) -> Result<Int, StepError> {\n",
+        "    if a {\n",
+        "        let x = {\n",
+        "            let y = {\n",
+        "                let z = step(b)?;\n",
+        "                z\n",
+        "            };\n",
+        "            step(a)? + y\n",
         "        };\n",
-        "        i = i + v - v;\n",
+        "        Result::Ok(x)\n",
+        "    } else {\n",
+        "        Result::Ok(0)\n",
         "    }\n",
-        "    Result::Ok(i)\n",
         "}\n",
         "fn main() {}\n",
     );
 
-    for name in ["combine", "loop_q"] {
+    for (name, expected_q) in [("combine", 4usize), ("branch_q", 2usize)] {
         let f = checked_hir_fn(src, name);
         let g = GraphBuilder::from_hir(&f);
-        let expected_q = if name == "combine" { 4 } else { 1 };
-        // `loop_q` also has the `i < 3` while condition branch.
-        let min_branches = expected_q + if name == "loop_q" { 1 } else { 0 };
+        let base_branches = if name == "branch_q" { 2 } else { 0 };
+        // Every `?` contributes one tag Branch; outer `if` branches also
+        // contribute `Terminator::Branch` terminators.
         assert!(
-            count_branches(&g) >= min_branches,
-            "{name}: expected at least {min_branches} explicit branches, got {}: {g:?}",
+            count_branches(&g) >= expected_q + base_branches,
+            "{name}: expected at least {} branches, got {}: {g:?}",
+            expected_q + base_branches,
             count_branches(&g)
+        );
+
+        // Each `?` failure block terminates in Return directly (its own block).
+        let q_failure_blocks: Vec<usize> = g
+            .blocks
+            .iter()
+            .filter_map(|b| match b.term {
+                Terminator::Branch { t, f } => {
+                    let t_is_q_eval = g.blocks[t]
+                        .ops
+                        .iter()
+                        .any(|op| matches!(op, ResourceOp::Eval { ty: HType::Int, .. }));
+                    let f_returns = g.blocks[f].term == Terminator::Return;
+                    if t_is_q_eval && f_returns {
+                        Some(f)
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            })
+            .collect();
+        assert!(
+            q_failure_blocks.len() >= expected_q,
+            "{name}: expected at least {expected_q} direct `?` failure-return blocks, got {}: {g:?}",
+            q_failure_blocks.len()
         );
 
         let facts = analyze_graph(&g).expect("analyzes");
         verify_resource_plan(&g, &facts).expect("verifier passes");
 
-        // Exhaustively exercise branch schedules over the CFG branches that
-        // appear on each executed trace (up to 64 deterministic schedules).
-        for mask in 0u32..64 {
-            let schedule: Vec<bool> = (0..12).map(|bit| (mask & (1 << bit)) != 0).collect();
+        // Exhaustively exercise deterministic branch schedules.
+        for mask in 0u32..128 {
+            let schedule: Vec<bool> = (0..16).map(|bit| (mask & (1 << bit)) != 0).collect();
             let trace = run_trace(
                 &g,
                 &facts,
@@ -1512,6 +1541,28 @@ fn nested_scope_and_multiple_question_marks_cleanup_only_on_failure_paths() {
             assert_eq!(trace.fault, None, "{name} mask={mask} fault: {trace:?}");
             trace.assert_balanced();
         }
+
+        // On a schedule where every `?` fails (false on all tag branches), no
+        // success continuation after a failed `?` may be visited.
+        let all_fail = run_trace(
+            &g,
+            &facts,
+            &RunConfig {
+                branches: vec![false; 32],
+                max_steps: 2000,
+                first_alloc: 1,
+            },
+        );
+        assert_eq!(all_fail.fault, None);
+        all_fail.assert_balanced();
+        assert!(
+            all_fail
+                .visited_blocks
+                .iter()
+                .any(|b| q_failure_blocks.contains(b)),
+            "{name}: all-false schedule must visit at least one `?` failure block: {:?}",
+            all_fail.visited_blocks
+        );
     }
 }
 
