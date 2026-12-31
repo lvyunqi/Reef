@@ -46,6 +46,10 @@ use name_diagnostic::{
 
 mod checker;
 #[cfg(test)]
+pub(crate) use checker::plain_bridge::{
+    plain_bridge_constructions, reset_plain_bridge_constructions,
+};
+#[cfg(test)]
 pub(crate) use checker::{reset_scope_visits, scope_visits};
 mod flow;
 use flow::{BodySummary, block_completes, body_summary, collect_names, expr_completes};

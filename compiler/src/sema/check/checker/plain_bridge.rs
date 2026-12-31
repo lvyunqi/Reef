@@ -11,6 +11,21 @@
 
 use super::*;
 
+#[cfg(test)]
+std::thread_local! {
+    static PLAIN_BRIDGE_CONSTRUCTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_plain_bridge_constructions() {
+    PLAIN_BRIDGE_CONSTRUCTIONS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn plain_bridge_constructions() -> usize {
+    PLAIN_BRIDGE_CONSTRUCTIONS.with(|c| c.get())
+}
+
 /// One visible local binding supplied to the bridge.
 #[derive(Clone, Copy)]
 pub(in crate::sema::check) struct BridgeLocal {
@@ -26,6 +41,8 @@ pub(in crate::sema::check) struct BridgeContext<'a> {
     pub(in crate::sema::check) records: &'a RecordTable,
     pub(in crate::sema::check) function: &'a ast::Function,
     pub(in crate::sema::check) return_type: HType,
+    /// Precomputed summary of `function.body` (owned by the template pass).
+    pub(in crate::sema::check) body_summary: BodySummary,
 }
 
 pub(in crate::sema::check) struct PlainBridge<'a> {
@@ -38,9 +55,10 @@ impl<'a> PlainBridge<'a> {
         local_scopes: &[HashMap<String, BridgeLocal>],
         loop_depth: usize,
     ) -> Self {
-        let summary = body_summary(&ctx.function.body, &ctx.function.name);
+        #[cfg(test)]
+        PLAIN_BRIDGE_CONSTRUCTIONS.with(|c| c.set(c.get() + 1));
         let body_cell = std::cell::OnceCell::new();
-        let _ = body_cell.set(summary);
+        let _ = body_cell.set(ctx.body_summary);
         let mut scopes: Vec<HashMap<String, Binding>> = Vec::new();
         let mut next_slot = 0u32;
         for scope in local_scopes {
@@ -84,6 +102,56 @@ impl<'a> PlainBridge<'a> {
             result_outer_loc: ctx.function.body.location,
         };
         Self { checker }
+    }
+
+    /// Prepares this cached bridge to receive a fresh set of visible scopes
+    /// in place: reuses allocated `HashMap` buckets, resets slot counters,
+    /// `loop_depth`, `return_type` and recorded uses, and never re-scans the
+    /// function body.
+    pub(in crate::sema::check) fn begin_scope_sync(
+        &mut self,
+        scope_count: usize,
+        loop_depth: usize,
+        return_type: HType,
+    ) {
+        let count = scope_count.max(1);
+        self.checker.scopes.truncate(count);
+        while self.checker.scopes.len() < count {
+            self.checker.scopes.push(HashMap::new());
+        }
+        for map in &mut self.checker.scopes {
+            map.clear();
+        }
+        self.checker.next_slot = 0;
+        self.checker.next_binding = 0;
+        self.checker.loop_depth = loop_depth as u32;
+        self.checker.return_type = return_type;
+        self.checker.uses.clear();
+    }
+
+    /// Inserts one visible binding into scope `scope_idx` during a
+    /// `begin_scope_sync` pass, assigning fresh non-colliding slot/binding ids.
+    pub(in crate::sema::check) fn push_synced_local(
+        &mut self,
+        scope_idx: usize,
+        name: &str,
+        local: BridgeLocal,
+    ) {
+        let slot = self.checker.next_slot;
+        self.checker.next_slot += 1;
+        self.checker.next_binding = self.checker.next_slot;
+        if let Some(map) = self.checker.scopes.get_mut(scope_idx) {
+            map.insert(
+                name.to_string(),
+                Binding {
+                    ty: local.ty,
+                    slot,
+                    id: hir::BindingId(slot),
+                    mutable: local.mutable,
+                    parameter: local.parameter,
+                },
+            );
+        }
     }
 
     pub(in crate::sema::check) fn statement(&mut self, stmt: &ast::Stmt) -> Result<(), Diagnostic> {

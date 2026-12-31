@@ -519,17 +519,24 @@ fn eat_int(v: Int) -> Int { v }
         ),
     ];
 
+    // Every candidate below is a LEGAL `Copy`-bounded template by
+    // construction: definition-site checking must accept all of them (never
+    // silently `continue` on rejection, which would hide over-rejection bugs),
+    // and each accepted template must instantiate under every `Copy` type.
     let mut soundness_bugs: Vec<String> = Vec::new();
+    let mut rejected_templates: Vec<String> = Vec::new();
     let mut accepted = 0usize;
     for (ret_ty, body) in &cases_clean {
-        // Return-type T has `-> T` etc.; construct function.
         let gen_src = format!(
             "{prelude}\nfn gen<T: Copy>(t: T, o: Option<T>, b: Bool) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n"
         );
-        let Ok(_) = checked(&gen_src) else {
-            // Rejected at definition site: fine for a bounded template slice.
+        if let Err(d) = checked(&gen_src) {
+            rejected_templates.push(format!(
+                "LEGAL TEMPLATE REJECTED rt={ret_ty} body={body:?}: {} at L{}:{}: {} | help={}",
+                d.code, d.location.line, d.location.column, d.message, d.help
+            ));
             continue;
-        };
+        }
         accepted += 1;
         for (ty_name, t_lit, o_lit) in subs {
             // Instantiate by calling gen and matching result if Option-like, or consuming in a match / discarding safely.
@@ -550,6 +557,13 @@ fn eat_int(v: Int) -> Int { v }
             }
         }
     }
+    assert_eq!(
+        accepted,
+        cases_clean.len(),
+        "{} legal templates were wrongly rejected at definition:\n{}",
+        rejected_templates.len(),
+        rejected_templates.join("\n")
+    );
     assert!(
         soundness_bugs.is_empty(),
         "Found {} precheck soundness bugs (out of {} accepted templates x 5 T types = {} instantiations):\n{}",
@@ -583,10 +597,9 @@ fn first_of<A: Copy>(a: A, b: Int) -> A { a }
         (" -> Option<T>", "wrap(t)"),
         (" -> Option<T>", "id(Option::Some(t))"),
         (" -> Option<Option<T>>", "wrap(o)"),
-        (" -> T", "first_of(t, { t; 1 })"),
+        (" -> T", "first_of(t, { discard t; 1 })"),
         (" -> T", "first_of(t, if b { 1 } else { 2 })"),
         (" -> T", "first_of(t, eat_int_inner())"),
-        (" -> T", "first_of(o, 1)"),
         (" -> T", "id(if b { t } else { return t; })"),
         (" -> T", "let z: T = { let y: T = t; y }; id(z)"),
         (
@@ -602,7 +615,6 @@ fn first_of<A: Copy>(a: A, b: Int) -> A { a }
             "unopt(match b { true => { o }, false => { wrap(t) } }, t)",
         ),
         (" -> Option<T>", "Option::Some(id(t))"),
-        (" -> Option<T>", "Option::Some(Option::None)"),
     ];
     let subs = [
         ("Int", "7", "Option::Some(8)"),
@@ -623,7 +635,12 @@ fn first_of<A: Copy>(a: A, b: Int) -> A { a }
             "Option::Some(Option::Some(Option::Some(6)))",
         ),
     ];
+    // Split explicitly by legality: this list contains ONLY legal
+    // templates (every `first_of` / `unopt` / `id` call is type-consistent
+    // for all `T: Copy`), so zero rejections are allowed at definition site.
+    // Illegal-definition expectations live in dedicated `err` assertions.
     let mut soundness_bugs: Vec<String> = Vec::new();
+    let mut rejected_legal: Vec<String> = Vec::new();
     let mut rejected_count = 0usize;
     let mut accepted_count = 0usize;
     for (ret_ty, body) in bodies {
@@ -631,8 +648,12 @@ fn first_of<A: Copy>(a: A, b: Int) -> A { a }
         let gen_src = format!(
             "{prelude}\nfn gen<T: Copy>(t: T, o: Option<T>, b: Bool){ret_ty} {{ {body_fixed} }}\nfn main() {{}}\n"
         );
-        if checked(&gen_src).is_err() {
+        if let Err(d) = checked(&gen_src) {
             rejected_count += 1;
+            rejected_legal.push(format!(
+                "LEGAL TEMPLATE REJECTED rt={ret_ty} body={body_fixed:?}: {}: {} | help={}",
+                d.code, d.message, d.help
+            ));
             continue;
         }
         accepted_count += 1;
@@ -648,6 +669,12 @@ fn first_of<A: Copy>(a: A, b: Int) -> A { a }
             }
         }
     }
+    assert_eq!(
+        rejected_count,
+        0,
+        "legal templates wrongly rejected at definition ({accepted_count} accepted):\n{}",
+        rejected_legal.join("\n")
+    );
     assert!(
         soundness_bugs.is_empty(),
         "Found {} nested-T soundness bugs (rejected {rejected_count}, accepted {accepted_count}):\n{}",

@@ -2,70 +2,31 @@
 //!
 //! A position or expression is delegated to `PlainBridge` only when its
 //! evaluation never depends on the symbolic `T` (no reference to a local whose
-//! written/inferred type mentions `T`, and no call to a generic template) and
-//! its position's expected type is not `Context::SymbolicParam`. Everything
-//! else stays on the symbolic `Copy`-bound precheck path and is checked by the
-//! ordinary checker again after monomorphization.
+//! written/inferred type mentions `T`, and no call to a generic template).
+//! Symbolic bindings remain visible in the bridge's scopes with a placeholder
+//! layout solely to preserve parameter identity and shadowing rules (`E1009`);
+//! plain-safe expressions never read them. Outer type expectations that involve
+//! `T` (`Context::SymbolicParam`) never impose an `Int` placeholder on the
+//! expression's own type — `T` agreement is checked symbolically or after
+//! monomorphization.
 
 use super::super::checker::plain_bridge::{BridgeContext, BridgeLocal, PlainBridge};
 use super::*;
 
 impl<'a> Specializer<'a> {
-    fn bridge_local_scopes(&self, env: &Env, tp: &str) -> Vec<HashMap<String, BridgeLocal>> {
-        let mut scopes = Vec::with_capacity(env.len().max(1));
-        for scope in env {
-            let mut map = HashMap::new();
-            for (name, b) in scope {
-                if type_mentions_param(b.ty, tp) {
-                    continue;
-                }
-                let rt = resolve_type_pos(b.ty, self.records, self.functions, Edition::M2, false);
-                match rt {
-                    Ok(ht) if ht != HType::Unit && !is_result_type(ht) => {
-                        map.insert(
-                            name.clone(),
-                            BridgeLocal {
-                                ty: ht,
-                                mutable: b.mutable,
-                                parameter: b.parameter,
-                            },
-                        );
-                    }
-                    _ => {
-                        // Preserve binding existence/mutability for E1001/E1106 diagnostics
-                        // even when the concrete HType is Result/Unit placeholder.
-                        map.insert(
-                            name.clone(),
-                            BridgeLocal {
-                                ty: HType::Int,
-                                mutable: b.mutable,
-                                parameter: b.parameter,
-                            },
-                        );
-                    }
-                }
-            }
-            scopes.push(map);
-        }
-        if scopes.is_empty() {
-            scopes.push(HashMap::new());
-        }
-        scopes
-    }
-
     fn plain_bridge<'s>(
         &'s self,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
-    ) -> Option<PlainBridge<'s>> {
+    ) -> Option<std::cell::RefMut<'s, PlainBridge<'a>>> {
         let idx = self.current_template_idx.get()?;
         let function = &self.program.functions[idx];
         // The inner checker only ever sees subexpressions/statements that do
-        // not execute `return` (explicit `Stmt::Return` is excluded by
-        // `bridge_stmt`), so when the enclosing function returns `T` a
-        // placeholder `HType::Int` return type never leaks into a verdict.
+        // not execute `return` when `return_type` is a placeholder (guarded
+        // by `plain_expr_ok`), so an `HType::Int` placeholder never leaks
+        // into a return verdict.
         let return_type = match return_ty {
             None => HType::Unit,
             Some(rt) if !type_mentions_param(rt, tp) => {
@@ -73,15 +34,61 @@ impl<'a> Specializer<'a> {
             }
             Some(_) => HType::Int,
         };
-        let local_scopes = self.bridge_local_scopes(env, tp);
-        let ctx = BridgeContext {
-            program: self.program,
-            names: self.functions,
-            records: self.records,
-            function,
-            return_type,
+        let mut slot = self.cached_plain_bridge.borrow_mut();
+        let needs_new = match slot.as_ref() {
+            Some(cached) => cached.template_idx != idx || cached.return_type != return_type,
+            None => true,
         };
-        Some(PlainBridge::new(ctx, &local_scopes, loop_depth))
+        if needs_new {
+            let summary = self.current_template_body.borrow().unwrap_or_else(|| {
+                super::super::flow::body_summary(&function.body, &function.name)
+            });
+            let ctx = BridgeContext {
+                program: self.program,
+                names: self.functions,
+                records: self.records,
+                function,
+                return_type,
+                body_summary: summary,
+            };
+            *slot = Some(super::CachedPlainBridge {
+                template_idx: idx,
+                return_type,
+                bridge: PlainBridge::new(ctx, &[], loop_depth),
+            });
+        }
+        let cached = slot.as_mut().expect("cached plain bridge set");
+        cached
+            .bridge
+            .begin_scope_sync(env.len(), loop_depth, return_type);
+        for (scope_idx, scope) in env.iter().enumerate() {
+            for (name, b) in scope {
+                let ty = if type_mentions_param(b.ty, tp) {
+                    // Keep symbolic bindings in scope with their real
+                    // `parameter`/`mutable` flags so `let` shadowing (`E1009`)
+                    // and binding existence rules see them; plain-safe
+                    // expressions never read their values.
+                    HType::Int
+                } else {
+                    match resolve_type_pos(b.ty, self.records, self.functions, Edition::M2, false) {
+                        Ok(ht) if ht != HType::Unit && !is_result_type(ht) => ht,
+                        _ => HType::Int,
+                    }
+                };
+                cached.bridge.push_synced_local(
+                    scope_idx,
+                    name,
+                    BridgeLocal {
+                        ty,
+                        mutable: b.mutable,
+                        parameter: b.parameter,
+                    },
+                );
+            }
+        }
+        Some(std::cell::RefMut::map(slot, |c| {
+            &mut c.as_mut().expect("cached plain bridge").bridge
+        }))
     }
 
     /// Whether `expr` can be handed verbatim to `PlainBridge`: no generic
@@ -234,7 +241,92 @@ impl<'a> Specializer<'a> {
     }
 
     fn plain_expr_ok(&self, expr: &Expr, env: &Env, return_ty: Option<Type>, tp: &str) -> bool {
-        !tp.is_empty() && self.expr_plain_safe(expr, env, return_ty, tp)
+        if tp.is_empty() || !self.expr_plain_safe(expr, env, return_ty, tp) {
+            return false;
+        }
+        // When the enclosing return type involves `T`, the bridge's
+        // `return_type` is a placeholder `Int`: inner `return` operands or
+        // `?` propagation inside blocks must not be checked against that
+        // placeholder. Leave those expressions to the symbolic walker.
+        if return_ty.is_some_and(|rt| type_mentions_param(rt, tp))
+            && Self::expr_uses_return_or_propagate(expr)
+        {
+            return false;
+        }
+        true
+    }
+
+    fn expr_uses_return_or_propagate(expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Propagate { .. } => true,
+            ExprKind::Paren(inner) | ExprKind::Unary { operand: inner, .. } => {
+                Self::expr_uses_return_or_propagate(inner)
+            }
+            ExprKind::Binary { lhs, rhs, .. } => {
+                Self::expr_uses_return_or_propagate(lhs) || Self::expr_uses_return_or_propagate(rhs)
+            }
+            ExprKind::Print { args, .. } | ExprKind::Call { args, .. } => {
+                args.iter().any(Self::expr_uses_return_or_propagate)
+            }
+            ExprKind::Field { base, .. } => Self::expr_uses_return_or_propagate(base),
+            ExprKind::Case { value, .. } => value
+                .as_deref()
+                .is_some_and(Self::expr_uses_return_or_propagate),
+            ExprKind::Construct { fields, .. } => fields
+                .iter()
+                .any(|f| Self::expr_uses_return_or_propagate(&f.value)),
+            ExprKind::If {
+                branches,
+                else_block,
+            } => {
+                branches.iter().any(|(c, b)| {
+                    Self::expr_uses_return_or_propagate(c)
+                        || Self::block_uses_return_or_propagate(b)
+                }) || else_block
+                    .as_deref()
+                    .is_some_and(Self::block_uses_return_or_propagate)
+            }
+            ExprKind::Block(b) => Self::block_uses_return_or_propagate(b),
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
+                Self::expr_uses_return_or_propagate(scrutinee)
+                    || arms
+                        .iter()
+                        .any(|a| Self::block_uses_return_or_propagate(&a.body))
+            }
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => false,
+        }
+    }
+
+    fn block_uses_return_or_propagate(block: &ast::Block) -> bool {
+        block.statements.iter().any(|s| match s {
+            Stmt::Return { .. } => true,
+            Stmt::Let { init, .. }
+            | Stmt::Assign { value: init, .. }
+            | Stmt::Discard { expr: init, .. }
+            | Stmt::Expr { expr: init } => Self::expr_uses_return_or_propagate(init),
+            Stmt::If {
+                branches,
+                else_block,
+            } => {
+                branches.iter().any(|(c, b)| {
+                    Self::expr_uses_return_or_propagate(c)
+                        || Self::block_uses_return_or_propagate(b)
+                }) || else_block
+                    .as_ref()
+                    .is_some_and(Self::block_uses_return_or_propagate)
+            }
+            Stmt::While { cond, body } => {
+                Self::expr_uses_return_or_propagate(cond)
+                    || Self::block_uses_return_or_propagate(body)
+            }
+            Stmt::Loop { body } | Stmt::Block(body) => Self::block_uses_return_or_propagate(body),
+            Stmt::Break { .. } | Stmt::Continue { .. } => false,
+        }) || block
+            .tail
+            .as_ref()
+            .is_some_and(Self::expr_uses_return_or_propagate)
     }
 
     /// Delegates `(expr, ctx, rmode)` to the ordinary checker when the position
@@ -252,17 +344,7 @@ impl<'a> Specializer<'a> {
             return Ok(None);
         }
         if matches!(ctx, Context::SymbolicParam(_)) {
-            if matches!(expr.kind, ExprKind::Case { .. }) {
-                return Ok(None);
-            }
-            let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
-                return Ok(None);
-            };
-            if matches!(ctx, Context::SymbolicParam(rm) if rm == ResultUse::Discard) {
-                bridge.infer_with_use(expr, ctx, ResultUse::Discard, expr.location)?;
-            } else {
-                bridge.expected(expr, HType::Int)?;
-            }
+            self.bridge_symbolic_value(expr, env, return_ty, tp, loop_depth)?;
             return Ok(None);
         }
         let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
@@ -403,20 +485,7 @@ impl<'a> Specializer<'a> {
             ) {
                 return Ok(false);
             }
-            let Some(idx) = self.current_template_idx.get() else {
-                return Ok(false);
-            };
-            let local_scopes = self.bridge_local_scopes(env, tp);
-            let ctx = BridgeContext {
-                program: self.program,
-                names: self.functions,
-                records: self.records,
-                function: &self.program.functions[idx],
-                return_type: HType::Int,
-            };
-            let mut bridge = PlainBridge::new(ctx, &local_scopes, loop_depth);
-            bridge.expected(expr, HType::Int)?;
-            return Ok(true);
+            return self.bridge_symbolic_value(expr, env, return_ty, tp, loop_depth);
         }
         let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
             return Ok(false);
@@ -429,6 +498,50 @@ impl<'a> Specializer<'a> {
         }
         Ok(true)
     }
+    /// Checks inner concrete errors of a non-`T` expression in a symbolic
+    /// `T` position without imposing an `Int` placeholder on its type. Unit
+    /// values are always rejected (`E1105`); other concrete values (`Bool`,
+    /// records, variants, nested generic calls) pass inner validation and are
+    /// compared symbolically with `T` by `check_return_value_bound` (returns
+    /// `true` so the caller runs that check) or by instantiation.
+    fn bridge_symbolic_value(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<bool, Diagnostic> {
+        if !self.plain_expr_ok(expr, env, return_ty, tp)
+            || matches!(expr.kind, ExprKind::Case { .. })
+            || self.expr_has_result_case(expr)
+        {
+            return Ok(false);
+        }
+        let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
+            return Ok(false);
+        };
+        let checked =
+            bridge.infer_with_use(expr, Context::Value, ResultUse::Consume, expr.location)?;
+        if checked == HType::Unit
+            || self.tail_concrete_htype(expr, env, return_ty, tp) == Some(HType::Unit)
+        {
+            return Err(super::super::diagnostic::unit_where_value(expr.location));
+        }
+        Ok(true)
+    }
+
+    fn expr_has_result_case(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Case { qualifier, .. } => qualifier.as_deref() == Some("Result"),
+            ExprKind::Paren(inner) | ExprKind::Unary { operand: inner, .. } => {
+                self.expr_has_result_case(inner)
+            }
+            ExprKind::Propagate { operand, .. } => self.expr_has_result_case(operand),
+            _ => false,
+        }
+    }
+
     pub(super) fn bridge_block_discard_tail(
         &self,
         tail: &Expr,

@@ -5,7 +5,6 @@
 //! generic templates so symbolic `T` consistency matches instantiation.
 
 use super::super::diagnostic::{loop_control_outside_loop, non_bool_condition};
-use super::super::flow::body_summary;
 use super::branch::{PosSpec, is_branch_expr};
 use super::*;
 
@@ -94,7 +93,7 @@ impl<'a> Specializer<'a> {
             self.check_stmt_bound(stmt, &mut local, return_ty, tp, loop_depth)?;
         }
         if let Some(tail) = &block.tail {
-            let tail_reaches = body_summary(block, "").reaches_tail;
+            let tail_reaches = super::super::flow::body_summary(block, "").reaches_tail;
             if matches!(tail_mode, BlockTail::Function) && tail_reaches {
                 if self.bridge_return_or_tail(tail, &local, return_ty, tp, loop_depth, true)? {
                     self.check_return_value_bound(tail, &local, return_ty, tp)?;
@@ -114,16 +113,24 @@ impl<'a> Specializer<'a> {
                 }
                 BlockTail::Discard => Context::Discarded,
             };
-            let spec = PosSpec::from_context(ctx, tail.location);
+            let opt_inner = if matches!(tail_mode, BlockTail::Function) {
+                return_ty.and_then(|rt| self.option_inner_ast(rt, tp))
+            } else {
+                None
+            };
+            let spec = PosSpec::from_context(ctx, tail.location).with_opt_inner(opt_inner);
             if is_branch_expr(tail) {
                 self.check_branch_pos(tail, spec, &local, return_ty, tp, loop_depth)?;
+                if matches!(tail_mode, BlockTail::Function) {
+                    self.check_return_value_bound(tail, &local, return_ty, tp)?;
+                }
                 return Ok(());
             }
             if ctx == Context::Discarded {
                 return self
                     .check_discarded_tail_nonbranch(tail, &local, return_ty, tp, loop_depth);
             }
-            self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, ctx)?;
+            self.check_expr_bound_opt(tail, &local, return_ty, tp, loop_depth, (ctx, opt_inner))?;
             if matches!(tail_mode, BlockTail::Function) {
                 self.check_return_concrete_value(tail, &local, return_ty, tp, true)?;
                 self.check_return_value_bound(tail, &local, return_ty, tp)?;
@@ -191,6 +198,12 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
+        if let Stmt::Let { name, name_loc, .. } = stmt {
+            // Shadowing is a name-scope rule independent of types: check it
+            // before any bridge delegation so `T`-typed parameters and locals
+            // cannot be hidden from the ordinary checker.
+            self.check_binding_shadowing(env, name, *name_loc)?;
+        }
         if let Some(let_ty) = self.bridge_stmt(stmt, env, return_ty, tp, loop_depth)? {
             if let Stmt::Let { name, mutable, .. } = stmt
                 && let Some(top) = env.last_mut()
@@ -278,7 +291,6 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        self.check_binding_shadowing(env, name, *name_loc)?;
         if let Some(want) = ty
             && self.bridge_let_init(name, init, *want, (env, return_ty, tp, loop_depth))?
         {
@@ -288,7 +300,8 @@ impl<'a> Specializer<'a> {
             return Ok(());
         }
         let init_ctx = self.let_init_context(*ty, tp);
-        self.check_expr_bound(init, env, return_ty, tp, loop_depth, init_ctx)?;
+        let opt_inner = ty.and_then(|want| self.option_inner_ast(want, tp));
+        self.check_expr_bound_opt(init, env, return_ty, tp, loop_depth, (init_ctx, opt_inner))?;
         self.check_let_unit_init(init, *ty, env, return_ty, tp)?;
         let init_t = self.expr_type(init, env, return_ty, tp);
         if let Some(want) = ty
@@ -377,10 +390,19 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        let value_ctx = Self::env_get(env, name)
+        let target_ty = Self::env_get(env, name);
+        let value_ctx = target_ty
             .map(|target| self.expected_pos_context(target, tp, false))
             .unwrap_or(Context::Value);
-        self.check_expr_bound(value, env, return_ty, tp, loop_depth, value_ctx)?;
+        let opt_inner = target_ty.and_then(|target| self.option_inner_ast(target, tp));
+        self.check_expr_bound_opt(
+            value,
+            env,
+            return_ty,
+            tp,
+            loop_depth,
+            (value_ctx, opt_inner),
+        )?;
         let unit_ctx = Self::env_get(env, name)
             .and_then(|t| {
                 resolve_type_pos(t, self.records, self.functions, Edition::M2, false).ok()
@@ -413,6 +435,16 @@ impl<'a> Specializer<'a> {
             return Err(d);
         }
         if type_mentions_param(target, tp) && !self.mentions(value, env, return_ty, tp) {
+            // `Option::None` (or `Option::Some` of a context-dependent value)
+            // whose inner type is not independently known takes its element
+            // type from the target `Option<...>`; never substitute `Int` for an
+            // unknown type here. Shape rules already ran in `check_expr_bound`,
+            // and every monomorphized instance re-checks the assignment.
+            if matches!(target, Type::Option(..))
+                && self.expr_type(value, env, return_ty, tp).is_none()
+            {
+                return Ok(());
+            }
             let vt = self
                 .expr_type(value, env, return_ty, tp)
                 .unwrap_or(Type::Int);
@@ -451,7 +483,8 @@ impl<'a> Specializer<'a> {
             None => Context::Return(HType::Unit),
             Some(rt) => self.expected_pos_context(rt, tp, true),
         };
-        self.check_expr_bound(v, env, return_ty, tp, loop_depth, ret_ctx)?;
+        let opt_inner = return_ty.and_then(|rt| self.option_inner_ast(rt, tp));
+        self.check_expr_bound_opt(v, env, return_ty, tp, loop_depth, (ret_ctx, opt_inner))?;
         self.check_return_concrete_value(v, env, return_ty, tp, false)?;
         self.check_return_value_bound(v, env, return_ty, tp)?;
         Ok(())
@@ -502,6 +535,13 @@ impl<'a> Specializer<'a> {
             return Err(d);
         }
         Ok(())
+    }
+
+    pub(super) fn option_inner_ast(&self, ty: Type, _tp: &str) -> Option<Type> {
+        match ty {
+            Type::Option(inner, _) => Some(*inner),
+            _ => None,
+        }
     }
 
     pub(super) fn expected_pos_context(&self, ty: Type, tp: &str, return_pos: bool) -> Context {

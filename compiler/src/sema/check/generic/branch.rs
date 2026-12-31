@@ -18,7 +18,7 @@ use super::super::flow::block_completes;
 use super::super::operand_context::required_type;
 use super::super::result_diagnostic::{result_discarded, result_stored};
 use super::super::sum_diagnostic::{invalid_match_target, match_branch_type_mismatch};
-use super::bound::{bound_body_op, check_types_agree_on_param};
+use super::bound::{bound_body_op, bound_concrete_mismatch, check_types_agree_on_param};
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -26,6 +26,7 @@ pub(super) struct PosSpec {
     pub(super) ctx: Context,
     pub(super) rmode: ResultUse,
     pub(super) outer_loc: Location,
+    pub(super) opt_inner: Option<Type>,
 }
 
 impl PosSpec {
@@ -34,7 +35,13 @@ impl PosSpec {
             ctx,
             rmode: result_mode_for_context(ctx),
             outer_loc,
+            opt_inner: None,
         }
+    }
+
+    pub(super) fn with_opt_inner(mut self, opt_inner: Option<Type>) -> Self {
+        self.opt_inner = opt_inner;
+        self
     }
 
     pub(super) fn statement_like(self) -> bool {
@@ -49,6 +56,7 @@ impl PosSpec {
             ctx: forwarding_tail_context(self.ctx, expected),
             rmode: self.rmode,
             outer_loc: self.outer_loc,
+            opt_inner: self.opt_inner,
         }
     }
 
@@ -61,17 +69,7 @@ impl PosSpec {
             ctx,
             rmode: self.rmode,
             outer_loc: self.outer_loc,
-        }
-    }
-
-    fn fallback_ht(self) -> HType {
-        match self.ctx {
-            Context::Return(ty) => ty,
-            _ => match required_type(self.ctx) {
-                Some(ty) => ty,
-                None if self.ctx == Context::Condition => HType::Bool,
-                None => HType::Int,
-            },
+            opt_inner: self.opt_inner,
         }
     }
 }
@@ -274,14 +272,14 @@ impl<'a> Specializer<'a> {
     ) -> Result<Option<HType>, Diagnostic> {
         if spec.statement_like() || !block_completes(body) {
             self.check_discard_block_pos(body, site)?;
-            let ty = if spec.statement_like() {
-                HType::Unit
-            } else {
-                spec.fallback_ht()
-            };
-            return Ok(Some(ty));
+            if spec.statement_like() {
+                return Ok(Some(HType::Unit));
+            }
+            // Diverging block: its value type never participates in a join.
+            return Ok(None);
         }
         let wanted = match spec.ctx {
+            Context::SymbolicParam(_) => None,
             Context::Return(ty)
             | Context::Expected(ty)
             | Context::ExpectedInit(ty)
@@ -305,6 +303,7 @@ impl<'a> Specializer<'a> {
             env: &tail_env,
             ..site
         };
+        self.check_branch_tail_not_symbolic(tail, tail_expected, &tail_env, spec.ctx, &site)?;
         let ht = self.walk_tail(tail, tail_spec, tail_expected, tail_site)?;
         if ht == Some(HType::Unit) {
             return Err(block_unit_value(tail.location, tail_expected));
@@ -314,7 +313,11 @@ impl<'a> Specializer<'a> {
         {
             return Err(type_mismatch(tail.location, exp, th));
         }
-        let result_ht = ht.unwrap_or_else(|| tail_expected.unwrap_or_else(|| spec.fallback_ht()));
+        let Some(result_ht) = ht else {
+            // Tail type is symbolic (`T` or a type containing `T`), never
+            // replaced by `tail_expected` or `fallback_ht`.
+            return Ok(None);
+        };
         check_value_exit(spec.rmode, result_ht, spec.outer_loc)?;
         Ok(Some(result_ht))
     }
@@ -346,7 +349,7 @@ impl<'a> Specializer<'a> {
         }
         let wanted = required_type(spec.ctx);
         let mut join = JoinState::new(wanted, false);
-        let mut param_tails = Vec::new();
+        let mut branch_tail_types: Vec<(Type, Location)> = Vec::new();
         for (cond, body) in branches {
             self.check_cond_bound(
                 cond,
@@ -356,24 +359,26 @@ impl<'a> Specializer<'a> {
                 "if",
                 site.loop_depth,
             )?;
-            let completing = block_completes(body);
             let tail_ht = self.walk_if_branch(body, &mut join, spec, site, false)?;
-            if completing && join.current.is_none() {
+            if block_completes(body) && join.current.is_none() && tail_ht.is_some() {
                 join.current = tail_ht;
             }
-            self.push_param_tail(body, site, &mut param_tails);
+            self.push_local_tail_type(body, site.env, site, &mut branch_tail_types);
         }
         let Some(eb) = else_block else {
             return Err(missing_if_value(location, join.current));
         };
-        let completing = block_completes(eb);
-        self.walk_if_branch(eb, &mut join, spec, site, false)?;
-        if completing && join.current.is_none() {
-            join.current = self.branch_tail_htype(eb, site.env, site.return_ty, site.tp);
+        let tail_ht = self.walk_if_branch(eb, &mut join, spec, site, false)?;
+        if block_completes(eb) && join.current.is_none() && tail_ht.is_some() {
+            join.current = tail_ht;
         }
-        self.push_param_tail(eb, site, &mut param_tails);
-        check_types_agree_on_param(&param_tails, site.tp)?;
-        let ty = join.current.unwrap_or_else(|| spec.fallback_ht());
+        self.push_local_tail_type(eb, site.env, site, &mut branch_tail_types);
+        check_types_agree_on_param(&branch_tail_types, site.tp)?;
+        let Some(ty) = join.current else {
+            // Either all branches diverge, or their common type involves `T`.
+            // Never substitute `spec.fallback_ht()` for a symbolic `T` type.
+            return Ok(None);
+        };
         check_value_exit(spec.rmode, ty, spec.outer_loc)?;
         Ok(Some(ty))
     }
@@ -463,33 +468,23 @@ impl<'a> Specializer<'a> {
         }
         let wanted = required_type(spec.ctx);
         let mut join = JoinState::new(wanted, true);
-        let mut param_tails = Vec::new();
+        let mut branch_tail_types: Vec<(Type, Location)> = Vec::new();
         for arm in arms {
             let arm_env = self.arm_env_for(sty, arm, site.env);
-            self.walk_if_branch(
-                &arm.body,
-                &mut join,
-                spec,
-                BranchSite {
-                    env: &arm_env,
-                    ..site
-                },
-                true,
-            )?;
+            let arm_site = BranchSite {
+                env: &arm_env,
+                ..site
+            };
+            self.walk_if_branch(&arm.body, &mut join, spec, arm_site, true)?;
             if block_completes(&arm.body) && join.current.is_none() {
                 join.current = self.branch_tail_htype(&arm.body, &arm_env, site.return_ty, site.tp);
             }
-            self.push_param_tail(
-                &arm.body,
-                BranchSite {
-                    env: &arm_env,
-                    ..site
-                },
-                &mut param_tails,
-            );
+            self.push_local_tail_type(&arm.body, &arm_env, site, &mut branch_tail_types);
         }
-        check_types_agree_on_param(&param_tails, site.tp)?;
-        let ty = join.current.unwrap_or_else(|| spec.fallback_ht());
+        check_types_agree_on_param(&branch_tail_types, site.tp)?;
+        let Some(ty) = join.current else {
+            return Ok(None);
+        };
         check_value_exit(spec.rmode, ty, spec.outer_loc)?;
         Ok(Some(ty))
     }
@@ -549,14 +544,19 @@ impl<'a> Specializer<'a> {
             env: &local,
             ..site
         };
-        let expected = join.current;
+        let expected = if matches!(spec.ctx, Context::SymbolicParam(_)) {
+            None
+        } else {
+            join.current
+        };
         let Some(tail) = &body.tail else {
-            return Err(branch_unit_value(body.location, expected));
+            return Err(branch_unit_value(body.location, expected.or(join.current)));
         };
         let (tail_spec, tail_expected) = match expected {
             Some(exp) => (spec.forwarding_tail(exp), Some(exp)),
             None => (spec.untyped_tail(), None),
         };
+        self.check_branch_tail_not_symbolic(tail, tail_expected, &local, spec.ctx, &branch_site)?;
         let ht = self.walk_tail(tail, tail_spec, tail_expected, branch_site)?;
         if is_match {
             if let Some(ht_val) = ht {
@@ -595,6 +595,86 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
+    /// Preserves symbolic `T` types through branch joins until they are
+    /// checked against the position's expectation: a completing branch tail
+    /// whose type involves `T` cannot satisfy a concrete expected type
+    /// (`E1137`), and is never replaced by `tail_expected` or `fallback_ht`
+    /// merely because its concrete `HType` is not yet known. Diverging
+    /// branches never reach here, matching the ordinary checker's join.
+    fn check_branch_tail_not_symbolic(
+        &self,
+        tail: &Expr,
+        tail_expected: Option<HType>,
+        tail_env: &Env,
+        pos_ctx: Context,
+        site: &BranchSite<'_>,
+    ) -> Result<(), Diagnostic> {
+        if tail_expected.is_none() || matches!(pos_ctx, Context::SymbolicParam(_)) {
+            return Ok(());
+        }
+        if let Some(vt) = self.tail_symbolic_type(tail, tail_env, site, 0)
+            && let Some(exp) = tail_expected
+        {
+            let expected_ty = htype_to_type(exp, tail.location);
+            return Err(bound_concrete_mismatch(
+                &tail.location,
+                expected_ty,
+                &vt.display(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Symbolic AST type of a branch tail when its value depends on `T`.
+    /// Follows nested blocks and `Paren` directly, and falls back to
+    /// `expr_type` (which already walks `if`/`match` arm environments) so
+    /// pattern bindings of type `T` are visible.
+    fn tail_symbolic_type(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        site: &BranchSite<'_>,
+        depth: usize,
+    ) -> Option<Type> {
+        if depth > 32 || site.tp.is_empty() {
+            return None;
+        }
+        if let ExprKind::Paren(inner) = &expr.kind {
+            return self.tail_symbolic_type(inner, env, site, depth + 1);
+        }
+        if let ExprKind::Block(b) = &expr.kind {
+            if !block_completes(b) {
+                return None;
+            }
+            let mut local = env.clone();
+            local.push(HashMap::new());
+            for stmt in &b.statements {
+                if let Stmt::Let {
+                    name,
+                    ty,
+                    init,
+                    mutable,
+                    ..
+                } = stmt
+                    && let Some(t) =
+                        ty.or_else(|| self.expr_type(init, &local, site.return_ty, site.tp))
+                    && let Some(top) = local.last_mut()
+                {
+                    top.insert(name.clone(), BindingInfo::local(t, *mutable));
+                }
+            }
+            return b.tail.as_ref().and_then(|t| {
+                self.tail_symbolic_type(t, &local, site, depth + 1)
+                    .or_else(|| {
+                        self.expr_type(t, &local, site.return_ty, site.tp)
+                            .filter(|ty| type_mentions_param(*ty, site.tp))
+                    })
+            });
+        }
+        self.expr_type(expr, env, site.return_ty, site.tp)
+            .filter(|t| type_mentions_param(*t, site.tp))
+    }
+
     fn walk_tail(
         &self,
         tail: &Expr,
@@ -618,13 +698,13 @@ impl<'a> Specializer<'a> {
         spec: PosSpec,
         site: BranchSite<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
-        let res = self.check_expr_bound_rmode(
+        let res = self.check_expr_bound_rmode_opt(
             tail,
             site.env,
             site.return_ty,
             site.tp,
             site.loop_depth,
-            (spec.ctx, Some(spec.rmode)),
+            ((spec.ctx, Some(spec.rmode)), spec.opt_inner),
         );
         if spec.rmode == ResultUse::Store && spec.ctx == Context::Value {
             res.map_err(Diagnostic::without_repairs)?;
@@ -691,15 +771,21 @@ impl<'a> Specializer<'a> {
             .and_then(|t| resolve_type_pos(t, self.records, self.functions, Edition::M2, true).ok())
     }
 
-    fn push_param_tail(
+    fn push_local_tail_type(
         &self,
         b: &ast::Block,
+        base_env: &Env,
         site: BranchSite<'_>,
         out: &mut Vec<(Type, Location)>,
     ) {
-        if block_completes(b)
-            && let Some(t) = &b.tail
-            && let Some(vt) = self.expr_type(t, site.env, site.return_ty, site.tp)
+        if !block_completes(b) {
+            return;
+        }
+        let mut local = base_env.clone();
+        local.push(HashMap::new());
+        self.walk_stmt_types(&b.statements, &mut local, site.return_ty, site.tp);
+        if let Some(t) = &b.tail
+            && let Some(vt) = self.expr_type(t, &local, site.return_ty, site.tp)
         {
             out.push((vt, t.location));
         }
