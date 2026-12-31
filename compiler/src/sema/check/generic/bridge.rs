@@ -247,7 +247,18 @@ impl<'a> Specializer<'a> {
         if !self.plain_expr_ok(expr, env, return_ty, tp) {
             return Ok(None);
         }
-        if matches!(ctx, Context::SymbolicParam(_)) && matches!(expr.kind, ExprKind::Case { .. }) {
+        if matches!(ctx, Context::SymbolicParam(_)) {
+            if matches!(expr.kind, ExprKind::Case { .. }) {
+                return Ok(None);
+            }
+            let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
+                return Ok(None);
+            };
+            if matches!(ctx, Context::SymbolicParam(rm) if rm == ResultUse::Discard) {
+                bridge.infer_with_use(expr, ctx, ResultUse::Discard, expr.location)?;
+            } else {
+                bridge.expected(expr, HType::Int)?;
+            }
             return Ok(None);
         }
         let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
@@ -400,12 +411,7 @@ impl<'a> Specializer<'a> {
                 return_type: HType::Int,
             };
             let mut bridge = PlainBridge::new(ctx, &local_scopes, loop_depth);
-            bridge.infer_with_use(
-                expr,
-                Context::SymbolicParam(ResultUse::Discard),
-                ResultUse::Discard,
-                expr.location,
-            )?;
+            bridge.expected(expr, HType::Int)?;
             return Ok(true);
         }
         let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {

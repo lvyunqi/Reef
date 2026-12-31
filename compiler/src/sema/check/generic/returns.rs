@@ -147,7 +147,10 @@ impl<'a> Specializer<'a> {
             return Err(unit_where_value_for_init(init.location, init));
         };
         if type_mentions_param(want, tp) {
-            return Ok(());
+            return Err(super::super::diagnostic::unit_where_value_for_init(
+                init.location,
+                init,
+            ));
         }
         if let Ok(ht) = resolve_type_pos(want, self.records, self.functions, Edition::M2, true)
             && ht != HType::Unit

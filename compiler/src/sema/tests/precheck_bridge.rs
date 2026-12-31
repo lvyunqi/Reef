@@ -1,7 +1,6 @@
 //! Differential and regression tests for generic template precheck bridging.
-
 use super::check::check_with_edition;
-use crate::diag::{Diagnostic, codes};
+use crate::diag::{Diagnostic, Location, codes};
 use crate::edition::Edition;
 use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
@@ -152,4 +151,296 @@ fn symbolic_param_context_does_not_confuse_match_scrutinee_or_question_with_t_ex
         "fn main() {}\n",
     );
     assert_eq!(err(bad_shape).code, codes::E1017);
+}
+
+/// Normalizes `repair_slices` by replacing byte offsets relative to `anchor`,
+/// so the template's extra `t: T, ` parameter prefix does not affect offsets.
+fn loc_rel(source: &str, loc: Location, anchor: &str) -> (u64, u64) {
+    let mut line = 1u64;
+    let mut col = 1u64;
+    let mut byte_pos = 0usize;
+    for ch in source.chars() {
+        if line == loc.line && col == loc.column {
+            break;
+        }
+        byte_pos += ch.len_utf8();
+        if ch == '\n' {
+            line += 1;
+            col = 1;
+        } else {
+            col += 1;
+        }
+    }
+    let base = source.find(anchor).expect("anchor in source");
+    if byte_pos <= base {
+        return (u64::MAX, u64::MAX);
+    }
+    let prefix = &source[base..byte_pos];
+    let line_off = prefix.bytes().filter(|b| *b == b'\n').count() as u64;
+    let col_off = if line_off == 0 {
+        prefix.chars().count() as u64
+    } else {
+        let last_nl = prefix.rfind('\n').unwrap();
+        source[base + last_nl + 1..byte_pos].chars().count() as u64
+    };
+    (line_off, col_off)
+}
+
+fn relative_repairs(source: &str, d: &Diagnostic, anchor: &str) -> Vec<(isize, isize, String)> {
+    let base = source.find(anchor).expect("anchor in source") as isize;
+    d.repairs()
+        .iter()
+        .map(|r| match r {
+            crate::diag::RepairAction::Replace { start, end, text } => {
+                (*start as isize - base, *end as isize - base, text.clone())
+            }
+            crate::diag::RepairAction::Append { text } => (-1, -1, text.clone()),
+        })
+        .collect()
+}
+
+#[test]
+fn case_and_plain_positions_match_location_message_help_and_repairs() {
+    let prelude = r#"record Point { x: Int, y: Int }
+variant Color { Red, Green(Int) }
+variant ParseError { InvalidDigit }
+fn u() {}
+fn one() -> Int { 1 }
+fn take_int(v: Int) -> Int { v }
+fn take_bool(b: Bool) -> Bool { b }
+fn take_pt(p: Point) -> Int { p.x }
+fn parse_res(b: Bool) -> Result<Int, ParseError> {
+    if b { Result::Ok(5) } else { Result::Err(ParseError::InvalidDigit) }
+}
+"#;
+    let exprs = [
+        "Option::None",
+        "Option::None()",
+        "Option::None(1)",
+        "Option::Some",
+        "Option::Some()",
+        "Option::Some(1)",
+        "Option::Some(u())",
+        "Option::Bad",
+        "Option::Bad(1)",
+        "Result::Ok",
+        "Result::Ok()",
+        "Result::Ok(1)",
+        "Result::Ok(u())",
+        "Result::Err(ParseError::InvalidDigit)",
+        "Result::Bad(1)",
+        "Color::Red",
+        "Color::Red()",
+        "Color::Red(1)",
+        "Color::Green",
+        "Color::Green()",
+        "Color::Green(1)",
+        "Color::Green(true)",
+        "Point(1)",
+        "Point()",
+        "Point(x: 1, y: 2)",
+        "Point(x: true, y: 2)",
+        "Point(y: 2, x: 1)",
+        "Point(x: 1)",
+        "Point(z: 1, y: 2)",
+        "Point(x: 1, x: 2)",
+        "take_int(true)",
+        "take_int(u())",
+        "take_int(1, 2)",
+        "missing_callee(1)",
+        "Point.x",
+        "one().x",
+    ];
+    let positions = [
+        ("let_unannot", "Int", "let v = {E}; 1"),
+        ("let_annot_int", "Int", "let v: Int = {E}; 1"),
+        ("let_annot_opt", "Int", "let v: Option<Int> = {E}; 1"),
+        ("let_annot_pt", "Int", "let v: Point = {E}; 1"),
+        ("expr_stmt_bare", "Int", "{E}; 1"),
+        ("paren_stmt", "Int", "({E}); 1"),
+        ("discard", "Int", "discard {E}; 1"),
+        ("return_int", "Int", "return {E}; 1"),
+        ("return_unit", "", "return {E};"),
+        ("tail_int", "Int", "{E}"),
+        ("tail_unit", "", "{E}"),
+        ("cond_if", "Int", "if {E} { print(1); } 1"),
+        ("cond_while", "Int", "while {E} { break; } 1"),
+        ("bin_lhs", "Int", "let v = ({E}) + 1; 1"),
+        ("bin_eq_lhs", "Int", "let v = ({E}) == 1; 1"),
+        ("unary_neg", "Int", "let v = -({E}); 1"),
+        ("call_arg_int", "Int", "take_int({E})"),
+        ("call_arg_pt", "Int", "take_pt({E})"),
+        ("field_init", "Int", "Point(x: {E}, y: 0)"),
+        ("opt_some_inner", "Int", "Option::Some({E})"),
+        (
+            "opt_some_expected",
+            "Int",
+            "{ let v: Option<Int> = Option::Some({E}); v }",
+        ),
+        (
+            "res_ok_expected",
+            "Result<Int, ParseError>",
+            "Result::Ok({E})",
+        ),
+        ("res_tail", "Result<Int, ParseError>", "{E}"),
+        (
+            "res_ret",
+            "Result<Int, ParseError>",
+            "return {E}; Result::Ok(1)",
+        ),
+        ("print_arg", "Int", r#"print("a", {E}); 1"#),
+        ("scrutinee", "Int", "match {E} { 0 => { 1 }, _ => { 0 } }"),
+        (
+            "q_operand",
+            "Result<Int, ParseError>",
+            "let q = ({E})?; Result::Ok(q)",
+        ),
+    ];
+    let anchor_p = "//ANCHOR\n";
+    let mut mismatches: Vec<String> = Vec::new();
+    let mut total = 0usize;
+    for (pos_name, ret_ty, body_tpl) in positions {
+        for e in exprs {
+            let body = body_tpl.replace("{E}", e);
+            let ret_p = if ret_ty.is_empty() {
+                String::new()
+            } else {
+                format!(" -> {ret_ty}")
+            };
+            let plain_src = format!(
+                "{prelude}fn plain(n: Int){ret_p} {{\n{anchor_p}{body}\n}}\nfn main() {{}}\n"
+            );
+            let gen_src = format!(
+                "{prelude}fn gen<T: Copy>(t: T, n: Int){ret_p} {{\n{anchor_p}{body}\n}}\nfn main() {{}}\n"
+            );
+            total += 1;
+            let dp = checked(&plain_src).err();
+            let dg = checked(&gen_src).err();
+            match (dp, dg) {
+                (None, None) => {}
+                (Some(x), Some(y)) => {
+                    let lp = loc_rel(&plain_src, x.location, anchor_p);
+                    let lg = loc_rel(&gen_src, y.location, anchor_p);
+                    let loc_diff = lp != lg;
+                    if (loc_diff
+                        || x.code != y.code
+                        || x.message != y.message
+                        || x.reason != y.reason
+                        || x.help != y.help)
+                        && mismatches.len() < 400
+                    {
+                        mismatches.push(format!(
+                            "DIFF {pos_name} | {e}:\n  P: {} L{}:{} {:?} help={:?}\n  G: {} L{}:{} {:?} help={:?}",
+                            x.code, x.location.line, x.location.column, x.message, x.help,
+                            y.code, y.location.line, y.location.column, y.message, y.help,
+                        ));
+                    }
+                    let ra = relative_repairs(&plain_src, &x, anchor_p);
+                    let rb = relative_repairs(&gen_src, &y, anchor_p);
+                    if ra != rb && mismatches.len() < 400 {
+                        mismatches.push(format!("REPAIR {pos_name} | {e}: P={ra:?} G={rb:?}"));
+                    }
+                }
+                (p, g) => {
+                    if mismatches.len() < 400 {
+                        mismatches.push(format!(
+                            "CODE {pos_name} | {e}: plain={:?} ({:?}) gen={:?} ({:?})",
+                            p.as_ref().map(|d| d.code),
+                            p.as_ref().map(|d| &d.message),
+                            g.as_ref().map(|d| d.code),
+                            g.as_ref().map(|d| &d.message),
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "LOC MATRIX mismatches (sample up to 400) of {total}:\n{}",
+        mismatches.join("\n")
+    );
+}
+
+#[test]
+fn symbolic_positions_reject_concrete_non_t_errors_matching_int_instantiation() {
+    let prelude = r#"record Point { x: Int, y: Int }
+variant ParseError { InvalidDigit }
+fn u() {}
+fn take_int(v: Int) -> Int { v }
+"#;
+    // Expressions that do not reference `t` and whose outer type is not an
+    // `Option` whose element type could absorb `T` (`Option::None` and
+    // `Option::Some` are tested separately below).
+    let exprs = [
+        "u()",
+        "(u())",
+        "print(1)",
+        "(print(1))",
+        "1 + true",
+        "take_int(true)",
+        "u() + 1",
+        "-true",
+        "1?",
+        "Option::Some(u())",
+        "Option::Some(print(1))",
+        "Point(x: u(), y: 0)",
+        "Point(u(), y: 0)",
+        "{ print(1) }",
+        "{ u() }",
+        "{ let a = 1; }",
+    ];
+    // Positions whose expected type mentions symbolic `T`:
+    // body templates, and whether `T` at that position instantiates to `Int`
+    // or `Option<Int>`.
+    let positions = [
+        ("tail_T", "T", "{E}", "1"),
+        ("ret_T", "T", "return {E}; t", "1"),
+        ("let_T_unannot", "Int", "let v: T = {E}; t", "1"),
+        ("let_optT_annot", "Int", "let v: Option<T> = {E}; t", "1"),
+        ("tail_OptT", "Option<T>", "{E}", "1"),
+        ("ret_OptT", "Option<T>", "return {E}; Option::Some(t)", "1"),
+        ("assign_T", "Int", "let mut v: T = t; v = {E}; t", "1"),
+    ];
+    let mut mismatches: Vec<String> = Vec::new();
+    let mut total = 0usize;
+    for (pos_name, ret_ty, body_tpl, arg) in positions {
+        for e in exprs {
+            let body = body_tpl.replace("{E}", e);
+            // Instantiated control: T substituted with Int (for positions where
+            // Option<T> expects Option<Int>, pass Option<Int> init via call arg t: Int
+            // still keeps let v: Option<T> = let v: Option<Int>!).
+            let inst_ret = ret_ty.replace("T", "Int");
+            let inst_body = body
+                .replace(": Option<T>", ": Option<Int>")
+                .replace(": T", ": Int");
+            let plain_src = format!(
+                "{prelude}fn inst(t: Int) -> {inst_ret} {{ {inst_body} }}\nfn main() {{}}\n"
+            );
+            let gen_src = format!(
+                "{prelude}fn gen<T: Copy>(t: T) -> {ret_ty} {{ {body} }}\nfn main() {{ print(gen({arg})); }}\n"
+            );
+            let gen_uncalled = format!(
+                "{prelude}fn gen<T: Copy>(t: T) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n"
+            );
+            total += 1;
+            let dp = checked(&plain_src).err();
+            let _ = &gen_src;
+            let dg_pre = checked(&gen_uncalled).err();
+            let plain_code = dp.as_ref().map(|d| d.code);
+            let pre_code = dg_pre.as_ref().map(|d| d.code);
+            if pre_code != plain_code && mismatches.len() < 400 {
+                mismatches.push(format!(
+                    "PRE {pos_name} | {e}: inst(plain)={plain_code:?} {:?} vs pre={pre_code:?} {:?}",
+                    dp.as_ref().map(|d| &d.message),
+                    dg_pre.as_ref().map(|d| &d.message),
+                ));
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "SYMBOLIC MATRIX mismatches of {total}:\n{}",
+        mismatches.join("\n")
+    );
 }
