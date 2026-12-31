@@ -9648,22 +9648,24 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
                         ));
                     }
                 }
-                let norm =
-                    |src: &str, d: &crate::diag::Diagnostic| -> Vec<(usize, usize, String)> {
-                        d.repairs()
-                            .iter()
-                            .filter_map(|r| match r {
-                                crate::diag::RepairAction::Replace { start, end, text } => {
-                                    let prefix = src.find("fn ").unwrap_or(0);
-                                    let body_off = src.find('{', prefix).map_or(0, |i| i + 1);
-                                    let s = start.saturating_sub(body_off);
-                                    let en = end.saturating_sub(body_off);
-                                    Some((s, en, text.clone()))
-                                }
-                                _ => None,
-                            })
-                            .collect()
-                    };
+                let norm = |src: &str,
+                            d: &crate::diag::Diagnostic|
+                 -> Vec<(usize, usize, String)> {
+                    d.repairs()
+                        .iter()
+                        .filter_map(|r| match r {
+                            crate::diag::RepairAction::Replace { start, end, text } => {
+                                let prefix = src.find("fn ").unwrap_or(0);
+                                let body_off =
+                                    src[prefix..].find('{').map(|i| i + prefix + 1).unwrap_or(0);
+                                let s = start.saturating_sub(body_off);
+                                let en = end.saturating_sub(body_off);
+                                Some((s, en, text.clone()))
+                            }
+                            _ => None,
+                        })
+                        .collect()
+                };
                 if norm(&plain_src, a) != norm(&gen_src, b) {
                     repair_diffs += 1;
                     if repair_samples.len() < 80 {
