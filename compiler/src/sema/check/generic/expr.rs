@@ -24,6 +24,8 @@ struct PrintSite<'e> {
     parenthesised: bool,
 }
 
+type BoundPos = ((Context, Option<ResultUse>), Option<Type>);
+
 fn is_statement_like_ctx(ctx: Context) -> bool {
     matches!(
         ctx,
@@ -83,7 +85,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
-        pos: ((Context, Option<ResultUse>), Option<Type>),
+        pos: BoundPos,
     ) -> Result<(), Diagnostic> {
         self.check_expr_bound_at_outer(expr, env, return_ty, tp, loop_depth, (pos, expr.location))
     }
@@ -100,7 +102,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
-        pos: (((Context, Option<ResultUse>), Option<Type>), Location),
+        pos: (BoundPos, Location),
     ) -> Result<(), Diagnostic> {
         let ((ctx, rmode_override), opt_inner) = pos.0;
         let outer_loc = pos.1;
