@@ -53,5 +53,5 @@ mod tests_call_arg_help;
 mod tests_precheck_bridge;
 
 #[cfg(test)]
-#[path = "tests/deep_bridge_probe.rs"]
-mod tests_deep_bridge_probe;
+#[path = "tests/non_bridge_probe.rs"]
+mod tests_non_bridge_probe;
