@@ -685,7 +685,10 @@ and returns early without evaluating later statements. Under `--edition=m1`,
 Under `--edition=m2` (RFC 0006 step 10 decision, accepted 2026-12-30), a
 function may declare one `Copy`-bounded type parameter as
 `fn name<T: Copy>(...) [-> type] { ... }` (`<T, U>`, a bound other than `Copy`
-or explicit type arguments on a call are `E0201` by the parser). Type
+or explicit type arguments on a call are `E0201` by the parser). A type
+parameter name that is `_`, `Copy`, `Option` or `Result`, or the name of a
+`record` or `variant` declared in the same file, is `E0201` at the parameter
+name (`Int` and `Bool` are keyword tokens and likewise `E0201`). Type
 parameter positions accept `T` and `Option<T>` and infer `T` by structural
 agreement across arguments only (never from the return position). `Copy`
 guarantees value copy only: `Result`/`()` substitutions and generic-body uses

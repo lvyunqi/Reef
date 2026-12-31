@@ -444,3 +444,255 @@ fn take_int(v: Int) -> Int { v }
         mismatches.join("\n")
     );
 }
+
+#[test]
+fn accepted_uncalled_templates_check_under_every_copy_substitution() {
+    let prelude = r#"record Point { x: Int, y: Int }
+variant Color { Red, Green(Int) }
+variant Tag { Alpha(Int), Beta(Bool) }
+fn id<T: Copy>(x: T) -> T { x }
+fn pick<U: Copy>(a: U, b: U, first: Bool) -> U { if first { a } else { b } }
+fn wrap<U: Copy>(x: U) -> Option<U> { Option::Some(x) }
+fn take_t<T: Copy>(v: T) -> T { v }
+fn opt_first<U: Copy>(o: Option<U>, fallback: U) -> U {
+    match o { Option::Some(v) => { v }, Option::None => { fallback } }
+}
+fn eat_int(v: Int) -> Int { v }
+"#;
+    // Candidate template bodies parameterized by parameters:
+    //   t: T, o: Option<T>, b: Bool
+    // Every case lists its declared return type and body.
+    // Each body is checked UNCATALOGUED (fn main() {}) first. Whenever the
+    // template precheck accepts it, instantiating with Int, Bool, Point, Color
+    // and Option<Int> (passing arguments of matching types) must all pass.
+    let cases = [
+        ("T", "t"),
+        ("T", "id(t)"),
+        ("T", "take_t(t)"),
+        ("T", "if b { t } else { id(t) }"),
+        (
+            "T",
+            "match o { Option::Some(v) => { v }, Option::None => { t } }",
+        ),
+        ("T", "opt_first(o, t)"),
+        ("T", "opt_first(Option::Some(t), t)"),
+        ("T", "{ let x: T = t; let y = id(x); y }"),
+        ("Option<T>", "o"),
+        ("Option<T>", "Option::Some(t)"),
+        ("Option<T>", "wrap(t)"),
+        ("Option<T>", "id(o)"),
+        ("Option<T>", "Option::None"),
+        ("Option<T>", "if b { o } else { Option::None }"),
+        (
+            "Option<T>",
+            "if b { Option::None } else { Option::Some(t) }",
+        ),
+        ("Option<Option<T>>", "Option::Some(o)"),
+        ("Option<Option<T>>", "wrap(o)"),
+        ("T", "opt_first(o, opt_first(Option::Some(t), t))"),
+        ("T", "pick(t, t, b)"),
+    ];
+    let mut cases_clean: Vec<(&str, &str)> = Vec::new();
+    for (rt, body) in cases {
+        if body == "let_x" || body.starts_with("let_") {
+            continue;
+        }
+        cases_clean.push((rt, body));
+    }
+    cases_clean.push(("T", "{ let y = t; y }"));
+    cases_clean.push(("Int", "{ let y: Int = 1; y }"));
+
+    // Substitutions: (T type, t literal expression, Option<T> literal, Bool literal)
+    let subs = [
+        ("Int", "7", "Option::Some(8)"),
+        ("Bool", "true", "Option::Some(false)"),
+        (
+            "Point",
+            "Point(x: 1, y: 2)",
+            "Option::Some(Point(x: 3, y: 4))",
+        ),
+        ("Color", "Color::Red", "Option::Some(Color::Green(1))"),
+        (
+            "Option<Int>",
+            "Option::Some(5)",
+            "Option::Some(Option::Some(6))",
+        ),
+    ];
+
+    let mut soundness_bugs: Vec<String> = Vec::new();
+    let mut accepted = 0usize;
+    for (ret_ty, body) in &cases_clean {
+        // Return-type T has `-> T` etc.; construct function.
+        let gen_src = format!(
+            "{prelude}\nfn gen<T: Copy>(t: T, o: Option<T>, b: Bool) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n"
+        );
+        let Ok(_) = checked(&gen_src) else {
+            // Rejected at definition site: fine for a bounded template slice.
+            continue;
+        };
+        accepted += 1;
+        for (ty_name, t_lit, o_lit) in subs {
+            // Instantiate by calling gen and matching result if Option-like, or consuming in a match / discarding safely.
+            // To avoid caller-side Result/discard rules: pass result to `eat_opt`? Simpler: use `match` on a value call?
+            // Result is either T, Option<T> or Option<Option<T>> — all Copy! Use `let r = gen(...);` then consume
+            // via match on Option cases or just call a polymorphic sink `fn sink<T: Copy>(x: T) {}`? sink is generic too.
+            // Simplest sound sink that never fails on Copy: pass to `id(r)` and discard with `discard id(r);`!
+            // `discard` consumes non-Result Copy values (and unit? id of non-unit is non-unit; Option is non-unit).
+            let main_body = format!("let r = gen({t_lit}, {o_lit}, true); discard r;");
+            let inst_src = format!(
+                "{prelude}\nfn gen<T: Copy>(t: T, o: Option<T>, b: Bool) -> {ret_ty} {{ {body} }}\nfn main() {{ {main_body} }}\n"
+            );
+            if let Err(d) = checked(&inst_src) {
+                soundness_bugs.push(format!(
+                    "SOUNDNESS rt={ret_ty} body={body:?} T={ty_name}: precheck ACCEPTED but instance failed {}: {} | help={}",
+                    d.code, d.message, d.help
+                ));
+            }
+        }
+    }
+    assert!(
+        soundness_bugs.is_empty(),
+        "Found {} precheck soundness bugs (out of {} accepted templates x 5 T types = {} instantiations):\n{}",
+        soundness_bugs.len(),
+        accepted,
+        accepted * 5,
+        soundness_bugs.join("\n")
+    );
+}
+
+#[test]
+fn nested_option_and_cross_template_t_arguments_do_not_escape_precheck() {
+    let prelude = r#"record Point { x: Int, y: Int }
+variant ParseError { InvalidDigit }
+fn id<A: Copy>(x: A) -> A { x }
+fn wrap<B: Copy>(x: B) -> Option<B> { Option::Some(x) }
+fn unopt<C: Copy>(o: Option<C>, d: C) -> C {
+    match o { Option::Some(v) => { v }, Option::None => { d } }
+}
+fn first_of<A: Copy>(a: A, b: Int) -> A { a }
+"#;
+    // Each (sig_suffix, body) forms `fn gen<T: Copy>(t: T, o: Option<T>, b: Bool)<sig_suffix> { <body> }`.
+    // When precheck accepts an uncalled `gen`, EVERY Copy substitution must check.
+    let bodies = [
+        (" -> T", "unopt(wrap(t), t)"),
+        (" -> T", "unopt(o, t)"),
+        (" -> T", "unopt(Option::None, t)"),
+        (" -> T", "unopt(id(o), t)"),
+        (" -> T", "unopt(Option::Some(t), { t })"),
+        (" -> T", "unopt(if b { o } else { wrap(t) }, t)"),
+        (" -> Option<T>", "wrap(t)"),
+        (" -> Option<T>", "id(Option::Some(t))"),
+        (" -> Option<Option<T>>", "wrap(o)"),
+        (" -> T", "first_of(t, { t; 1 })"),
+        (" -> T", "first_of(t, if b { 1 } else { 2 })"),
+        (" -> T", "first_of(t, eat_int_inner())"),
+        (" -> T", "first_of(o, 1)"),
+        (" -> T", "id(if b { t } else { return t; })"),
+        (" -> T", "let z: T = { let y: T = t; y }; id(z)"),
+        (
+            " -> Option<T>",
+            "match o { Option::Some(v) => { Option::Some(v) }, Option::None => { wrap(t) } }",
+        ),
+        (
+            " -> T",
+            "match wrap(t) { Option::Some(v) => { v }, Option::None => { t } }",
+        ),
+        (
+            " -> T",
+            "unopt(match b { true => { o }, false => { wrap(t) } }, t)",
+        ),
+        (" -> Option<T>", "Option::Some(id(t))"),
+        (" -> Option<T>", "Option::Some(Option::None)"),
+    ];
+    let subs = [
+        ("Int", "7", "Option::Some(8)"),
+        ("Bool", "true", "Option::Some(false)"),
+        (
+            "Point",
+            "Point(x: 1, y: 2)",
+            "Option::Some(Point(x: 3, y: 4))",
+        ),
+        (
+            "Option<Int>",
+            "Option::Some(5)",
+            "Option::Some(Option::Some(6))",
+        ),
+        (
+            "Option<Option<Int>>",
+            "Option::Some(Option::Some(5))",
+            "Option::Some(Option::Some(Option::Some(6)))",
+        ),
+    ];
+    let mut soundness_bugs: Vec<String> = Vec::new();
+    let mut rejected_count = 0usize;
+    let mut accepted_count = 0usize;
+    for (ret_ty, body) in bodies {
+        let body_fixed = body.replace("eat_int_inner()", "first_of(1, 2)");
+        let gen_src = format!(
+            "{prelude}\nfn gen<T: Copy>(t: T, o: Option<T>, b: Bool){ret_ty} {{ {body_fixed} }}\nfn main() {{}}\n"
+        );
+        if checked(&gen_src).is_err() {
+            rejected_count += 1;
+            continue;
+        }
+        accepted_count += 1;
+        for (ty_name, t_lit, o_lit) in subs {
+            let inst_src = format!(
+                "{prelude}\nfn gen<T: Copy>(t: T, o: Option<T>, b: Bool){ret_ty} {{ {body_fixed} }}\nfn main() {{ let r = gen({t_lit}, {o_lit}, true); discard r; }}\n"
+            );
+            if let Err(d) = checked(&inst_src) {
+                soundness_bugs.push(format!(
+                    "SOUNDNESS2 rt={ret_ty} body={body_fixed:?} T={ty_name}: precheck ACCEPTED but instance failed {}: {} | help={}",
+                    d.code, d.message, d.help
+                ));
+            }
+        }
+    }
+    assert!(
+        soundness_bugs.is_empty(),
+        "Found {} nested-T soundness bugs (rejected {rejected_count}, accepted {accepted_count}):\n{}",
+        soundness_bugs.len(),
+        soundness_bugs.join("\n")
+    );
+}
+
+#[test]
+fn type_parameter_names_cannot_clash_with_type_names_or_underscore() {
+    // Reserved built-in type/bound names and `_`.
+    for tp in ["Copy", "Option", "Result", "_"] {
+        let src = format!("fn f<{tp}: Copy>(x: Int) -> Int {{ x }}\nfn main() {{}}\n");
+        let d = err(&src);
+        assert_eq!(d.code, codes::E0201, "tp={tp}: {d:?}");
+        assert_eq!(d.location, Location::new(1, 6), "tp={tp}: {d:?}");
+    }
+    // `Int` and `Bool` are keyword tokens and are already rejected by `identifier`.
+    for tp in ["Int", "Bool"] {
+        let src = format!("fn f<{tp}: Copy>(x: Int) -> Int {{ x }}\nfn main() {{}}\n");
+        let d = err(&src);
+        assert_eq!(d.code, codes::E0201, "tp={tp}: {d:?}");
+        assert_eq!(d.location, Location::new(1, 6), "tp={tp}: {d:?}");
+    }
+    // Record or variant declared before OR after the generic function.
+    for src in [
+        "record Point { x: Int }\nfn f<Point: Copy>(x: Point) -> Point { x }\nfn main() {}\n",
+        "fn f<Point: Copy>(x: Point) -> Point { x }\nrecord Point { x: Int }\nfn main() {}\n",
+        "variant Tag { A }\nfn f<Tag: Copy>(x: Int) -> Int { x }\nfn main() {}\n",
+        "fn f<Tag: Copy>(x: Int) -> Int { x }\nvariant Tag { A }\nfn main() {}\n",
+        "record T { x: Int }\nfn f<T: Copy>(x: T) -> T { x }\nfn main() {}\n",
+    ] {
+        let d = err(src);
+        assert_eq!(d.code, codes::E0201, "{src}: {d:?}");
+        assert_eq!(
+            d.location.line,
+            if src.starts_with("fn f") { 1 } else { 2 },
+            "{src}: {d:?}"
+        );
+        assert_eq!(d.location.column, 6, "{src}: {d:?}");
+    }
+    // Ordinary names such as `T` or `Item` remain accepted; local value bindings
+    // named `T` live in the value namespace and do not collide with `T` in types.
+    assert!(checked("record Point { x: Int }\nfn f<Item: Copy>(x: Item) -> Item { x }\nfn main() { print(f(1)); }\n").is_ok());
+    assert!(
+        checked("fn f<T: Copy>(t: T) -> T { t }\nfn main() { let T = 1; print(f(T)); }\n").is_ok()
+    );
+}

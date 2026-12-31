@@ -22,6 +22,7 @@ mod arguments;
 mod eof;
 mod expressions;
 mod statements;
+mod type_param;
 
 /// Parses a token stream that ends with [`TokenKind::Eof`].
 ///
@@ -1186,38 +1187,6 @@ impl Parser<'_> {
             params,
             return_type,
             body,
-        })
-    }
-
-    /// Parses `<T: Copy>` after a generic function's name (M2 edition).
-    fn copy_type_param(&mut self) -> Result<TypeParam, Diagnostic> {
-        self.expect(
-            &TokenKind::Lt,
-            Expected::plain("`<` after the function name"),
-        )?;
-        let (name, name_loc) =
-            self.identifier(Expected::plain("a type parameter name after `<`"))?;
-        self.expect(
-            &TokenKind::Colon,
-            Expected::plain("`:` and the `Copy` bound after the type parameter name"),
-        )?;
-        if !matches!(&self.peek().kind, TokenKind::Ident(bound) if bound == "Copy") {
-            return Err(self.unexpected(Expected::plain(
-                "the `Copy` bound (the only supported bound)",
-            )));
-        }
-        let bound_loc = self.peek().location;
-        self.bump(); // `Copy`
-        if self.peek().kind != TokenKind::Gt {
-            return Err(self.unexpected(Expected::plain(
-                "`>` after `Copy` (only one `T: Copy` parameter is allowed)",
-            )));
-        }
-        self.bump(); // `>`
-        Ok(TypeParam {
-            name,
-            name_loc,
-            bound_loc,
         })
     }
 

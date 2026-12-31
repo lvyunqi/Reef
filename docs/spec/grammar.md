@@ -25,7 +25,10 @@ m2_function = "fn" IDENT [ "<" IDENT ":" "Copy" ">" ] "(" [ param { "," param } 
 ```
 
 More than one type parameter, a bound other than `Copy`, or an explicit type
-argument list on a call (`name<T>(...)`) is `E0201`. Type parameters `T` are
+argument list on a call (`name<T>(...)`) is `E0201`. A type parameter name must
+not be `Int`, `Bool`, `_`, `Copy`, `Option` or `Result`, nor the name of any
+`record` or `variant` declared in the file (`E0201` at the type parameter
+name), because written types share those spellings. Type parameters `T` are
 written as `T` or `Option<T>` in parameter types and as `T` or `Option<T>` (or a
 concrete type) in the return type; calls infer `T` from arguments only.
 **REQ-010.** A program is a sequence of zero or more function definitions.
