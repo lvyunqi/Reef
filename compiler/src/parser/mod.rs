@@ -25,6 +25,7 @@ mod eof;
 mod expressions;
 #[path = "prescan.rs"]
 mod prescan;
+use prescan::scan_function_signatures;
 mod statements;
 mod type_param;
 
