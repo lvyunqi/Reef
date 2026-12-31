@@ -378,10 +378,12 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    /// Syntactic peer type for sibling comparison/operand help: delegates to
-    /// `Checker::probe_type` via `PlainBridge` when the sibling is plain-safe,
-    /// otherwise uses its concrete non-`T` `HType` (never `Int` for symbolic
-    /// operands, and `None` for branch expressions just like `probe_type`).
+    /// Syntactic peer type for sibling comparison/operand help. Always
+    /// delegates to `Checker::probe_type` via `PlainBridge` (`probe_type` is a
+    /// pure syntactic probe that never lowers or checks operand values,
+    /// returns `None` for `placeholder_ty` locals via `known_type()` and for
+    /// type-parameter return types via `type_hint`, and never substitutes a
+    /// placeholder `Int` layout). Branch expressions naturally yield `None`.
     fn sibling_probe_htype(
         &self,
         expr: &Expr,
@@ -390,18 +392,9 @@ impl<'a> Specializer<'a> {
         tp: &str,
         ctx: Context,
     ) -> Option<HType> {
-        if self.plain_expr_ok(expr, env, return_ty, tp)
-            && let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, 0)
-            && let Some(ht) = bridge.probe_type_in(expr, ctx)
-        {
-            return Some(ht);
-        }
-        if super::branch::is_branch_expr(expr) {
-            return None;
-        }
-        self.non_param_htype(expr, env, return_ty, tp)
+        let mut bridge = self.plain_bridge(env, return_ty, tp, 0)?;
+        bridge.probe_type_in(expr, ctx)
     }
-
     /// Mirrors `Checker::check_construct` field-by-field order: constructor
     /// name resolution first, then for each field in written order its
     /// existence / duplication / declaration order, then that field's value,
