@@ -38,7 +38,7 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
         ctx: Context,
     ) -> Result<(), Diagnostic> {
-        self.check_expr_bound_rmode_opt(expr, env, return_ty, tp, loop_depth, (ctx, None), None)
+        self.check_expr_bound_rmode_opt(expr, env, return_ty, tp, loop_depth, ((ctx, None), None))
     }
 
     pub(super) fn check_expr_bound_opt(
