@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{self, BinOp, ExprKind, PatternKind, Stmt, Type, UnOp};
-use crate::diag::{Diagnostic, Location, codes};
+use crate::diag::{Diagnostic, HelpJoin, Location, codes, join_help};
 use crate::edition::Edition;
 use crate::hir::{self, HType};
 
@@ -692,13 +692,7 @@ pub(in crate::sema::check) fn outer_binary_operator(expr: &ast::Expr) -> Option<
 /// Joins a leading clause and a trailing step clause into one sentence: an
 /// empty step adds nothing and leaves the clause as its own sentence.
 fn join_step(base: &str, step: &str) -> String {
-    let base = base.trim_end_matches('.');
-    let step = step.trim();
-    if step.is_empty() {
-        format!("{base}.")
-    } else {
-        format!("{base}, {step}.")
-    }
+    join_help(base, HelpJoin::Comma, step)
 }
 
 /// Joins a leading clause and the step that follows it with `, then`: an
@@ -707,13 +701,7 @@ fn join_step(base: &str, step: &str) -> String {
 /// connective; callers pick this or `join_step()` by structure rather than
 /// appending `, then` and letting the joiner read it back out of the text.
 fn continue_step(base: &str, step: &str) -> String {
-    let base = base.trim_end_matches('.');
-    let step = step.trim();
-    if step.is_empty() {
-        format!("{base}.")
-    } else {
-        format!("{base}, then {step}.")
-    }
+    join_help(base, HelpJoin::Then, step)
 }
 
 /// The clause an enclosing position still needs once a repaired expression
