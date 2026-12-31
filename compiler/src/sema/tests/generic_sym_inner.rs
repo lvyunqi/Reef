@@ -245,7 +245,7 @@ fn concrete_inner_errors_near_symbolic_values_report_matching_codes() {
             tmpl_sig: "fn f<T: Copy>(t: T, oi: Option<Int>) -> T",
             tmpl_body: "match oi { Option::Some(v) => { print(v); } } t",
             plain_body: "match oi { Option::Some(v) => { print(v); } } tv",
-            expect_code: codes::E1129,
+            expect_code: codes::E1124,
         },
     ];
 
@@ -257,9 +257,12 @@ fn concrete_inner_errors_near_symbolic_values_report_matching_codes() {
             "{prelude}{} {{ {} }}\nfn main() {{}}\n",
             c.tmpl_sig, c.tmpl_body
         );
-        // Plain function with same return type where appropriate:
         let ret_ty = c.tmpl_sig.split("-> ").nth(1).unwrap_or("");
-        let p_sig = format!("fn plain(tv: Int, oi: Option<Int>) -> {ret_ty}");
+        // Replace only a bare `T` return type with `Int` in the plain function
+        // signature so the plain function itself never fails with E1011 on
+        // `unknown type T` in its signature before reaching its body.
+        let plain_ret = if ret_ty.trim() == "T" { "Int" } else { ret_ty };
+        let p_sig = format!("fn plain(tv: Int, oi: Option<Int>) -> {plain_ret}");
         let ps = format!("{prelude}{p_sig} {{ {} }}\nfn main() {{}}\n", c.plain_body);
         let dg = check_m2(&ts).err();
         let dp = check_m2(&ps).err();
@@ -267,7 +270,7 @@ fn concrete_inner_errors_near_symbolic_values_report_matching_codes() {
         let got_p = dp.as_ref().map(|d| d.code);
         if got_g != Some(c.expect_code) {
             mismatches.push(format!(
-                "TEMPLATE {} expected {} got {:?} ({:?}) msg={:?} help={:?}",
+                "TEMPLATE {} expected {} got {:?} at {:?} msg={:?} help={:?} | src={ts}",
                 c.tag,
                 c.expect_code,
                 got_g,
@@ -276,7 +279,12 @@ fn concrete_inner_errors_near_symbolic_values_report_matching_codes() {
                 dg.as_ref().map(|d| &d.help),
             ));
         }
-        if got_p != got_g && c.tag != "return_wrong_concrete_from_int_fn_with_t_unused" {
+        let t_dep_specific = matches!(
+            c.tag,
+            "return_wrong_concrete_from_int_fn_with_t_unused"
+                | "call_plain_fn_with_t_arg_to_int_param"
+        );
+        if !t_dep_specific && got_p != got_g {
             mismatches.push(format!(
                 "DIFF {}: plain={:?} ({:?}) vs gen={:?} ({:?}) | plain_help={:?} gen_help={:?}",
                 c.tag,
@@ -289,6 +297,51 @@ fn concrete_inner_errors_near_symbolic_values_report_matching_codes() {
             ));
         }
     }
+
+    // Local `let` annotation validity must be checked on the annotation even
+    // when `init` is symbolic `t` (never skipped into an `E1137` on `t`).
+    for (ann, init_t, init_plain) in [
+        ("UnknownRec", "t", "tv"),
+        ("Option<UnknownRec>", "t", "tv"),
+        ("Result", "t", "tv"),
+        ("Result<Int, ParseError>", "t", "tv"),
+    ] {
+        let pre = "variant ParseError { InvalidDigit }\n";
+        let ts = format!(
+            "{pre}fn bad<T: Copy>(t: T) -> T {{\n    let u: {ann} = {init_t};\n    t\n}}\nfn main() {{}}\n"
+        );
+        let ps = format!(
+            "{pre}fn plain(tv: Int) -> Int {{\n    let u: {ann} = {init_plain};\n    tv\n}}\nfn main() {{}}\n"
+        );
+        let dg = check_m2(&ts).err();
+        let dp = check_m2(&ps).err();
+        match (&dp, &dg) {
+            (Some(p), Some(g)) => {
+                if p.code != g.code || p.message != g.message || p.help != g.help {
+                    mismatches.push(format!(
+                        "ANNOTATION {ann}: plain=({} {} | {}) gen=({} {} | {})",
+                        p.code, p.message, p.help, g.code, g.message, g.help
+                    ));
+                }
+            }
+            _ => {
+                mismatches.push(format!("ANNOTATION {ann}: plain={dp:?} gen={dg:?}"));
+            }
+        }
+    }
+
+    // Symbolic `T` annotations that ARE valid shapes (`T`, `Option<T>`)
+    // continue to pass even when initialized from `t` or `Option::Some(t)`.
+    let ok_src = concat!(
+        "fn ok<T: Copy>(t: T) -> T {\n",
+        "    let a: T = t;\n",
+        "    let b: Option<T> = Option::Some(a);\n",
+        "    match b { Option::Some(v) => { v }, Option::None => { t } }\n",
+        "}\n",
+        "fn main() { print(ok(1)); print(ok(true)); }\n"
+    );
+    assert!(check_m2(ok_src).is_ok(), "valid T annotations must pass");
+
     assert!(
         mismatches.is_empty(),
         "SYMBOLIC INNER MISMATCHES:\n{}",

@@ -286,6 +286,23 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
+        if let Some(want) = ty {
+            // Mirror `Checker::let_statement` ordering (after `E1009` shadow
+            // checks, before initializer checks): a `let` annotation is
+            // resolved in non-return position (`is_return = false`), so an
+            // unknown record (`E1011`), bare `Result`, or `Result<T, E>`
+            // stored in `let` (`E1130`) is always reported on the annotation
+            // itself — never skipped just because `init` mentions `T`.
+            let check_ty = if type_mentions_param(*want, tp) {
+                // Replace `T` with a concrete `Int` stand-in purely to check
+                // annotation shape; `let` never allows `Result` regardless of
+                // `T`, and `Option` never allows a `Result` element.
+                subst_type(*want, tp, Type::Int)
+            } else {
+                *want
+            };
+            super::super::resolve_type(check_ty, self.records, self.functions, Edition::M2)?;
+        }
         if let Some(want) = ty
             && self.bridge_let_init(name, init, *want, (env, return_ty, tp, loop_depth))?
         {
