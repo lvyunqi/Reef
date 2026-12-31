@@ -189,7 +189,6 @@ fn eof_truncations_of_valid_programs_repair_or_stay_prose_only() {
         );
         let lexed = crate::lexer::lex_with_edition(&full_source, edition).expect("lexes");
         let cuts: Vec<usize> = lexed
-            .tokens
             .iter()
             .filter(|t| t.kind != crate::lexer::TokenKind::Eof)
             .map(|t| t.span.end)
