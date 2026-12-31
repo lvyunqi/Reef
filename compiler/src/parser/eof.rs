@@ -426,7 +426,7 @@ impl Parser<'_> {
         &mut self,
         value: &Expr,
         what: Expected,
-    ) -> Result<Token, Diagnostic> {
+    ) -> Result<Location, Diagnostic> {
         if self.peek().kind == TokenKind::Eof
             && self.edition == Edition::M2
             && !self.statement_value_complete_at_eof(value)
