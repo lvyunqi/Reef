@@ -816,22 +816,30 @@ fn bridge_discard_and_let_help_do_not_use_placeholder_int_return_type() {
         assert!(d.help.contains("discard expr;"), "{}", d.help);
     }
 
-    // 2. Annotated `let` initializer mismatch in a `-> T` template whose
-    // subsequent return uses the binding (`return a;` or tail `a`) must not
-    // treat the bridge's placeholder `Int` return type as a reason to change
-    // the annotation to `Int`. A `Bool` annotation followed by `a` returned
-    // from `-> T` is valid under T = Bool once `1` is fixed to `true`.
-    let src = "fn bad<T: Copy>(t: T) -> T {\n    let a: Bool = 1;\n    a\n}\nfn main() {}";
-    let d = err_m2(src);
-    assert_eq!(d.code, codes::E1101, "{d:?}");
-    // `1` is Int, `a` is returned from `-> T` (symbolic return type): the
-    // binding is NOT used where concrete `Int` is required, so help must not
-    // tell the user to change the expected type to `Int`.
-    assert!(
-        !d.help.contains("change the expected type to `Int`"),
-        "bridge placeholder Int return type must not force Int annotation help: {}",
-        d.help
-    );
+    // 2. Annotated `let` initializer mismatch in a `-> T` template: `a` is
+    // read by `if a` (a `Bool` read) and by `return a;` (symbolic return `T`,
+    // which does NOT force `a` to be `Int`). If `PlainBridge` treats its
+    // placeholder `Int` return type as concrete, `name_use_in` counts
+    // `return a;` as an `Int` read too and emits the contradictory help
+    // claiming the binding is used where BOTH `Int` and `Bool` are required.
+    for decl_body in [
+        "let a: Int = true; if a { print(1); } return a;",
+        "let a: Int = true; if a { print(1); } a",
+    ] {
+        let src = format!("fn bad<T: Copy>(t: T) -> T {{\n    {decl_body}\n}}\nfn main() {{}}");
+        let d = err_m2(&src);
+        assert_eq!(d.code, codes::E1101, "decl_body={decl_body}: {d:?}");
+        assert!(
+            !d.help.contains("both `Int` and `Bool`"),
+            "return a in `-> T` must not count as an Int read (decl_body={decl_body}): {}",
+            d.help
+        );
+        assert!(
+            d.help.contains("Bool"),
+            "help should still name the Bool requirement from `if a`: {}",
+            d.help
+        );
+    }
 
     // 3. When the template return type IS concrete `Bool` and `a` is returned
     // from it, the bridge DOES know the return type and gives the full
