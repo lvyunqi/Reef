@@ -3,10 +3,8 @@
   "file_cap_min_lines": 1200,
   "file_caps": {
     "parser/mod.rs": 1796,
-    "sema/check/checker.rs": 1698,
     "parser/argument_help.rs": 1668,
     "parser/eof.rs": 1628,
-    "codegen.rs": 1560,
     "sema/check/operator_diagnostic.rs": 1491,
     "sema/check/diagnostic.rs": 1475,
     "sema/check/name_diagnostic.rs": 1442,
