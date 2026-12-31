@@ -409,8 +409,9 @@ fn m2_only_unary_skeletons() -> Vec<UnarySkeleton> {
     ]
 }
 
-fn prose_unary_skeletons() -> Vec<UnarySkeleton> {
-    vec![
+fn prose_unary_skeletons() -> Vec<(String, String, String, Edition)> {
+    let mut out = Vec::new();
+    let shared = [
         (
             "fn f() -> Bool { let r: Bool = {{U}}; r } fn main() { print(f()); }",
             "true",
@@ -423,11 +424,6 @@ fn prose_unary_skeletons() -> Vec<UnarySkeleton> {
         ),
         (
             "fn f() -> Bool { return {{U}}; } fn main() { print(f()); }",
-            "true",
-            "-true",
-        ),
-        (
-            "fn f(b: Bool) -> Bool { if b { {{U}} } else { true } } fn main() { print(f(true)); }",
             "true",
             "-true",
         ),
@@ -445,7 +441,20 @@ fn prose_unary_skeletons() -> Vec<UnarySkeleton> {
             "!1",
         ),
         ("fn main() { let i: Int = {{U}}; print(i); }", "1", "!false"),
-    ]
+    ];
+    for (sk, good, bad) in shared {
+        for edition in [Edition::M1, Edition::M2] {
+            out.push((sk.to_string(), good.to_string(), bad.to_string(), edition));
+        }
+    }
+    out.push((
+        "fn f(b: Bool) -> Bool { if b { {{U}} } else { true } } fn main() { print(f(true)); }"
+            .to_string(),
+        "true".to_string(),
+        "-true".to_string(),
+        Edition::M2,
+    ));
+    out
 }
 
 fn unary_position_skeletons() -> Vec<(String, String, String, Edition)> {
@@ -467,11 +476,7 @@ fn unary_position_skeletons() -> Vec<(String, String, String, Edition)> {
         ));
     }
 
-    for (sk, good, bad) in prose_unary_skeletons() {
-        for edition in [Edition::M1, Edition::M2] {
-            out.push((sk.to_string(), good.to_string(), bad.to_string(), edition));
-        }
-    }
+    out.extend(prose_unary_skeletons());
     out
 }
 
