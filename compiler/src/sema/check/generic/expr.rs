@@ -520,11 +520,12 @@ impl<'a> Specializer<'a> {
         let (env, return_ty, tp, loop_depth) = scope;
         let vctx = Context::Expected(pht);
         self.check_expr_bound(v, env, return_ty, tp, loop_depth, vctx)?;
-        if is_branch_expr(v) || type_mentions_param(self.expr_type(v, env, return_ty, tp), tp) {
-            if self.mentions(v, env, return_ty, tp) {
-                if let Some(pt) = value_htype_to_ast(pht, v.location) {
-                    return Err(bound_concrete_mismatch(&v.location, pt, tp));
-                }
+        if super::branch::is_branch_expr(v) {
+            return Ok(());
+        }
+        if self.mentions(v, env, return_ty, tp) {
+            if let Some(pt) = value_htype_to_ast(pht, v.location) {
+                return Err(bound_concrete_mismatch(&v.location, pt, tp));
             }
             return Ok(());
         }
