@@ -173,7 +173,7 @@ impl<'a> Specializer<'a> {
                     &loc, name, &call,
                 ));
             }
-            return Err(unknown_callee(name_loc, name, Context::Value));
+            return Err(unknown_callee(name_loc, name, ctx));
         };
         for (index, f) in fields.iter().enumerate() {
             let Some(declared) = rt

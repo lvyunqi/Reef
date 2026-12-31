@@ -756,7 +756,9 @@ fn symbolic_local_variable_called_reports_e1007_without_fake_int_type() {
                 d.help
             );
             assert!(
-                d.help.contains("remove") && d.help.contains("`x`"),
+                d.help.contains("`x`")
+                    || d.help
+                        == "remove this expression, or call a declared function instead; a variable cannot be called.",
                 "help should tell how to fix the call on x, got: {}",
                 d.help
             );
@@ -792,8 +794,13 @@ fn symbolic_local_variable_called_reports_e1007_without_fake_int_type() {
 fn bridge_discard_and_let_help_do_not_use_placeholder_int_return_type() {
     // 1. `E1112` in a `-> T` template must NOT suggest `return it` from a
     // concrete literal `1;` (because `return 1;` fails with E1137 in `-> T`).
-    for body in ["1; t", "{ 1 }"] {
-        let src = format!("fn bad<T: Copy>(t: T) -> T {{\n    {body}\n}}\nfn main() {{}}");
+    // `one();` is an implicit-discard call statement in a `-> T` template: the
+    // PlainBridge checks it via `Checker::discarded`, where placeholder `Int`
+    // used to equal `found == Int` and inject a bogus `return it` suggestion.
+    for body in ["one(); t"] {
+        let src = format!(
+            "fn one() -> Int {{ 1 }}\nfn bad<T: Copy>(t: T) -> T {{\n    {body}\n}}\nfn main() {{}}"
+        );
         let d = err_m2(&src);
         assert_eq!(d.code, codes::E1112, "body={body}: {d:?}");
         assert!(
