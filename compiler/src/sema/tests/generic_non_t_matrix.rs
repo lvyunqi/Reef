@@ -6,7 +6,7 @@
 //! are checked by the ordinary checker (`PlainBridge`); any divergence means
 //! a rule was either duplicated incorrectly or a placeholder leaked.
 
-use crate::diag::{Diagnostic, codes};
+use crate::diag::Diagnostic;
 use crate::edition::Edition;
 use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
@@ -110,9 +110,9 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
                 _ => {
                     mismatches.push(format!(
                         "CODE {group}/{variant} | {snippet:?} => P={:?} ({:?}) G={:?} ({:?})",
-                        dp.as_ref().map(|d| d.code.as_str()),
+                        dp.as_ref().map(|d| d.code),
                         dp.as_ref().map(|d| &d.message),
-                        dg.as_ref().map(|d| d.code.as_str()),
+                        dg.as_ref().map(|d| d.code),
                         dg.as_ref().map(|d| &d.message),
                     ));
                 }
