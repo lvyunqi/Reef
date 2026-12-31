@@ -477,72 +477,75 @@ impl<'a> Specializer<'a> {
             self.check_option_case_bound(expr, env, return_ty, tp, ctx, loop_depth)?;
             return Ok(());
         }
-        // Mirror `Checker::check_case`: qualifier path, case tag and payload
-        // presence/shape are checked before the payload expression itself.
+        // Mirror `Checker::check_case` / `check_result_case`: case name,
+        // enclosing `Result` context (`E1135`) and payload presence shape
+        // (`E1017`) run before the payload expression itself.
         self.check_concrete_case_bound(expr)?;
-        if qualifier.as_deref() == Some("Result") {
-            self.check_result_case_if_qualifier(expr, env, return_ty, tp, ctx)?;
+        let pty = if qualifier.as_deref() == Some("Result") {
+            let ht = self.check_result_case_header_bound(expr, ctx)?;
             self.check_result_payload_shape_bound(expr, ctx)?;
-        }
-        let pty = self.case_payload_target(qualifier.as_deref(), case, tp);
-        if let Some(v) = value {
-            let vctx = pty.map_or(Context::Value, |pt| {
-                self.expected_pos_context(pt, tp, false)
-            });
-            self.check_expr_bound(v, env, return_ty, tp, loop_depth, vctx)?;
-        }
-        let Some(v) = value else {
+            ht
+        } else {
+            qualifier
+                .as_deref()
+                .and_then(|q| self.records.variant(q))
+                .and_then(|variant| variant.case(case))
+                .and_then(|decl| decl.payload)
+        };
+        let Some(v) = value.as_deref() else {
             return Ok(());
         };
-        let Some(pty) = pty else {
+        let Some(pht) = pty else {
+            if let Some(v) = value.as_deref() {
+                self.check_expr_bound(v, env, return_ty, tp, loop_depth, Context::Value)?;
+            }
             return Ok(());
         };
+        self.check_case_payload_value(v, pht, (env, return_ty, tp, loop_depth))
+    }
+
+    /// Checks one non-`Option` case payload value against its declared
+    /// concrete `HType` in `Context::Expected(pht)` (`ResultUse::Store`),
+    /// mirroring `Checker::expected`: inner errors first, then unit in a
+    /// value position (`E1105`), then concrete type mismatch (`E1101`).
+    /// Branch payloads have their join and position checks run inside
+    /// `check_branch_pos` so branch mismatch codes (`E1114`, `E1115`) stay
+    /// identical to `Checker`.
+    pub(super) fn check_case_payload_value(
+        &self,
+        v: &Expr,
+        pht: HType,
+        scope: (&Env, Option<Type>, &str, usize),
+    ) -> Result<(), Diagnostic> {
+        let (env, return_ty, tp, loop_depth) = scope;
+        let vctx = Context::Expected(pht);
+        self.check_expr_bound(v, env, return_ty, tp, loop_depth, vctx)?;
+        if super::branch::is_branch_expr(v) {
+            return Ok(());
+        }
         if self.mentions(v, env, return_ty, tp) {
-            if !type_mentions_param(pty, tp) {
-                return Err(bound_concrete_mismatch(&v.location, pty, tp));
+            if let Some(pt) = value_htype_to_ast(pht, v.location) {
+                return Err(bound_concrete_mismatch(&v.location, pt, tp));
             }
             return Ok(());
         }
-        if let Some(vt) = self.expr_type(v, env, return_ty, tp)
-            && !type_mentions_param(vt, tp)
-            && let Some(d) = self.ast_type_mismatch(v.location, pty, vt)
-        {
-            return Err(d);
-        }
-        Ok(())
-    }
-
-    fn check_result_case_if_qualifier(
-        &self,
-        expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        ctx: Context,
-    ) -> Result<(), Diagnostic> {
-        let ExprKind::Case { qualifier, .. } = &expr.kind else {
+        let found = self.tail_concrete_htype(v, env, return_ty, tp).or_else(|| {
+            self.expr_type(v, env, return_ty, tp).and_then(|t| {
+                resolve_type_pos(t, self.records, self.functions, Edition::M2, true).ok()
+            })
+        });
+        let Some(found) = found else {
             return Ok(());
         };
-        if qualifier.as_deref() == Some("Result") {
-            return self.check_result_case_bound(expr, env, return_ty, tp, ctx);
+        if found == pht {
+            return Ok(());
         }
-        Ok(())
-    }
-
-    /// Runs the ordinary match planner on a template `match` whose
-    /// scrutinee type resolves to an `HType` layout without mentioning the
-    /// enclosing template's `T`. `Option<T>` scrutinees use `Option`'s
-    /// `None`/`Some` shape via a placeholder inner layout only when the
-    /// patterns themselves do not rely on inner payload types.
-    fn case_payload_target(&self, qualifier: Option<&str>, case: &str, tp: &str) -> Option<Type> {
-        let q = qualifier?;
-        if q == "Option" {
-            return (case == "Some").then_some(Type::Record(intern::intern(tp), Location::start()));
+        if found == HType::Unit {
+            return Err(super::super::diagnostic::unit_where_value_parenthesised(
+                v.location, vctx, v,
+            ));
         }
-        let variant = self.records.variant(q)?;
-        let decl = variant.case(case)?;
-        decl.payload
-            .and_then(|pty| value_htype_to_ast(pty, Location::start()))
+        Err(type_mismatch(v.location, pht, found))
     }
 
     fn check_construct_or_call_bound(

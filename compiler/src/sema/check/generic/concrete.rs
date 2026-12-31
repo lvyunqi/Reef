@@ -104,16 +104,6 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    pub(super) fn non_param_htype(
-        &self,
-        expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-    ) -> Option<HType> {
-        self.concrete_htype(expr, env, return_ty, tp)
-    }
-
     /// Checks a field projection `base.name` in a non-bridged position.
     /// Mirrors `Checker::check_field`: the base is checked in `Context::Value`
     /// (so a `Result` base is `ResultUse::Store` and a unit-producing call is
