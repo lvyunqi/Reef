@@ -1512,7 +1512,12 @@ impl Checker<'_> {
             }
             (Some(tail), None) => {
                 let ctx = untyped_forward_context(rmode);
-                let checked = self.infer_with_use(tail, ctx, rmode, outer_loc)?;
+                let checked = if rmode == ResultUse::Store {
+                    self.infer_with_use(tail, ctx, rmode, outer_loc)
+                        .map_err(Diagnostic::without_repairs)?
+                } else {
+                    self.infer_with_use(tail, ctx, rmode, outer_loc)?
+                };
                 if checked.ty == HType::Unit {
                     self.pop_scope();
                     return Err(block_unit_value(checked.location, None));
@@ -1667,7 +1672,12 @@ impl Checker<'_> {
             }
             (Some(tail), None) => {
                 let ctx = untyped_forward_context(rmode);
-                let checked = self.infer_with_use(tail, ctx, rmode, outer_loc)?;
+                let checked = if rmode == ResultUse::Store {
+                    self.infer_with_use(tail, ctx, rmode, outer_loc)
+                        .map_err(Diagnostic::without_repairs)?
+                } else {
+                    self.infer_with_use(tail, ctx, rmode, outer_loc)?
+                };
                 if checked.ty == HType::Unit {
                     self.pop_scope();
                     return Err(branch_unit_value(checked.location, None));

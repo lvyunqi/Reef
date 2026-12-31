@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use crate::ast::{self, Expr, ExprKind, PatternKind, Stmt, Type};
+use crate::ast::{self, BinOp, Expr, ExprKind, PatternKind, Stmt, Type};
 use crate::diag::{Diagnostic, Location, codes};
 use crate::edition::Edition;
 use crate::hir::{HType, TypeId};
@@ -42,8 +42,20 @@ use super::main_signature::bad_main_signature;
 use super::name_diagnostic::{
     WrongArgumentCall, undefined_variable, unknown_callee, wrong_argument_count,
 };
+use super::operand_context::{comparison_operand_context, operand_context, unary_operand_context};
 use super::{Context, RecordTable, ast_type, is_result_type, resolve_type_pos};
 use subst::{htype_to_type, subst_let_types_in_block, subst_type, type_mentions_param};
+
+/// How a block's tail is checked during template precheck: `Function`
+/// marks the template body itself (whose tail is also checked against
+/// `return_ty`), `Value` marks an inner value block whose tail is checked in
+/// `ctx`, and `Discard` marks a discarded block whose tail is dropped.
+#[derive(Clone, Copy)]
+enum BlockTail {
+    Function,
+    Value(Context),
+    Discard,
+}
 
 /// Maximum number of distinct monomorphized generic instances per program.
 pub const MAX_GENERIC_INSTANCES: usize = 1024;
@@ -650,7 +662,7 @@ impl<'a> Specializer<'a> {
                 &Self::param_env(&f.params),
                 f.return_type,
                 &tp.name,
-                true,
+                BlockTail::Function,
                 0,
             );
             *self.current_template_body.borrow_mut() = None;

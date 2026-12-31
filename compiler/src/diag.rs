@@ -514,6 +514,14 @@ impl Diagnostic {
     }
 
     /// Records a mechanical repair action the help sentence describes.
+    /// Drops any structured repair actions recorded on this diagnostic,
+    /// keeping its text and help unchanged. Used where a later sibling or
+    /// join constraint means one recorded edit would not be complete.
+    pub(crate) fn without_repairs(mut self) -> Self {
+        self.repairs = None;
+        self
+    }
+
     pub(crate) fn with_repair(mut self, action: RepairAction) -> Self {
         self.repairs
             .get_or_insert_with(|| Box::new(Repairs(Vec::new())))

@@ -5,10 +5,25 @@
 //! generic templates so symbolic `T` consistency matches instantiation.
 
 use super::super::diagnostic::{
-    loop_control_outside_loop, non_bool_condition, string_outside_print,
+    is_parenthesised, loop_control_outside_loop, non_bool_condition, string_outside_print,
 };
-use super::super::flow::block_completes;
+use super::super::flow::{block_completes, body_summary};
+use super::super::operand_context::required_type;
 use super::*;
+
+#[derive(Clone, Copy)]
+struct IfBodyPos {
+    branch_ty: Option<Type>,
+    origin: Context,
+    statement_like: bool,
+}
+
+fn is_statement_like_ctx(ctx: Context) -> bool {
+    matches!(
+        ctx,
+        Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
+    )
+}
 
 pub(super) fn bound_body_op(location: &Location, operation: &str) -> Diagnostic {
     Diagnostic::new(
@@ -82,7 +97,7 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
-        check_tail: bool,
+        tail_mode: BlockTail,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         let mut local = env.clone();
@@ -91,11 +106,58 @@ impl<'a> Specializer<'a> {
             self.check_stmt_bound(stmt, &mut local, return_ty, tp, loop_depth)?;
         }
         if let Some(tail) = &block.tail {
-            self.check_expr_bound(tail, &local, return_ty, tp, loop_depth)?;
-            if check_tail {
+            let tail_ctx = match tail_mode {
+                BlockTail::Function => {
+                    template_tail_context(self.records, self.functions, return_ty, tp)
+                }
+                BlockTail::Value(ctx) => ctx,
+                BlockTail::Discard => Context::Discarded,
+            };
+            let res = if matches!(tail_mode, BlockTail::Value(c) if required_type(c).is_none()) {
+                self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, tail_ctx)
+                    .map_err(Diagnostic::without_repairs)
+            } else {
+                self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, tail_ctx)
+            };
+            res?;
+            if matches!(tail_mode, BlockTail::Discard) {
+                self.check_block_tail_discard_rule(tail, &local, return_ty, tp, loop_depth)?;
+            }
+            if matches!(tail_mode, BlockTail::Function) && body_summary(block, "").reaches_tail {
                 self.check_return_value_bound(tail, &local, return_ty, tp)?;
                 self.check_function_tail_branches(tail, &local, return_ty, tp, loop_depth)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Checks an implicitly discarded block tail (`BlockTail::Discard`) for
+    /// M2 value-discard rules (`E1131`/`E1112`). Multi-branch tails delegate
+    /// to `check_discard_value_branches` for per-branch checks; non-branch
+    /// tails are checked directly here.
+    fn check_block_tail_discard_rule(
+        &self,
+        tail: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<(), Diagnostic> {
+        if is_multi_branch_expr(tail) {
+            self.check_discard_value_branches(tail, false, env, return_ty, tp, loop_depth)?;
+            return Ok(());
+        }
+        let mut inner = tail;
+        while let ExprKind::Paren(next) = &inner.kind {
+            inner = next;
+        }
+        if matches!(inner.kind, ExprKind::Print { .. })
+            || self.expr_is_unit(inner, env, return_ty, tp)
+        {
+            return Ok(());
+        }
+        if let Some(d) = self.discard_result_diagnostic(inner, env, return_ty, tp) {
+            return Err(d);
         }
         Ok(())
     }
@@ -186,7 +248,8 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         self.check_binding_shadowing(env, name, *name_loc)?;
-        self.check_expr_bound(init, env, return_ty, tp, loop_depth)?;
+        let init_ctx = self.let_init_context(*ty, tp);
+        self.check_expr_bound(init, env, return_ty, tp, loop_depth, init_ctx)?;
         self.check_let_init_branches(init, *ty, env, return_ty, tp, loop_depth)?;
         if ty.is_none() {
             self.check_let_unit_init(init, env, return_ty, tp)?;
@@ -229,7 +292,7 @@ impl<'a> Specializer<'a> {
             };
             return Err(bound_body_op(&cond.location, label));
         }
-        self.check_expr_bound(cond, env, return_ty, tp, loop_depth)?;
+        self.check_expr_bound(cond, env, return_ty, tp, loop_depth, Context::Condition)?;
         self.check_concrete_cond_type(cond, env, return_ty, tp, keyword)
     }
 
@@ -272,7 +335,10 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        self.check_expr_bound(value, env, return_ty, tp, loop_depth)?;
+        let value_ctx = Self::env_get(env, name)
+            .map(|target| self.expected_pos_context(target, tp, false))
+            .unwrap_or(Context::Value);
+        self.check_expr_bound(value, env, return_ty, tp, loop_depth, value_ctx)?;
         if let Some(target_ty) = Self::env_get(env, name) {
             self.check_assign_value_branches(value, target_ty, env, return_ty, tp, loop_depth)?;
         }
@@ -323,7 +389,11 @@ impl<'a> Specializer<'a> {
         let Some(v) = value else {
             return self.check_bare_return_bound(kw_loc, return_ty, tp);
         };
-        self.check_expr_bound(v, env, return_ty, tp, loop_depth)?;
+        let ret_ctx = match return_ty {
+            None => Context::Return(HType::Unit),
+            Some(rt) => self.expected_pos_context(rt, tp, true),
+        };
+        self.check_expr_bound(v, env, return_ty, tp, loop_depth, ret_ctx)?;
         self.check_return_concrete_value(v, env, return_ty, tp)?;
         self.check_return_value_bound(v, env, return_ty, tp)?;
         self.check_return_operand_branches(v, env, return_ty, tp, loop_depth)
@@ -383,26 +453,32 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
+        ctx: Context,
     ) -> Result<(), Diagnostic> {
         match &expr.kind {
             ExprKind::Var { name, name_loc } => {
                 self.check_var_reference_bound(name, name_loc, env)?;
             }
             ExprKind::Str(_) => {
-                return Err(string_outside_print(expr.location, Context::Value));
+                return Err(string_outside_print(expr.location, ctx));
             }
             ExprKind::Int(_) | ExprKind::Bool(_) => {}
             ExprKind::Paren(inner) => {
-                self.check_expr_bound(inner, env, return_ty, tp, loop_depth)?
+                self.check_expr_bound(inner, env, return_ty, tp, loop_depth, ctx)?
             }
             ExprKind::Unary {
-                operand, op_loc, ..
+                operand,
+                op_loc,
+                op,
             } => {
-                self.check_expr_bound(operand, env, return_ty, tp, loop_depth)?;
+                let wanted = HType::unary_operand(*op);
+                let result = HType::unary_result(*op);
+                let child_ctx = unary_operand_context(ctx, *op, wanted, result);
+                self.check_expr_bound(operand, env, return_ty, tp, loop_depth, child_ctx)?;
                 if self.mentions(operand, env, return_ty, tp) {
                     return Err(bound_body_op(op_loc, "a unary operator on `T`"));
                 }
-                self.check_concrete_unary(expr, env, return_ty, tp)?;
+                self.check_concrete_unary(expr, env, return_ty, tp, ctx)?;
             }
             ExprKind::Binary {
                 lhs,
@@ -410,21 +486,22 @@ impl<'a> Specializer<'a> {
                 op_loc,
                 op,
             } => {
-                self.check_expr_bound(lhs, env, return_ty, tp, loop_depth)?;
-                self.check_expr_bound(rhs, env, return_ty, tp, loop_depth)?;
+                let (lctx, rctx) = self.binary_child_contexts(expr, ctx, env, return_ty, tp);
+                self.check_expr_bound(lhs, env, return_ty, tp, loop_depth, lctx)?;
+                self.check_expr_bound(rhs, env, return_ty, tp, loop_depth, rctx)?;
                 if self.mentions(lhs, env, return_ty, tp) || self.mentions(rhs, env, return_ty, tp)
                 {
                     let label = format!("operator `{}` on `T`", op.symbol());
                     return Err(bound_body_op(op_loc, &label));
                 }
-                self.check_concrete_binary(expr, env, return_ty, tp)?;
+                self.check_concrete_binary(expr, env, return_ty, tp, ctx)?;
             }
             ExprKind::Print { args, kw_loc } => {
                 for a in args {
                     if self.is_direct_str(a) {
                         continue;
                     }
-                    self.check_expr_bound(a, env, return_ty, tp, loop_depth)?;
+                    self.check_expr_bound(a, env, return_ty, tp, loop_depth, Context::Value)?;
                     if self.mentions(a, env, return_ty, tp) {
                         return Err(bound_body_op(kw_loc, "`print` of a `T` value"));
                     }
@@ -432,7 +509,14 @@ impl<'a> Specializer<'a> {
                 }
             }
             ExprKind::Propagate { operand, q_loc } => {
-                self.check_expr_bound(operand, env, return_ty, tp, loop_depth)?;
+                self.check_expr_bound(
+                    operand,
+                    env,
+                    return_ty,
+                    tp,
+                    loop_depth,
+                    Context::PropagateResult,
+                )?;
                 if self.mentions(operand, env, return_ty, tp) {
                     return Err(bound_body_op(q_loc, "postfix `?` on `T`"));
                 }
@@ -443,7 +527,7 @@ impl<'a> Specializer<'a> {
                 name,
                 name_loc,
             } => {
-                self.check_expr_bound(base, env, return_ty, tp, loop_depth)?;
+                self.check_expr_bound(base, env, return_ty, tp, loop_depth, Context::Value)?;
                 if self.mentions(base, env, return_ty, tp) {
                     return Err(bound_body_op(name_loc, "field access on `T`"));
                 }
@@ -454,10 +538,81 @@ impl<'a> Specializer<'a> {
                 self.check_construct_or_call_bound(expr, env, return_ty, tp, loop_depth)?;
             }
             ExprKind::If { .. } | ExprKind::Block(_) | ExprKind::Match { .. } => {
-                self.check_branch_expr_bound(expr, env, return_ty, tp, loop_depth)?;
+                self.check_branch_expr_bound(expr, env, return_ty, tp, loop_depth, ctx)?;
             }
         }
         Ok(())
+    }
+
+    fn expected_pos_context(&self, ty: Type, tp: &str, return_pos: bool) -> Context {
+        if type_mentions_param(ty, tp) {
+            return Context::ConsumeResult;
+        }
+        let Ok(ht) = resolve_type_pos(ty, self.records, self.functions, Edition::M2, return_pos)
+        else {
+            return Context::ConsumeResult;
+        };
+        if return_pos {
+            Context::Return(ht)
+        } else {
+            Context::Expected(ht)
+        }
+    }
+
+    fn let_init_context(&self, ty: Option<Type>, tp: &str) -> Context {
+        match ty {
+            None => Context::Init,
+            Some(want) if !type_mentions_param(want, tp) => {
+                match resolve_type_pos(want, self.records, self.functions, Edition::M2, true) {
+                    Ok(ht) => Context::ExpectedInit(ht),
+                    Err(_) => Context::ConsumeResult,
+                }
+            }
+            Some(_) => Context::ConsumeResult,
+        }
+    }
+
+    fn concrete_expr_htype(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Option<HType> {
+        let ty = self.expr_type(expr, env, return_ty, tp)?;
+        if type_mentions_param(ty, tp) {
+            return None;
+        }
+        resolve_type_pos(ty, self.records, self.functions, Edition::M2, false).ok()
+    }
+
+    fn binary_child_contexts(
+        &self,
+        expr: &Expr,
+        ctx: Context,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> (Context, Context) {
+        let ExprKind::Binary { lhs, rhs, op, .. } = &expr.kind else {
+            return (ctx, ctx);
+        };
+        let (lhs, rhs, op) = (lhs.as_ref(), rhs.as_ref(), *op);
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            let peer = self.concrete_expr_htype(rhs, env, return_ty, tp);
+            let lctx =
+                comparison_operand_context(ctx, peer, peer.is_some() && is_parenthesised(rhs));
+            let rpeer = self.concrete_expr_htype(lhs, env, return_ty, tp);
+            let rctx =
+                comparison_operand_context(ctx, rpeer, rpeer.is_some() && is_parenthesised(lhs));
+            return (lctx, rctx);
+        }
+        let result = HType::binary_result(op);
+        let wanted = HType::binary_operand_rule(op)
+            .exact_type()
+            .unwrap_or(HType::Int);
+        let child = operand_context(ctx, op, wanted, result);
+        (child, child)
     }
 
     fn check_case_bound(
@@ -477,14 +632,18 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
+        let pty = self.case_payload_target(qualifier.as_deref(), case, tp);
         if let Some(v) = value {
-            self.check_expr_bound(v, env, return_ty, tp, loop_depth)?;
+            let vctx = pty.map_or(Context::Value, |pt| {
+                self.expected_pos_context(pt, tp, false)
+            });
+            self.check_expr_bound(v, env, return_ty, tp, loop_depth, vctx)?;
         }
         self.check_concrete_case_bound(expr)?;
         let Some(v) = value else {
             return Ok(());
         };
-        let Some(pty) = self.case_payload_target(qualifier.as_deref(), case, tp) else {
+        let Some(pty) = pty else {
             return Ok(());
         };
         if self.mentions(v, env, return_ty, tp) {
@@ -563,74 +722,176 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
+        ctx: Context,
     ) -> Result<(), Diagnostic> {
         match &expr.kind {
-            ExprKind::If {
-                branches,
-                else_block,
-            } => {
-                for (cond, _) in branches {
-                    self.check_cond_bound(cond, env, return_ty, tp, "if", loop_depth)?;
-                }
-                for (_, b) in branches {
-                    self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
-                }
-                if let Some(b) = else_block {
-                    self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
-                }
-                let mut tys = Vec::new();
-                for (_, b) in branches {
-                    if block_completes(b)
-                        && let (Some(t), Some(vt)) =
-                            (&b.tail, self.block_tail_type(b, env, return_ty, tp))
-                    {
-                        tys.push((vt, t.location));
-                    }
-                }
-                if let Some(b) = else_block
-                    && block_completes(b)
-                    && let (Some(t), Some(vt)) =
-                        (&b.tail, self.block_tail_type(b, env, return_ty, tp))
-                {
-                    tys.push((vt, t.location));
-                }
-                check_types_agree_on_param(&tys, tp)?;
+            ExprKind::If { .. } => {
+                self.check_if_expr_bound(expr, env, return_ty, tp, loop_depth, ctx)
             }
             ExprKind::Block(b) => {
-                self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
+                let mode = if is_statement_like_ctx(ctx) {
+                    BlockTail::Discard
+                } else {
+                    BlockTail::Value(block_value_tail_context(ctx))
+                };
+                self.check_body_bound(b, env, return_ty, tp, mode, loop_depth)
             }
-            ExprKind::Match {
-                scrutinee,
-                arms,
-                kw_loc,
-                ..
-            } => {
-                let sty = self.expr_type(scrutinee, env, return_ty, tp);
-                if sty.is_some_and(|t| matches!(t, Type::Record(name, _) if name == tp)) {
-                    return Err(bound_body_op(kw_loc, "a `match` scrutinee of type `T`"));
-                }
-                self.check_expr_bound(scrutinee, env, return_ty, tp, loop_depth)?;
-                self.check_template_match_patterns(scrutinee, sty, arms, kw_loc, tp)?;
-                let mut arm_types = Vec::new();
-                for arm in arms {
-                    let binding =
-                        arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
-                    let arm_env = env_with_arm_binding(env, binding);
-                    self.check_body_bound(&arm.body, &arm_env, return_ty, tp, false, loop_depth)?;
-                    if block_completes(&arm.body)
-                        && let (Some(t), Some(vt)) = (
-                            &arm.body.tail,
-                            self.block_tail_type(&arm.body, &arm_env, return_ty, tp),
-                        )
-                    {
-                        arm_types.push((vt, t.location));
+            ExprKind::Match { .. } => {
+                self.check_match_expr_bound(expr, env, return_ty, tp, loop_depth, ctx)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn check_if_expr_bound(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+        ctx: Context,
+    ) -> Result<(), Diagnostic> {
+        let ExprKind::If {
+            branches,
+            else_block,
+        } = &expr.kind
+        else {
+            return Ok(());
+        };
+        let statement_like = is_statement_like_ctx(ctx);
+        for (cond, _) in branches {
+            self.check_cond_bound(cond, env, return_ty, tp, "if", loop_depth)?;
+        }
+        let mut branch_ty = if statement_like {
+            None
+        } else {
+            initial_branch_ty(ctx)
+        };
+        for (_, body) in branches {
+            let pos = IfBodyPos {
+                branch_ty,
+                origin: ctx,
+                statement_like,
+            };
+            self.check_if_body_bound(body, pos, env, return_ty, tp, loop_depth)?;
+            if !statement_like && branch_ty.is_none() && block_completes(body) {
+                branch_ty = self.block_tail_type(body, env, return_ty, tp);
+            }
+        }
+        if let Some(eb) = else_block {
+            let pos = IfBodyPos {
+                branch_ty,
+                origin: ctx,
+                statement_like,
+            };
+            self.check_if_body_bound(eb, pos, env, return_ty, tp, loop_depth)?;
+        }
+        let mut tys = Vec::new();
+        for (_, body) in branches {
+            self.push_completing_tail_type(body, env, return_ty, tp, &mut tys);
+        }
+        if let Some(eb) = else_block {
+            self.push_completing_tail_type(eb, env, return_ty, tp, &mut tys);
+        }
+        check_types_agree_on_param(&tys, tp)
+    }
+
+    fn check_if_body_bound(
+        &self,
+        body: &ast::Block,
+        pos: IfBodyPos,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<(), Diagnostic> {
+        let mode = if pos.statement_like || !block_completes(body) {
+            BlockTail::Discard
+        } else {
+            let tail_ctx = match pos.branch_ty {
+                Some(bt) if !type_mentions_param(bt, tp) => {
+                    match resolve_type_pos(bt, self.records, self.functions, Edition::M2, true) {
+                        Ok(ht) if !is_result_type(ht) => tail_pos_from_origin(pos.origin, ht),
+                        _ => Context::ConsumeResult,
                     }
                 }
-                check_types_agree_on_param(&arm_types, tp)?;
-            }
-            _ => {}
+                Some(_) => Context::ConsumeResult,
+                None => Context::Value,
+            };
+            BlockTail::Value(tail_ctx)
+        };
+        self.check_body_bound(body, env, return_ty, tp, mode, loop_depth)
+    }
+
+    fn push_completing_tail_type(
+        &self,
+        b: &ast::Block,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        out: &mut Vec<(Type, Location)>,
+    ) {
+        if block_completes(b)
+            && let (Some(t), Some(vt)) = (&b.tail, self.block_tail_type(b, env, return_ty, tp))
+        {
+            out.push((vt, t.location));
         }
-        Ok(())
+    }
+
+    fn check_match_expr_bound(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+        ctx: Context,
+    ) -> Result<(), Diagnostic> {
+        let ExprKind::Match {
+            scrutinee,
+            arms,
+            kw_loc,
+            ..
+        } = &expr.kind
+        else {
+            return Ok(());
+        };
+        let sty = self.expr_type(scrutinee, env, return_ty, tp);
+        if sty.is_some_and(|t| matches!(t, Type::Record(name, _) if name == tp)) {
+            return Err(bound_body_op(kw_loc, "a `match` scrutinee of type `T`"));
+        }
+        self.check_expr_bound(
+            scrutinee,
+            env,
+            return_ty,
+            tp,
+            loop_depth,
+            Context::ConsumeResult,
+        )?;
+        self.check_template_match_patterns(scrutinee, sty, arms, kw_loc, tp)?;
+        let statement_like = is_statement_like_ctx(ctx);
+        let mut arm_ty = if statement_like {
+            None
+        } else {
+            initial_branch_ty(ctx)
+        };
+        let mut arm_types = Vec::new();
+        for arm in arms {
+            let binding = arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
+            let arm_env = env_with_arm_binding(env, binding);
+            let pos = IfBodyPos {
+                branch_ty: arm_ty,
+                origin: ctx,
+                statement_like,
+            };
+            self.check_if_body_bound(&arm.body, pos, &arm_env, return_ty, tp, loop_depth)?;
+            if !statement_like && arm_ty.is_none() && block_completes(&arm.body) {
+                arm_ty = self.block_tail_type(&arm.body, &arm_env, return_ty, tp);
+            }
+            self.push_completing_tail_type(&arm.body, &arm_env, return_ty, tp, &mut arm_types);
+        }
+        check_types_agree_on_param(&arm_types, tp)
     }
 
     fn check_construct_or_call_bound(
@@ -649,7 +910,13 @@ impl<'a> Specializer<'a> {
                 ..
             } => {
                 for f in fields {
-                    self.check_expr_bound(&f.value, env, return_ty, tp, loop_depth)?;
+                    let fctx = self
+                        .records
+                        .get(name)
+                        .and_then(|rt| rt.fields.iter().find(|field| field.name == f.name.as_str()))
+                        .map(|field| Context::Expected(field.ty))
+                        .unwrap_or(Context::Value);
+                    self.check_expr_bound(&f.value, env, return_ty, tp, loop_depth, fctx)?;
                     if self.mentions(&f.value, env, return_ty, tp)
                         && let Some(rt) = self.records.get(name)
                     {
@@ -664,8 +931,15 @@ impl<'a> Specializer<'a> {
                 self.check_concrete_construct(name, fields, name_loc, env, return_ty, tp)?;
             }
             ExprKind::Call { name, args, .. } => {
-                for a in args {
-                    self.check_expr_bound(a, env, return_ty, tp, loop_depth)?;
+                for (i, a) in args.iter().enumerate() {
+                    self.check_expr_bound(
+                        a,
+                        env,
+                        return_ty,
+                        tp,
+                        loop_depth,
+                        self.call_arg_context(name, i, tp),
+                    )?;
                 }
                 self.check_template_call_bound(expr, env, return_ty, tp)?;
                 self.check_plain_call_concrete(expr, env, return_ty, tp)?;
@@ -701,6 +975,71 @@ impl<'a> Specializer<'a> {
             _ => {}
         }
         Ok(())
+    }
+
+    fn call_arg_context(&self, name: &str, i: usize, outer_tp: &str) -> Context {
+        let callee = self
+            .templates
+            .get(name)
+            .or_else(|| self.functions.get(name));
+        let Some(&idx) = callee else {
+            return Context::ConsumeResult;
+        };
+        let f = &self.program.functions[idx];
+        let callee_tp = f.type_param.as_ref().map(|t| t.name.as_str()).unwrap_or("");
+        let Some(param) = f.params.get(i) else {
+            return Context::ConsumeResult;
+        };
+        if (!callee_tp.is_empty() && type_mentions_param(param.ty, callee_tp))
+            || (!outer_tp.is_empty() && type_mentions_param(param.ty, outer_tp))
+        {
+            return Context::ConsumeResult;
+        }
+        self.expected_pos_context(param.ty, outer_tp, false)
+    }
+}
+
+fn is_multi_branch_expr(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => true,
+        ExprKind::Paren(inner) => is_multi_branch_expr(inner),
+        _ => false,
+    }
+}
+
+pub(super) fn template_tail_context(
+    records: &RecordTable,
+    functions: &HashMap<String, usize>,
+    return_ty: Option<Type>,
+    tp: &str,
+) -> Context {
+    match return_ty {
+        None => Context::Expected(HType::Unit),
+        Some(rt) if !type_mentions_param(rt, tp) => {
+            match resolve_type_pos(rt, records, functions, Edition::M2, true) {
+                Ok(ht) => Context::Tail(ht),
+                Err(_) => Context::ConsumeResult,
+            }
+        }
+        Some(_) => Context::ConsumeResult,
+    }
+}
+
+fn initial_branch_ty(ctx: Context) -> Option<Type> {
+    required_type(ctx).map(|ht| htype_to_type(ht, Location::start()))
+}
+
+fn tail_pos_from_origin(origin: Context, expected: HType) -> Context {
+    match origin {
+        Context::Return(_) | Context::Tail(_) => Context::Tail(expected),
+        _ => Context::Expected(expected),
+    }
+}
+
+fn block_value_tail_context(ctx: Context) -> Context {
+    match required_type(ctx) {
+        Some(ht) => tail_pos_from_origin(ctx, ht),
+        None => Context::Value,
     }
 }
 
