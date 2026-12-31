@@ -135,7 +135,7 @@ fn p1_03_if_condition_that_never_completes_stops_branch_reachability() {
     let src = concat!(
         "fn f() -> Int {\n",
         "    loop {\n",
-        "        if ({ return 1; }) { 1 } else { break; }\n",
+        "        if ({ return 1; }) { print(1); } else { break; }\n",
         "    }\n",
         "}\n",
         "fn main() { print(f()); }\n",
