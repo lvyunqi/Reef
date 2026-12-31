@@ -284,7 +284,7 @@ fn undefined_argument_in_template_call_reports_e1001_not_cannot_infer() {
         "fn main() {}"
     ));
     assert_eq!(concrete.code, codes::E1001, "{concrete:?}");
-    assert!(concrete.help.contains("`Int`"), "{concrete:?}");
+    assert!(concrete.help.contains(": Int ="), "{concrete:?}");
 
     let symbolic = err_m2(concat!(
         "fn id<U: Copy>(v: U) -> U { v }\n",
