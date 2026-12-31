@@ -248,3 +248,27 @@ fn cached_plain_bridge_scopes_reset_between_statements() {
         "fn main() { print(f(true, false)); print(f(3, true)); }\n",
     ));
 }
+
+#[test]
+fn large_generic_template_reuses_one_plain_bridge_without_rescanning() {
+    use crate::sema::check::checker::plain_bridge::{
+        plain_bridge_constructions, reset_plain_bridge_constructions,
+    };
+    // 1,000 non-T `let` bindings in one template all delegate to `PlainBridge`.
+    // With one cached bridge per template they must reuse a single `PlainBridge`
+    // instance (constant construction count, no per-statement `body_summary`).
+    let mut body = String::new();
+    for i in 0..1000 {
+        body.push_str(&format!("let v{i} = {i} + 1;\n"));
+    }
+    body.push_str("v0");
+    let src =
+        format!("fn big<T: Copy>(t: T) -> Int {{\n{body}\n}}\nfn main() {{ print(big(true)); }}\n");
+    reset_plain_bridge_constructions();
+    ok_m2(&src);
+    let made = plain_bridge_constructions();
+    assert!(
+        made <= 2,
+        "expected at most 1-2 PlainBridge constructions for 1000 bridge statements, built {made}"
+    );
+}

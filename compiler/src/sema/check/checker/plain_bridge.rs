@@ -11,6 +11,21 @@
 
 use super::*;
 
+#[cfg(test)]
+std::thread_local! {
+    static PLAIN_BRIDGE_CONSTRUCTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_plain_bridge_constructions() {
+    PLAIN_BRIDGE_CONSTRUCTIONS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn plain_bridge_constructions() -> usize {
+    PLAIN_BRIDGE_CONSTRUCTIONS.with(|c| c.get())
+}
+
 /// One visible local binding supplied to the bridge.
 #[derive(Clone, Copy)]
 pub(in crate::sema::check) struct BridgeLocal {
@@ -40,6 +55,8 @@ impl<'a> PlainBridge<'a> {
         local_scopes: &[HashMap<String, BridgeLocal>],
         loop_depth: usize,
     ) -> Self {
+        #[cfg(test)]
+        PLAIN_BRIDGE_CONSTRUCTIONS.with(|c| c.set(c.get() + 1));
         let body_cell = std::cell::OnceCell::new();
         let _ = body_cell.set(ctx.body_summary);
         let mut scopes: Vec<HashMap<String, Binding>> = Vec::new();

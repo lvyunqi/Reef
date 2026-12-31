@@ -283,8 +283,8 @@ impl<'a> Specializer<'a> {
                     Self::expr_uses_return_or_propagate(c)
                         || Self::block_uses_return_or_propagate(b)
                 }) || else_block
-                    .as_ref()
-                    .is_some_and(|b| Self::block_uses_return_or_propagate(b))
+                    .as_deref()
+                    .is_some_and(Self::block_uses_return_or_propagate)
             }
             ExprKind::Block(b) => Self::block_uses_return_or_propagate(b),
             ExprKind::Match {
@@ -314,8 +314,8 @@ impl<'a> Specializer<'a> {
                     Self::expr_uses_return_or_propagate(c)
                         || Self::block_uses_return_or_propagate(b)
                 }) || else_block
-                    .as_ref()
-                    .is_some_and(|b| Self::block_uses_return_or_propagate(b))
+                    .as_deref()
+                    .is_some_and(Self::block_uses_return_or_propagate)
             }
             Stmt::While { cond, body } => {
                 Self::expr_uses_return_or_propagate(cond)
