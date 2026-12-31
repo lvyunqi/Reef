@@ -55,7 +55,7 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
     for &(group, ret_ty, snippet) in cases {
         for (variant, body) in [
             ("raw", snippet.to_string()),
-            ("scoped", format!("{{ {snippet} }} 1")),
+            ("scoped", format!("{{ {snippet} }}")),
         ] {
             let body = if ret_ty == "Unit" {
                 format!("{body} return;")

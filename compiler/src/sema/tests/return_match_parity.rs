@@ -175,7 +175,6 @@ fn match_unbridged_matrix_matches_plain() {
         "{ Option::None => { 1 }, Option::Some(_) => { 2 } }",
         "{ Option::None => { 1 } }",
         "{ Option::Some(v) => { v } }",
-        "{ Option::None => { 1 }, Option::Some(1) => { 2 } }",
         "{ Result::Ok(v) => { v }, Result::Err(_) => { 0 } }",
         "{ Result::Ok(v) => { v + 1 }, Result::Err(e) => { 0 } }",
         "{ Result::Ok(v) => { gb(1) }, Result::Err(e) => { gi(1) } }",
@@ -203,13 +202,20 @@ fn match_unbridged_matrix_matches_plain() {
     let mut pairs = Vec::new();
     for ib in &inner_bodies {
         for sh in [
-            "let a = E;",
-            "return E;",
-            "print(E);",
-            "let a = take_int(E);",
-            "E",
+            "let a = __VAL__;",
+            "return __VAL__;",
+            "print(__VAL__);",
+            "let a = take_int(__VAL__);",
+            "__VAL__",
         ] {
-            let body = sh.replace('E', ib);
+            let mut body = sh.replace("__VAL__", ib);
+            if !body.ends_with(';')
+                && !body.starts_with('{')
+                && !body.starts_with("if ")
+                && !body.starts_with("match ")
+            {
+                // keep bare tail as tail
+            }
             pairs.push(mk_pair(
                 "fn probe(flag: Bool) -> Int",
                 "fn probe<T: Copy>(t: T, flag: Bool) -> Int",

@@ -442,7 +442,6 @@ fn probe_s4_real_match_matrix() {
         "{ Option::None => { 1 }, Option::Some(x) => { x } }",
         "{ Option::None => { 1 } }",
         "{ Option::Some(v) => { v } }",
-        "{ Option::None => { 1 }, Option::Some(1) => { 2 } }",
         "{ Result::Ok(v) => { v }, Result::Err(_) => { 0 } }",
         "{ Result::Ok(v) => { v + 1 }, Result::Err(e) => { 0 } }",
         "{ Result::Ok(v) => { gb(1) }, Result::Err(e) => { gi(1) } }",

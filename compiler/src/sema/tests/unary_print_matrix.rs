@@ -115,12 +115,24 @@ fn fmt_diag(src: &str, d: Option<&Diagnostic>) -> String {
 
 fn run_matrix(label: &str, cases: &[String]) -> Vec<String> {
     let mut bad = Vec::new();
-    for body in cases {
+    for raw_body in cases {
+        let trimmed = raw_body.trim();
+        let is_stmt = trimmed.ends_with(';')
+            || (trimmed.ends_with('}')
+                && !trimmed.starts_with("let ")
+                && !trimmed.starts_with("return ")
+                && !trimmed.starts_with("discard "));
+        let body_owned = if is_stmt {
+            format!("{raw_body}\n0")
+        } else {
+            raw_body.clone()
+        };
+        let body = body_owned.as_str();
         let plain_src = format!(
-            "{COMMON}{PLAIN_DECLS}fn probe(flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n0\n}}\nfn main() {{}}\n"
+            "{COMMON}{PLAIN_DECLS}fn probe(flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n}}\nfn main() {{}}\n"
         );
         let gen_src = format!(
-            "{COMMON}{GEN_DECLS}fn probe<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n0\n}}\nfn main() {{}}\n"
+            "{COMMON}{GEN_DECLS}fn probe<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n}}\nfn main() {{}}\n"
         );
         let dp = check_m2(&plain_src).err();
         let dg = check_m2(&gen_src).err();
@@ -180,33 +192,33 @@ fn unary_and_print_unbridged_matrix() {
         "!(false)",
     ];
     let unary_shells = [
-        "let a = E;",
-        "let a: Int = E;",
-        "let a: Bool = E;",
-        "if E { return 1; }",
-        "while E { break; }",
-        "return E;",
-        "discard E;",
-        "print(E);",
-        "let a = (E);",
-        "let a = -E;",
-        "let a = !E;",
-        "let a = E + 1;",
-        "let a = E == 1;",
-        "let a = E == true;",
-        "let a = E && true;",
-        "let a = { E };",
-        "let a = if flag { E } else { gi(1) };",
-        "let a = if flag { gi(1) } else { E };",
-        "{ E }",
-        "if flag { E }",
-        "if flag { return 1; E }",
-        "E",
+        "let a = __VAL__;",
+        "let a: Int = __VAL__;",
+        "let a: Bool = __VAL__;",
+        "if __VAL__ { return 1; }",
+        "while __VAL__ { break; }",
+        "return __VAL__;",
+        "discard __VAL__;",
+        "print(__VAL__);",
+        "let a = (__VAL__);",
+        "let a = -__VAL__;",
+        "let a = !__VAL__;",
+        "let a = __VAL__ + 1;",
+        "let a = __VAL__ == 1;",
+        "let a = __VAL__ == true;",
+        "let a = __VAL__ && true;",
+        "let a = { __VAL__ };",
+        "let a = if flag { __VAL__ } else { gi(1) };",
+        "let a = if flag { gi(1) } else { __VAL__ };",
+        "{ __VAL__ }",
+        "if flag { __VAL__ }",
+        "if flag { return 1; __VAL__ }",
+        "__VAL__",
     ];
     let mut unary_cases = Vec::new();
     for inner in unary_cases_inner {
         for sh in unary_shells {
-            unary_cases.push(sh.replace("E", inner));
+            unary_cases.push(sh.replace("__VAL__", inner));
         }
     }
     let bad_unary = run_matrix("unary", &unary_cases);
@@ -258,28 +270,28 @@ fn unary_and_print_unbridged_matrix() {
     let mut print_cases = Vec::new();
     for pe in &print_exprs {
         for sh in [
-            "E;",
-            "{ E; }",
-            "{ E }",
-            "if flag { E; }",
-            "if flag { E }",
-            "while flag { E; }",
-            "loop { E; break; }",
-            "loop { E break; }",
-            "discard E;",
-            "let a = E;",
-            "let a: Int = E;",
-            "let a = (E);",
-            "let a = (E);",
-            "if E { return 1; }",
-            "while E { break; }",
-            "return E;",
-            "let a = take(E);",
+            "__VAL__;",
+            "{ __VAL__; }",
+            "{ __VAL__ }",
+            "if flag { __VAL__; }",
+            "if flag { __VAL__ }",
+            "while flag { __VAL__; }",
+            "loop { __VAL__; break; }",
+            "loop { __VAL__ break; }",
+            "discard __VAL__;",
+            "let a = __VAL__;",
+            "let a: Int = __VAL__;",
+            "let a = (__VAL__);",
+            "let a = (__VAL__);",
+            "if __VAL__ { return 1; }",
+            "while __VAL__ { break; }",
+            "return __VAL__;",
+            "let a = take(__VAL__);",
         ] {
             if sh.contains("[0]") || sh.contains("take(") {
                 continue;
             }
-            print_cases.push(sh.replace("E", pe));
+            print_cases.push(sh.replace("__VAL__", pe));
         }
     }
     let bad_print = run_matrix("print", &print_cases);

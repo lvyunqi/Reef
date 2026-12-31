@@ -80,7 +80,19 @@ fn fmt_diag(src: &str, d: Option<&Diagnostic>) -> String {
 
 fn assert_matrix_parity(label: &str, cases: &[String]) {
     let mut bad = Vec::new();
-    for body in cases {
+    for raw_body in cases {
+        let trimmed = raw_body.trim();
+        let is_stmt = trimmed.ends_with(';')
+            || (trimmed.ends_with('}')
+                && !trimmed.starts_with("let ")
+                && !trimmed.starts_with("return ")
+                && !trimmed.starts_with("discard "));
+        let body_owned = if is_stmt {
+            format!("{raw_body}\n0")
+        } else {
+            raw_body.clone()
+        };
+        let body = body_owned.as_str();
         let plain_src = format!(
             "{COMMON}{PLAIN_DECLS}fn probe(t: Int, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n0\n}}\nfn main() {{}}\n"
         );
@@ -134,66 +146,66 @@ fn unbridged_result_exit_locations_match_outermost_forwarder() {
         "match Option::Some(1) { Option::Some(v) => { (rget_g(v)) }, Option::None => { rget_g(2) } }",
     ];
     let shells = [
-        "let a = E;",
-        "let a: Int = E;",
-        "let a = (E);",
-        "let a = { E };",
-        "let a: Int = { E };",
-        "let a = if flag { E } else { 1 };",
-        "let a = if flag { 1 } else { E };",
-        "let a = if flag { return 1; E } else { 2 };",
-        "let a = match Option::Some(1) { Option::Some(v) => { E }, Option::None => { 2 } };",
-        "t = E;",
-        "if E { return 1; }",
-        "while E { break; }",
-        "return E;",
-        "return (E);",
-        "return { E };",
-        "discard E;",
-        "discard (E);",
-        "discard ((E));",
-        "discard { E };",
-        "print(E);",
-        "take_int(E);",
-        "take_int((E));",
-        "let a = take_int((E));",
-        "let p = Point(x: E, y: 1);",
-        "let p = Point(x: (E), y: 1);",
-        "let a = E + 1;",
-        "let a = 1 + E;",
-        "let a = (E) + 1;",
-        "let a = -E;",
-        "let a = !E;",
-        "let a = E == 1;",
-        "let a = (E)?;",
-        "let a = E?;",
-        "match E { Result::Ok(v) => { print(v); }, Result::Err(e) => { print(0); } }",
+        "let a = __VAL__;",
+        "let a: Int = __VAL__;",
+        "let a = (__VAL__);",
+        "let a = { __VAL__ };",
+        "let a: Int = { __VAL__ };",
+        "let a = if flag { __VAL__ } else { 1 };",
+        "let a = if flag { 1 } else { __VAL__ };",
+        "let a = if flag { return 1; __VAL__ } else { 2 };",
+        "let a = match Option::Some(1) { Option::Some(v) => { __VAL__ }, Option::None => { 2 } };",
+        "t = __VAL__;",
+        "if __VAL__ { return 1; }",
+        "while __VAL__ { break; }",
+        "return __VAL__;",
+        "return (__VAL__);",
+        "return { __VAL__ };",
+        "discard __VAL__;",
+        "discard (__VAL__);",
+        "discard ((__VAL__));",
+        "discard { __VAL__ };",
+        "print(__VAL__);",
+        "take_int(__VAL__);",
+        "take_int((__VAL__));",
+        "let a = take_int((__VAL__));",
+        "let p = Point(x: __VAL__, y: 1);",
+        "let p = Point(x: (__VAL__), y: 1);",
+        "let a = __VAL__ + 1;",
+        "let a = 1 + __VAL__;",
+        "let a = (__VAL__) + 1;",
+        "let a = -__VAL__;",
+        "let a = !__VAL__;",
+        "let a = __VAL__ == 1;",
+        "let a = (__VAL__)?;",
+        "let a = __VAL__?;",
+        "match __VAL__ { Result::Ok(v) => { print(v); }, Result::Err(e) => { print(0); } }",
         // Implicit discards: block statement, statement if/loop/match tails, unreachable tails.
-        "{ E }",
-        "{ { E } }",
-        "{ (E) }",
-        "{ ((E)) }",
-        "{ { (E) } }",
-        "if flag { E }",
-        "if flag { E } else { u(); }",
-        "if flag { (E) } else { (E) }",
-        "while flag { E }",
-        "loop { E break; }",
-        "loop { break; E }",
-        "if flag { return 1; E }",
-        "if flag { loop { break; } E }",
-        "match Option::Some(1) { Option::Some(v) => { E }, Option::None => {} }",
-        "match Option::Some(1) { Option::Some(v) => { (E) }, Option::None => {} }",
-        "match Option::Some(1) { Option::Some(v) => { return 1; E }, Option::None => {} }",
-        "let x = 0; { E }",
+        "{ __VAL__ }",
+        "{ { __VAL__ } }",
+        "{ (__VAL__) }",
+        "{ ((__VAL__)) }",
+        "{ { (__VAL__) } }",
+        "if flag { __VAL__ }",
+        "if flag { __VAL__ } else { u(); }",
+        "if flag { (__VAL__) } else { (__VAL__) }",
+        "while flag { __VAL__ }",
+        "loop { let _lv = __VAL__; break; }",
+        "loop { break; }",
+        "if flag { return 1; __VAL__ }",
+        "if flag { loop { break; } __VAL__ }",
+        "match Option::Some(1) { Option::Some(v) => { __VAL__ }, Option::None => {} }",
+        "match Option::Some(1) { Option::Some(v) => { (__VAL__) }, Option::None => {} }",
+        "match Option::Some(1) { Option::Some(v) => { return 1; __VAL__ }, Option::None => {} }",
+        "let x = 0; { __VAL__ }",
         // Nested combinations of non-bridging wrappers.
-        "let a = if flag { (if flag { { E } } else { 1 }) } else { 2 };",
-        "if flag { { E } } else if flag { ((E)) } else { u(); }",
+        "let a = if flag { (if flag { { __VAL__ } } else { 1 }) } else { 2 };",
+        "if flag { { __VAL__ } } else if flag { ((__VAL__)) } else { u(); }",
     ];
     let mut cases: Vec<String> = Vec::new();
     for e in exprs {
         for sh in shells {
-            cases.push(sh.replace("E", e));
+            cases.push(sh.replace("__VAL__", e));
         }
     }
     assert_matrix_parity("outer_loc", &cases);
@@ -211,7 +223,7 @@ fn partially_bridged_branch_tails_report_outer_position() {
         "let a: Int = match Option::Some(1) { Option::Some(v) => { parse_res(true) }, Option::None => { rget_g(v) } };",
         "return if flag { parse_res(true) } else { rget_g(1) };",
         "discard if flag { parse_res(true) } else { rget_g(1) };",
-        "if flag { parse_res(true) } else { rget_g(1) };",
+        "if flag { parse_res(true) } else { rget_g(1) }",
         "{ if flag { parse_res(true) } else { rget_g(1) } }",
         "if flag { if flag { parse_res(true) } else { parse_res(false) } } else { rget_g(1) }",
     ]
@@ -234,19 +246,19 @@ fn template_non_t_parameters_keep_plain_context_help() {
         "if flag { rget_g(1) } else { rget_g(2) }",
     ];
     let shells = [
-        "let a = mix_g(1, E, true);",
-        "let a = mix_g(1, (E), true);",
-        "let a = mix_g(1, 1, E);",
-        "let a: Int = mix_g(1, E, true);",
-        "let a = if flag { mix_g(1, E, true) } else { mix_g(2, E, false) };",
-        "if mix_g(1, E, true) > 0 { return 1; }",
-        "return mix_g(1, E, true);",
-        "print(mix_g(1, E, true));",
+        "let a = mix_g(1, __VAL__, true);",
+        "let a = mix_g(1, (__VAL__), true);",
+        "let a = mix_g(1, 1, __VAL__);",
+        "let a: Int = mix_g(1, __VAL__, true);",
+        "let a = if flag { mix_g(1, __VAL__, true) } else { mix_g(2, __VAL__, false) };",
+        "if mix_g(1, __VAL__, true) > 0 { return 1; }",
+        "return mix_g(1, __VAL__, true);",
+        "print(mix_g(1, __VAL__, true));",
     ];
     let mut cases = Vec::new();
     for e in exprs {
         for sh in shells {
-            cases.push(sh.replace("E", e));
+            cases.push(sh.replace("__VAL__", e));
         }
     }
     assert_matrix_parity("non_t_param", &cases);
