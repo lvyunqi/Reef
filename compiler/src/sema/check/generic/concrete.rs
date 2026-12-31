@@ -17,7 +17,7 @@ use super::super::record_diagnostic::{
     duplicate_initializer, field_access_non_record, field_order, missing_fields, positional_record,
     unknown_field,
 };
-use super::bound::bound_concrete_mismatch;
+use super::bound::{bound_body_op, bound_concrete_mismatch};
 use super::check_binary_operand_types;
 use super::*;
 
@@ -120,16 +120,27 @@ impl<'a> Specializer<'a> {
         self.concrete_htype(expr, env, return_ty, tp)
     }
 
-    pub(super) fn check_concrete_field(
+    /// Checks a field projection `base.name` in a non-bridged position.
+    /// Mirrors `Checker::check_field`: the base is checked in `Context::Value`
+    /// (so a `Result` base is `ResultUse::Store` and a unit-producing call is
+    /// reported as `E1119` at `name_loc`, never `E1105`), then the base's
+    /// resolved concrete type decides field existence. Branch bases return
+    /// their checked type from the branch walker, and nested field bases
+    /// resolve their projected type recursively; `T`-dependent or unknown
+    /// bases return `None` without substituting an `Int` placeholder.
+    pub(super) fn check_field_bound(
         &self,
         base: &Expr,
         name: &str,
         name_loc: &Location,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
+        scope: (&Env, Option<Type>, &str, usize),
     ) -> Result<(), Diagnostic> {
-        let Some(ht) = self.concrete_htype(base, env, return_ty, tp) else {
+        let (env, return_ty, tp, loop_depth) = scope;
+        let ht_opt = self.check_base_htype(base, env, return_ty, tp, loop_depth)?;
+        if self.mentions(base, env, return_ty, tp) {
+            return Err(bound_body_op(name_loc, "field access on `T`"));
+        }
+        let Some(ht) = ht_opt else {
             return Ok(());
         };
         match ht {
@@ -143,6 +154,58 @@ impl<'a> Specializer<'a> {
             }
         }
         Ok(())
+    }
+
+    /// Checks `expr` in `Context::Value` and resolves its concrete value
+    /// `HType` without `T` or `Int` placeholders. Branches come from
+    /// `check_branch_pos`; non-branches run `check_expr_bound` in `Context::Value`
+    /// and take `tail_concrete_htype` (which maps unit calls and `print` to
+    /// `HType::Unit`), falling back to field-declaration lookup or `expr_type`
+    /// for field/`Result` types not covered by `tail_concrete_htype`.
+    fn check_base_htype(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<Option<HType>, Diagnostic> {
+        if super::branch::is_branch_expr(expr) {
+            return self.check_branch_pos(
+                expr,
+                super::branch::PosSpec::from_context(Context::Value, expr.location),
+                env,
+                return_ty,
+                tp,
+                loop_depth,
+            );
+        }
+        self.check_expr_bound(expr, env, return_ty, tp, loop_depth, Context::Value)?;
+        if let Some(ht) = self.tail_concrete_htype(expr, env, return_ty, tp) {
+            return Ok(Some(ht));
+        }
+        if let ExprKind::Field {
+            base,
+            name,
+            name_loc,
+        } = &expr.kind
+            && let Some(base_ht) = self.check_base_htype(base, env, return_ty, tp, loop_depth)?
+            && let HType::Record(r) = base_ht
+        {
+            if let Some(f) = r.fields.iter().find(|f| f.name == name.as_str()) {
+                return Ok(Some(f.ty));
+            }
+            if !self.mentions(base, env, return_ty, tp) {
+                return Err(unknown_field(name_loc, r, name, false));
+            }
+        }
+        if let Some(ty) = self.expr_type(expr, env, return_ty, tp)
+            && !type_mentions_param(ty, tp)
+            && let Ok(ht) = resolve_type_pos(ty, self.records, self.functions, Edition::M2, true)
+        {
+            return Ok(Some(ht));
+        }
+        Ok(None)
     }
 
     /// Validates one field slot's name, non-duplication and declaration
