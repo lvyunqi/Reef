@@ -536,13 +536,65 @@ impl<'a> Specializer<'a> {
                 edition: Edition::M2,
             }));
         }
-
         let callee_tp = declared
             .type_param
             .as_ref()
             .map(|t| t.name.as_str())
             .unwrap_or("");
+        self.check_call_bound_args(
+            name,
+            declared,
+            args,
+            (env, return_ty, tp, loop_depth),
+            (callee_tp, ctx),
+        )?;
+        if is_template {
+            self.check_template_call_bound(expr, (env, return_ty, tp), (ctx, parenthesised))?;
+        }
+        Ok(())
+    }
+
+    fn check_call_bound_args(
+        &self,
+        name: &str,
+        declared: &ast::Function,
+        args: &[Expr],
+        scope: (&Env, Option<Type>, &str, usize),
+        ctxs: (&str, Context),
+    ) -> Result<(), Diagnostic> {
+        let (env, return_ty, tp, loop_depth) = scope;
+        let (callee_tp, ctx) = ctxs;
         let scan = UnknownScan::new(self.records, self.functions, &self.templates);
+        let param_htypes = |idx_param: usize| -> Option<HType> {
+            let pty = declared.params[idx_param].ty;
+            if type_mentions_param(pty, callee_tp) || type_mentions_param(pty, tp) {
+                return None;
+            }
+            resolve_type_pos(pty, self.records, self.functions, Edition::M2, false).ok()
+        };
+        let callee_ret_ht: Option<HType> = match declared.return_type {
+            None => Some(HType::Unit),
+            Some(rt) if !type_mentions_param(rt, callee_tp) && !type_mentions_param(rt, tp) => {
+                resolve_type_pos(rt, self.records, self.functions, Edition::M2, true).ok()
+            }
+            Some(_) => None,
+        };
+        // Mirrors `Checker::check_call`'s argument error wrapping: when both
+        // the parameter type and callee return type are concrete (no `T`/`U`
+        // placeholder involved), append the unit-function value hint and
+        // enclosing position step using the exact shared helper.
+        let wrap_arg = |d: Diagnostic, i: usize, pctx: Context| -> Diagnostic {
+            match callee_ret_ht {
+                Some(cret) => super::super::operand_context::call_argument_error(
+                    d,
+                    name,
+                    param_htypes(i),
+                    pctx,
+                    cret,
+                ),
+                None => d,
+            }
+        };
         for (i, a) in args.iter().enumerate() {
             let pty = declared.params[i].ty;
             let param_ctx = self.call_arg_context(name, i, tp);
@@ -551,19 +603,28 @@ impl<'a> Specializer<'a> {
                     Context::SymbolicParam(_) => Context::Value,
                     other => other,
                 };
-                return Err(undefined_variable(&uloc, &uname, undef_ctx));
+                return Err(wrap_arg(
+                    undefined_variable(&uloc, &uname, undef_ctx),
+                    i,
+                    param_ctx,
+                ));
             }
-            self.check_expr_bound(a, env, return_ty, tp, loop_depth, param_ctx)?;
+            if let Err(d) = self.check_expr_bound(a, env, return_ty, tp, loop_depth, param_ctx) {
+                // Only wrap with the call's outer position (`ctx`), not the
+                // argument's own `param_ctx`: `Checker::check_call` wraps
+                // errors raised inside `self.expected(arg, param_ty)` using
+                // `self.context` (the context surrounding the call itself).
+                return Err(wrap_arg(d, i, ctx));
+            }
             if self.mentions(a, env, return_ty, tp) {
                 if !type_mentions_param(pty, callee_tp) {
                     return Err(bound_concrete_mismatch(&a.location, pty, tp));
                 }
-            } else {
-                self.check_single_param_concrete_fit(a, pty, (env, return_ty, tp))?;
+            } else if let Err(d) =
+                self.check_single_param_concrete_fit(a, pty, (env, return_ty, tp))
+            {
+                return Err(wrap_arg(d, i, ctx));
             }
-        }
-        if is_template {
-            self.check_template_call_bound(expr, (env, return_ty, tp), (ctx, parenthesised))?;
         }
         Ok(())
     }

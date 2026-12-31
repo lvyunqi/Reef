@@ -45,5 +45,9 @@ mod tests_generic_symbolic_discard;
 mod tests_condition_bound_order;
 
 #[cfg(test)]
+#[path = "tests/call_arg_help.rs"]
+mod tests_call_arg_help;
+
+#[cfg(test)]
 #[path = "tests/precheck_bridge.rs"]
 mod tests_precheck_bridge;

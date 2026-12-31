@@ -649,3 +649,80 @@ pub(super) fn required_type(context: Context) -> Option<HType> {
         _ => None,
     }
 }
+
+/// Appends the enclosing position's edit to a diagnostic raised inside a call
+/// whose result type is `result`. Shared by `Checker::with_enclosing_step` and
+/// template call precheck so inner argument errors receive identical outer
+/// repair steps whenever both the parameter and return types are concrete.
+pub(super) fn with_enclosing_step(
+    context: Context,
+    mut diagnostic: Diagnostic,
+    result: HType,
+) -> Diagnostic {
+    let inner_argument = matches!(
+        diagnostic.code,
+        codes::E1001
+            | codes::E1002
+            | codes::E1007
+            | codes::E1008
+            | codes::E1103
+            | codes::E1104
+            | codes::E1105
+            | codes::E1109
+            | codes::E1111
+    );
+    let mut names_sibling = false;
+    let clause = match enclosing_operand_step(context, result) {
+        Some(clause) => {
+            names_sibling = clause.names_sibling;
+            Some(clause.text)
+        }
+        None => enclosing_position_step(context, result),
+    };
+    let unit_position = matches!(
+        context,
+        Context::Tail(HType::Unit) | Context::Expected(HType::Unit)
+    );
+    let clause = match clause {
+        Some(clause) => Some(clause),
+        None if inner_argument
+            && matches!(result, HType::Unit)
+            && !unit_position
+            && !matches!(context, Context::Return(HType::Unit)) =>
+        {
+            enclosing_position_step(context, HType::Bool)
+        }
+        None => None,
+    };
+    if let Some(clause) = clause {
+        diagnostic = diagnostic.append_help(&clause);
+    }
+    if names_sibling {
+        diagnostic.sibling_operand = true;
+    }
+    diagnostic
+}
+
+/// Wraps an argument-position error for `check_call` (both the ordinary
+/// checker and template precheck on concrete non-`T` positions). `param_ty`
+/// is `None` only when the parameter type involves a type parameter, in which
+/// case no concrete `Int`/`0` sample may be fabricated.
+pub(super) fn call_argument_error(
+    mut diagnostic: Diagnostic,
+    call_name: &str,
+    param_ty: Option<HType>,
+    context: Context,
+    callee_return: HType,
+) -> Diagnostic {
+    if diagnostic.code == codes::E1008
+        && diagnostic.unit_function
+        && let Some(param_type) = param_ty
+    {
+        diagnostic = diagnostic.append_then_help(&format!(
+            "pass a value of type `{}` such as `{}` to `{call_name}`",
+            param_type.name(),
+            sample_value(param_type)
+        ));
+    }
+    with_enclosing_step(context, diagnostic, callee_return)
+}
