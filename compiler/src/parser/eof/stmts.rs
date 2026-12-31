@@ -263,14 +263,13 @@ impl Parser<'_> {
                 "replace the initializer with a value of type `{declared}` (such as `{sample}`)"
             ),
         };
-        return Some(Diagnostic::new(
+        Some(Diagnostic::new(
             codes::E0201,
             self.peek().location,
             "expected `;` after the `let` initializer, found end of file",
             "the grammar of Reef does not allow this token here.",
             self.eof_help(Expected::plain(""), &suffix, &[]),
-        ));
-        None
+        ))
     }
 
     /// The end-of-file diagnostic for a function name cut off right after
