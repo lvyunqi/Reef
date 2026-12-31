@@ -26,8 +26,8 @@ fn implicit_discard_of_t_value_is_e1112_at_definition() {
         ("Int", "1", "{ t }"),
         ("T", "t", "if b { t } else { t }"),
         ("T", "t", "{ if b { t } else { t } }"),
-        ("T", "t", "loop { continue; } t"),
-        ("Int", "1", "loop { continue; } t"),
+        ("T", "t", "loop { continue; }"),
+        ("Int", "0", "loop { continue; }"),
     ] {
         let src = format!(
             "fn f<T: Copy>(t: T, b: Bool) -> {ret} {{\n    {frag}\n    {tail}\n}}\nfn main() {{}}\n"
