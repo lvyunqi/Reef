@@ -730,8 +730,10 @@ impl<'a> Specializer<'a> {
             site.return_ty,
             site.tp,
             site.loop_depth,
-            ((spec.ctx, Some(spec.rmode)), spec.opt_inner),
-            spec.outer_loc,
+            (
+                ((spec.ctx, Some(spec.rmode)), spec.opt_inner),
+                spec.outer_loc,
+            ),
         );
         if spec.rmode == ResultUse::Store && spec.ctx == Context::Value {
             res.map_err(Diagnostic::without_repairs)?;

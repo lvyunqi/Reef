@@ -85,7 +85,7 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
         pos: ((Context, Option<ResultUse>), Option<Type>),
     ) -> Result<(), Diagnostic> {
-        self.check_expr_bound_at_outer(expr, env, return_ty, tp, loop_depth, pos, expr.location)
+        self.check_expr_bound_at_outer(expr, env, return_ty, tp, loop_depth, (pos, expr.location))
     }
 
     /// Walks `expr` with an explicit `outer_loc` (the outermost result-producing
@@ -100,10 +100,10 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
-        pos: ((Context, Option<ResultUse>), Option<Type>),
-        outer_loc: Location,
+        pos: (((Context, Option<ResultUse>), Option<Type>), Location),
     ) -> Result<(), Diagnostic> {
-        let ((ctx, rmode_override), opt_inner) = pos;
+        let ((ctx, rmode_override), opt_inner) = pos.0;
+        let outer_loc = pos.1;
         if let Some(ht) = self.bridge_expr_rmode(
             expr,
             env,
