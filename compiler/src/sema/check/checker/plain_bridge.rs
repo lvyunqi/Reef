@@ -247,6 +247,13 @@ impl<'a> PlainBridge<'a> {
     /// persistent frames (and `if`/`while`/`block` inner scopes pop
     /// normally above it). For a `let` statement returns the ordinary
     /// checker's inferred `HType` for the new binding.
+    /// Exposes the ordinary checker's collision-free local suggestion name
+    /// for an immutable parameter assignment delegated to precheck (because
+    /// its right-hand side mentions `T`) so `E1106` help matches verbatim.
+    pub(in crate::sema::check) fn fresh_local_name(&self, name: &str) -> String {
+        self.checker.fresh_local_name(name)
+    }
+
     pub(in crate::sema::check) fn statement(
         &mut self,
         stmt: &ast::Stmt,

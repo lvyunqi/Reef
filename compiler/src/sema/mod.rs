@@ -26,6 +26,10 @@ mod tests_generic_matrix;
 #[path = "tests/generic_non_t_matrix.rs"]
 mod tests_generic_non_t_matrix;
 #[cfg(test)]
+#[path = "tests/generic_shared_order.rs"]
+mod tests_generic_shared_order;
+
+#[cfg(test)]
 #[path = "tests/generic_sym_inner.rs"]
 mod tests_generic_sym_inner;
 #[cfg(test)]

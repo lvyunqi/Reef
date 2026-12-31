@@ -38,10 +38,10 @@ impl<'a> Specializer<'a> {
         name: &str,
         name_loc: Location,
         parameter: bool,
+        fresh_local: &str,
     ) -> Result<(), Diagnostic> {
         if parameter {
-            let local = format!("{name}_mut");
-            return Err(assign_to_parameter_with_local(&name_loc, name, &local));
+            return Err(assign_to_parameter_with_local(&name_loc, name, fresh_local));
         }
         Err(assign_to_immutable(&name_loc, name, false))
     }
@@ -152,7 +152,7 @@ impl<'a> Specializer<'a> {
         let Some(decl) = variant.case(case) else {
             return Err(unknown_case(&case_loc, variant.name, case, true));
         };
-        let loc = open_loc.unwrap_or(case_loc);
+        let loc = open_loc.unwrap_or(value.map_or(expr.location, |v| v.location));
         match (decl.payload, value) {
             (None, Some(_)) => {
                 return Err(case_payload_shape(&loc, variant, decl, true));
