@@ -1,26 +1,29 @@
-//! Temporary differential probe for PR #634 (strict parse-checked).
+//! Differential regression tests for unannotated `let` bindings initialized
+//! by never-completing (`Never`) expressions and `Option::None` element-type
+//! resolution in template precheck when the surrounding expression cannot be
+//! delegated to `PlainBridge`.
+//!
+//! Ordinary `Checker::let_statement` gives an unannotated `let` its
+//! initializer's checked `HType`; a non-completing block or `if` expression
+//! therefore binds `fallback_value_type(Context::Init)` (`Int`), and later
+//! uses of that binding type-check against `Int`. Precheck now records the
+//! same binding type via `Specializer::init_binding_type` instead of leaving
+//! `Never` initializers untyped (`None`).
+//! For `Option::None(inner)` with no expected `Option<T>` in scope,
+//! `Checker::option_none_layout` reports `E1021` at the constructor start
+//! without checking the surplus payload `inner`; template precheck matches
+//! that ordering and location.
 
 use crate::diag::Diagnostic;
 use crate::edition::Edition;
 use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
-fn parse_m2(source: &str) -> Result<crate::ast::Program, String> {
-    let tokens = lex_with_edition(source, Edition::M2)
-        .map_err(|d| format!("LEX {} {}", d.code, d.message))?;
-    parse_with_edition(&tokens, Edition::M2).map_err(|d| format!("SYN {} {}", d.code, d.message))
-}
-
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let program = parse_m2(source).map_err(|m| {
-        Diagnostic::new(
-            crate::diag::codes::E0201,
-            crate::diag::Location { line: 0, column: 0 },
-            m.clone(),
-            m.clone(),
-            m,
-        )
-    })?;
+    let tokens = lex_with_edition(source, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to lex ({}): {source}", d.code));
+    let program = parse_with_edition(&tokens, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to parse ({}): {source}", d.code));
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -108,24 +111,7 @@ type Buckets = Vec<(String, usize, Vec<String>)>;
 fn run_one(buckets: &mut Buckets, label: &str, sig_p: &str, sig_g: &str, body: &str) {
     let plain_src = format!("{COMMON}{PLAIN_DECLS}{sig_p} {{\n{body}\n}}\nfn main() {{}}\n");
     let gen_src = format!("{COMMON}{GEN_DECLS}{sig_g} {{\n{body}\n}}\nfn main() {{}}\n");
-    let pp = parse_m2(&plain_src);
-    let pg = parse_m2(&gen_src);
-    if pp.is_err() || pg.is_err() {
-        let key = format!(
-            "PARSE_FAIL {:?} / {:?}",
-            pp.as_ref().err().map(|e| e.as_str()),
-            pg.as_ref().err().map(|e| e.as_str())
-        );
-        if let Some(b) = buckets.iter_mut().find(|(k, _, _)| *k == key) {
-            b.1 += 1;
-            if b.2.len() < 2 {
-                b.2.push(format!("{label} | {body}"));
-            }
-        } else {
-            buckets.push((key, 1, vec![format!("{label} | {body}")]));
-        }
-        return;
-    }
+
     let dp = check_m2(&plain_src).err();
     let dg = check_m2(&gen_src).err();
     let matched = match (&dp, &dg) {
@@ -222,7 +208,7 @@ fn run_bodies_multi(label: &str, bodies: &[String], rets: &[&str], buckets: &mut
 }
 
 #[test]
-fn probe_s1_let_infer_diverging() {
+fn unannotated_let_diverging_init_binds_context_type() {
     let mut b = Vec::new();
     let inits = [
         "{ let k = gi(1); return 5; }",
@@ -288,7 +274,7 @@ fn probe_s1_let_infer_diverging() {
 }
 
 #[test]
-fn probe_s2_option_cases() {
+fn unresolved_option_none_payload_matches_plain_e1021() {
     let mut b = Vec::new();
     let vals = [
         "gi(1)",
@@ -356,266 +342,4 @@ fn probe_s2_option_cases() {
     }
     let _ = retsig;
     assert_all("s2_option_cases", b);
-}
-
-#[test]
-fn probe_s3_result_cases() {
-    let mut b = Vec::new();
-    let vals = [
-        "Result::Ok(gi(1))",
-        "Result::Err(ParseError::InvalidDigit)",
-        "Result::Ok(gb(1))",
-        "Result::Ok(gu(1))",
-        "Result::Bad(1)",
-        "Result::Ok",
-        "Result::Ok()",
-        "Result::Ok(missing_r)",
-    ];
-    let shells = [
-        "let a = __E__;",
-        "return __E__;",
-        "let a = __E__?;",
-        "print(__E__);",
-        "discard __E__;",
-        "return if flag { __E__ } else { parse_res(false) };",
-        "{ __E__ }",
-        "let a = { let k = gi(1); __E__ };",
-        "let a = if flag { let k = gi(1); __E__ } else { parse_res(true) };",
-        "match opt_int(true) { Option::None => { __E__ }, Option::Some(v) => { parse_res(true) } }",
-        "return match opt_int(true) { Option::None => { __E__ }, Option::Some(v) => { parse_res(false) } };",
-    ];
-    let mut bodies = Vec::new();
-    for e in &vals {
-        for sh in &shells {
-            let b_str = sh.replace("__E__", e);
-            let body = if b_str.ends_with(';') {
-                format!("{b_str}\nprint(1);")
-            } else {
-                b_str
-            };
-            bodies.push(body);
-        }
-    }
-    run_bodies_multi(
-        "s3",
-        &bodies,
-        &[
-            "Int",
-            "Bool",
-            "Result<Int, ParseError>",
-            "Result<Bool, ParseError>",
-            "",
-        ],
-        &mut b,
-    );
-    assert_all("s3_result_cases", b);
-}
-
-#[test]
-fn probe_s4_real_match_matrix() {
-    let mut b = Vec::new();
-    let scrutinees = [
-        "go(1)",
-        "opt_int(true)",
-        "gr(1)",
-        "parse_res(true)",
-        "gw(1)",
-        "wrap_v(true)",
-        "color_v(true)",
-        "gp(1)",
-        "gu(1)",
-        "gi(1)",
-        "gb(1)",
-        "Option::Some(gi(1))",
-        "Option::Some(gr(1))",
-        "Option::None",
-        "(go(1))",
-        "if flag { go(1) } else { opt_int(false) }",
-        "if flag { gi(1) } else { 2 }",
-    ];
-    let arms_sets = [
-        "{ Option::None => { 1 }, Option::Some(v) => { v } }",
-        "{ Option::None => { gi(1) }, Option::Some(v) => { v + 1 } }",
-        "{ Option::None => { gb(1) }, Option::Some(v) => { v } }",
-        "{ Option::None => { 2 }, Option::Some(v) => { v } }",
-        "{ Option::None => { 1 }, Option::Some(_) => { 2 } }",
-        "{ Option::None => { 1 }, Option::Some(x) => { x } }",
-        "{ Option::None => { 1 } }",
-        "{ Option::Some(v) => { v } }",
-        "{ Result::Ok(v) => { v }, Result::Err(_) => { 0 } }",
-        "{ Result::Ok(v) => { v + 1 }, Result::Err(e) => { 0 } }",
-        "{ Result::Ok(v) => { gb(1) }, Result::Err(e) => { gi(1) } }",
-        "{ Result::Ok(v) => { v }, Result::Err(e) => { v } }",
-        "{ Wrap::W(v) => { v + gi(1) }, Wrap::U => { gi(1) }, Wrap::B(b) => { gi(1) } }",
-        "{ Wrap::W(v) => { v }, Wrap::U => { gb(1) }, Wrap::B(b) => { gi(1) } }",
-        "{ Wrap::W(v) => { gu(1) }, Wrap::U => { u() }, Wrap::B(b) => { print(1) } }",
-        "{ Color::Red => { 1 }, Color::Green(v) => { v } }",
-        "{ Color::Red => { 2 }, Color::Green(v) => { v } }",
-        "{ true => { gi(1) }, false => { 2 } }",
-        "{ true => { gi(1) }, false => { gb(1) } }",
-        "{ 0 => { gi(1) }, _ => { 2 } }",
-        "{ 0 => { gi(1) }, _ => { gb(1) } }",
-        "{ _ => { gu(1) } }",
-        "{ _ => { return gi(1); } }",
-        "{ _ => { let v = gi(1); v } }",
-        "{ 0 => { let k = gi(1); missing_in_arm }, _ => { 2 } }",
-        "{ 0 => { let x = gi(1); let x = 2; x }, _ => { 1 } }",
-    ];
-    let mut inner_bodies = Vec::new();
-    for s in &scrutinees {
-        for a in &arms_sets {
-            inner_bodies.push(format!("match {s} {a}"));
-        }
-    }
-    for ib in &inner_bodies {
-        for sh in [
-            "let a = __E__;",
-            "return __E__;",
-            "print(__E__);",
-            "let a = take_int(__E__);",
-            "__E__",
-        ] {
-            let body = if sh.ends_with(';') && !sh.contains("let ") {
-                format!("{}\n{}", sh.replace("__E__", ib), tail_for("Int"))
-            } else {
-                sh.replace("__E__", ib)
-            };
-            let full_body = if body.ends_with(';') {
-                format!("{body}\nreturn 0;")
-            } else {
-                body.clone()
-            };
-            run_one(
-                &mut b,
-                "match_int",
-                "fn probe(flag: Bool, n: Int) -> Int",
-                "fn probe<T: Copy>(t: T, flag: Bool, n: Int) -> Int",
-                &full_body,
-            );
-            let full_res = if sh.ends_with(';') {
-                format!("{}\nreturn parse_res(true);", sh.replace("__E__", ib))
-            } else {
-                body
-            };
-            run_one(
-                &mut b,
-                "match_res",
-                "fn probe(flag: Bool, n: Int) -> Result<Int, ParseError>",
-                "fn probe<T: Copy>(t: T, flag: Bool, n: Int) -> Result<Int, ParseError>",
-                &full_res,
-            );
-        }
-    }
-    assert_all("s4_real_match_matrix", b);
-}
-
-#[test]
-fn probe_s5_conditions_unbridged() {
-    let mut b = Vec::new();
-    let conds = [
-        "{ let k = gi(1); 1 }",
-        "{ let k = gi(1); true }",
-        "{ let k = gi(1); }",
-        "if flag { gi(1) } else { true }",
-        "if flag { gi(1) } else { gb(1) }",
-        "(match gopt(1) { Option::None => { 1 }, Option::Some(v) => { v } })",
-        "(match gopt(1) { Option::None => { true }, Option::Some(v) => { v > 0 } })",
-        "print(gi(1))",
-        "!gi(1)",
-        "!gb(1)",
-        "gb(1) && gi(1)",
-        "gi(1) == true",
-    ];
-    for c in &conds {
-        for tmpl in [
-            "if ({c}) {{ print(1); }}",
-            "while ({c}) {{ break; }}",
-            "if {c} {{ print(1); }}",
-            "while {c} {{ break; }}",
-        ] {
-            let line = tmpl.replace("{c}", c);
-            let body = format!("{line}\nreturn 0;");
-            run_one(
-                &mut b,
-                "cond",
-                "fn probe(flag: Bool, n: Int) -> Int",
-                "fn probe<T: Copy>(t: T, flag: Bool, n: Int) -> Int",
-                &body,
-            );
-        }
-    }
-    assert_all("s5_conditions_unbridged", b);
-}
-
-#[test]
-fn probe_s6_discard_forms() {
-    let mut b = Vec::new();
-    let vals = [
-        "{ let k = gi(1); 1 }",
-        "{ let k = gi(1); u() }",
-        "{ let k = gi(1); }",
-        "if flag { gi(1) } else { gu(1) }",
-        "if flag { gu(1) } else { u() }",
-        "(gu(1))",
-        "(print(1))",
-        "((gu(1)))",
-        "if flag { gu(1) } else { print(1) }",
-        "match opt_int(true) { Option::None => { 1 }, Option::Some(v) => { gu(1) } }",
-    ];
-    let shells = [
-        "discard __E__;",
-        "discard (__E__);",
-        "{ discard __E__; }",
-        "{ __E__ }",
-        "let a = { __E__ };",
-        "if flag { __E__ }",
-        "if flag { let k = gi(1); __E__ }",
-    ];
-    let mut bodies = Vec::new();
-    for v in &vals {
-        for sh in &shells {
-            let bs = sh.replace("__E__", v);
-            bodies.push(if bs.ends_with(';') {
-                format!("{bs}\nprint(1);")
-            } else {
-                bs
-            });
-        }
-    }
-    run_bodies_multi("s6", &bodies, &["Int", ""], &mut b);
-    assert_all("s6_discard_forms", b);
-}
-
-#[test]
-fn probe_s7_expected_fit_operator_and_payload() {
-    let mut b = Vec::new();
-    let vals = [
-        "gi(1) + true",
-        "gb(1) && 1",
-        "gi(1) == true",
-        "gb(1) + 1",
-        "(gi(1) + true)",
-        "gu(1) + 1",
-        "gu(1)",
-        "if flag { gi(1) } else { true }",
-        "{ let k = gi(1); true }",
-    ];
-    let shells = [
-        "let a = Wrap::B(__E__);",
-        "let a = Wrap::W(__E__);",
-        "let a = Point(x: __E__, y: 2);",
-        "let a = Point(x: 1, y: __E__);",
-        "let a = take_int(__E__);",
-        "let a = take_bool(__E__);",
-        "let a: Int = __E__;",
-        "let a: Bool = __E__;",
-    ];
-    let mut bodies = Vec::new();
-    for v in &vals {
-        for sh in &shells {
-            bodies.push(format!("{}\nprint(1);", sh.replace("__E__", v)));
-        }
-    }
-    run_bodies_multi("s7", &bodies, &["Int"], &mut b);
-    assert_all("s7_expected_fit_operator_and_payload", b);
 }
