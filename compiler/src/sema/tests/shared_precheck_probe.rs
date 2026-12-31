@@ -336,17 +336,18 @@ fn probe_case_construct_matrix() {
             bodies.push(sh.replace('E', e));
         }
     }
-    let mut groups = Vec::new();
-    groups.push((
-        "case_int_ret".to_string(),
-        run_bodies("case", &bodies, "Int"),
-        bodies.len(),
-    ));
-    groups.push((
-        "case_res_ret".to_string(),
-        run_bodies("case", &bodies, "Result<Int, ParseError>"),
-        bodies.len(),
-    ));
+    let groups = vec![
+        (
+            "case_int_ret".to_string(),
+            run_bodies("case", &bodies, "Int"),
+            bodies.len(),
+        ),
+        (
+            "case_res_ret".to_string(),
+            run_bodies("case", &bodies, "Result<Int, ParseError>"),
+            bodies.len(),
+        ),
+    ];
     assert_all("probe_case", groups);
 }
 
@@ -447,16 +448,17 @@ fn probe_branch_match_matrix() {
         ));
         bodies.push(e.to_string());
     }
-    let mut groups = Vec::new();
-    groups.push((
-        "branch_int_ret".to_string(),
-        run_bodies("branch", &bodies, "Int"),
-        bodies.len(),
-    ));
-    groups.push((
-        "branch_bool_ret".to_string(),
-        run_bodies("branch", &bodies, "Bool"),
-        bodies.len(),
-    ));
+    let groups = vec![
+        (
+            "branch_int_ret".to_string(),
+            run_bodies("branch", &bodies, "Int"),
+            bodies.len(),
+        ),
+        (
+            "branch_bool_ret".to_string(),
+            run_bodies("branch", &bodies, "Bool"),
+            bodies.len(),
+        ),
+    ];
     assert_all("probe_branch", groups);
 }
