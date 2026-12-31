@@ -802,7 +802,7 @@ mod tests {
         );
         assert_eq!(
             plain.clone().append_then_help("").help,
-            "change the expression."
+            "change the operand to `Int`."
         );
     }
 
