@@ -27,12 +27,8 @@ impl<'a> Specializer<'a> {
             return Err(duplicate_binding(&name_loc, name));
         }
         // M2 forbids shadowing a parameter in any nested block scope.
-        for scope in &env[..env.len().saturating_sub(1)] {
-            if let Some(b) = scope.get(name)
-                && b.parameter
-            {
-                return Err(shadowed_parameter(&name_loc, name));
-            }
+        if env.contains_outer_parameter(name) {
+            return Err(shadowed_parameter(&name_loc, name));
         }
         Ok(())
     }
@@ -73,7 +69,7 @@ impl<'a> Specializer<'a> {
         name_loc: &Location,
         env: &Env,
     ) -> Result<(), Diagnostic> {
-        if Self::env_get(env, name).is_some() {
+        if Self::env_has(env, name) {
             return Ok(());
         }
         if let Some(&idx) = self

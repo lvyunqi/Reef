@@ -26,6 +26,21 @@ pub(crate) fn plain_bridge_constructions() -> usize {
     PLAIN_BRIDGE_CONSTRUCTIONS.with(|c| c.get())
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static SYNCED_BINDING_INSERTIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_synced_binding_insertions() {
+    SYNCED_BINDING_INSERTIONS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn synced_binding_insertions() -> usize {
+    SYNCED_BINDING_INSERTIONS.with(|c| c.get())
+}
+
 /// One visible local binding supplied to the bridge.
 #[derive(Clone, Copy)]
 pub(in crate::sema::check) struct BridgeLocal {
@@ -47,6 +62,11 @@ pub(in crate::sema::check) struct BridgeContext<'a> {
 
 pub(in crate::sema::check) struct PlainBridge<'a> {
     checker: Checker<'a>,
+    synced_ids: Vec<u64>,
+    synced_cursors: Vec<usize>,
+    slot_cursor: u32,
+    free_maps: Vec<HashMap<String, Binding>>,
+    function_body_loc: Location,
 }
 
 impl<'a> PlainBridge<'a> {
@@ -101,46 +121,102 @@ impl<'a> PlainBridge<'a> {
             result_use: ResultUse::Store,
             result_outer_loc: ctx.function.body.location,
         };
-        Self { checker }
+        let function_body_loc = ctx.function.body.location;
+        Self {
+            checker,
+            synced_ids: Vec::new(),
+            synced_cursors: Vec::new(),
+            slot_cursor: next_slot,
+            free_maps: Vec::new(),
+            function_body_loc,
+        }
     }
 
-    /// Prepares this cached bridge to receive a fresh set of visible scopes
-    /// in place: reuses allocated `HashMap` buckets, resets slot counters,
-    /// `loop_depth`, `return_type` and recorded uses, and never re-scans the
-    /// function body.
+    /// Truncates leftover temporary scopes (e.g. from an earlier bridge call
+    /// that returned an error inside a nested block) back down to the
+    /// persistent scope prefix, then aligns persistent frames with
+    /// `scope_ids` by frame identity. Only frames at positions whose
+    /// identity differs from the previous call are cleared and reallocated
+    /// (reusing `HashMap` buckets from `free_maps`); unchanged prefix
+    /// frames keep their bindings and their log cursors.
     pub(in crate::sema::check) fn begin_scope_sync(
         &mut self,
-        scope_count: usize,
+        scope_ids: &[u64],
         loop_depth: usize,
         return_type: HType,
     ) {
-        let count = scope_count.max(1);
-        self.checker.scopes.truncate(count);
-        while self.checker.scopes.len() < count {
-            self.checker.scopes.push(HashMap::new());
+        while self.checker.scopes.len() > self.synced_ids.len() {
+            self.recycle_top_scope();
         }
-        for map in &mut self.checker.scopes {
+        let target = scope_ids.len().max(1);
+        let shared = self.synced_ids.len().min(target);
+        let mut keep = 0;
+        while keep < shared && self.synced_ids[keep] == scope_ids[keep] {
+            keep += 1;
+        }
+        while self.synced_ids.len() > keep {
+            self.synced_ids.pop();
+            self.synced_cursors.pop();
+        }
+        while self.checker.scopes.len() > keep {
+            self.recycle_top_scope();
+        }
+        while self.synced_ids.len() < target {
+            let idx = self.synced_ids.len();
+            let id = scope_ids.get(idx).copied().unwrap_or(0);
+            let mut map = self.free_maps.pop().unwrap_or_default();
             map.clear();
+            self.checker.scopes.push(map);
+            self.synced_ids.push(id);
+            self.synced_cursors.push(0);
         }
-        self.checker.next_slot = 0;
-        self.checker.next_binding = 0;
+        self.checker.next_slot = self.slot_cursor;
+        self.checker.next_binding = self.slot_cursor;
         self.checker.loop_depth = loop_depth as u32;
         self.checker.return_type = return_type;
         self.checker.uses.clear();
+        self.checker.context = Context::Value;
+        self.checker.parenthesised = false;
+        self.checker.result_use = ResultUse::Store;
+        self.checker.result_outer_loc = self.function_body_loc;
     }
 
-    /// Inserts one visible binding into scope `scope_idx` during a
-    /// `begin_scope_sync` pass, assigning fresh non-colliding slot/binding ids.
+    fn recycle_top_scope(&mut self) {
+        if self.checker.scopes.is_empty() {
+            return;
+        }
+        if let Some(mut map) = self.checker.scopes.pop() {
+            map.clear();
+            self.free_maps.push(map);
+        }
+    }
+
+    pub(in crate::sema::check) fn synced_cursor(&self, depth: usize) -> usize {
+        self.synced_cursors.get(depth).copied().unwrap_or(0)
+    }
+
+    pub(in crate::sema::check) fn advance_cursor(&mut self, depth: usize, next: usize) {
+        if let Some(c) = self.synced_cursors.get_mut(depth) {
+            *c = next;
+        }
+    }
+
+    /// Inserts one incremental binding into persistent frame `depth`,
+    /// assigning a fresh slot/binding id that is never reused for another
+    /// binding during the lifetime of this `PlainBridge`.
     pub(in crate::sema::check) fn push_synced_local(
         &mut self,
-        scope_idx: usize,
+        depth: usize,
         name: &str,
         local: BridgeLocal,
     ) {
-        let slot = self.checker.next_slot;
-        self.checker.next_slot += 1;
-        self.checker.next_binding = self.checker.next_slot;
-        if let Some(map) = self.checker.scopes.get_mut(scope_idx) {
+        let slot = self.slot_cursor;
+        self.slot_cursor += 1;
+        self.checker.next_slot = self.slot_cursor;
+        self.checker.next_binding = self.slot_cursor;
+        #[cfg(test)]
+        SYNCED_BINDING_INSERTIONS.with(|c| c.set(c.get() + 1));
+        if let Some(map) = self.checker.scopes.get_mut(depth) {
             map.insert(
                 name.to_string(),
                 Binding {
@@ -154,8 +230,33 @@ impl<'a> PlainBridge<'a> {
         }
     }
 
-    pub(in crate::sema::check) fn statement(&mut self, stmt: &ast::Stmt) -> Result<(), Diagnostic> {
-        self.checker.statement(stmt).map(|_| ())
+    /// Runs `Checker::statement` inside a dedicated temporary innermost
+    /// scope so declarations made by `statement()` never write into synced
+    /// persistent frames (and `if`/`while`/`block` inner scopes pop
+    /// normally above it). For a `let` statement returns the ordinary
+    /// checker's inferred `HType` for the new binding.
+    pub(in crate::sema::check) fn statement(
+        &mut self,
+        stmt: &ast::Stmt,
+    ) -> Result<Option<HType>, Diagnostic> {
+        self.checker.next_slot = self.slot_cursor;
+        self.checker.next_binding = self.slot_cursor;
+        let map = self.free_maps.pop().unwrap_or_default();
+        self.checker.scopes.push(map);
+        let result = self.checker.statement(stmt);
+        let inferred = match (&result, stmt) {
+            (Ok(_), ast::Stmt::Let { name, .. }) => self
+                .checker
+                .scopes
+                .last()
+                .and_then(|m| m.get(name))
+                .map(|b| b.ty),
+            _ => None,
+        };
+        self.recycle_top_scope();
+        self.checker.next_slot = self.slot_cursor;
+        self.checker.next_binding = self.slot_cursor;
+        result.map(|_| inferred)
     }
 
     pub(in crate::sema::check) fn infer_with_use(

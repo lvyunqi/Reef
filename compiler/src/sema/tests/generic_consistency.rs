@@ -315,3 +315,105 @@ fn large_generic_template_reuses_one_plain_bridge_without_rescanning() {
         "expected at most 1-2 PlainBridge constructions for 1000 bridge statements, built {made}"
     );
 }
+
+#[test]
+fn incremental_bridge_scope_sync_is_linear_not_quadratic() {
+    use super::check::{reset_synced_binding_insertions, synced_binding_insertions};
+
+    // N concrete local `let` bindings in one template are all visible to
+    // every subsequent bridge call. With incremental log-cursor syncing,
+    // each binding is inserted into the bridge at most once (plus bridge
+    // parameter seeding), so total insertions grow linearly with N rather
+    // than quadratically (N * (N + 1) / 2).
+    let run_for = |n: usize| -> usize {
+        let mut body = String::new();
+        for i in 0..n {
+            // Every statement bridges against the growing env; using `i`
+            // forces a real bridge `statement()` call each time.
+            body.push_str(&format!("let v{i} = {i} + 1;\n"));
+        }
+        body.push_str("v0");
+        let src = format!(
+            "fn big<T: Copy>(t: T) -> Int {{\n{body}\n}}\nfn main() {{ print(big(true)); }}\n"
+        );
+        reset_synced_binding_insertions();
+        ok_m2(&src);
+        synced_binding_insertions()
+    };
+
+    let small = run_for(250);
+    let large = run_for(1000);
+    assert!(
+        small <= 400 && large <= 1300,
+        "bridge binding insertions must be O(N): small(250)={small}, large(1000)={large}"
+    );
+}
+
+#[test]
+fn incremental_bridge_scope_sync_preserves_nested_and_sibling_scopes() {
+    // Persistent outer bindings must stay visible inside nested blocks and
+    // must NOT see inner sibling-block bindings after returning to outer.
+    ok_m2(concat!(
+        "fn f<T: Copy>(t: T) -> Int {\n",
+        "    let outer_a = 10;\n",
+        "    let mut m = 1;\n",
+        "    m = outer_a + 1;\n",
+        "    {\n",
+        "        let inner_a = outer_a + m;\n",
+        "        {\n",
+        "            let deep = inner_a + outer_a;\n",
+        "            discard deep;\n",
+        "        }\n",
+        "        discard inner_a;\n",
+        "    }\n",
+        "    {\n",
+        "        let sibling = outer_a + 2;\n",
+        "        discard sibling;\n",
+        "    }\n",
+        "    outer_a\n",
+        "}\n",
+        "fn main() { print(f(true)); }\n",
+    ));
+
+    // Inner block local must NOT leak to a later bridge statement outside
+    // its block (undefined variable is still reported as E1001).
+    let leak = concat!(
+        "fn f<T: Copy>(t: T) -> Int {\n",
+        "    { let inner_only = 3; discard inner_only; }\n",
+        "    let after = 1 + 2;\n",
+        "    inner_only\n",
+        "}\n",
+        "fn main() { print(f(true)); }\n",
+    );
+    assert_eq!(err_m2(leak).code, codes::E1001);
+
+    // A shadowed outer local in an inner block must be restored once the
+    // inner block exits (same innermost name, different frame identity).
+    ok_m2(concat!(
+        "fn f<T: Copy>(t: T) -> Int {\n",
+        "    let x = 5;\n",
+        "    {\n",
+        "        let x = true;\n",
+        "        if x { discard 1; }\n",
+        "    }\n",
+        "    let y = x + 1;\n",
+        "    y\n",
+        "}\n",
+        "fn main() { print(f(true)); }\n",
+    ));
+
+    // Assigning to a T-typed target or reading a T-typed local inside a
+    // block handed to the bridge is never allowed (no placeholder Int read
+    // or assignment check).
+    let bad_assign = concat!(
+        "fn f<T: Copy>(t: T) -> T {\n",
+        "    {\n",
+        "        let mut u: T = t;\n",
+        "        u = true;\n",
+        "        u\n",
+        "    }\n",
+        "}\n",
+        "fn main() { print(f(1)); }\n",
+    );
+    assert_eq!(err_m2(bad_assign).code, codes::E1137);
+}

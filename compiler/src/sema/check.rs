@@ -47,7 +47,8 @@ use name_diagnostic::{
 mod checker;
 #[cfg(test)]
 pub(crate) use checker::plain_bridge::{
-    plain_bridge_constructions, reset_plain_bridge_constructions,
+    plain_bridge_constructions, reset_plain_bridge_constructions, reset_synced_binding_insertions,
+    synced_binding_insertions,
 };
 #[cfg(test)]
 pub(crate) use checker::{reset_scope_visits, scope_visits};

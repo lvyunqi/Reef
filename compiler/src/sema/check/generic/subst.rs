@@ -156,3 +156,24 @@ pub(super) fn htype_to_type(ht: HType, loc: Location) -> Type {
         }
     }
 }
+
+/// Converts a concrete non-unit value `HType` to an AST `Type` for value-type
+/// reasoning. `HType::Unit`, `Result` and other non-value positions return
+/// `None` rather than substituting `Int`.
+pub(super) fn value_htype_to_ast(ht: HType, loc: Location) -> Option<Type> {
+    if ht == HType::Unit || matches!(ht, HType::Variant(v) if v.is_result()) {
+        return None;
+    }
+    match ht {
+        HType::Int => Some(Type::Int),
+        HType::Bool => Some(Type::Bool),
+        HType::Record(r) => Some(Type::Record(r.name, loc)),
+        HType::Variant(v) if v.builtin && v.builtin_name == Some("Option") => {
+            let inner = v.case("Some").and_then(|c| c.payload)?;
+            let inner_ty = value_htype_to_ast(inner, loc)?;
+            Some(Type::Option(intern::intern_ast_type(inner_ty), loc))
+        }
+        HType::Variant(v) => Some(Type::Record(v.name, loc)),
+        _ => None,
+    }
+}

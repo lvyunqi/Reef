@@ -27,6 +27,8 @@ mod branch;
 mod bridge;
 #[path = "generic/concrete.rs"]
 mod concrete;
+#[path = "generic/env.rs"]
+mod env;
 #[path = "generic/expr.rs"]
 mod expr;
 #[path = "generic/options.rs"]
@@ -56,8 +58,11 @@ use super::name_diagnostic::{
 };
 use super::operand_context::{comparison_operand_context, operand_context, unary_operand_context};
 use super::{Context, RecordTable, ResultUse, ast_type, is_result_type, resolve_type_pos};
+use env::{Env, ScopeFrame};
 use rewrite::reject_internal_instance_calls;
-use subst::{htype_to_type, subst_let_types_in_block, subst_type, type_mentions_param};
+use subst::{
+    htype_to_type, subst_let_types_in_block, subst_type, type_mentions_param, value_htype_to_ast,
+};
 use unify::{
     cannot_infer, instance_limit, is_copy_substitution, non_copy_label, non_copy_substitution,
     param_result_type_location, same_type, type_param_disagree,
@@ -102,13 +107,17 @@ struct CachedPlainBridge<'a> {
 
 #[derive(Clone, Copy)]
 struct BindingInfo {
-    ty: Type,
+    ty: Option<Type>,
     mutable: bool,
     parameter: bool,
 }
 
 impl BindingInfo {
     fn local(ty: Type, mutable: bool) -> Self {
+        Self::typed(Some(ty), mutable)
+    }
+
+    fn typed(ty: Option<Type>, mutable: bool) -> Self {
         Self {
             ty,
             mutable,
@@ -118,14 +127,12 @@ impl BindingInfo {
 
     fn param(ty: Type) -> Self {
         Self {
-            ty,
+            ty: Some(ty),
             mutable: false,
             parameter: true,
         }
     }
 }
-
-type Env = Vec<HashMap<String, BindingInfo>>;
 
 fn find_unknown_var(
     expr: &Expr,
@@ -187,8 +194,10 @@ fn find_unknown_var(
                 {
                     scope.insert(bname.clone(), BindingInfo::local(Type::Int, false));
                 }
-                let mut arm_env = env.clone();
-                arm_env.push(scope);
+                let frame = ScopeFrame::from_pairs(scope);
+                let mut frames = env.frames().to_vec();
+                frames.push(frame);
+                let arm_env = Env::from_frames(frames);
                 find_unknown_var_in_block(&arm.body, &arm_env, records, known_fns)
             })
         }),
@@ -202,19 +211,13 @@ fn find_unknown_var_in_block(
     records: &RecordTable,
     known_fns: &HashMap<String, usize>,
 ) -> Option<(String, Location)> {
-    let mut local = env.clone();
-    local.push(HashMap::new());
+    let local = env.pushed();
     for stmt in &block.statements {
         if let Some(found) = find_unknown_var_in_stmt(stmt, &local, records, known_fns) {
             return Some(found);
         }
-        if let Stmt::Let { name, ty, .. } = stmt
-            && let Some(top) = local.last_mut()
-        {
-            top.insert(
-                name.clone(),
-                BindingInfo::local(ty.unwrap_or(Type::Int), false),
-            );
+        if let Stmt::Let { name, ty, .. } = stmt {
+            local.insert_last(name.clone(), BindingInfo::typed(*ty, false));
         }
     }
     block
@@ -299,13 +302,7 @@ fn arm_pattern_binding(
 }
 
 fn env_with_arm_binding(env: &Env, binding: Option<(String, Type)>) -> Env {
-    let mut local = env.clone();
-    let mut scope = HashMap::new();
-    if let Some((name, ty)) = binding {
-        scope.insert(name, BindingInfo::local(ty, false));
-    }
-    local.push(scope);
-    local
+    env.with_appended(ScopeFrame::with_binding(binding))
 }
 
 #[derive(Default)]
@@ -354,16 +351,15 @@ impl<'a> Specializer<'a> {
     }
 
     fn env_get(env: &Env, name: &str) -> Option<Type> {
-        Self::env_binding(env, name).map(|b| b.ty)
+        env.get(name).and_then(|b| b.ty)
     }
 
-    fn env_binding<'e>(env: &'e Env, name: &str) -> Option<&'e BindingInfo> {
-        for scope in env.iter().rev() {
-            if let Some(b) = scope.get(name) {
-                return Some(b);
-            }
-        }
-        None
+    fn env_has(env: &Env, name: &str) -> bool {
+        env.get(name).is_some()
+    }
+
+    fn env_binding(env: &Env, name: &str) -> Option<BindingInfo> {
+        env.get(name)
     }
 
     fn return_type_of(&self, name: &str) -> Option<Type> {
@@ -387,11 +383,7 @@ impl<'a> Specializer<'a> {
     }
 
     fn param_env(params: &[ast::Param]) -> Env {
-        let mut m = HashMap::new();
-        for p in params {
-            m.insert(p.name.clone(), BindingInfo::param(p.ty));
-        }
-        vec![m]
+        Env::from_params(params)
     }
 
     fn check_templates(&self) -> Result<(), Diagnostic> {
@@ -498,7 +490,7 @@ impl<'a> Specializer<'a> {
                 };
                 let r = self.records.get(rname)?;
                 let field = r.fields.iter().find(|f| f.name == name.as_str())?;
-                Some(htype_to_type(field.ty, expr.location))
+                value_htype_to_ast(field.ty, expr.location)
             }
             ExprKind::Case {
                 qualifier,
@@ -521,10 +513,10 @@ impl<'a> Specializer<'a> {
                 Some(Type::Record(intern::intern(q), expr.location))
             }
             ExprKind::Unary { op, .. } => {
-                Some(htype_to_type(HType::unary_result(*op), expr.location))
+                value_htype_to_ast(HType::unary_result(*op), expr.location)
             }
             ExprKind::Binary { op, .. } => {
-                Some(htype_to_type(HType::binary_result(*op), expr.location))
+                value_htype_to_ast(HType::binary_result(*op), expr.location)
             }
             ExprKind::Print { .. } => None,
             ExprKind::Propagate { operand, .. } => {
@@ -587,30 +579,35 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> Option<Type> {
-        let mut local = env.clone();
-        local.push(HashMap::new());
-        self.walk_stmt_types(&block.statements, &mut local, return_ty, tp);
+        let local = self.env_for_block_statements(block, env, return_ty, tp);
         block
             .tail
             .as_ref()
             .and_then(|t| self.expr_type(t, &local, return_ty, tp))
     }
 
-    fn walk_stmt_types(&self, stmts: &[Stmt], env: &mut Env, return_ty: Option<Type>, tp: &str) {
+    pub(super) fn env_for_block_statements(
+        &self,
+        block: &ast::Block,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Env {
+        let local = env.pushed();
+        self.walk_stmt_types(&block.statements, &local, return_ty, tp);
+        local
+    }
+
+    fn walk_stmt_types(&self, stmts: &[Stmt], env: &Env, return_ty: Option<Type>, tp: &str) {
         for s in stmts {
             match s {
                 Stmt::Let { name, ty, init, .. } => {
                     let t = ty.or_else(|| self.expr_type(init, env, return_ty, tp));
-                    if let Some(t) = t
-                        && let Some(top) = env.last_mut()
-                    {
-                        top.insert(name.clone(), BindingInfo::local(t, false));
-                    }
+                    env.insert_last(name.clone(), BindingInfo::typed(t, false));
                 }
                 Stmt::Block(b) => {
-                    env.push(HashMap::new());
-                    self.walk_stmt_types(&b.statements, env, return_ty, tp);
-                    env.pop();
+                    let inner = env.pushed();
+                    self.walk_stmt_types(&b.statements, &inner, return_ty, tp);
                 }
                 _ => {}
             }
