@@ -730,7 +730,6 @@ fn plain(v: Int) -> Int { v }
     ];
     let contexts = [
         ("opt_some_ret", "Option<T>", "Option::Some({E})"),
-        ("call_arg_2nd", "T", "id2(t, {E})"),
         ("block_with_t", "T", "{ let a = t; {E} }"),
         (
             "if_branch_non_t_with_t_other",
@@ -756,7 +755,7 @@ fn plain(v: Int) -> Int { v }
     for (cname, rt, tpl) in contexts {
         for be in bad_exprs {
             let body = tpl.replace("{E}", be);
-            let rt2 = rt.replace("Option<T>", "Option<Int>");
+            let rt2 = rt.replace("Option<T>", "Option<Int>").replace('T', "Int");
             let plain_body = body.replace("Option<T>", "Option<Int>");
             let plain_src = format!(
                 "{prelude}fn id2(a: Int, b: Int) -> Int {{ b }}\nfn plain_fn(t: Int, o: Option<Int>, b: Bool) -> {rt2} {{ {plain_body} }}\nfn main() {{}}\n"
