@@ -493,9 +493,7 @@ fn probe_s4_real_match_matrix() {
                 "fn probe<T: Copy>(t: T, flag: Bool, n: Int) -> Int",
                 &full_body,
             );
-            let full_res = if sh.ends_with(';') && !sh.contains("let ") {
-                format!("{}\nreturn parse_res(true);", sh.replace("__E__", ib))
-            } else if sh.ends_with(';') {
+            let full_res = if sh.ends_with(';') {
                 format!("{}\nreturn parse_res(true);", sh.replace("__E__", ib))
             } else {
                 body
