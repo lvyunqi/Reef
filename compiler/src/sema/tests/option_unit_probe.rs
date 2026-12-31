@@ -208,9 +208,7 @@ fn probe_s1_let_infer_diverging() {
                     let b1 = sh.replace('E', init);
                     let stmt2 = if matches!(ut, "a + 1" | "a && true" | "foo_i(a)" | "foo_b(a)") {
                         format!("let w = {ut};")
-                    } else if ut == "if a { print(1); }" {
-                        ut.to_string()
-                    } else if ut.ends_with(';') {
+                    } else if ut.ends_with(';') || ut.starts_with("if ") {
                         ut.to_string()
                     } else {
                         format!("let w = {ut};")
