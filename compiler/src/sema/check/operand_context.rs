@@ -316,7 +316,7 @@ fn cut_same_type_step(info: &CutInfo<'_>) -> Option<HelpClause> {
         Some(inner) => {
             let names_sibling = inner.names_sibling;
             let inner = inner.text.trim_end_matches('.');
-            let joined = join_step(inner, step);
+            let joined = join_help(inner, HelpJoin::Comma, step);
             Some(HelpClause {
                 text: joined.trim_end_matches('.').to_string(),
                 names_sibling,

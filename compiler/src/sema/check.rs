@@ -689,17 +689,17 @@ pub(in crate::sema::check) fn outer_binary_operator(expr: &ast::Expr) -> Option<
     }
 }
 
-/// Joins a leading clause and a trailing step clause into one sentence: an
-/// empty step adds nothing and leaves the clause as its own sentence.
-fn join_step(base: &str, step: &str) -> String {
-    join_help(base, HelpJoin::Comma, step)
+/// Joins a leading clause and a coordinated step (`and <step>`) through
+/// `HelpJoin::And` so the connective is chosen structurally rather than
+/// stored as an `"and "` prefix inside the step string. An empty step adds
+/// no connective and leaves one final period.
+fn and_step(base: &str, step: &str) -> String {
+    join_help(base, HelpJoin::And, step)
 }
 
-/// Joins a leading clause and the step that follows it with `, then`: an
-/// empty step drops the connective instead of leaving `, .` behind, and a
-/// non-empty one supplies the clause after it. The base carries no trailing
-/// connective; callers pick this or `join_step()` by structure rather than
-/// appending `, then` and letting the joiner read it back out of the text.
+/// Joins a leading clause and the step that follows it with `, then` through
+/// `HelpJoin::Then`: an empty step drops the connective instead of leaving
+/// `, .` behind. Callers choose `and_step` or `continue_step` structurally.
 fn continue_step(base: &str, step: &str) -> String {
     join_help(base, HelpJoin::Then, step)
 }
@@ -714,18 +714,10 @@ struct NeedStep {
 }
 
 impl NeedStep {
-    /// The clause as a `, then <clause>` step; empty when nothing is left.
+    /// The bare clause without any connective; empty when nothing is left.
+    /// Callers pick `and_step` or `continue_step` by how it joins the sentence.
     fn clause(&self) -> &str {
         &self.clause
-    }
-
-    /// The clause as an `, and <clause>` step, or empty when nothing is left.
-    fn and_clause(&self) -> String {
-        if self.clause.is_empty() {
-            String::new()
-        } else {
-            format!("and {}", self.clause)
-        }
     }
 }
 

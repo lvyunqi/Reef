@@ -2307,6 +2307,7 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- Coordinated diagnostic help steps now select `HelpJoin::And` explicitly (`and_step`) rather than embedding an `"and "` prefix via `NeedStep::and_clause()`, and the `E1006` `main` signature builder assembles its clauses with `join_help` instead of appending `", and "` to a mutable `String`. Pure refactor: rendered help, golden cases and repair actions are unchanged (still 72 diagnostic codes).
 - The end-of-file completion for a `print` keyword cut off before its `(`
   now records the missing `()` and the owed closers as a
   `RepairAction::Append` through `print_keyword_plain_help()` in
