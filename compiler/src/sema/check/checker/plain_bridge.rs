@@ -87,6 +87,56 @@ impl<'a> PlainBridge<'a> {
         Self { checker }
     }
 
+    /// Prepares this cached bridge to receive a fresh set of visible scopes
+    /// in place: reuses allocated `HashMap` buckets, resets slot counters,
+    /// `loop_depth`, `return_type` and recorded uses, and never re-scans the
+    /// function body.
+    pub(in crate::sema::check) fn begin_scope_sync(
+        &mut self,
+        scope_count: usize,
+        loop_depth: usize,
+        return_type: HType,
+    ) {
+        let count = scope_count.max(1);
+        self.checker.scopes.truncate(count);
+        while self.checker.scopes.len() < count {
+            self.checker.scopes.push(HashMap::new());
+        }
+        for map in &mut self.checker.scopes {
+            map.clear();
+        }
+        self.checker.next_slot = 0;
+        self.checker.next_binding = 0;
+        self.checker.loop_depth = loop_depth as u32;
+        self.checker.return_type = return_type;
+        self.checker.uses.clear();
+    }
+
+    /// Inserts one visible binding into scope `scope_idx` during a
+    /// `begin_scope_sync` pass, assigning fresh non-colliding slot/binding ids.
+    pub(in crate::sema::check) fn push_synced_local(
+        &mut self,
+        scope_idx: usize,
+        name: &str,
+        local: BridgeLocal,
+    ) {
+        let slot = self.checker.next_slot;
+        self.checker.next_slot += 1;
+        self.checker.next_binding = self.checker.next_slot;
+        if let Some(map) = self.checker.scopes.get_mut(scope_idx) {
+            map.insert(
+                name.to_string(),
+                Binding {
+                    ty: local.ty,
+                    slot,
+                    id: hir::BindingId(slot),
+                    mutable: local.mutable,
+                    parameter: local.parameter,
+                },
+            );
+        }
+    }
+
     pub(in crate::sema::check) fn statement(&mut self, stmt: &ast::Stmt) -> Result<(), Diagnostic> {
         self.checker.statement(stmt).map(|_| ())
     }

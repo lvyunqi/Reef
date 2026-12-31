@@ -216,3 +216,35 @@ fn p2_03_never_block_argument_matches_plain_function_inference() {
     let bad = "fn first<T: Copy>(a: T, b: T) -> T { a }\nfn unit_fn() {}\nfn f() -> Int { first(1, { unit_fn(); }) }\nfn main() {}\n";
     assert_eq!(err_m2(bad).code, codes::E1137);
 }
+
+#[test]
+fn cached_plain_bridge_scopes_reset_between_statements() {
+    // First let inside a block introduces `local_tmp`; after the block ends,
+    // `local_tmp` must NOT be visible in a later statement's bridge, and a
+    // sibling block reusing the cached HashMaps must see only its own locals.
+    ok_m2(concat!(
+        "fn f<T: Copy>(t: T) -> Int {\n",
+        "    { let local_tmp = 1; local_tmp; }\n",
+        "    let other = 2;\n",
+        "    other\n",
+        "}\n",
+        "fn main() { print(f(true)); }\n",
+    ));
+    let bad = concat!(
+        "fn f<T: Copy>(t: T) -> Int {\n",
+        "    { let local_tmp = 1; let _ = 0; }\n",
+        "    local_tmp\n",
+        "}\n",
+        "fn main() { print(f(true)); }\n",
+    )
+    .replace("let _ = 0;", "");
+    assert_eq!(err_m2(&bad).code, codes::E1001);
+
+    // Inner `return` inside a block when outer return type is `T` is checked
+    // symbolically (not against the placeholder Int return type).
+    ok_m2(concat!(
+        "fn id<U: Copy>(v: U) -> U { v }\n",
+        "fn f<T: Copy>(t: T, b: Bool) -> T { id(if b { { return t; } } else { t }) }\n",
+        "fn main() { print(f(true, false)); print(f(3, true)); }\n",
+    ));
+}

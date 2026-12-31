@@ -90,6 +90,13 @@ struct Specializer<'a> {
     current_template_idx: std::cell::Cell<Option<usize>>,
     expr_parenthesised: std::cell::Cell<bool>,
     expr_rmode: std::cell::Cell<ResultUse>,
+    cached_plain_bridge: std::cell::RefCell<Option<CachedPlainBridge<'a>>>,
+}
+
+struct CachedPlainBridge<'a> {
+    template_idx: usize,
+    return_type: HType,
+    bridge: super::checker::plain_bridge::PlainBridge<'a>,
 }
 
 #[derive(Clone, Copy)]
@@ -340,6 +347,7 @@ impl<'a> Specializer<'a> {
             current_template_idx: std::cell::Cell::new(None),
             expr_parenthesised: std::cell::Cell::new(false),
             expr_rmode: std::cell::Cell::new(ResultUse::Store),
+            cached_plain_bridge: std::cell::RefCell::new(None),
         }
     }
 

@@ -766,7 +766,7 @@ impl<'a> Specializer<'a> {
         &self,
         b: &ast::Block,
         base_env: &Env,
-        site: &BranchSite<'_>,
+        site: BranchSite<'_>,
         out: &mut Vec<(Type, Location)>,
     ) {
         if !block_completes(b) {
