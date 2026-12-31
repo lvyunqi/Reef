@@ -236,7 +236,7 @@ impl<'a> Specializer<'a> {
             return Ok(());
         }
         if let Some(variant) = self.records.variant(name) {
-            return Err(super::super::name_diagnostic::variant_as_value(
+            return Err(super::super::sum_diagnostic::variant_as_value(
                 callee_loc, variant,
             ));
         }
