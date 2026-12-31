@@ -46,7 +46,7 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
         (
             "fn plain() { Color(1); }",
             "fn gen<T: Copy>(t: T) { Color(1); }",
-            codes::E1008,
+            codes::E1018,
         ),
         (
             "fn plain() { Point(1); }",

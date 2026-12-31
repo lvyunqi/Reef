@@ -225,6 +225,9 @@ impl<'a> Specializer<'a> {
             spec.ctx,
             Some(spec.rmode),
         )? {
+            if matches!(spec.ctx, Context::SymbolicParam(_)) {
+                return Ok(None);
+            }
             return Ok(Some(ht));
         }
         match &expr.kind {
