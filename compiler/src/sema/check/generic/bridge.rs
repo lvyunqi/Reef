@@ -51,7 +51,7 @@ impl<'a> Specializer<'a> {
                 return_type,
                 body_summary: summary,
             };
-            *slot = Some(super::super::CachedPlainBridge {
+            *slot = Some(super::CachedPlainBridge {
                 template_idx: idx,
                 return_type,
                 bridge: PlainBridge::new(ctx, &[], loop_depth),
@@ -284,7 +284,7 @@ impl<'a> Specializer<'a> {
                         || Self::block_uses_return_or_propagate(b)
                 }) || else_block
                     .as_ref()
-                    .is_some_and(Self::block_uses_return_or_propagate)
+                    .is_some_and(|b| Self::block_uses_return_or_propagate(b))
             }
             ExprKind::Block(b) => Self::block_uses_return_or_propagate(b),
             ExprKind::Match {
@@ -315,7 +315,7 @@ impl<'a> Specializer<'a> {
                         || Self::block_uses_return_or_propagate(b)
                 }) || else_block
                     .as_ref()
-                    .is_some_and(Self::block_uses_return_or_propagate)
+                    .is_some_and(|b| Self::block_uses_return_or_propagate(b))
             }
             Stmt::While { cond, body } => {
                 Self::expr_uses_return_or_propagate(cond)
