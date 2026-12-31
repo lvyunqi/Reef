@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
-use crate::ast::{self, BinOp, Expr, ExprKind, PatternKind, Stmt, Type, UnOp};
+use crate::ast::{self, BinOp, Expr, ExprKind, PatternKind, Stmt, Type};
 use crate::diag::{Diagnostic, Location, codes};
 use crate::edition::Edition;
 use crate::hir::{HType, TypeId};

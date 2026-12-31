@@ -440,7 +440,12 @@ impl<'a> Specializer<'a> {
                 }
                 self.check_concrete_unary(expr, env, return_ty, tp, ctx)?;
             }
-            ExprKind::Binary { op_loc, op, .. } => {
+            ExprKind::Binary {
+                lhs,
+                rhs,
+                op_loc,
+                op,
+            } => {
                 let (lctx, rctx) = self.binary_child_contexts(expr, ctx, env, return_ty, tp);
                 self.check_expr_bound(lhs, env, return_ty, tp, loop_depth, lctx)?;
                 self.check_expr_bound(rhs, env, return_ty, tp, loop_depth, rctx)?;
