@@ -99,7 +99,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
-        if ctx == Context::Value || ctx == Context::Discarded || ctx == Context::Init {
+        if ctx == Context::Value {
             return Ok(());
         }
         if matches!(

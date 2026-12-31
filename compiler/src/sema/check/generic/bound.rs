@@ -643,6 +643,7 @@ impl<'a> Specializer<'a> {
             self.check_expr_bound(v, env, return_ty, tp, loop_depth, vctx)?;
         }
         self.check_concrete_case_bound(expr)?;
+        self.check_result_case_if_qualifier(expr, env, return_ty, tp, ctx)?;
         let Some(v) = value else {
             return Ok(());
         };
@@ -661,10 +662,10 @@ impl<'a> Specializer<'a> {
         {
             return Err(d);
         }
-        self.check_case_result_pos(expr, env, return_ty, tp, ctx)
+        Ok(())
     }
 
-    fn check_case_result_pos(
+    fn check_result_case_if_qualifier(
         &self,
         expr: &Expr,
         env: &Env,
