@@ -258,10 +258,10 @@ fn unary_binary_deep_operands_and_unit_siblings_match_plain() {
         exprs.push(format!("-({a})"));
         exprs.push(format!("!({a})"));
         for (l, rr) in [
-            (format!("{a}"), "u()".to_string()),
-            ("u()".to_string(), format!("{a}")),
-            (format!("{a}"), "gu(1)".to_string()),
-            ("gu(1)".to_string(), format!("{a}")),
+            (a.to_string(), "u()".to_string()),
+            ("u()".to_string(), a.to_string()),
+            (a.to_string(), "gu(1)".to_string()),
+            ("gu(1)".to_string(), a.to_string()),
         ] {
             exprs.push(format!("({l}) == {rr}"));
             exprs.push(format!("{l} == ({rr})"));
