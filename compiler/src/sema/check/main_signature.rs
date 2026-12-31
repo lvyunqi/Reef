@@ -778,15 +778,16 @@ pub(super) fn bad_main_signature(
         .map(|param| param.name.clone())
         .collect();
     let param_uses = collect_param_uses(&function.body, &param_names_only);
-    let mut help = "declare `main` as `fn main() { ... }`".to_string();
-    main_binding_help(&mut help, function, &param_uses, records);
-    main_return_help(&mut help, function);
-    // Calls to `main` whose result is used must be replaced by a value, and
-    // the binding they initialize stays, so a `let` initializer is not simply
-    // dropped.
     let former = function.return_type.map(|ty| ast_type(ty, records));
-    main_call_help(&mut help, &shape, former);
-    help.push('.');
+    let mut help = "declare `main` as `fn main() { ... }`".to_string();
+    for clause in main_binding_help(function, &param_uses, records)
+        .into_iter()
+        .chain(main_return_help(function))
+        .chain(main_call_help(&shape, former))
+    {
+        help = join_help(&help, HelpJoin::And, &clause);
+    }
+    help = join_help(&help, HelpJoin::Comma, "");
     Diagnostic::new(
         codes::E1006,
         *location,
@@ -796,18 +797,17 @@ pub(super) fn bad_main_signature(
     )
 }
 
-/// Appends the `let` bindings the removed parameters need. A removed
-/// parameter the body still reads must become a local binding, and one the
-/// body writes must be mutable or the replacement local would still be
-/// rejected by an immutable assignment. Only parameters actually read or
-/// written while visible count, so a `let` that shadows a parameter does not
-/// keep it alive or make it mutable.
+/// The `let` bindings the removed parameters need, as one optional help
+/// clause. A removed parameter the body still reads must become a local
+/// binding, and one the body writes must be mutable or the replacement
+/// local would still be rejected by an immutable assignment. Only
+/// parameters actually read or written while visible count, so a `let`
+/// that shadows a parameter does not keep it alive or make it mutable.
 fn main_binding_help(
-    help: &mut String,
     function: &ast::Function,
     param_uses: &ParamUses,
     records: &RecordTable,
-) {
+) -> Option<String> {
     let bindings: Vec<String> = function
         .params
         .iter()
@@ -827,31 +827,34 @@ fn main_binding_help(
             )
         })
         .collect();
-    if !bindings.is_empty() {
-        help.push_str(", and ");
-        help.push_str(&bindings.join(", "));
+    if bindings.is_empty() {
+        None
+    } else {
+        Some(bindings.join(", "))
     }
 }
 
-/// Appends the step for a declared return type whose body returns or tails a
-/// value.
-fn main_return_help(help: &mut String, function: &ast::Function) {
-    if function.return_type.is_some() {
-        let body = body_summary(&function.body, &function.name);
-        let has_tail = body.has_tail && body.completes;
-        if has_tail || body.value_returns > 0 {
-            help.push_str(
-                ", and print or remove the returned value in the body because `main` returns no value",
-            );
-        }
+/// The step for a declared return type whose body returns or tails a value.
+fn main_return_help(function: &ast::Function) -> Option<String> {
+    let _ = function.return_type?;
+    let body = body_summary(&function.body, &function.name);
+    let has_tail = body.has_tail && body.completes;
+    if has_tail || body.value_returns > 0 {
+        Some(
+            "print or remove the returned value in the body because `main` returns no value"
+                .to_string(),
+        )
+    } else {
+        None
     }
 }
 
-/// Appends the calls to `main` that must change: an argument removed, and
-/// a used result replaced by a sample value.
-fn main_call_help(help: &mut String, shape: &MainCallShape, former: Option<HType>) {
+/// The calls to `main` that must change: an argument removed, and a used
+/// result replaced by a sample value.
+fn main_call_help(shape: &MainCallShape, former: Option<HType>) -> Vec<String> {
+    let mut steps = Vec::new();
     if shape.with_arg || shape.other_with_arg {
-        help.push_str(", and remove the argument from every call to `main`");
+        steps.push("remove the argument from every call to `main`".to_string());
     }
     let let_types: Vec<Option<HType>> = shape
         .let_types
@@ -860,8 +863,7 @@ fn main_call_help(help: &mut String, shape: &MainCallShape, former: Option<HType
         .copied()
         .collect();
     if !let_types.is_empty() {
-        help.push_str(", and ");
-        help.push_str(&main_sample_clause(
+        steps.push(main_sample_clause(
             "replace `main()` in the `let` initializer",
             &let_types,
             former,
@@ -874,13 +876,13 @@ fn main_call_help(help: &mut String, shape: &MainCallShape, former: Option<HType
         .copied()
         .collect();
     if !expr_types.is_empty() {
-        help.push_str(", and ");
-        help.push_str(&main_sample_clause(
+        steps.push(main_sample_clause(
             "replace every other call to `main` whose result is used",
             &expr_types,
             former,
         ));
     }
+    steps
 }
 
 #[cfg(test)]

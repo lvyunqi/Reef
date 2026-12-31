@@ -434,20 +434,28 @@ fn function_value_operand_cut(
     else {
         return (String::new(), false, false);
     };
-    let step = outer_need_step(kind, needed, result, source, produces).and_clause();
+    let step = outer_need_step(kind, needed, result, source, produces);
     let repaired = if own == HType::Unit { result } else { own };
     if let Some(wanted) = wanted
         && function_type == wanted
     {
-        return function_value_wanted_match(name, wanted, peer, peer_wrapped, &step);
+        return function_value_wanted_match(name, wanted, peer, peer_wrapped, step.clause());
     }
     if function_type == HType::Unit {
-        return function_value_unit_cut(name, wanted, peer, peer_wrapped, needed, repaired, &step);
+        return function_value_unit_cut(
+            name,
+            wanted,
+            peer,
+            peer_wrapped,
+            needed,
+            repaired,
+            step.clause(),
+        );
     }
     if let Some(wanted) = wanted {
-        return function_value_wanted_other(name, function_type, wanted, &step);
+        return function_value_wanted_other(name, function_type, wanted, step.clause());
     }
-    function_value_same_operand_cut(name, function_type, peer, &step)
+    function_value_same_operand_cut(name, function_type, peer, step.clause())
 }
 
 /// The cut help when the function's own result type matches the operator's
@@ -466,7 +474,7 @@ fn function_value_wanted_match(
             ""
         };
         (
-            join_step(
+            and_step(
                 &format!(
                     "call the function as `{name}(...)` to produce the `{}` operand, then {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
                     wanted.name(),
@@ -479,7 +487,7 @@ fn function_value_wanted_match(
         )
     } else {
         (
-            join_step(
+            and_step(
                 &format!(
                     "call the function as `{name}(...)` to produce the `{}` operand",
                     wanted.name()
@@ -509,7 +517,7 @@ fn function_value_unit_cut(
             ""
         };
         (
-            join_step(
+            and_step(
                 &format!(
                     "call the function as a statement `{name}(...);`; it returns no value; {unwrap}call the `()` operand as a statement too and replace both operands with values of the same type"
                 ),
@@ -528,7 +536,7 @@ fn function_value_unit_cut(
         )
     } else if peer.is_some() {
         (
-            join_step(
+            and_step(
                 &format!(
                     "call the function as a statement `{name}(...);`, replace this operand with {} so both operands of `==` or `!=` have the same type",
                     operand_article(repaired)
@@ -540,7 +548,7 @@ fn function_value_unit_cut(
         )
     } else {
         (
-            join_step(
+            and_step(
                 &format!("call the function as a statement `{name}(...);`; it returns no value"),
                 step,
             ),
@@ -559,7 +567,7 @@ fn function_value_wanted_other(
     step: &str,
 ) -> (String, bool, bool) {
     (
-        join_step(
+        and_step(
             &format!(
                 "the operator needs an operand of type `{}` and `{name}(...)` returns `{}`, so use an expression of type `{}` instead",
                 wanted.name(),
@@ -583,7 +591,7 @@ fn function_value_same_operand_cut(
 ) -> (String, bool, bool) {
     match peer {
         Some(HType::Unit) => (
-            join_step(
+            and_step(
                 &format!(
                     "call the function as `{name}(...)` to produce {}, then call the `()` operand as a statement and replace the `()` operand with a value of the same type, namely {}",
                     type_article(function_type),
@@ -595,7 +603,7 @@ fn function_value_same_operand_cut(
             false,
         ),
         Some(ty) if ty != function_type => (
-            join_step(
+            and_step(
                 &format!(
                     "call the function as `{name}(...)` to use its `{}` result, and change the `{}` operand to `{}` so both operands of `==` or `!=` have the same type",
                     function_type.name(),
@@ -608,7 +616,7 @@ fn function_value_same_operand_cut(
             false,
         ),
         _ => (
-            join_step(
+            and_step(
                 &format!(
                     "call the function as `{name}(...)` to use its `{}` result",
                     function_type.name()

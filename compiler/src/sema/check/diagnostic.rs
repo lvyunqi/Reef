@@ -214,7 +214,7 @@ fn unit_where_value_operand_cut(location: Location, context: Context) -> Diagnos
     else {
         return unit_where_value(location);
     };
-    let step = outer_need_step(kind, needed, result, source, produces).and_clause();
+    let step = outer_need_step(kind, needed, result, source, produces);
     let reason = match wanted {
         Some(ty) => format!(
             "the expression has type `()`, so it cannot be used where `{}` is required.",
@@ -224,7 +224,7 @@ fn unit_where_value_operand_cut(location: Location, context: Context) -> Diagnos
             .to_string(),
     };
     let cut = UnitOperandCut {
-        step: &step,
+        step: step.clause(),
         own,
         peer_wrapped,
     };
@@ -270,7 +270,7 @@ fn unit_operand_cut_help(
                 ""
             };
             (
-                join_step(
+                and_step(
                     &format!(
                         "call the function as a separate statement first, then use {} as the operand, {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
                         operand_article(ty),
@@ -282,7 +282,7 @@ fn unit_operand_cut_help(
             )
         }
         (Some(ty), Some(other)) if other != HType::Unit && other != ty => (
-            join_step(
+            and_step(
                 &format!(
                     "call the function as a separate statement first, then use {} as the operand and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
                     operand_article(ty),
@@ -294,7 +294,7 @@ fn unit_operand_cut_help(
             true,
         ),
         (None, Some(other)) if other != HType::Unit && other != own => (
-            join_step(
+            and_step(
                 &format!(
                     "call the function as a separate statement first, then use {} here and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
                     operand_article(own),
@@ -306,7 +306,7 @@ fn unit_operand_cut_help(
             true,
         ),
         (Some(ty), _) => (
-            join_step(
+            and_step(
                 &format!(
                     "call the function as a separate statement first, then use {} here",
                     operand_article(ty)
@@ -322,7 +322,7 @@ fn unit_operand_cut_help(
                 ""
             };
             (
-                join_step(
+                and_step(
                     &format!(
                         "call the function as a separate statement first, {unwrap}call the `()` operand as a statement too, then compare two values of the same type, either `Int` or `Bool`"
                     ),
@@ -332,7 +332,7 @@ fn unit_operand_cut_help(
             )
         }
         (None, Some(ty)) => (
-            join_step(
+            and_step(
                 &format!(
                     "call the function as a separate statement first, then use {} here",
                     operand_article(ty)
@@ -342,7 +342,7 @@ fn unit_operand_cut_help(
             false,
         ),
         (None, None) => (
-            join_step(
+            and_step(
                 "call the function as a separate statement first, then use a value here",
                 step,
             ),
@@ -665,7 +665,7 @@ fn print_where_value_operand_cut(
     else {
         return print_where_value(location);
     };
-    let step = outer_need_step(kind, needed, result, source, produces).and_clause();
+    let step = outer_need_step(kind, needed, result, source, produces);
     let reason = match wanted {
         Some(ty) => format!(
             "`print` writes a line and produces no value, so it cannot be used where `{}` is required.",
@@ -677,7 +677,7 @@ fn print_where_value_operand_cut(
     };
     let cut = PrintOperandCut {
         statement,
-        step: &step,
+        step: step.clause(),
         own,
         peer_wrapped,
     };
@@ -717,7 +717,7 @@ fn print_operand_cut_help(
                 ""
             };
             (
-                join_step(
+                and_step(
                     &format!(
                         "{statement}, then use {} as the operand, {unwrap}call the `()` operand as a statement and replace it with {} so both operands of `==` or `!=` have the same type",
                         operand_article(ty),
@@ -729,7 +729,7 @@ fn print_operand_cut_help(
             )
         }
         (Some(ty), Some(other)) if other != HType::Unit && other != ty => (
-            join_step(
+            and_step(
                 &format!(
                     "{statement}, then use {} as the operand and change the `{}` operand to {} so both operands of `==` or `!=` have the same type",
                     operand_article(ty),
@@ -741,7 +741,7 @@ fn print_operand_cut_help(
             true,
         ),
         (Some(ty), _) => (
-            join_step(
+            and_step(
                 &format!(
                     "{statement}, then use {} as the operand instead",
                     operand_article(ty)
@@ -757,7 +757,7 @@ fn print_operand_cut_help(
                 ""
             };
             (
-                join_step(
+                and_step(
                     &format!(
                         "{statement}, {unwrap}call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`"
                     ),
@@ -771,7 +771,7 @@ fn print_operand_cut_help(
         (None, Some(ty)) => {
             let replacement = if own == HType::Unit { ty } else { own };
             (
-                join_step(
+                and_step(
                     &format!(
                         "{statement}, then use {} as the operand instead",
                         operand_article(replacement)
@@ -782,7 +782,7 @@ fn print_operand_cut_help(
             )
         }
         (None, None) => (
-            join_step(
+            and_step(
                 &format!("{statement}, then use a comparable expression as the operand instead"),
                 step,
             ),
@@ -1067,58 +1067,58 @@ fn string_outside_print_operand_cut(context: Context) -> (String, bool) {
     // A unit or value peer still needs its own replacement
     // , and a grouped peer is unwrapped before
     // it moves to a statement.
-    let step = outer_need_step(kind, needed, result, source, produces).and_clause();
+    let step = outer_need_step(kind, needed, result, source, produces);
     match (wanted, peer) {
         (Some(ty), Some(peer_ty)) if peer_ty != HType::Unit && peer_ty != ty => (
-            join_step(
+            and_step(
                 &format!(
                     "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} here and change the other {} operand to {} so both operands of `==` or `!=` have the same type",
                     operand_article(ty),
                     peer_ty.name(),
                     ty.name()
                 ),
-                &step,
+                step.clause(),
             ),
             true,
         ),
         (None, Some(HType::Unit)) if peer_wrapped => (
-            join_step(
+            and_step(
                 "a string is not a value; print the text with `print(\"...\");` as a statement, remove the parentheses around the `()` operand, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`",
-                &step,
+                step.clause(),
             ),
             false,
         ),
         (None, Some(HType::Unit)) => (
-            join_step(
+            and_step(
                 "a string is not a value; print the text with `print(\"...\");` as a statement, call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`",
-                &step,
+                step.clause(),
             ),
             false,
         ),
         (None, Some(ty)) => (
-            join_step(
+            and_step(
                 &format!(
                     "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} instead and compare the two values",
                     operand_article(ty)
                 ),
-                &step,
+                step.clause(),
             ),
             false,
         ),
         (Some(ty), _) => (
-            join_step(
+            and_step(
                 &format!(
                     "a string is not a value; print the text with `print(\"...\");` as a statement, then use {} here",
                     operand_article(ty)
                 ),
-                &step,
+                step.clause(),
             ),
             false,
         ),
         (None, None) => (
-            join_step(
+            and_step(
                 "a string is not a value; print the text with `print(\"...\");` as a statement, then use an `Int` or `Bool` value here and compare the two values",
-                &step,
+                step.clause(),
             ),
             false,
         ),
