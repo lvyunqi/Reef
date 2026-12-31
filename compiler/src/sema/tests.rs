@@ -6825,7 +6825,12 @@ fn ok_m2(source: &str) -> hir::Program {
 
 /// Rejects `source` under the M2 edition.
 fn err_m2(source: &str) -> Diagnostic {
-    checked_m2(source).expect_err("expected the M2 program to be rejected")
+    match checked_m2(source) {
+        Ok(program) => {
+            panic!("expected the M2 program to be rejected, but it checked: {source}\n{program:?}")
+        }
+        Err(d) => d,
+    }
 }
 
 /// Builds one record declaration with `count` `Int` fields named `f0`, ...
@@ -8881,6 +8886,36 @@ fn uncalled_templates_distinguish_statement_and_value_if_rules() {
             "fn f<T: Copy>(x: T) { if true { 1 } }\nfn main() {}\n",
             codes::E1112,
         ),
+        (
+            "fn plain(b: Bool) -> Int { let x: Int = if b { 1 } else { true }; x }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Int { let y: Int = if b { 1 } else { true }; 2 }\nfn main() {}\n",
+            codes::E1114,
+        ),
+        (
+            "fn plain(b: Bool) -> Int { let x = if b { 1 } else { true }; x }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Int { let y = if b { 1 } else { true }; 2 }\nfn main() {}\n",
+            codes::E1114,
+        ),
+        (
+            "fn plain(b: Bool) -> Int { return if b { 1 }; }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Int { return if b { 1 }; }\nfn main() {}\n",
+            codes::E1113,
+        ),
+        (
+            "fn plain() { if true { 1 } print(1); }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { if true { 1 } print(1); }\nfn main() {}\n",
+            codes::E1112,
+        ),
+        (
+            "variant V { A(Int), B }\nfn plain(v: V) -> Int { match v { V::A(n) => { n }, V::B => { true }, } }\nfn main() {}\n",
+            "variant V { A(Int), B }\nfn f<T: Copy>(v: V, x: T) -> Int { match v { V::A(n) => { n }, V::B => { true }, } }\nfn main() {}\n",
+            codes::E1129,
+        ),
+        (
+            "variant V { A(Int), B }\nfn plain(v: V) { match v { V::A(n) => { n }, V::B => { true }, } }\nfn main() {}\n",
+            "variant V { A(Int), B }\nfn f<T: Copy>(v: V, x: T) { match v { V::A(n) => { n }, V::B => { true }, } }\nfn main() {}\n",
+            codes::E1112,
+        ),
     ];
     for (plain_src, gen_src, want_code) in cases {
         let d_plain = err_m2(plain_src);
@@ -8899,9 +8934,14 @@ fn uncalled_templates_distinguish_statement_and_value_if_rules() {
     // diverging branch with break/continue does not join a value type.
     let ok = concat!(
         "fn u() {}\n",
-        "fn f<T: Copy>(b: Bool, x: T) -> T {\n",
+        "variant V { A(Int), B }\n",
+        "fn f<T: Copy>(b: Bool, x: T, v: V) -> T {\n",
         "    if b { print(1); }\n",
         "    if b { u(); } else { print(2); }\n",
+        "    { print(3); }\n",
+        "    let z: Int = { if b { 1 } else { 2 } };\n",
+        "    let m = match v { V::A(n) => { n }, V::B => { 0 }, };\n",
+        "    print(z + m);\n",
         "    let y = if b { x } else { return x; };\n",
         "    y\n",
         "}\n",

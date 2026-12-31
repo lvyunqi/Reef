@@ -95,7 +95,9 @@ impl<'a> Specializer<'a> {
             self.check_expr_bound(tail, &local, return_ty, tp, loop_depth)?;
             if check_tail {
                 self.check_return_value_bound(tail, &local, return_ty, tp)?;
-                self.check_return_position_if_value(tail, &local, return_ty, tp)?;
+                self.check_function_tail_branches(tail, &local, return_ty, tp, loop_depth)?;
+            } else {
+                self.check_discard_value_branches(tail, false, &local, return_ty, tp, loop_depth)?;
             }
         }
         Ok(())
@@ -186,7 +188,7 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         self.check_expr_bound(init, env, return_ty, tp, loop_depth)?;
-        self.check_value_if_join_with_expected(init, *ty, env, return_ty, tp)?;
+        self.check_let_init_branches(init, *ty, env, return_ty, tp, loop_depth)?;
         let init_t = self.expr_type(init, env, return_ty, tp);
         if let Some(want) = ty
             && let Some(it) = init_t
@@ -269,6 +271,9 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         self.check_expr_bound(value, env, return_ty, tp, loop_depth)?;
+        if let Some(target_ty) = Self::env_get(env, name) {
+            self.check_assign_value_branches(value, target_ty, env, return_ty, tp, loop_depth)?;
+        }
         let Some(target) = Self::env_get(env, name) else {
             if !self.functions.contains_key(name) {
                 return Err(undefined_assignment_target(name_loc, name));
@@ -314,7 +319,8 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         self.check_expr_bound(v, env, return_ty, tp, loop_depth)?;
-        self.check_return_value_bound(v, env, return_ty, tp)
+        self.check_return_value_bound(v, env, return_ty, tp)?;
+        self.check_return_operand_branches(v, env, return_ty, tp, loop_depth)
     }
 
     fn check_return_value_bound(
@@ -361,7 +367,6 @@ impl<'a> Specializer<'a> {
         {
             return Err(d);
         }
-        self.check_value_if_join(value, env, return_ty, tp)?;
         Ok(())
     }
 
@@ -498,7 +503,7 @@ impl<'a> Specializer<'a> {
     /// enclosing template's `T`. `Option<T>` scrutinees use `Option`'s
     /// `None`/`Some` shape via a placeholder inner layout only when the
     /// patterns themselves do not rely on inner payload types.
-    fn check_template_match_patterns(
+    pub(super) fn check_template_match_patterns(
         &self,
         scrutinee: &Expr,
         sty: Option<Type>,
@@ -586,7 +591,7 @@ impl<'a> Specializer<'a> {
                 check_types_agree_on_param(&tys, tp)?;
             }
             ExprKind::Block(b) => {
-                self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?
+                self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
             }
             ExprKind::Match {
                 scrutinee,
@@ -693,7 +698,10 @@ impl<'a> Specializer<'a> {
     }
 }
 
-fn check_types_agree_on_param(tys: &[(Type, Location)], tp: &str) -> Result<(), Diagnostic> {
+pub(super) fn check_types_agree_on_param(
+    tys: &[(Type, Location)],
+    tp: &str,
+) -> Result<(), Diagnostic> {
     if tp.is_empty() {
         return Ok(());
     }

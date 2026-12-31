@@ -20,6 +20,7 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         self.check_expr_bound(expr, env, return_ty, tp, loop_depth)?;
+        self.check_discard_value_branches(expr, true, env, return_ty, tp, loop_depth)?;
         let mut inner = expr;
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
@@ -49,7 +50,7 @@ impl<'a> Specializer<'a> {
             inner.kind,
             ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_)
         ) {
-            self.check_statement_like_branch(expr, env, return_ty, tp, loop_depth)?;
+            self.check_discard_value_branches(expr, false, env, return_ty, tp, loop_depth)?;
             return Ok(());
         }
         self.check_expr_bound(expr, env, return_ty, tp, loop_depth)?;
