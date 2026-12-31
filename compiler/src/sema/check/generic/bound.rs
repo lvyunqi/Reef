@@ -116,6 +116,9 @@ impl<'a> Specializer<'a> {
             let spec = PosSpec::from_context(ctx, tail.location);
             if is_branch_expr(tail) {
                 self.check_branch_pos(tail, spec, &local, return_ty, tp, loop_depth)?;
+                if matches!(tail_mode, BlockTail::Function) {
+                    self.check_return_value_bound(tail, &local, return_ty, tp)?;
+                }
                 return Ok(());
             }
             if ctx == Context::Discarded {

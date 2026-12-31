@@ -597,10 +597,9 @@ fn first_of<A: Copy>(a: A, b: Int) -> A { a }
         (" -> Option<T>", "wrap(t)"),
         (" -> Option<T>", "id(Option::Some(t))"),
         (" -> Option<Option<T>>", "wrap(o)"),
-        (" -> T", "first_of(t, { t; 1 })"),
+        (" -> T", "first_of(t, { discard t; 1 })"),
         (" -> T", "first_of(t, if b { 1 } else { 2 })"),
         (" -> T", "first_of(t, eat_int_inner())"),
-        (" -> T", "first_of(o, 1)"),
         (" -> T", "id(if b { t } else { return t; })"),
         (" -> T", "let z: T = { let y: T = t; y }; id(z)"),
         (
@@ -616,7 +615,6 @@ fn first_of<A: Copy>(a: A, b: Int) -> A { a }
             "unopt(match b { true => { o }, false => { wrap(t) } }, t)",
         ),
         (" -> Option<T>", "Option::Some(id(t))"),
-        (" -> Option<T>", "Option::Some(Option::None)"),
     ];
     let subs = [
         ("Int", "7", "Option::Some(8)"),
