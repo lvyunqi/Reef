@@ -726,3 +726,32 @@ pub(super) fn call_argument_error(
     }
     with_enclosing_step(context, diagnostic, callee_return)
 }
+
+/// Appends the replacement for a sibling operand whose type the enclosing
+/// non-equality operator rejects. Shared verbatim by `Checker::check_binary`
+/// and template binary precheck (`name_wrong_sibling` on `Checker` delegates
+/// here).
+pub(super) fn name_wrong_sibling(
+    diagnostic: &mut Diagnostic,
+    wanted: HType,
+    sibling: Option<HType>,
+) {
+    let Some(sibling) = sibling else {
+        return;
+    };
+    if sibling == wanted || sibling == HType::Unit {
+        return;
+    }
+    if diagnostic.sibling_operand {
+        return;
+    }
+    let replacement = match wanted {
+        HType::Int => "an `Int` expression",
+        HType::Bool => "a `Bool` expression such as `0 < 1`",
+        HType::Unit | HType::Record(_) | HType::Variant(_) => return,
+    };
+    diagnostic.push_help(&format!(
+        "replace the other operand of the enclosing operator with {replacement}"
+    ));
+    diagnostic.sibling_operand = true;
+}

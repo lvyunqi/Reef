@@ -15,7 +15,7 @@ use super::subst::value_htype_to_ast;
 use super::*;
 
 impl<'a> Specializer<'a> {
-    fn plain_bridge<'s>(
+    pub(super) fn plain_bridge<'s>(
         &'s self,
         env: &Env,
         return_ty: Option<Type>,
@@ -291,7 +291,13 @@ impl<'a> Specializer<'a> {
             .is_none_or(|t| self.plain_expr_ok(t, &local, return_ty, tp))
     }
 
-    fn plain_expr_ok(&self, expr: &Expr, env: &Env, return_ty: Option<Type>, tp: &str) -> bool {
+    pub(super) fn plain_expr_ok(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> bool {
         if tp.is_empty() || !self.expr_plain_safe(expr, env, return_ty, tp) {
             return false;
         }

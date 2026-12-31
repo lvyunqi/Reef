@@ -161,23 +161,8 @@ impl<'a> Specializer<'a> {
             ExprKind::Unary { .. } => {
                 self.check_unary_bound(expr, env, return_ty, tp, ctx, loop_depth)?;
             }
-            ExprKind::Binary {
-                lhs,
-                rhs,
-                op_loc,
-                op,
-            } => {
-                let (lctx, rctx) = self.binary_child_contexts(expr, ctx, env, return_ty, tp);
-                let lht = self.check_operand_htype(lhs, env, return_ty, tp, (loop_depth, lctx))?;
-                let rht = self.check_operand_htype(rhs, env, return_ty, tp, (loop_depth, rctx))?;
-                if self.mentions(lhs, env, return_ty, tp) || self.mentions(rhs, env, return_ty, tp)
-                {
-                    let label = format!("operator `{}` on `T`", op.symbol());
-                    return Err(bound_body_op(op_loc, &label));
-                }
-                if let (Some(lht), Some(rht)) = (lht, rht) {
-                    self.check_concrete_binary_htype(expr, lht, rht, ctx)?;
-                }
+            ExprKind::Binary { .. } => {
+                self.check_binary_bound(expr, env, return_ty, tp, loop_depth, ctx)?;
             }
             ExprKind::Print { args, kw_loc } => {
                 self.check_print_bound(
@@ -320,49 +305,96 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    fn concrete_expr_htype(
+    fn check_binary_bound(
         &self,
         expr: &Expr,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
-    ) -> Option<HType> {
-        let ty = self.expr_type(expr, env, return_ty, tp)?;
-        if type_mentions_param(ty, tp) {
-            return None;
-        }
-        resolve_type_pos(ty, self.records, self.functions, Edition::M2, false).ok()
-    }
-
-    fn binary_child_contexts(
-        &self,
-        expr: &Expr,
+        loop_depth: usize,
         ctx: Context,
+    ) -> Result<(), Diagnostic> {
+        let ExprKind::Binary {
+            lhs,
+            rhs,
+            op_loc,
+            op,
+        } = &expr.kind
+        else {
+            return Ok(());
+        };
+        let result = HType::binary_result(*op);
+        let wanted = HType::binary_operand_rule(*op).exact_type();
+        if matches!(op, BinOp::Eq | BinOp::Ne) {
+            let rpeer = self.sibling_probe_htype(rhs, env, return_ty, tp, ctx);
+            let lctx =
+                comparison_operand_context(ctx, rpeer, rpeer.is_some() && is_parenthesised(rhs));
+            let lht = self.check_operand_htype(lhs, env, return_ty, tp, (loop_depth, lctx))?;
+            // `Checker` uses the left operand's checked `HType` (`lhs.ty`) as
+            // the right comparison peer (never `None` for branch operands).
+            let r_ctx_peer = lht.or(rpeer);
+            let rctx = comparison_operand_context(
+                ctx,
+                r_ctx_peer,
+                r_ctx_peer.is_some() && is_parenthesised(lhs),
+            );
+            let rht = self.check_operand_htype(rhs, env, return_ty, tp, (loop_depth, rctx))?;
+            if self.mentions(lhs, env, return_ty, tp) || self.mentions(rhs, env, return_ty, tp) {
+                let label = format!("operator `{}` on `T`", op.symbol());
+                return Err(bound_body_op(op_loc, &label));
+            }
+            if let (Some(lht), Some(rht)) = (lht, rht) {
+                self.check_concrete_binary_htype(expr, lht, rht, ctx)?;
+            }
+            return Ok(());
+        }
+        let wanted_ht = wanted.unwrap_or(HType::Int);
+        let child = operand_context(ctx, *op, wanted_ht, result);
+        let lht = match self.check_operand_htype(lhs, env, return_ty, tp, (loop_depth, child)) {
+            Ok(ht) => ht,
+            Err(mut d) => {
+                super::super::operand_context::name_wrong_sibling(
+                    &mut d,
+                    wanted_ht,
+                    self.sibling_probe_htype(rhs, env, return_ty, tp, ctx),
+                );
+                return Err(d);
+            }
+        };
+        let rht = match self.check_operand_htype(rhs, env, return_ty, tp, (loop_depth, child)) {
+            Ok(ht) => ht,
+            Err(mut d) => {
+                super::super::operand_context::name_wrong_sibling(&mut d, wanted_ht, lht);
+                return Err(d);
+            }
+        };
+        if self.mentions(lhs, env, return_ty, tp) || self.mentions(rhs, env, return_ty, tp) {
+            let label = format!("operator `{}` on `T`", op.symbol());
+            return Err(bound_body_op(op_loc, &label));
+        }
+        if let (Some(lht), Some(rht)) = (lht, rht) {
+            self.check_concrete_binary_htype(expr, lht, rht, ctx)?;
+        }
+        Ok(())
+    }
+
+    /// Syntactic peer type for sibling comparison/operand help. Always
+    /// delegates to `Checker::probe_type` via `PlainBridge` (`probe_type` is a
+    /// pure syntactic probe that never lowers or checks operand values,
+    /// returns `None` for `placeholder_ty` locals via `known_type()` and for
+    /// type-parameter return types via `type_hint`, and never substitutes a
+    /// placeholder `Int` layout). Branch expressions naturally yield `None`.
+    fn sibling_probe_htype(
+        &self,
+        expr: &Expr,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
-    ) -> (Context, Context) {
-        let ExprKind::Binary { lhs, rhs, op, .. } = &expr.kind else {
-            return (ctx, ctx);
-        };
-        let (lhs, rhs, op) = (lhs.as_ref(), rhs.as_ref(), *op);
-        if matches!(op, BinOp::Eq | BinOp::Ne) {
-            let peer = self.concrete_expr_htype(rhs, env, return_ty, tp);
-            let lctx =
-                comparison_operand_context(ctx, peer, peer.is_some() && is_parenthesised(rhs));
-            let rpeer = self.concrete_expr_htype(lhs, env, return_ty, tp);
-            let rctx =
-                comparison_operand_context(ctx, rpeer, rpeer.is_some() && is_parenthesised(lhs));
-            return (lctx, rctx);
-        }
-        let result = HType::binary_result(op);
-        let wanted = HType::binary_operand_rule(op)
-            .exact_type()
-            .unwrap_or(HType::Int);
-        let child = operand_context(ctx, op, wanted, result);
-        (child, child)
+        ctx: Context,
+    ) -> Option<HType> {
+        let mut bridge = self.plain_bridge(env, return_ty, tp, 0)?;
+        bridge.probe_type_in(expr, ctx)
     }
-
     /// Mirrors `Checker::check_construct` field-by-field order: constructor
     /// name resolution first, then for each field in written order its
     /// existence / duplication / declaration order, then that field's value,

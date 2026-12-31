@@ -59,3 +59,7 @@ mod tests_result_exit_location;
 #[cfg(test)]
 #[path = "tests/mixed_param_matrix.rs"]
 mod tests_mixed_param_matrix;
+
+#[cfg(test)]
+#[path = "tests/binary_sibling_parity.rs"]
+mod tests_binary_sibling_parity;
