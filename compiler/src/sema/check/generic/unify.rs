@@ -281,6 +281,7 @@ impl<'a> Specializer<'a> {
             .map(|p| p.name.as_str())
             .unwrap_or("");
         let scan = UnknownScan::new(self.records, self.functions, &self.templates);
+        let mut inf = TemplateCallInference::default();
         for (arg, param) in args.iter().zip(&tmpl.params) {
             // An undefined variable in an argument cannot supply a type for
             // `T` inference: report `E1001` (never `E1138` cannot-infer) with
