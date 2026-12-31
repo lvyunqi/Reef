@@ -152,10 +152,22 @@ impl<'a> Specializer<'a> {
         tp: &str,
     ) -> Result<(), Diagnostic> {
         let Some(rt) = self.records.get(name) else {
-            if !self.functions.contains_key(name) {
-                return Err(unknown_callee(name_loc, name, Context::Value));
+            if let Some(&idx) = self.functions.get(name) {
+                let declared = &self.program.functions[idx];
+                let samples: Vec<&str> = declared
+                    .params
+                    .iter()
+                    .map(|param| {
+                        super::super::sample_value(super::super::ast_type(param.ty, self.records))
+                    })
+                    .collect();
+                let call = format!("{name}({})", samples.join(", "));
+                let loc = fields.first().map_or(*name_loc, |f| f.name_loc);
+                return Err(super::super::record_diagnostic::named_function(
+                    &loc, name, &call,
+                ));
             }
-            return Ok(());
+            return Err(unknown_callee(name_loc, name, Context::Value));
         };
         for (index, f) in fields.iter().enumerate() {
             let Some(declared) = rt
@@ -222,6 +234,11 @@ impl<'a> Specializer<'a> {
         };
         if self.templates.contains_key(name.as_str()) {
             return Ok(());
+        }
+        if let Some(variant) = self.records.variant(name) {
+            return Err(super::super::name_diagnostic::variant_as_value(
+                callee_loc, variant,
+            ));
         }
         if let Some(record) = self.records.get(name) {
             let loc = args.first().map_or(*callee_loc, |a| a.location);

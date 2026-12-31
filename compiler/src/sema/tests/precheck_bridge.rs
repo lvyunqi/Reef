@@ -698,13 +698,13 @@ fn type_parameter_names_cannot_clash_with_type_names_or_underscore() {
 }
 
 #[test]
-fn probe_non_t_inside_symbolic_contexts_diff() {
+fn non_t_subexpressions_inside_symbolic_contexts_match_plain_diagnostics() {
     let prelude = r#"record Point { x: Int, y: Int }
 variant E { Bad }
 fn u() {}
-fn id<T: Copy>(x: T) -> T { x }
 fn plain(v: Int) -> Int { v }
 "#;
+    let anchor_p = "//ANCHOR\n";
     let bad_exprs = [
         "main(x: 1)",
         "main()",
@@ -751,34 +751,51 @@ fn plain(v: Int) -> Int { v }
             "{ let mut k = 1; k = {E}; t }",
         ),
     ];
-    let mut lines = Vec::new();
+    let mut mismatches = Vec::new();
+    let mut total = 0usize;
     for (cname, rt, tpl) in contexts {
         for be in bad_exprs {
             let body = tpl.replace("{E}", be);
-            let rt2 = rt.replace("Option<T>", "Option<Int>").replace('T', "Int");
             let plain_body = body.replace("Option<T>", "Option<Int>");
-            let plain_src = format!(
-                "{prelude}fn id2(a: Int, b: Int) -> Int {{ b }}\nfn plain_fn(t: Int, o: Option<Int>, b: Bool) -> {rt2} {{ {plain_body} }}\nfn main() {{}}\n"
+            let plain_fn = format!(
+                "fn plain_fn(t: Int, o: Option<Int>, b: Bool) -> {rt} {{\n{anchor_p}{plain_body}\n}}"
             );
-            let gen_src = format!(
-                "{prelude}fn id2<T: Copy>(a: T, b: T) -> T {{ b }}\nfn gen<T: Copy>(t: T, o: Option<T>, b: Bool) -> {rt} {{ {body} }}\nfn main() {{}}\n"
+            // For plain_fn when rt == "T" replace return annotation with Int
+            let plain_fn = plain_fn.replace("-> T {", "-> Int {");
+            let gen_fn = format!(
+                "fn gen<T: Copy>(t: T, o: Option<T>, b: Bool) -> {rt} {{\n{anchor_p}{body}\n}}"
             );
+            let plain_src = format!("{prelude}{plain_fn}\nfn main() {{}}\n");
+            let gen_src = format!("{prelude}{gen_fn}\nfn main() {{}}\n");
+            total += 1;
             let dp = checked(&plain_src).err();
             let dg = checked(&gen_src).err();
-            let pc = dp.as_ref().map(|d| d.code);
-            let gc = dg.as_ref().map(|d| d.code);
-            if pc != gc {
-                lines.push(format!(
-                    "{cname} | {be}: plain={pc:?}({}) gen={gc:?}({})",
-                    dp.as_ref().map(|d| d.message.as_str()).unwrap_or("OK"),
-                    dg.as_ref().map(|d| d.message.as_str()).unwrap_or("OK"),
-                ));
+            match (dp, dg) {
+                (Some(p), Some(g)) => {
+                    let lp = loc_rel(&plain_src, p.location, anchor_p);
+                    let lg = loc_rel(&gen_src, g.location, anchor_p);
+                    if p.code != g.code || p.message != g.message || lp != lg || p.help != g.help {
+                        mismatches.push(format!(
+                            "{cname} | {be}: plain {} L{:?} {:?} help={:?} vs gen {} L{:?} {:?} help={:?}",
+                            p.code, lp, p.message, p.help, g.code, lg, g.message, g.help
+                        ));
+                    }
+                }
+                (None, None) => {}
+                (p, g) => {
+                    mismatches.push(format!(
+                        "{cname} | {be}: plain={:?} gen={:?}",
+                        p.map(|d| (d.code, d.message)),
+                        g.map(|d| (d.code, d.message)),
+                    ));
+                }
             }
         }
     }
-    panic!(
-        "NON_T IN SYMBOLIC PROBE ({} mismatches of 210):\n{}",
-        lines.len(),
-        lines.join("\n")
+    assert!(
+        mismatches.is_empty(),
+        "non-T subexpression mismatches ({}/{total}):\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
     );
 }

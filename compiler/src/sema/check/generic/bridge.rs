@@ -62,12 +62,16 @@ impl<'a> Specializer<'a> {
     ) -> Option<PlainBridge<'s>> {
         let idx = self.current_template_idx.get()?;
         let function = &self.program.functions[idx];
+        // The inner checker only ever sees subexpressions/statements that do
+        // not execute `return` (explicit `Stmt::Return` is excluded by
+        // `bridge_stmt`), so when the enclosing function returns `T` a
+        // placeholder `HType::Int` return type never leaks into a verdict.
         let return_type = match return_ty {
             None => HType::Unit,
             Some(rt) if !type_mentions_param(rt, tp) => {
                 resolve_type_pos(rt, self.records, self.functions, Edition::M2, true).ok()?
             }
-            Some(_) => return None,
+            Some(_) => HType::Int,
         };
         let local_scopes = self.bridge_local_scopes(env, tp);
         let ctx = BridgeContext {
