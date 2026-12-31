@@ -657,29 +657,42 @@ fn first_of<A: Copy>(a: A, b: Int) -> A { a }
 }
 
 #[test]
-fn probe_type_param_name_collisions() {
-    let cases = [
-        "fn f<Int: Copy>(x: Int) -> Int { x }\nfn main() { print(f(1)); }\n",
-        "fn f<Bool: Copy>(x: Bool) -> Bool { x }\nfn main() { print(f(true)); }\n",
-        "fn f<Option: Copy>(x: Option) -> Option { x }\nfn main() { print(f(1)); }\n",
-        "record Point { x: Int }\nfn f<Point: Copy>(x: Point) -> Point { x }\nfn main() { let p = f(Point(x: 1)); print(p.x); }\n",
-        "record T { x: Int }\nfn f<T: Copy>(x: T) -> T { x }\nfn main() { let v = f(T(x: 1)); print(v.x); }\n",
-        "fn f<Copy: Copy>(x: Copy) -> Copy { x }\nfn main() { print(f(1)); }\n",
-        "fn f<T: Copy>(t: T) -> T { t }\nfn main() { let T = 1; print(f(T)); }\n",
-    ];
-    let mut results = Vec::new();
-    for src in cases {
-        match checked(src) {
-            Ok(()) => results.push(format!("ACCEPTED: {}", src.lines().next().unwrap())),
-            Err(d) => results.push(format!(
-                "REJECTED {} at {}: {} ({}): {}",
-                d.code,
-                src.lines().next().unwrap(),
-                d.location.line,
-                d.location.column,
-                d.message
-            )),
-        }
+fn type_parameter_names_cannot_clash_with_type_names_or_underscore() {
+    // Reserved built-in type/bound names and `_`.
+    for tp in ["Copy", "Option", "Result", "_"] {
+        let src = format!("fn f<{tp}: Copy>(x: Int) -> Int {{ x }}\nfn main() {{}}\n");
+        let d = err(&src);
+        assert_eq!(d.code, codes::E0201, "tp={tp}: {d:?}");
+        assert_eq!(d.location, Location::new(1, 6), "tp={tp}: {d:?}");
     }
-    panic!("TP NAME PROBE RESULTS:\\n{}", results.join("\\n"));
+    // `Int` and `Bool` are keyword tokens and are already rejected by `identifier`.
+    for tp in ["Int", "Bool"] {
+        let src = format!("fn f<{tp}: Copy>(x: Int) -> Int {{ x }}\nfn main() {{}}\n");
+        let d = err(&src);
+        assert_eq!(d.code, codes::E0201, "tp={tp}: {d:?}");
+        assert_eq!(d.location, Location::new(1, 6), "tp={tp}: {d:?}");
+    }
+    // Record or variant declared before OR after the generic function.
+    for src in [
+        "record Point { x: Int }\nfn f<Point: Copy>(x: Point) -> Point { x }\nfn main() {}\n",
+        "fn f<Point: Copy>(x: Point) -> Point { x }\nrecord Point { x: Int }\nfn main() {}\n",
+        "variant Tag { A }\nfn f<Tag: Copy>(x: Int) -> Int { x }\nfn main() {}\n",
+        "fn f<Tag: Copy>(x: Int) -> Int { x }\nvariant Tag { A }\nfn main() {}\n",
+        "record T { x: Int }\nfn f<T: Copy>(x: T) -> T { x }\nfn main() {}\n",
+    ] {
+        let d = err(src);
+        assert_eq!(d.code, codes::E0201, "{src}: {d:?}");
+        assert_eq!(
+            d.location.line,
+            if src.starts_with("fn f") { 1 } else { 2 },
+            "{src}: {d:?}"
+        );
+        assert_eq!(d.location.column, 6, "{src}: {d:?}");
+    }
+    // Ordinary names such as `T` or `Item` remain accepted; local value bindings
+    // named `T` live in the value namespace and do not collide with `T` in types.
+    assert!(checked("record Point { x: Int }\nfn f<Item: Copy>(x: Item) -> Item { x }\nfn main() { print(f(1)); }\n").is_ok());
+    assert!(
+        checked("fn f<T: Copy>(t: T) -> T { t }\nfn main() { let T = 1; print(f(T)); }\n").is_ok()
+    );
 }

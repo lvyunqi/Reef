@@ -35,7 +35,10 @@ keyword is added to the M1 lexer.
 ## Grammar delta
 
 The following compact EBNF replaces the indicated M1 productions. `list(X)`
-means `X { "," X } [ "," ]`. `id` follows M1 identifier rules. Type
+means `X { "," X } [ "," ]`. `id` follows M1 identifier rules. A type parameter name must not be `Int`, `Bool`, `_`, `Copy`, `Option` or
+`Result`, nor the name of any `record` or `variant` declared in the same file
+(`E0201` at the parameter name; ordinary value bindings such as a local `let T`
+are in a separate namespace and stay legal). Type
 arguments use angle brackets only in type or declaration context. In a
 type, split a closing `>` from `>=` when the next token is assignment.
 Expression calls infer generic arguments. There is no expression-level
