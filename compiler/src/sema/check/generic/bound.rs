@@ -608,6 +608,27 @@ impl<'a> Specializer<'a> {
             Some(rt) => self.expected_pos_context(rt, tp, true),
         };
         let opt_inner = return_ty.and_then(|rt| self.option_inner_ast(rt, tp));
+        if super::branch::is_branch_expr(v) {
+            let spec = PosSpec {
+                ctx: ret_ctx,
+                rmode: super::super::checker::result_mode_for_context(ret_ctx),
+                outer_loc: v.location,
+                opt_inner,
+            };
+            let branch_ht = self.check_branch_pos(v, spec, env, return_ty, tp, loop_depth)?;
+            self.check_return_value_bound(v, env, return_ty, tp)?;
+            if return_ty.is_none()
+                && !self.mentions(v, env, return_ty, tp)
+                && let Some(ht) = branch_ht
+                && ht != HType::Unit
+                && !is_result_type(ht)
+            {
+                return Err(super::super::diagnostic::type_mismatch_in_unit_return(
+                    v.location, ht,
+                ));
+            }
+            return Ok(());
+        }
         self.check_expr_bound_opt(v, env, return_ty, tp, loop_depth, (ret_ctx, opt_inner))?;
         self.check_return_concrete_value(v, env, return_ty, tp, false)?;
         self.check_return_value_bound(v, env, return_ty, tp)?;
