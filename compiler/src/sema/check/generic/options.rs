@@ -77,14 +77,8 @@ impl<'a> Specializer<'a> {
                 }
                 return Ok(None);
             }
-            if value.is_some() || *parenthesised {
-                if let Some(inner) = value {
-                    self.check_expr_bound(inner, env, return_ty, tp, loop_depth, Context::Value)?;
-                }
-                // Ordinary checker also reports E1021 for `Option::None()` or
-                // `Option::None(v)` when no expected Option type exists? Check
-                // check_option_case: `None` with no expected_option reports
-                // unresolved_option_type before payload shape.
+            if let Some(inner) = value {
+                self.check_expr_bound(inner, env, return_ty, tp, loop_depth, Context::Value)?;
             }
             return Err(unresolved_option_type(&expr.location, "None"));
         }
