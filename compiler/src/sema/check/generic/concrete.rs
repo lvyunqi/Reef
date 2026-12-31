@@ -30,6 +30,7 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
+        ctx: Context,
     ) -> Result<(), Diagnostic> {
         let ExprKind::Unary {
             operand,
@@ -49,7 +50,7 @@ impl<'a> Specializer<'a> {
                 op_loc,
                 *op,
                 ht,
-                Context::Value,
+                ctx,
                 is_parenthesised(operand),
                 operand.span,
             ));
@@ -63,6 +64,7 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
+        ctx: Context,
     ) -> Result<(), Diagnostic> {
         let ExprKind::Binary {
             lhs,
@@ -86,7 +88,7 @@ impl<'a> Specializer<'a> {
             rht,
             is_parenthesised(lhs),
             is_parenthesised(rhs),
-            Context::Value,
+            ctx,
         )?;
         Ok(())
     }

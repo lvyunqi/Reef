@@ -155,7 +155,9 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         let scope = bscope(env, return_ty, tp, loop_depth);
-        self.check_if_conditions(branches, scope)?;
+        for (cond, _) in branches {
+            self.check_stmt_if_cond(cond, scope)?;
+        }
         for (_, b) in branches {
             self.check_discard_block_bound(b, scope)?;
         }
@@ -293,14 +295,24 @@ impl<'a> Specializer<'a> {
         scope: BranchScope<'_>,
     ) -> Result<(), Diagnostic> {
         for (cond, _) in branches {
-            self.check_cond_for_if(cond, scope)?;
+            self.check_stmt_if_cond(cond, scope)?;
         }
         Ok(())
     }
 
-    fn check_cond_for_if(&self, cond: &Expr, scope: BranchScope<'_>) -> Result<(), Diagnostic> {
-        self.check_expr_bound(cond, scope.env, scope.return_ty, scope.tp, scope.loop_depth)?;
-        self.check_branch_in_pos(cond, BranchPos::Value(Context::Condition), scope)?;
+    fn check_stmt_if_cond(&self, cond: &Expr, scope: BranchScope<'_>) -> Result<(), Diagnostic> {
+        self.check_expr_bound(
+            cond,
+            scope.env,
+            scope.return_ty,
+            scope.tp,
+            scope.loop_depth,
+            Context::Condition,
+        )?;
+        self.check_if_cond_shape(cond, scope)
+    }
+
+    fn check_if_cond_shape(&self, cond: &Expr, scope: BranchScope<'_>) -> Result<(), Diagnostic> {
         if self.expr_mentions_param(cond, scope) {
             return Err(bound_body_op(&cond.location, "an `if` condition on `T`"));
         }
@@ -388,7 +400,7 @@ impl<'a> Specializer<'a> {
             scope.env,
             scope.return_ty,
             scope.tp,
-            false,
+            BlockTail::Discard,
             scope.loop_depth,
         )?;
         if !block_completes(block) {
@@ -432,14 +444,7 @@ impl<'a> Specializer<'a> {
         pos: BranchPos,
         scope: BranchScope<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
-        self.check_if_conditions(branches, scope)?;
         if pos.is_statement_like() {
-            for (_, b) in branches {
-                self.check_discard_block_bound(b, scope)?;
-            }
-            if let Some(eb) = else_block {
-                self.check_discard_block_bound(eb, scope)?;
-            }
             return Ok(Some(HType::Unit));
         }
         let mut join = JoinState::new(pos);
@@ -462,17 +467,8 @@ impl<'a> Specializer<'a> {
         is_match: bool,
     ) -> Result<(), Diagnostic> {
         if !block_completes(body) {
-            self.check_discard_block_bound(body, scope)?;
             return Ok(());
         }
-        self.check_body_bound(
-            body,
-            scope.env,
-            scope.return_ty,
-            scope.tp,
-            false,
-            scope.loop_depth,
-        )?;
         let expected = join.expected();
         let Some(tail) = &body.tail else {
             return Err(branch_unit_value(body.location, expected));
@@ -527,7 +523,6 @@ impl<'a> Specializer<'a> {
             return self.check_branch_in_pos(tail, tail_pos, scope);
         }
         if let ExprKind::Print { kw_loc, .. } = &tail.kind {
-            self.check_expr_bound(tail, scope.env, scope.return_ty, scope.tp, scope.loop_depth)?;
             return Err(print_where_value_in(*kw_loc, tail_pos.context(), false));
         }
         Ok(self.non_branch_htype(tail, scope))
@@ -541,7 +536,6 @@ impl<'a> Specializer<'a> {
         scope: BranchScope<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
         if pos.is_statement_like() || !block_completes(body) {
-            self.check_discard_block_bound(body, scope)?;
             let ht = if pos.is_statement_like() {
                 HType::Unit
             } else {
@@ -549,18 +543,9 @@ impl<'a> Specializer<'a> {
             };
             return Ok(Some(ht));
         }
-        self.check_body_bound(
-            body,
-            scope.env,
-            scope.return_ty,
-            scope.tp,
-            false,
-            scope.loop_depth,
-        )?;
         let wanted = pos.wanted();
         match (&body.tail, wanted) {
             (Some(tail), Some(expected)) => {
-                self.check_body_bound_body_tail_only(tail, scope)?;
                 let th = self
                     .value_tail_htype(tail, pos.tail_pos(expected), scope)?
                     .unwrap_or(expected);
@@ -573,7 +558,6 @@ impl<'a> Specializer<'a> {
                 Ok(Some(th))
             }
             (Some(tail), None) => {
-                self.check_body_bound_body_tail_only(tail, scope)?;
                 let th = self
                     .value_tail_htype(tail, pos.untyped_tail_pos(), scope)?
                     .unwrap_or_else(|| pos.fallback_ht());
@@ -586,14 +570,6 @@ impl<'a> Specializer<'a> {
         }
     }
 
-    fn check_body_bound_body_tail_only(
-        &self,
-        tail: &Expr,
-        scope: BranchScope<'_>,
-    ) -> Result<(), Diagnostic> {
-        self.check_expr_bound(tail, scope.env, scope.return_ty, scope.tp, scope.loop_depth)
-    }
-
     fn check_match_in_pos(
         &self,
         scrutinee: &Expr,
@@ -602,13 +578,6 @@ impl<'a> Specializer<'a> {
         pos: BranchPos,
         scope: BranchScope<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
-        self.check_expr_bound(
-            scrutinee,
-            scope.env,
-            scope.return_ty,
-            scope.tp,
-            scope.loop_depth,
-        )?;
         let sty = self.expr_type(scrutinee, scope.env, scope.return_ty, scope.tp);
         if sty.is_some_and(|t| matches!(t, Type::Record(name, _) if name == scope.tp)) {
             return Err(bound_body_op(&kw_loc, "a `match` scrutinee of type `T`"));
@@ -618,18 +587,7 @@ impl<'a> Specializer<'a> {
         {
             return Err(invalid_match_target(&scrutinee.location, ht));
         }
-        self.check_template_match_patterns(scrutinee, sty, arms, &kw_loc, scope.tp)?;
         if pos.is_statement_like() {
-            for arm in arms {
-                let arm_env = self.arm_env_for(sty, arm, scope);
-                self.check_discard_block_bound(
-                    &arm.body,
-                    BranchScope {
-                        env: &arm_env,
-                        ..scope
-                    },
-                )?;
-            }
             return Ok(Some(HType::Unit));
         }
         let mut join = JoinState::new(pos);

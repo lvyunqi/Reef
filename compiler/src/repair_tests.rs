@@ -255,3 +255,242 @@ fn eof_truncations_of_valid_programs_repair_or_stay_prose_only() {
         "expected prose-only cases, got {checked_prose_only}"
     );
 }
+
+fn unary_position_bodies() -> Vec<String> {
+    let bodies = [
+        "let x = -true;",
+        "let x = -true + 1; print(x);",
+        "let b = !1; print(b);",
+        "let b = !0; print(b);",
+        "let x = !(-true); print(x);",
+        "let x = -(1 < 2); print(x);",
+        "let x = (-(false)); print(x);",
+        "let mut x = 0; x = -true; print(x);",
+        "let mut b = false; b = !1; print(b);",
+        "let b: Bool = -true; print(b);",
+        "let b: Bool = !1; print(b);",
+        "let i: Int = !true; print(i);",
+        "if -true { print(1); }",
+        "if !1 { print(1); }",
+        "while !1 { break; }",
+        "if true { if !1 { print(1); } }",
+        "let x = 1 + -true; print(x);",
+        "let x = !true + 1; print(x);",
+        "let b = -true == false; print(b);",
+        "let b = !1 == true; print(b);",
+        "let b = -true && false; print(b);",
+        "discard -true;",
+        "-true;",
+        "!1;",
+        "print(-true);",
+        "print(!1);",
+        "let b = -true;",
+        "let b = if true { !1 } else { false }; print(b);",
+        "let b = if true { -true } else { false };",
+        "let x = { let y = !1; y }; print(x);",
+        "let x = { !1 }; print(x);",
+        "discard (!1);",
+        "discard -(false);",
+        "return -true;",
+        "return !1;",
+        "return;",
+        "fn_call_arg();",
+    ];
+    let mut out: Vec<String> = bodies
+        .iter()
+        .map(|b| format!("fn f() {{ {b} }} fn main() {{}}"))
+        .collect();
+    // Full-program shapes with non-unit return types, function parameters, calls, records, conditions and blocks.
+    let full = [
+        r#"fn f(b: Bool) -> Int { return -b; } fn main() { print(f(true)); }"#,
+        r#"fn f(b: Bool) -> Int { -b } fn main() { print(f(true)); }"#,
+        r#"fn f(b: Bool) -> Bool { -b } fn main() { print(f(true)); }"#,
+        r#"fn f(b: Bool) -> Bool { return -b; } fn main() { print(f(true)); }"#,
+        r#"fn f(b: Bool) -> Bool { if -b { true } else { false } } fn main() { print(f(true)); }"#,
+        r#"fn f(b: Bool) -> Bool { let r: Bool = if b { -b } else { false }; r } fn main() { print(f(true)); }"#,
+        r#"fn f(b: Bool) -> Bool { let r: Bool = if b { !1 } else { false }; r } fn main() { print(f(true)); }"#,
+        r#"fn f(x: Int) -> Bool { x == !1 } fn main() { print(f(1)); }"#,
+        r#"fn f(x: Bool) -> Int { x + !0 } fn main() { print(f(true)); }"#,
+        r#"fn f(x: Int) -> Bool { if x < -true { true } else { false } } fn main() { print(f(1)); }"#,
+        r#"fn f(b: Bool) -> Int { if -b { 1 } else { 0 } } fn main() { print(f(true)); }"#,
+        r#"fn f(b: Bool) -> Int { if !1 { 1 } else { 0 } } fn main() { print(f(true)); }"#,
+        r#"fn zero() {} fn f() -> Int { -zero() } fn main() { print(f()); }"#,
+        r#"fn zero() {} fn f() { let x = -zero(); print(x); } fn main() { f(); }"#,
+        r#"fn zero() {} fn f() { if -zero() { print(1); } } fn main() { f(); }"#,
+        r#"fn u(x: Int) -> Int { x } fn f() { let a = u(!true); print(a); } fn main() { f(); }"#,
+        r#"fn u(x: Bool) -> Bool { x } fn f() { let a = u(-true); print(a); } fn main() { f(); }"#,
+        r#"fn u(x: Int) -> Int { x } fn f() -> Int { u(!false) } fn main() { print(f()); }"#,
+        r#"fn u(x: Bool) -> Bool { x } fn f() -> Bool { u(!1) } fn main() { print(f()); }"#,
+        r#"fn f() -> Bool { let mut ok = true; ok = -false; ok } fn main() { print(f()); }"#,
+        r#"fn f() -> Int { let mut n = 1; n = -true; n } fn main() { print(f()); }"#,
+        r#"record Point { x: Int, y: Int } fn main() { let p = Point(x: -true, y: 1); print(p.x); }"#,
+        r#"record Box { b: Bool } fn main() { let p = Box(b: !1); print(p.b); }"#,
+        r#"fn f(b: Bool) { let r = if b { -true } else { -false }; print(r); } fn main() { f(true); }"#,
+        r#"fn f() { loop { if !0 { break; } } } fn main() { f(); }"#,
+        r#"fn f() { { let x = -true; print(x); } } fn main() { f(); }"#,
+        r#"fn f() { { !1 } } fn main() { f(); }"#,
+        r#"fn f() { // 中文注释
+    let x = -(true); print(x); } fn main() { f(); }"#,
+    ];
+    out.extend(full.iter().map(|s| (*s).to_string()));
+    out
+}
+
+#[test]
+fn unary_repairs_recheck_or_stay_prose_only_across_positions() {
+    // REQ-901/902: every non-EOF unary repair action must be complete on its
+    // own (applying the emitted actions once makes the whole program pass
+    // `check_source`), or the diagnostic stays prose-only with no partial
+    // Replace attached.
+    let mut checked_repairs = 0usize;
+    let mut checked_prose_only = 0usize;
+    for source in unary_position_bodies() {
+        for edition in [Edition::M1, Edition::M2] {
+            let Err(diagnostic) = check_source(&source, edition) else {
+                continue;
+            };
+            let bare = Diagnostic::new(
+                diagnostic.code,
+                diagnostic.location,
+                diagnostic.message.clone(),
+                diagnostic.reason.clone(),
+                diagnostic.help.clone(),
+            );
+            assert_eq!(
+                diagnostic.render_text("unary.rf"),
+                bare.render_text("unary.rf")
+            );
+            assert_eq!(
+                diagnostic.render_json("unary.rf"),
+                bare.render_json("unary.rf")
+            );
+            if diagnostic.repairs().is_empty() {
+                checked_prose_only += 1;
+                continue;
+            }
+            for action in diagnostic.repairs() {
+                assert_eq!(action.applicability(), Applicability::RequiresReview);
+                let RepairAction::Replace { start, end, .. } = action else {
+                    panic!("unexpected non-Replace repair on unary diagnostic: {action:?}");
+                };
+                assert!(start <= end && *end <= source.len());
+                assert!(source.is_char_boundary(*start) && source.is_char_boundary(*end));
+            }
+            let repaired = apply_actions(&source, diagnostic.repairs());
+            assert_ne!(repaired, source, "repair changed nothing for {source:?}");
+            check_source(&repaired, edition).unwrap_or_else(|after| {
+                panic!(
+                    "unary repair failed recheck:\n  source: {source:?}\n  repaired: {repaired:?}\n  edition: {edition:?}\n  help: {}\n  after: {} {} ({after:?})",
+                    diagnostic.help, after.code, after.message
+                )
+            });
+            checked_repairs += 1;
+        }
+    }
+    assert!(
+        checked_repairs > 40,
+        "expected broad unary repair coverage, got {checked_repairs}"
+    );
+    assert!(
+        checked_prose_only > 40,
+        "expected prose-only unary cases, got {checked_prose_only}"
+    );
+}
+
+#[test]
+fn uncalled_templates_share_unary_repair_actions_with_plain_functions() {
+    // P1/P2: an uncalled template must build its concrete unary operand help
+    // from the same position `Context` as the ordinary checker, so a position
+    // that rejects `-`'s `Int` result (or `!`'s `Bool` result) never receives a
+    // partial operand replacement that would still fail in that position.
+    let bodies = [
+        ("", "let x = -true; print(x);"),
+        ("", "let b: Bool = -true; print(b);"),
+        ("", "let b: Bool = !1; print(b);"),
+        ("", "let i: Int = !true; print(i);"),
+        ("", "let x = -true + 1; print(x);"),
+        ("", "let b = !true + 1; print(b);"),
+        ("", "if -true { print(1); }"),
+        ("", "if !1 { print(1); }"),
+        ("", "while !1 { break; }"),
+        ("", "discard -true;"),
+        ("", "!1;"),
+        ("", "print(-true);"),
+        ("", "let mut b = true; b = -false; print(b);"),
+        ("", "let mut n = 0; n = !true; print(n);"),
+        ("", "let b = if true { !1 } else { false }; print(b);"),
+        ("", "let b = if true { -true } else { false };"),
+    ];
+    for (prelude, body) in bodies {
+        let plain = format!("{prelude}fn f() {{ {body} }} fn main() {{}}");
+        let tmpl = format!("{prelude}fn f<T: Copy>(t: T) {{ {body} }} fn main() {{}}");
+        let pd = check_source(&plain, Edition::M2).expect_err("plain must be rejected");
+        let td = check_source(&tmpl, Edition::M2).expect_err("template must be rejected");
+        assert_eq!(
+            pd.code, td.code,
+            "code mismatch for {body}: {pd:?} vs {td:?}"
+        );
+        assert_eq!(
+            pd.help, td.help,
+            "help mismatch for {body}: {} vs {}",
+            pd.help, td.help
+        );
+        assert_eq!(
+            pd.repairs(),
+            td.repairs(),
+            "repair mismatch for {body}: {:?} vs {:?}",
+            pd.repairs(),
+            td.repairs()
+        );
+        if !td.repairs().is_empty() {
+            let repaired = apply_actions(&tmpl, td.repairs());
+            check_source(&repaired, Edition::M2).unwrap_or_else(|after| {
+                panic!(
+                    "template repair failed recheck:\n  tmpl: {tmpl}\n  repaired: {repaired}\n  help: {}\n  after: {} {}",
+                    td.help, after.code, after.message
+                )
+            });
+        }
+    }
+
+    // Return/tail contexts and branch tails inside templates.
+    let typed = [
+        (
+            "fn f() -> Bool { -true }",
+            "fn f<T: Copy>(t: T) -> Bool { -true }",
+        ),
+        (
+            "fn f() -> Bool { return -true; }",
+            "fn f<T: Copy>(t: T) -> Bool { return -true; }",
+        ),
+        (
+            "fn f() -> Bool { !1 }",
+            "fn f<T: Copy>(t: T) -> Bool { !1 }",
+        ),
+        (
+            "fn f(x: Bool) -> Bool { if x { -true } else { false } }",
+            "fn f<T: Copy>(t: T, x: Bool) -> Bool { if x { -true } else { false } }",
+        ),
+        (
+            "fn f(x: Bool) -> Bool { if x { !1 } else { false } }",
+            "fn f<T: Copy>(t: T, x: Bool) -> Bool { if x { !1 } else { false } }",
+        ),
+    ];
+    for (plain, tmpl) in typed {
+        let ps = format!("{plain} fn main() {{}}");
+        let ts = format!("{tmpl} fn main() {{}}");
+        let pd = check_source(&ps, Edition::M2).expect_err("plain typed fn rejected");
+        let td = check_source(&ts, Edition::M2).expect_err("template typed fn rejected");
+        assert_eq!(pd.code, td.code, "typed code mismatch for {plain}");
+        assert_eq!(pd.help, td.help, "typed help mismatch for {plain}");
+        assert_eq!(
+            pd.repairs(),
+            td.repairs(),
+            "typed repair mismatch for {plain}"
+        );
+        if !td.repairs().is_empty() {
+            let repaired = apply_actions(&ts, td.repairs());
+            check_source(&repaired, Edition::M2).expect("repaired template must recheck cleanly");
+        }
+    }
+}
