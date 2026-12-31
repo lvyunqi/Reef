@@ -88,7 +88,7 @@ fn sources_for(body: &str, ret: &str) -> (String, String) {
 }
 
 fn run_bodies(label: &str, bodies: &[String], ret: &str) -> Vec<String> {
-    let mut bad = Vec::new();
+    let mut buckets: Vec<(String, Vec<String>)> = Vec::new();
     for body in bodies {
         let (plain_src, gen_src) = sources_for(body, ret);
         let dp = check_m2(&plain_src).err();
@@ -108,14 +108,31 @@ fn run_bodies(label: &str, bodies: &[String], ret: &str) -> Vec<String> {
             _ => false,
         };
         if !matched {
-            bad.push(format!(
+            let key = format!(
+                "{} vs {}",
+                dp.as_ref().map_or("OK", |d| d.code.as_str()),
+                dg.as_ref().map_or("OK", |d| d.code.as_str())
+            );
+            let entry = format!(
                 "{label} | {body}\n  P: {}\n  G: {}",
                 fmt_diag(&plain_src, dp.as_ref()),
                 fmt_diag(&gen_src, dg.as_ref())
-            ));
+            );
+            if let Some((_, v)) = buckets.iter_mut().find(|(k, _)| k == &key) {
+                v.push(entry);
+            } else {
+                buckets.push((key, vec![entry]));
+            }
         }
     }
-    bad
+    let mut out = Vec::new();
+    for (key, items) in buckets {
+        out.push(format!("BUCKET {key} count={}", items.len()));
+        for it in items.iter().take(4) {
+            out.push(it.clone());
+        }
+    }
+    out
 }
 
 fn assert_all(label: &str, groups: Vec<(String, Vec<String>, usize)>) {
@@ -123,23 +140,23 @@ fn assert_all(label: &str, groups: Vec<(String, Vec<String>, usize)>) {
     let mut total_bad = 0usize;
     let mut out = String::new();
     for (name, bad, n) in &groups {
-        total_bad += bad.len();
+        let real_bad = bad.iter().filter(|b| !b.starts_with("BUCKET ")).count();
+        total_bad += real_bad;
         out.push_str(&format!(
-            "\n=== {name}: {} / {} mismatches ===\n",
+            "\n=== {name}: {} lines / {} cases ===\n",
             bad.len(),
             n
         ));
-        for b in bad.iter().take(20) {
+        for b in bad {
             out.push_str(b);
             out.push('\n');
         }
     }
     assert!(
         total_bad == 0,
-        "{label}: {total_bad} mismatches out of {total_cases}:{out}"
+        "{label}: {total_bad} sample entries out of {total_cases}:{out}"
     );
 }
-
 fn shells_for_e() -> Vec<&'static str> {
     vec![
         "let a = E;",
