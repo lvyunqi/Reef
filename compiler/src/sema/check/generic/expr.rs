@@ -38,7 +38,28 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
         ctx: Context,
     ) -> Result<(), Diagnostic> {
-        self.check_expr_bound_rmode(expr, env, return_ty, tp, loop_depth, (ctx, None))
+        self.check_expr_bound_rmode_opt(expr, env, return_ty, tp, loop_depth, (ctx, None), None)
+    }
+
+    pub(super) fn check_expr_bound_opt(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+        ctx: Context,
+        opt_inner: Option<Type>,
+    ) -> Result<(), Diagnostic> {
+        self.check_expr_bound_rmode_opt(
+            expr,
+            env,
+            return_ty,
+            tp,
+            loop_depth,
+            (ctx, None),
+            opt_inner,
+        )
     }
 
     pub(super) fn check_expr_bound_rmode(
@@ -50,6 +71,19 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
         pos: (Context, Option<ResultUse>),
     ) -> Result<(), Diagnostic> {
+        self.check_expr_bound_rmode_opt(expr, env, return_ty, tp, loop_depth, pos, None)
+    }
+
+    pub(super) fn check_expr_bound_rmode_opt(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+        pos: (Context, Option<ResultUse>),
+        opt_inner: Option<Type>,
+    ) -> Result<(), Diagnostic> {
         let (ctx, rmode_override) = pos;
         if let Some(ht) =
             self.bridge_expr_rmode(expr, env, return_ty, tp, (loop_depth, ctx, rmode_override))?
@@ -58,7 +92,9 @@ impl<'a> Specializer<'a> {
             return Ok(());
         }
         let prev_rmode = self.expr_rmode.get();
+        let prev_opt = self.expected_option_inner.get();
         self.expr_parenthesised.set(false);
+        self.expected_option_inner.set(opt_inner);
         if let Some(rm) = rmode_override {
             self.expr_rmode.set(rm);
         } else {
@@ -66,6 +102,7 @@ impl<'a> Specializer<'a> {
         }
         let out = self.check_expr_inner(expr, env, return_ty, tp, loop_depth, ctx);
         self.expr_rmode.set(prev_rmode);
+        self.expected_option_inner.set(prev_opt);
         out
     }
 

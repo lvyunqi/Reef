@@ -689,13 +689,14 @@ impl<'a> Specializer<'a> {
         spec: PosSpec,
         site: BranchSite<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
-        let res = self.check_expr_bound_rmode(
+        let res = self.check_expr_bound_rmode_opt(
             tail,
             site.env,
             site.return_ty,
             site.tp,
             site.loop_depth,
             (spec.ctx, Some(spec.rmode)),
+            self.expected_option_inner.get(),
         );
         if spec.rmode == ResultUse::Store && spec.ctx == Context::Value {
             res.map_err(Diagnostic::without_repairs)?;

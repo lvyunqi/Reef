@@ -91,6 +91,7 @@ struct Specializer<'a> {
     expr_parenthesised: std::cell::Cell<bool>,
     expr_rmode: std::cell::Cell<ResultUse>,
     cached_plain_bridge: std::cell::RefCell<Option<CachedPlainBridge<'a>>>,
+    expected_option_inner: std::cell::Cell<Option<Type>>,
 }
 
 struct CachedPlainBridge<'a> {
@@ -348,6 +349,7 @@ impl<'a> Specializer<'a> {
             expr_parenthesised: std::cell::Cell::new(false),
             expr_rmode: std::cell::Cell::new(ResultUse::Store),
             cached_plain_bridge: std::cell::RefCell::new(None),
+            expected_option_inner: std::cell::Cell::new(None),
         }
     }
 

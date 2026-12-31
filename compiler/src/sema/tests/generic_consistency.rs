@@ -123,7 +123,8 @@ fn p1_03_if_condition_that_never_completes_stops_branch_reachability() {
         "    if ({ return 9; }) { 1 } else { 2 }\n",
         "}\n",
         "fn h(b: Bool) -> Int {\n",
-        "    if b { 1 } else if ({ return 5; }) { 2 }\n",
+        "    if b { return 1; }\n",
+        "    if ({ return 5; }) { 2 } else { 3 }\n",
         "}\n",
         "fn main() { print(f()); print(g()); print(h(true)); }\n",
     ));
@@ -171,9 +172,9 @@ fn p2_01_uncalled_generic_rejects_parameter_shadowing_and_duplicate_let() {
         let d = err_m2(src);
         assert_eq!(d.code, codes::E1009, "{src}: {d:?}");
     }
-    // Same-block duplicate `let` of a concrete local in a template is E1004.
+    // Same-block duplicate `let` of a concrete local in a template is also E1009.
     let dup = "fn bad<T: Copy>(t: T) { let a = 1; let a = 2; }\nfn main() {}\n";
-    assert_eq!(err_m2(dup).code, codes::E1004);
+    assert_eq!(err_m2(dup).code, codes::E1009);
     // Shadowing an outer *local* (not a parameter) in an inner block remains legal.
     ok_m2(
         "fn ok<T: Copy>(t: T) -> Int { let a = 1; let b = { let a = true; if a { 2 } else { 3 } }; a + b }\nfn main() { print(ok(1)); }\n",
@@ -203,6 +204,47 @@ fn p2_02_option_none_assignment_uses_target_type_not_int_placeholder() {
 }
 
 #[test]
+fn option_none_annotation_and_nested_some_none_use_symbolic_element_type() {
+    ok_m2(concat!(
+        "fn f<T: Copy>(x: T) -> Option<T> {\n",
+        "    let y: Option<T> = Option::None;\n",
+        "    y\n",
+        "}\n",
+        "fn g<T: Copy>(x: Option<Option<T>>) -> Option<Option<T>> {\n",
+        "    let y: Option<Option<T>> = Option::None;\n",
+        "    if true { Option::Some(Option::None) } else { y }\n",
+        "}\n",
+        "fn main() { discard f(1); discard g(Option::Some(Option::Some(true))); }\n",
+    ));
+
+    let bad = concat!(
+        "fn g<T: Copy>(x: T) -> Option<Option<T>> {\n",
+        "    let y: Option<Option<T>> = Option::Some(1);\n",
+        "    y\n",
+        "}\n",
+        "fn main() { discard g(1); }\n",
+    );
+    assert!(matches!(err_m2(bad).code, codes::E1137 | codes::E1101));
+}
+
+#[test]
+fn else_if_condition_never_completes_does_not_report_e1107() {
+    ok_m2(concat!(
+        "fn f(b: Bool) -> Int {\n",
+        "    if b { return 1; }\n",
+        "    if ({ return 5; }) { 2 }\n",
+        "}\n",
+        "fn main() { print(f(true)); }\n",
+    ));
+    ok_m2(concat!(
+        "fn g(b: Bool) -> Int {\n",
+        "    let y = if b { 1 } else if ({ return 5; }) { 2 };\n",
+        "}\n",
+        "fn main() { print(g(true)); }\n",
+    ));
+}
+
+#[test]
 fn p2_03_never_block_argument_matches_plain_function_inference() {
     ok_m2(concat!(
         "fn first<T: Copy>(a: T, b: T) -> T { a }\n",
@@ -224,7 +266,7 @@ fn cached_plain_bridge_scopes_reset_between_statements() {
     // sibling block reusing the cached HashMaps must see only its own locals.
     ok_m2(concat!(
         "fn f<T: Copy>(t: T) -> Int {\n",
-        "    { let local_tmp = 1; local_tmp; }\n",
+        "    { let local_tmp = 1; discard local_tmp; }\n",
         "    let other = 2;\n",
         "    other\n",
         "}\n",

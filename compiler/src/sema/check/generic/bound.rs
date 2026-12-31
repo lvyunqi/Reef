@@ -295,7 +295,8 @@ impl<'a> Specializer<'a> {
             return Ok(());
         }
         let init_ctx = self.let_init_context(*ty, tp);
-        self.check_expr_bound(init, env, return_ty, tp, loop_depth, init_ctx)?;
+        let opt_inner = ty.and_then(|want| self.option_inner_ast(want, tp));
+        self.check_expr_bound_opt(init, env, return_ty, tp, loop_depth, init_ctx, opt_inner)?;
         self.check_let_unit_init(init, *ty, env, return_ty, tp)?;
         let init_t = self.expr_type(init, env, return_ty, tp);
         if let Some(want) = ty
@@ -384,10 +385,12 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        let value_ctx = Self::env_get(env, name)
+        let target_ty = Self::env_get(env, name);
+        let value_ctx = target_ty
             .map(|target| self.expected_pos_context(target, tp, false))
             .unwrap_or(Context::Value);
-        self.check_expr_bound(value, env, return_ty, tp, loop_depth, value_ctx)?;
+        let opt_inner = target_ty.and_then(|target| self.option_inner_ast(target, tp));
+        self.check_expr_bound_opt(value, env, return_ty, tp, loop_depth, value_ctx, opt_inner)?;
         let unit_ctx = Self::env_get(env, name)
             .and_then(|t| {
                 resolve_type_pos(t, self.records, self.functions, Edition::M2, false).ok()
@@ -519,6 +522,13 @@ impl<'a> Specializer<'a> {
             return Err(d);
         }
         Ok(())
+    }
+
+    pub(super) fn option_inner_ast(&self, ty: Type, _tp: &str) -> Option<Type> {
+        match ty {
+            Type::Option(inner, _) => Some(*inner),
+            _ => None,
+        }
     }
 
     pub(super) fn expected_pos_context(&self, ty: Type, tp: &str, return_pos: bool) -> Context {
