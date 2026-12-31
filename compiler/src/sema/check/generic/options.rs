@@ -150,7 +150,7 @@ impl<'a> Specializer<'a> {
             _ => None,
         };
         let vctx = self.expected_pos_context(inner_ty, tp, false);
-        self.check_expr_bound_opt(v, env, return_ty, tp, loop_depth, vctx, next_opt_inner)?;
+        self.check_expr_bound_opt(v, env, return_ty, tp, loop_depth, (vctx, next_opt_inner))?;
         self.check_option_payload_type(v, inner_ty, env, return_ty, tp)?;
         Ok(None)
     }

@@ -48,17 +48,16 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
-        ctx: Context,
-        opt_inner: Option<Type>,
+        pos: (Context, Option<Type>),
     ) -> Result<(), Diagnostic> {
+        let (ctx, opt_inner) = pos;
         self.check_expr_bound_rmode_opt(
             expr,
             env,
             return_ty,
             tp,
             loop_depth,
-            (ctx, None),
-            opt_inner,
+            ((ctx, None), opt_inner),
         )
     }
 
@@ -71,7 +70,7 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
         pos: (Context, Option<ResultUse>),
     ) -> Result<(), Diagnostic> {
-        self.check_expr_bound_rmode_opt(expr, env, return_ty, tp, loop_depth, pos, None)
+        self.check_expr_bound_rmode_opt(expr, env, return_ty, tp, loop_depth, (pos, None))
     }
 
     pub(super) fn check_expr_bound_rmode_opt(
@@ -81,10 +80,9 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
-        pos: (Context, Option<ResultUse>),
-        opt_inner: Option<Type>,
+        pos: ((Context, Option<ResultUse>), Option<Type>),
     ) -> Result<(), Diagnostic> {
-        let (ctx, rmode_override) = pos;
+        let ((ctx, rmode_override), opt_inner) = pos;
         if let Some(ht) =
             self.bridge_expr_rmode(expr, env, return_ty, tp, (loop_depth, ctx, rmode_override))?
         {
