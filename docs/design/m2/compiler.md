@@ -137,7 +137,12 @@ fn choose<T: Copy>(left: T, right: T, first: Bool) -> T {
 }
 ```
 
-Implementation boundary: generic templates go through a definition-site
+Implementation boundary: Non-`T` subexpressions nested inside `T`-dependent positions (for example a
+concrete block tail inside `if b { ... } else { t }` or an argument inside
+`Option::Some(...)`) likewise delegate to `PlainBridge` once `plain_expr_ok`
+proves they reference no `T` binding and call no template, and `Specializer`
+uses `TypeId` solely as the monomorphization cache key while retaining the
+original `Type` (and source locations) for AST substitution. generic templates go through a definition-site
 `Copy`-bound precheck (`sema/check/generic.rs` and `sema/check/generic/bound.rs`)
 and structural `T` inference, then each reachable `(template, T)` instance is
 expanded into a concrete AST function and re-checked by the ordinary semantic

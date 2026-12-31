@@ -841,5 +841,6 @@ fn main() {
     // `print(id(ok_f()))` is the first failing statement: `ok_f()` is a Result argument.
     let d = err(bad);
     assert_eq!(d.code, codes::E1137, "{d:?}");
-    assert_eq!(d.location.line, 5, "{d:?}");
+    assert_eq!(d.location.line, 6, "{d:?}");
+    assert_eq!(d.location.column, 11, "{d:?}");
 }
