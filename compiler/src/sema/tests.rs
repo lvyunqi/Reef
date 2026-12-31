@@ -9199,7 +9199,7 @@ fn uncalled_templates_share_print_value_and_question_operand_rules() {
         "}\n",
         "fn main() {\n",
         "    f_tail(0);\n",
-        "    match f_prop(1, true) { Result::Ok(v) => { print(v); }, Result::Err(_) => { print(0); } }\n",
+        "    match f_prop(1, true) { Result::Ok(v) => { print(v); }, Result::Err(err_val) => { print(0); } }\n",
         "}\n",
     );
     checked_m2(ok).expect("print in discarded/unit positions and concrete ? pass");
