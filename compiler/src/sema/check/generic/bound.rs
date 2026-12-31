@@ -533,7 +533,9 @@ impl<'a> Specializer<'a> {
                 }
                 self.check_concrete_field(base, name, name_loc, env, return_ty, tp)?;
             }
-            ExprKind::Case { .. } => self.check_case_bound(expr, env, return_ty, tp, loop_depth)?,
+            ExprKind::Case { .. } => {
+                self.check_case_bound(expr, env, return_ty, tp, loop_depth, ctx)?;
+            }
             ExprKind::Construct { .. } | ExprKind::Call { .. } => {
                 self.check_construct_or_call_bound(expr, env, return_ty, tp, loop_depth)?;
             }
@@ -541,7 +543,7 @@ impl<'a> Specializer<'a> {
                 self.check_branch_expr_bound(expr, env, return_ty, tp, loop_depth, ctx)?;
             }
         }
-        Ok(())
+        self.check_result_exit_bound(expr, ctx, env, return_ty, tp)
     }
 
     fn expected_pos_context(&self, ty: Type, tp: &str, return_pos: bool) -> Context {
@@ -622,6 +624,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
+        ctx: Context,
     ) -> Result<(), Diagnostic> {
         let ExprKind::Case {
             qualifier,
@@ -657,6 +660,23 @@ impl<'a> Specializer<'a> {
             && let Some(d) = self.ast_type_mismatch(v.location, pty, vt)
         {
             return Err(d);
+        }
+        self.check_case_result_pos(expr, env, return_ty, tp, ctx)
+    }
+
+    fn check_case_result_pos(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        ctx: Context,
+    ) -> Result<(), Diagnostic> {
+        let ExprKind::Case { qualifier, .. } = &expr.kind else {
+            return Ok(());
+        };
+        if qualifier.as_deref() == Some("Result") {
+            return self.check_result_case_bound(expr, env, return_ty, tp, ctx);
         }
         Ok(())
     }

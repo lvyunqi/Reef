@@ -93,6 +93,16 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
+    pub(super) fn non_param_htype(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Option<HType> {
+        self.concrete_htype(expr, env, return_ty, tp)
+    }
+
     pub(super) fn check_concrete_print_arg(
         &self,
         arg: &Expr,
@@ -100,6 +110,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
+        self.check_print_result_arg(arg, env, return_ty, tp)?;
         if let Some(ht) = self.concrete_htype(arg, env, return_ty, tp)
             && !matches!(ht, HType::Unit | HType::Int | HType::Bool)
         {
