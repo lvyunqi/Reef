@@ -514,7 +514,7 @@ fn scan_nc_expr(
             branches,
             else_block,
         } => {
-            scan_nc_branch(branches, else_block.as_ref(), ctx, scopes)?;
+            scan_nc_branch(branches, else_block.as_deref(), ctx, scopes)?;
         }
         ExprKind::Block(b) => scan_nc_block(b, ctx, scopes)?,
         ExprKind::Match {
