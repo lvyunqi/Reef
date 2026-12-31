@@ -174,9 +174,10 @@ impl<'a> Specializer<'a> {
         if !is_result_type(ht) {
             return Ok(());
         }
+        let exit_loc = self.expr_outer_loc.get().unwrap_or(expr.location);
         match exit_mode_for_rmode(self.expr_rmode.get()) {
-            ExitMode::Store => Err(result_stored(&expr.location, ht.name())),
-            ExitMode::Discard => Err(result_discarded(&expr.location, ht.name())),
+            ExitMode::Store => Err(result_stored(&exit_loc, ht.name())),
+            ExitMode::Discard => Err(result_discarded(&exit_loc, ht.name())),
             ExitMode::Forward | ExitMode::Consume => Ok(()),
         }
     }

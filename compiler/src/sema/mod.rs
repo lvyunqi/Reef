@@ -53,5 +53,5 @@ mod tests_call_arg_help;
 mod tests_precheck_bridge;
 
 #[cfg(test)]
-#[path = "tests/non_bridge_probe.rs"]
-mod tests_non_bridge_probe;
+#[path = "tests/result_exit_location.rs"]
+mod tests_result_exit_location;

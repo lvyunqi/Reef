@@ -96,6 +96,7 @@ struct Specializer<'a> {
     current_template_idx: std::cell::Cell<Option<usize>>,
     expr_parenthesised: std::cell::Cell<bool>,
     expr_rmode: std::cell::Cell<ResultUse>,
+    expr_outer_loc: std::cell::Cell<Option<Location>>,
     cached_plain_bridge: std::cell::RefCell<Option<CachedPlainBridge<'a>>>,
     expected_option_inner: std::cell::Cell<Option<Type>>,
 }
@@ -337,6 +338,7 @@ impl<'a> Specializer<'a> {
             current_template_idx: std::cell::Cell::new(None),
             expr_parenthesised: std::cell::Cell::new(false),
             expr_rmode: std::cell::Cell::new(ResultUse::Store),
+            expr_outer_loc: std::cell::Cell::new(None),
             cached_plain_bridge: std::cell::RefCell::new(None),
             expected_option_inner: std::cell::Cell::new(None),
         }

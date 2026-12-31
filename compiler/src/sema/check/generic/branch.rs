@@ -219,12 +219,25 @@ impl<'a> Specializer<'a> {
         spec: PosSpec,
         site: BranchSite<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
+        let prev_outer = self.expr_outer_loc.replace(Some(spec.outer_loc));
+        let out = self.walk_branch_inner(expr, spec, site);
+        self.expr_outer_loc.set(prev_outer);
+        out
+    }
+
+    fn walk_branch_inner(
+        &self,
+        expr: &Expr,
+        spec: PosSpec,
+        site: BranchSite<'_>,
+    ) -> Result<Option<HType>, Diagnostic> {
         if let Some(ht) = self.bridge_expr_rmode(
             expr,
             site.env,
             site.return_ty,
             site.tp,
             (site.loop_depth, spec.ctx, Some(spec.rmode)),
+            spec.outer_loc,
         )? {
             return Ok(if matches!(spec.ctx, Context::SymbolicParam(_)) {
                 None
@@ -711,13 +724,14 @@ impl<'a> Specializer<'a> {
         spec: PosSpec,
         site: BranchSite<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
-        let res = self.check_expr_bound_rmode_opt(
+        let res = self.check_expr_bound_at_outer(
             tail,
             site.env,
             site.return_ty,
             site.tp,
             site.loop_depth,
             ((spec.ctx, Some(spec.rmode)), spec.opt_inner),
+            spec.outer_loc,
         );
         if spec.rmode == ResultUse::Store && spec.ctx == Context::Value {
             res.map_err(Diagnostic::without_repairs)?;

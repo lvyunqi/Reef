@@ -9,6 +9,7 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 ## [Unreleased]
 
 ### Fixed
+- Fixed generic template precheck reporting `E1130`/`E1131` `Result` exit errors and parenthesised discard locations at inner leaf expressions instead of the outermost position (`result_outer_loc`), and aligned outer `PlainBridge` forwarding positions.
 - Share `check_call` argument-error wrapping (`E1008` unit-function value hint and enclosing position step via `call_argument_error`) between the ordinary `Checker` and template precheck for concrete non-`T` parameter and return positions, without fabricating `Int` return types for `-> T` template calls.
 - Check subexpressions of `if`/`while` conditions involving `T` for their own inner errors (`E1001`, `E1103`, etc.) before reporting the `Copy`-bound `E1137` condition error, matching `Checker::condition` and the operator walkers.
 - Reject implicit discard of `T` and `Option<T>` values (discarded block/`if`/`match` tails `{ t }` and unreachable tails after infinite loops `loop { continue; } t`) at definition-site precheck with `E1112` (naming the symbolic type label, never an `Int` placeholder, and offering `return` help only when it matches the symbolic return type), instead of letting uncalled templates pass until instantiation.
