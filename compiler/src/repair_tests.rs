@@ -136,14 +136,14 @@ fn eof_sweep_sources() -> Vec<(String, Edition)> {
         "fn main() { print(1 + 2); }",
         "fn add(a: Int, b: Int) -> Int { a + b } fn main() { print(add(3, 4)); }",
         "fn main() { let mut x = 0; while x < 10 { x = x + 1; if x == 5 { continue; } } }",
-        "fn main() { let x = if true { 1 } else { 2 }; print(x); }",
-        "fn main() { let x = { let y = 3; y + 1 }; print(x); }",
         "fn main() { loop { print(1); break; } }",
         "fn f(x: Int) -> Int { return x; } fn main() { print(f(9)); }",
         r#"fn main() { print("a // not a comment 中"); }"#,
         "fn zero() {} fn main() { zero(); }",
     ];
     let m2_corpus = [
+        "fn main() { let x = if true { 1 } else { 2 }; print(x); }",
+        "fn main() { let x = { let y = 3; y + 1 }; print(x); }",
         "record Point { x: Int, y: Int } fn main() { let p = Point(x: 1, y: 2); print(p.x); }",
         "variant V { A(Int), B } fn main() { let v = V::A(3); match v { V::A(n) => { print(n); }, V::B => { print(0); } } }",
         "fn f(b: Bool) -> Int { if b { return 1; } else { return 2; } } fn main() { print(f(true)); }",
