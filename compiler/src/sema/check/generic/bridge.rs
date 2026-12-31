@@ -241,10 +241,9 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
-        loop_depth: usize,
-        ctx: Context,
-        rmode: Option<ResultUse>,
+        pos: (usize, Context, Option<ResultUse>),
     ) -> Result<Option<HType>, Diagnostic> {
+        let (loop_depth, ctx, rmode) = pos;
         if !self.plain_expr_ok(expr, env, return_ty, tp) {
             return Ok(None);
         }
@@ -279,11 +278,9 @@ impl<'a> Specializer<'a> {
         name: &str,
         init: &Expr,
         want: Type,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        loop_depth: usize,
+        pos: (&Env, Option<Type>, &str, usize),
     ) -> Result<bool, Diagnostic> {
+        let (env, return_ty, tp, loop_depth) = pos;
         if type_mentions_param(want, tp) || !self.plain_expr_ok(init, env, return_ty, tp) {
             return Ok(false);
         }

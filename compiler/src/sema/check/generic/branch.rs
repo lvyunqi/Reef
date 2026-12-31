@@ -221,14 +221,13 @@ impl<'a> Specializer<'a> {
             site.env,
             site.return_ty,
             site.tp,
-            site.loop_depth,
-            spec.ctx,
-            Some(spec.rmode),
+            (site.loop_depth, spec.ctx, Some(spec.rmode)),
         )? {
-            if matches!(spec.ctx, Context::SymbolicParam(_)) {
-                return Ok(None);
-            }
-            return Ok(Some(ht));
+            return Ok(if matches!(spec.ctx, Context::SymbolicParam(_)) {
+                None
+            } else {
+                Some(ht)
+            });
         }
         match &expr.kind {
             ExprKind::Paren(inner) => self.walk_branch(inner, spec, site),

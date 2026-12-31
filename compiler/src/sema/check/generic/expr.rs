@@ -52,7 +52,7 @@ impl<'a> Specializer<'a> {
     ) -> Result<(), Diagnostic> {
         let (ctx, rmode_override) = pos;
         if let Some(ht) =
-            self.bridge_expr_rmode(expr, env, return_ty, tp, loop_depth, ctx, rmode_override)?
+            self.bridge_expr_rmode(expr, env, return_ty, tp, (loop_depth, ctx, rmode_override))?
         {
             let _ = ht;
             return Ok(());

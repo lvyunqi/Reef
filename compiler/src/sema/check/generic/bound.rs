@@ -100,13 +100,12 @@ impl<'a> Specializer<'a> {
                     self.check_return_value_bound(tail, &local, return_ty, tp)?;
                     return Ok(());
                 }
-            } else if matches!(tail_mode, BlockTail::Discard) || !tail_reaches {
-                if self
+            } else if (matches!(tail_mode, BlockTail::Discard) || !tail_reaches)
+                && self
                     .bridge_block_discard_tail(tail, &local, return_ty, tp, loop_depth)?
                     .is_some()
-                {
-                    return Ok(());
-                }
+            {
+                return Ok(());
             }
             let ctx = match tail_mode {
                 BlockTail::Function if !tail_reaches => Context::Discarded,
@@ -281,7 +280,7 @@ impl<'a> Specializer<'a> {
         };
         self.check_binding_shadowing(env, name, *name_loc)?;
         if let Some(want) = ty
-            && self.bridge_let_init(name, init, *want, env, return_ty, tp, loop_depth)?
+            && self.bridge_let_init(name, init, *want, (env, return_ty, tp, loop_depth))?
         {
             if let Some(top) = env.last_mut() {
                 top.insert(name.clone(), BindingInfo::local(*want, *mutable));
