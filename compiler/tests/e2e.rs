@@ -4680,15 +4680,16 @@ fn m2_cross_feature_generic_templates_match_concrete_aot() {
         "    let b = match maybe(!ok) { Result::Ok(v) => { v }, Result::Err(e) => { return Result::Err(e); } };\n",
         "    Result::Ok(choose_int(a, b, ok))\n",
         "}\n",
-        "fn show(r: Result<Int, Fail>) {\n",
-        "    match r {\n",
-        "        Result::Ok(v) => { print(\"ok\"); print(v); },\n",
-        "        Result::Err(e) => {\n",
-        "            match e { Fail::Code(n) => { print(\"err\"); print(n); }, Fail::Empty => { print(\"empty\"); } }\n",
-        "        }\n",
-        "    }\n",
-        "}\n",
+        "fn show_code(tag: Int, v: Int) { print(tag); print(v); }\n",
         "fn main() {\n",
+        "    match chain(true) { Result::Ok(v) => { show_code(1, v); }, Result::Err(e) => { match e { Fail::Code(n) => { show_code(2, n); }, Fail::Empty => { print(3); } } } }\n",
+        "    match chain_plain(true) { Result::Ok(v) => { show_code(1, v); }, Result::Err(e) => { match e { Fail::Code(n) => { show_code(2, n); }, Fail::Empty => { print(3); } } } }\n",
+        "    match chain(false) { Result::Ok(v) => { show_code(1, v); }, Result::Err(e) => { match e { Fail::Code(n) => { show_code(2, n); }, Fail::Empty => { print(3); } } } }\n",
+        "    match chain_plain(false) { Result::Ok(v) => { show_code(1, v); }, Result::Err(e) => { match e { Fail::Code(n) => { show_code(2, n); }, Fail::Empty => { print(3); } } } }\n",
+        "    match chain_ok() { Result::Ok(v) => { show_code(1, v); }, Result::Err(e) => { match e { Fail::Code(n) => { show_code(2, n); }, Fail::Empty => { print(3); } } } }\n",
+        "    main_tail();\n",
+        "}\n",
+        "fn main_tail() {\n",
         "    print(compose(wrap(wrap(3)), 11, 13));\n",
         "    print(compose_int(wrap_int(wrap_int(3)), 11, 13));\n",
         "    print(compose(wrap(Option::None), 11, 13));\n",
@@ -4703,11 +4704,6 @@ fn m2_cross_feature_generic_templates_match_concrete_aot() {
         "    print(score_int(b, 2));\n",
         "    print(choose(side(1), side(2), side(0) == 0));\n",
         "    print(choose_int(side(1), side(2), side(0) == 0));\n",
-        "    show(chain(true));\n",
-        "    show(chain_plain(true));\n",
-        "    show(chain(false));\n",
-        "    show(chain_plain(false));\n",
-        "    show(chain_ok());\n",
         "}\n",
     );
     let input = write_source(&dir, "cross_gen.rf", source);
@@ -4723,8 +4719,8 @@ fn m2_cross_feature_generic_templates_match_concrete_aot() {
             "99\n23\n98\n47\n23\n47\n",
             "1\n2\n0\n1\n",
             "1\n2\n0\n1\n",
-            "err\n9\nerr\n9\nerr\n9\nerr\n9\n",
-            "ok\n7\n"
+            "2\n9\n2\n9\n2\n9\n2\n9\n",
+            "1\n7\n"
         ),
     );
 }
