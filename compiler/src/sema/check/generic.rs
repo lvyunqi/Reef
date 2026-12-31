@@ -19,6 +19,8 @@ use crate::intern;
 
 #[path = "generic/bound.rs"]
 mod bound;
+#[path = "generic/branch.rs"]
+mod branch;
 #[path = "generic/concrete.rs"]
 mod concrete;
 #[path = "generic/stmts.rs"]
@@ -1037,7 +1039,7 @@ impl<'a> Specializer<'a> {
         }
     }
 
-    fn block_tail_type(
+    pub(super) fn block_tail_type(
         &self,
         block: &ast::Block,
         env: &Env,
