@@ -56,8 +56,7 @@ use super::declaration_diagnostic::{
 use super::diagnostic::type_mismatch;
 use super::main_signature::bad_main_signature;
 use super::name_diagnostic::{
-    WrongArgumentCall, undefined_variable, unknown_callee, wrong_argument_count,
-    wrong_argument_count_symbolic_return,
+    WrongArgumentCall, unknown_callee, wrong_argument_count, wrong_argument_count_symbolic_return,
 };
 use super::operand_context::{comparison_operand_context, operand_context, unary_operand_context};
 use super::{Context, RecordTable, ResultUse, is_result_type, resolve_type_pos};

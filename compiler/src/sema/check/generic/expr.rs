@@ -182,7 +182,15 @@ impl<'a> Specializer<'a> {
                 self.check_case_bound(expr, env, return_ty, tp, loop_depth, ctx)?;
             }
             ExprKind::Construct { .. } | ExprKind::Call { .. } => {
-                self.check_construct_or_call_bound(expr, env, return_ty, tp, loop_depth, ctx)?;
+                self.check_construct_or_call_bound(
+                    expr,
+                    env,
+                    return_ty,
+                    tp,
+                    loop_depth,
+                    ctx,
+                    parenthesised,
+                )?;
             }
             ExprKind::If { .. } | ExprKind::Block(_) | ExprKind::Match { .. } => {
                 self.check_branch_pos(
@@ -421,6 +429,7 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
         ctx: Context,
+        parenthesised: bool,
     ) -> Result<(), Diagnostic> {
         match &expr.kind {
             ExprKind::Construct {
