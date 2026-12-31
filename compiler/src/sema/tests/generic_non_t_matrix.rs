@@ -71,11 +71,11 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
             };
             let plain_src = if ret_ty == "Unit" {
                 format!(
-                    "{prelude}fn plain(flag: Bool, n: Int, p: Point) {{ {body} }}\nfn main() {{}}\n"
+                    "{prelude}fn plain(t: Bool, flag: Bool, n: Int, p: Point) {{ {body} }}\nfn main() {{}}\n"
                 )
             } else {
                 format!(
-                    "{prelude}fn plain(flag: Bool, n: Int, p: Point) -> {ret_ty} {{ {body} {tail_ret} }}\nfn main() {{}}\n"
+                    "{prelude}fn plain(t: Bool, flag: Bool, n: Int, p: Point) -> {ret_ty} {{ {body} {tail_ret} }}\nfn main() {{}}\n"
                 )
             };
             let gen_src = if ret_ty == "Unit" {
@@ -215,7 +215,6 @@ fn non_t_statements_and_scopes_match_plain_checker() {
         ("call", "Int", "let a: Int = one;"),
         ("call", "Int", "let a: Int = u;"),
         ("call", "Int", "if one { print(1); }"),
-        ("call", "Int", "let a = id_g;"),
         ("call", "Int", "let a = id_g();"),
         ("call", "Int", "let a = id_g(1);"),
         ("call", "Int", "let a = id_g(true, 2);"),
@@ -301,4 +300,18 @@ fn non_t_statements_and_scopes_match_plain_checker() {
         mismatches.len(),
         mismatches.join("\n")
     );
+}
+
+#[test]
+fn bare_template_name_used_as_value_is_e1008_not_undefined_e1001() {
+    // Template names live in the generic namespace; referencing one as a
+    // value reports E1008 (a function name cannot be a value), never E1001.
+    for decl in ["let a = id_g;", "let b: Int = id_g;"] {
+        let src = format!(
+            "fn id_g<U: Copy>(v: U) -> U {{ v }}\nfn outer<T: Copy>(t: T) -> Int {{\n    {decl}\n    0\n}}\nfn main() {{}}"
+        );
+        let d = check_m2(&src).expect_err("expected bare template name to be rejected");
+        assert_eq!(d.code, "E1008", "decl={decl}: {d:?}");
+        assert!(d.message.contains("`id_g`"), "{d:?}");
+    }
 }

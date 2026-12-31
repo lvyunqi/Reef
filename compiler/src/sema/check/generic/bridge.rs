@@ -115,9 +115,17 @@ impl<'a> Specializer<'a> {
                 if self.templates.contains_key(name.as_str()) {
                     return false;
                 }
-                // Only read variables whose concrete non-`T` type is known:
-                // symbolic `T` and unknown-type locals sit in the bridge with
-                // a placeholder layout that must never be read as a value.
+                // Bindings that exist in `env` must have a known concrete
+                // non-`T` layout: symbolic `T` and unknown-type locals sit in
+                // the bridge scopes with a placeholder layout that must
+                // never be read as a value. Names NOT bound in `env` (undefined
+                // names, function/record/variant names) are also absent from
+                // the bridge's synced scopes, so the ordinary checker reports
+                // their exact `E1001`/`E1008`/`E1012`/`E1018` diagnostic and
+                // sibling help verbatim — never touching a placeholder.
+                if !Self::env_has(env, name) {
+                    return true;
+                }
                 Self::env_get(env, name).is_some_and(|t| !type_mentions_param(t, tp))
             }
             ExprKind::Paren(inner)
