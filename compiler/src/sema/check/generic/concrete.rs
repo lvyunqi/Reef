@@ -257,7 +257,7 @@ impl<'a> Specializer<'a> {
     /// Sample argument text for `named_function` help (`E1120`): a parameter
     /// whose type is (or contains) a type parameter must never fall back to
     /// `ast_type`'s `Int` placeholder (`0`).
-    fn param_sample_text(param_ty: Type, records: &RecordTable, tp: &str) -> String {
+    pub(super) fn param_sample_text(param_ty: Type, records: &RecordTable, tp: &str) -> String {
         if type_mentions_param(param_ty, tp) || Self::is_type_param_ref(param_ty, records) {
             return "value".to_string();
         }

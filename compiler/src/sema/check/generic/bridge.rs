@@ -154,6 +154,9 @@ impl<'a> Specializer<'a> {
                 .as_ref()
                 .is_none_or(|v| self.expr_plain_safe(v, env, return_ty, tp)),
             ExprKind::Construct { name, fields, .. } => {
+                if self.templates.contains_key(name.as_str()) {
+                    return false;
+                }
                 if self.records.get(name).is_none()
                     && Self::local_wins_over_name(name, env, self.functions, self.records)
                 {
@@ -523,8 +526,9 @@ impl<'a> Specializer<'a> {
                     && self.plain_expr_ok(init, env, return_ty, tp)
             }
             Stmt::Assign { name, value, .. } => {
-                (!Self::env_has(env, name)
-                    || Self::env_get(env, name).is_some_and(|t| !type_mentions_param(t, tp)))
+                !self.templates.contains_key(name.as_str())
+                    && (!Self::env_has(env, name)
+                        || Self::env_get(env, name).is_some_and(|t| !type_mentions_param(t, tp)))
                     && self.plain_expr_ok(value, env, return_ty, tp)
             }
             Stmt::If {

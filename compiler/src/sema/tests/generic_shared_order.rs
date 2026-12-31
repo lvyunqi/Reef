@@ -291,3 +291,20 @@ fn named_function_on_type_param_function_does_not_fake_int_sample() {
         dg.help
     );
 }
+
+#[test]
+fn bare_template_name_in_plain_function_matches_template_precheck() {
+    for stmts in ["let x = id_g;", "id_g = 1;", "let p = id_g(x: 1);"] {
+        let body = format!("    {stmts}");
+        let diff = collect_parity_diff(PRELUDE, RET_T, &body);
+        assert!(
+            diff.is_none(),
+            "template name non-call parity failed:\n{diff:?}"
+        );
+    }
+
+    let shadow_plain = format!(
+        "{PRELUDE}\nfn probe(n: Int) -> Int {{\n    let id_g = 5;\n    id_g\n}}\nfn main() {{}}\n"
+    );
+    check_m2(&shadow_plain).expect("local binding shadowing template name must pass in plain fn");
+}
