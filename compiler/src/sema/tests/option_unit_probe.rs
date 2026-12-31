@@ -115,11 +115,8 @@ fn report(label: &str, b: Buckets) -> String {
         let count = items.len();
         out.push_str(&format!("BUCKET {k} count>={count}\n"));
         let mut shown = 0;
-        for it in items {
-            if it.is_empty() {
-                continue;
-            }
-            out.push_str(it);
+        for it in items.iter().take(4) {
+            out.push_str(it.as_str());
             out.push('\n');
             shown += 1;
             if shown >= 4 {
@@ -209,9 +206,10 @@ fn probe_s1_let_infer_diverging() {
             for sh in uses {
                 for ut in tails {
                     let b1 = sh.replace('E', init);
-                    let stmt2 = if matches!(*ut, "a + 1" | "a && true" | "foo_i(a)" | "foo_b(a)") {
+                    let stmt2 = if matches!(ut, &"a + 1" | &"a && true" | &"foo_i(a)" | &"foo_b(a)")
+                    {
                         format!("let w = {ut};")
-                    } else if *ut == "if a { print(1); }" {
+                    } else if ut == &"if a { print(1); }" {
                         ut.to_string()
                     } else if ut.ends_with(';') {
                         ut.to_string()
