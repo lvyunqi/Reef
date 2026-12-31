@@ -119,8 +119,7 @@ impl<'a> Specializer<'a> {
         }
         Ok(())
     }
-
-    fn check_discarded_tail_nonbranch(
+    pub(super) fn check_discarded_tail_nonbranch(
         &self,
         tail: &Expr,
         local: &Env,

@@ -12,8 +12,7 @@ use super::super::checker::{
     forwarding_tail_context, result_mode_for_context, untyped_forward_context,
 };
 use super::super::diagnostic::{
-    block_unit_value, branch_type_mismatch, branch_unit_value, discarded_value, missing_if_value,
-    type_mismatch,
+    block_unit_value, branch_type_mismatch, branch_unit_value, missing_if_value, type_mismatch,
 };
 use super::super::flow::block_completes;
 use super::super::operand_context::required_type;
