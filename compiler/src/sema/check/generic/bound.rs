@@ -113,11 +113,51 @@ impl<'a> Specializer<'a> {
                 BlockTail::Value(ctx) => ctx,
                 BlockTail::Discard => Context::Discarded,
             };
-            self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, tail_ctx)?;
+            let res = if matches!(tail_mode, BlockTail::Value(c) if required_type(c).is_none()) {
+                self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, tail_ctx)
+                    .map_err(Diagnostic::without_repairs)
+            } else {
+                self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, tail_ctx)
+            };
+            res?;
+            if matches!(tail_mode, BlockTail::Discard) {
+                self.check_block_tail_discard_rule(tail, &local, return_ty, tp, loop_depth)?;
+            }
             if matches!(tail_mode, BlockTail::Function) && body_summary(block, "").reaches_tail {
                 self.check_return_value_bound(tail, &local, return_ty, tp)?;
                 self.check_function_tail_branches(tail, &local, return_ty, tp, loop_depth)?;
             }
+        }
+        Ok(())
+    }
+
+    /// Checks an implicitly discarded block tail (`BlockTail::Discard`) for
+    /// M2 value-discard rules (`E1131`/`E1112`). Multi-branch tails delegate
+    /// to `check_discard_value_branches` for per-branch checks; non-branch
+    /// tails are checked directly here.
+    fn check_block_tail_discard_rule(
+        &self,
+        tail: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<(), Diagnostic> {
+        if is_multi_branch_expr(tail) {
+            self.check_discard_value_branches(tail, false, env, return_ty, tp, loop_depth)?;
+            return Ok(());
+        }
+        let mut inner = tail;
+        while let ExprKind::Paren(next) = &inner.kind {
+            inner = next;
+        }
+        if matches!(inner.kind, ExprKind::Print { .. })
+            || self.expr_is_unit(inner, env, return_ty, tp)
+        {
+            return Ok(());
+        }
+        if let Some(d) = self.discard_result_diagnostic(inner, env, return_ty, tp) {
+            return Err(d);
         }
         Ok(())
     }
@@ -956,6 +996,14 @@ impl<'a> Specializer<'a> {
             return Context::ConsumeResult;
         }
         self.expected_pos_context(param.ty, outer_tp, false)
+    }
+}
+
+fn is_multi_branch_expr(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => true,
+        ExprKind::Paren(inner) => is_multi_branch_expr(inner),
+        _ => false,
     }
 }
 

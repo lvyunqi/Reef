@@ -63,7 +63,7 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    fn discard_result_diagnostic(
+    pub(super) fn discard_result_diagnostic(
         &self,
         expr: &Expr,
         env: &Env,

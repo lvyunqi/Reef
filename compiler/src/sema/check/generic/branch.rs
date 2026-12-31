@@ -7,12 +7,11 @@
 //! `T` branches keep their `Copy`-bound (`E1137`) checks via `bound.rs`.
 
 use super::super::diagnostic::{
-    block_unit_value, branch_type_mismatch, branch_unit_value, discarded_value, missing_if_value,
+    block_unit_value, branch_type_mismatch, branch_unit_value, missing_if_value,
     non_bool_condition, print_where_value_in, type_mismatch,
 };
 use super::super::flow::block_completes;
 use super::super::operand_context::required_type;
-use super::super::result_diagnostic::result_discarded;
 use super::super::sum_diagnostic::{invalid_match_target, match_branch_type_mismatch};
 use super::bound::bound_body_op;
 use super::*;
@@ -392,36 +391,6 @@ impl<'a> Specializer<'a> {
             BlockTail::Discard,
             scope.loop_depth,
         )?;
-        if !block_completes(block) {
-            return Ok(());
-        }
-        if let Some(tail) = &block.tail {
-            self.check_tail_discarded(tail, scope)?;
-        }
-        Ok(())
-    }
-
-    fn check_tail_discarded(&self, tail: &Expr, scope: BranchScope<'_>) -> Result<(), Diagnostic> {
-        if let ExprKind::Paren(inner) = &tail.kind {
-            self.check_tail_discarded(inner, scope)?;
-            return Ok(());
-        }
-        if matches!(
-            tail.kind,
-            ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_)
-        ) {
-            self.check_branch_in_pos(tail, BranchPos::Discard, scope)?;
-            return Ok(());
-        }
-        if let Some(ht) = self.non_branch_htype(tail, scope)
-            && ht != HType::Unit
-        {
-            if is_result_type(ht) {
-                return Err(result_discarded(&tail.location, ht.name()));
-            }
-            let rt_ht = self.return_ht(scope.return_ty);
-            return Err(discarded_value(tail.location, ht, rt_ht));
-        }
         Ok(())
     }
 

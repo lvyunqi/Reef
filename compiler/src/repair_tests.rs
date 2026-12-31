@@ -436,8 +436,8 @@ fn uncalled_templates_share_unary_repair_actions_with_plain_functions() {
             pd.help, td.help
         );
         assert_eq!(
-            pd.repairs(),
-            td.repairs(),
+            repair_payloads(&plain, pd.repairs()),
+            repair_payloads(&tmpl, td.repairs()),
             "repair mismatch for {body}: {:?} vs {:?}",
             pd.repairs(),
             td.repairs()
@@ -484,8 +484,8 @@ fn uncalled_templates_share_unary_repair_actions_with_plain_functions() {
         assert_eq!(pd.code, td.code, "typed code mismatch for {plain}");
         assert_eq!(pd.help, td.help, "typed help mismatch for {plain}");
         assert_eq!(
-            pd.repairs(),
-            td.repairs(),
+            repair_payloads(&ps, pd.repairs()),
+            repair_payloads(&ts, td.repairs()),
             "typed repair mismatch for {plain}"
         );
         if !td.repairs().is_empty() {
@@ -493,4 +493,19 @@ fn uncalled_templates_share_unary_repair_actions_with_plain_functions() {
             check_source(&repaired, Edition::M2).expect("repaired template must recheck cleanly");
         }
     }
+}
+
+/// Normalizes `Replace` actions to `(replaced_slice, replacement_text)` so
+/// two programs sharing a suffix can be compared independent of their
+/// leading offset differences.
+fn repair_payloads(source: &str, actions: &[RepairAction]) -> Vec<(String, String)> {
+    actions
+        .iter()
+        .map(|a| match a {
+            RepairAction::Replace { start, end, text } => {
+                (source[*start..*end].to_string(), text.clone())
+            }
+            RepairAction::Append { text } => (String::new(), text.clone()),
+        })
+        .collect()
 }
