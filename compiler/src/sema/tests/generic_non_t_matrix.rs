@@ -210,7 +210,7 @@ fn non_t_statements_and_scopes_match_plain_checker() {
         ("call", "Int", "take_bool(one());"),
         ("call", "Int", "Point(1, 2);"),
         ("call", "Int", "Point();"),
-        ("call", "Int", "Color::Red();"),
+        ("call", "Int", "let _c = Color::Red();"),
         ("call", "Int", "let mut one_v = 1; one_v = 2;"),
         ("call", "Int", "one();"),
         ("call", "Int", "let a = one;"),

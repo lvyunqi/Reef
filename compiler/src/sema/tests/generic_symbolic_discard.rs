@@ -179,7 +179,7 @@ fn non_t_fragments() -> Vec<&'static str> {
         "discard print(1);",
         "discard (print(1));",
         "u();",
-        "{ 1 }",
+        "let _one = 1;",
         "{ true }",
         "{ p }",
         "{ Point(x: 1, y: 2) }",
