@@ -594,3 +594,253 @@ fn nested_loops_short_circuit_and_discard_compose_natively() {
     // (2+4+6) + (3+5+7) + (4+6+8) = 12 + 15 + 18 = 45.
     assert_eq!(g_run.out(), "57\n45\n");
 }
+
+#[test]
+fn result_question_propagation_with_generic_copy_executes_natively() {
+    require_linux!();
+    // Strictly isomorphic function bodies: generic uses `pick`/`solve` with `T`,
+    // handwritten monomorphic specializations use `pick_i`/`solve_i` (Int) and
+    // `pick_b`/`solve_b` (Bool) with identical bodies modulo the concrete type.
+    // Concrete `Result<Int, ParseError>` values flow through `?` inside generic
+    // instances and through `chain_int`, with `Err` early-return paths reaching
+    // the `match` on the consuming side for both error cases.
+    let generic_src = r#"record Point { x: Int, y: Int }
+variant ParseError { InvalidDigit, OutOfRange }
+fn first_ok(flag: Bool) -> Result<Int, ParseError> {
+    if flag { Result::Ok(11) } else { Result::Err(ParseError::InvalidDigit) }
+}
+fn second_ok(flag: Bool) -> Result<Int, ParseError> {
+    if flag { Result::Ok(13) } else { Result::Err(ParseError::OutOfRange) }
+}
+fn chain_int(fa: Bool, fb: Bool) -> Result<Int, ParseError> {
+    let a = first_ok(fa)?;
+    let b = second_ok(fb)?;
+    Result::Ok(a + b)
+}
+fn pick<T: Copy>(a: T, b: T, first: Bool) -> T { if first { a } else { b } }
+fn solve<T: Copy>(x: T, y: T, first: Bool, p: Point, fa: Bool, fb: Bool) -> Result<Int, ParseError> {
+    let chosen = pick(x, y, first);
+    let bonus = match Option::Some(chosen) {
+        Option::Some(inner_v) => { p.y },
+        Option::None => { 0 },
+    };
+    let m = first_ok(fa)?;
+    let n = second_ok(fb)?;
+    if m + n > 20 && fb {
+        Result::Ok(m * n + p.x + bonus + 1)
+    } else {
+        Result::Ok(m + n + p.x + bonus)
+    }
+}
+fn main() {
+    let p = Point(x: 3, y: 4);
+    match solve(1, 2, true, p, true, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match solve(1, 2, false, p, true, false) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match solve(5, 6, true, p, false, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match solve(true, false, true, Point(x: 2, y: 5), true, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match solve(false, true, false, Point(x: 2, y: 5), false, false) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match chain_int(true, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match chain_int(false, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match chain_int(true, false) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+}
+"#;
+    let manual_src = r#"record Point { x: Int, y: Int }
+variant ParseError { InvalidDigit, OutOfRange }
+fn first_ok(flag: Bool) -> Result<Int, ParseError> {
+    if flag { Result::Ok(11) } else { Result::Err(ParseError::InvalidDigit) }
+}
+fn second_ok(flag: Bool) -> Result<Int, ParseError> {
+    if flag { Result::Ok(13) } else { Result::Err(ParseError::OutOfRange) }
+}
+fn chain_int(fa: Bool, fb: Bool) -> Result<Int, ParseError> {
+    let a = first_ok(fa)?;
+    let b = second_ok(fb)?;
+    Result::Ok(a + b)
+}
+fn pick_i(a: Int, b: Int, first: Bool) -> Int { if first { a } else { b } }
+fn solve_i(x: Int, y: Int, first: Bool, p: Point, fa: Bool, fb: Bool) -> Result<Int, ParseError> {
+    let chosen = pick_i(x, y, first);
+    let bonus = match Option::Some(chosen) {
+        Option::Some(inner_v) => { p.y },
+        Option::None => { 0 },
+    };
+    let m = first_ok(fa)?;
+    let n = second_ok(fb)?;
+    if m + n > 20 && fb {
+        Result::Ok(m * n + p.x + bonus + 1)
+    } else {
+        Result::Ok(m + n + p.x + bonus)
+    }
+}
+fn pick_b(a: Bool, b: Bool, first: Bool) -> Bool { if first { a } else { b } }
+fn solve_b(x: Bool, y: Bool, first: Bool, p: Point, fa: Bool, fb: Bool) -> Result<Int, ParseError> {
+    let chosen = pick_b(x, y, first);
+    let bonus = match Option::Some(chosen) {
+        Option::Some(inner_v) => { p.y },
+        Option::None => { 0 },
+    };
+    let m = first_ok(fa)?;
+    let n = second_ok(fb)?;
+    if m + n > 20 && fb {
+        Result::Ok(m * n + p.x + bonus + 1)
+    } else {
+        Result::Ok(m + n + p.x + bonus)
+    }
+}
+fn main() {
+    let p = Point(x: 3, y: 4);
+    match solve_i(1, 2, true, p, true, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match solve_i(1, 2, false, p, true, false) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match solve_i(5, 6, true, p, false, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match solve_b(true, false, true, Point(x: 2, y: 5), true, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match solve_b(false, true, false, Point(x: 2, y: 5), false, false) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match chain_int(true, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match chain_int(false, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+    match chain_int(true, false) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                ParseError::InvalidDigit => { print(-1); },
+                ParseError::OutOfRange => { print(-2); },
+            }
+        }
+    }
+}
+"#;
+    let g_run = build_and_run_timed("q_prop_g", generic_src);
+    let m_run = build_and_run_timed("q_prop_m", manual_src);
+    assert_eq!(g_run.status, 0, "generic failed: {}", g_run.err());
+    assert_eq!(m_run.status, 0, "manual failed: {}", m_run.err());
+    assert_eq!(
+        (g_run.status, g_run.out(), g_run.err()),
+        (m_run.status, m_run.out(), m_run.err()),
+        "generic and handwritten specializations diverged"
+    );
+    // Expected values:
+    // solve(1,2,true,(3,4),true,true): m=11,n=13, m+n=24>20 && fb -> 143+3+4+1 = 151.
+    // solve(..., fa=true, fb=false): second_ok(false)=Err(OutOfRange) -> -2.
+    // solve(..., fa=false): first_ok(false)=Err(InvalidDigit) -> -1.
+    // Bool specialization (p=(2,5), true): 143+2+5+1 = 151.
+    // chain_int(true,true)=11+13=24; chain_int(false,true)=-1; chain_int(true,false)=-2.
+    assert_eq!(g_run.out(), "151\n-2\n-1\n151\n-1\n24\n-1\n-2\n");
+}

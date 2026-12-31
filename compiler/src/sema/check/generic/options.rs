@@ -68,7 +68,7 @@ impl<'a> Specializer<'a> {
         }
         // No concrete `Option` expectation in `ctx`.
         if case == "None" {
-            if matches!(ctx, Context::ConsumeResult | Context::PropagateResult) {
+            if ctx == Context::ConsumeResult {
                 // `Option<T>` expectation involving template `T` (e.g. a
                 // `-> Option<T>` function tail forwarded via ConsumeResult):
                 // keep checking the inner expression only if present.
@@ -84,7 +84,7 @@ impl<'a> Specializer<'a> {
         }
         // `case == "Some"` without a known expected Option.
         let Some(v) = value.as_ref() else {
-            if matches!(ctx, Context::ConsumeResult | Context::PropagateResult) {
+            if ctx == Context::ConsumeResult {
                 return Ok(None);
             }
             return Err(unresolved_option_type(&expr.location, "Some"));

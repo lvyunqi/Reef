@@ -9079,6 +9079,133 @@ fn uncalled_templates_share_return_let_and_propagation_rules() {
 }
 
 #[test]
+fn uncalled_templates_share_print_value_and_question_operand_rules() {
+    let prelude = concat!(
+        "variant ParseError { InvalidDigit, OutOfRange }\n",
+        "fn u() {}\n",
+        "fn parse(b: Bool) -> Result<Int, ParseError> {\n",
+        "    if b { Result::Ok(5) } else { Result::Err(ParseError::InvalidDigit) }\n",
+        "}\n",
+    );
+    let cases = [
+        (
+            "fn plain() -> Int { print(1) }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) -> Int { print(1) }\nfn main() {}\n",
+            codes::E1111,
+        ),
+        (
+            "fn plain() -> Int { (print(1)) }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) -> Int { (print(1)) }\nfn main() {}\n",
+            codes::E1111,
+        ),
+        (
+            "fn plain() { let a: Int = print(1); }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { let a: Int = print(1); }\nfn main() {}\n",
+            codes::E1111,
+        ),
+        (
+            "fn plain() { let a: Int = (print(1)); }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { let a: Int = (print(1)); }\nfn main() {}\n",
+            codes::E1111,
+        ),
+        (
+            "fn plain() { let a = print(1); }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { let a = print(1); }\nfn main() {}\n",
+            codes::E1111,
+        ),
+        (
+            "fn plain() { if print(1) {} }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { if print(1) {} }\nfn main() {}\n",
+            codes::E1111,
+        ),
+        (
+            "fn plain() -> Int { 1 + print(2) }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) -> Int { 1 + print(2) }\nfn main() {}\n",
+            codes::E1111,
+        ),
+        (
+            "fn plain() { print(print(1)); }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { print(print(1)); }\nfn main() {}\n",
+            codes::E1111,
+        ),
+        (
+            "fn plain(b: Bool) -> Result<Int, ParseError> { u()? }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Result<Int, ParseError> { u()? }\nfn main() {}\n",
+            codes::E1132,
+        ),
+        (
+            "fn plain(b: Bool) -> Result<Int, ParseError> { (u())? }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Result<Int, ParseError> { (u())? }\nfn main() {}\n",
+            codes::E1132,
+        ),
+        (
+            "fn plain(b: Bool) -> Result<Int, ParseError> { Option::None? }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Result<Int, ParseError> { Option::None? }\nfn main() {}\n",
+            codes::E1021,
+        ),
+        (
+            "fn plain(b: Bool) -> Result<Int, ParseError> { Option::Some(1)? }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Result<Int, ParseError> { Option::Some(1)? }\nfn main() {}\n",
+            codes::E1132,
+        ),
+        (
+            "fn plain(b: Bool) -> Result<Int, ParseError> { print(1)? }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Result<Int, ParseError> { print(1)? }\nfn main() {}\n",
+            codes::E1111,
+        ),
+        (
+            "fn plain(b: Bool) -> Result<Int, ParseError> { (print(1))? }\nfn main() {}\n",
+            "fn f<T: Copy>(b: Bool, x: T) -> Result<Int, ParseError> { (print(1))? }\nfn main() {}\n",
+            codes::E1111,
+        ),
+        (
+            "fn plain() -> Int { 1? }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) -> Int { 1? }\nfn main() {}\n",
+            codes::E1132,
+        ),
+    ];
+    for (plain_src, gen_src, want_code) in cases {
+        let plain_full = format!("{prelude}{plain_src}");
+        let gen_full = format!("{prelude}{gen_src}");
+        let d_plain = err_m2(&plain_full);
+        assert_eq!(
+            d_plain.code, want_code,
+            "plain control must produce {want_code} for {plain_src}: {d_plain:?}"
+        );
+        let d_gen = err_m2(&gen_full);
+        assert_eq!(
+            d_gen.code, want_code,
+            "uncalled template must produce {want_code} for {gen_src}: {d_gen:?}"
+        );
+        assert!(
+            d_gen.reason.ends_with('.') && d_gen.help.ends_with('.'),
+            "{d_gen:?}"
+        );
+    }
+
+    // Positive controls: print in statement/discarded/unit-tail positions and
+    // concrete Result propagation inside templates (called and uncalled).
+    let ok = concat!(
+        "variant ParseError { InvalidDigit }\n",
+        "fn parse(b: Bool) -> Result<Int, ParseError> {\n",
+        "    if b { Result::Ok(4) } else { Result::Err(ParseError::InvalidDigit) }\n",
+        "}\n",
+        "fn f_tail<T: Copy>(x: T) { if true { print(1); } { print(2); } }\n",
+        "fn f_prop<T: Copy>(x: T, b: Bool) -> Result<Int, ParseError> {\n",
+        "    let n = (parse(b))? + parse(!b)?;\n",
+        "    if n > 0 && b { return Result::Ok(n); }\n",
+        "    { print(3); }\n",
+        "    Result::Ok(n)\n",
+        "}\n",
+        "fn main() {\n",
+        "    f_tail(0);\n",
+        "    match f_prop(1, true) { Result::Ok(v) => { print(v); }, Result::Err(err_val) => { print(0); } }\n",
+        "}\n",
+    );
+    checked_m2(ok).expect("print in discarded/unit positions and concrete ? pass");
+}
+
+#[test]
 fn uncalled_templates_share_binding_and_case_rules() {
     let prelude = concat!(
         "variant Color { Red, Green(Int), Blue }\n",

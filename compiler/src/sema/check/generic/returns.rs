@@ -140,7 +140,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
-        let operand_ht = self.concrete_htype_for_prop(operand, env, return_ty, tp);
+        let operand_ht = self.prop_operand_htype(operand, env, return_ty, tp);
         if let Some(oht) = operand_ht {
             let is_result = matches!(oht, HType::Variant(v) if v.is_result());
             if !is_result {
@@ -168,13 +168,25 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    fn concrete_htype_for_prop(
+    fn prop_operand_htype(
         &self,
         operand: &Expr,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
     ) -> Option<HType> {
+        let mut inner = operand;
+        while let ExprKind::Paren(next) = &inner.kind {
+            inner = next;
+        }
+        if let ExprKind::Call { name, .. } = &inner.kind
+            && !self.templates.contains_key(name.as_str())
+            && self.program.functions.iter().any(|f| {
+                f.type_param.is_none() && f.name == name.as_str() && f.return_type.is_none()
+            })
+        {
+            return Some(HType::Unit);
+        }
         if self.expr_mentions_tp(operand, env, return_ty, tp) {
             return None;
         }
