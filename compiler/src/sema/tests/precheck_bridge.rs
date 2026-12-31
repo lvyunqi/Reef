@@ -1,5 +1,4 @@
 //! Differential and regression tests for generic template precheck bridging.
-
 use super::check::check_with_edition;
 use crate::diag::{Diagnostic, Location, codes};
 use crate::edition::Edition;
@@ -156,7 +155,6 @@ fn symbolic_param_context_does_not_confuse_match_scrutinee_or_question_with_t_ex
 
 /// Normalizes `repair_slices` by replacing byte offsets relative to `anchor`,
 /// so the template's extra `t: T, ` parameter prefix does not affect offsets.
-
 fn loc_rel(source: &str, loc: Location, anchor: &str) -> (u64, u64) {
     let mut line = 1u64;
     let mut col = 1u64;
