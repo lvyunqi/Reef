@@ -378,16 +378,17 @@ impl<'a> Specializer<'a> {
         let opt_inner = ty.and_then(|want| self.option_inner_ast(want, tp));
         self.check_expr_bound_opt(init, env, return_ty, tp, loop_depth, (init_ctx, opt_inner))?;
         self.check_let_unit_init(init, *ty, env, return_ty, tp)?;
-        // `Checker::let_statement` binds an annotated `let` to its annotation:
-        // a `Never` initializer adapts to the expected type, never to an `Int`
-        // fallback, and must never trigger a `T` vs `Int` mismatch (`E1137`).
-        // Only an unannotated `let` infers its binding type (with `Init` fallback).
-        let init_t = match ty {
+        // An annotated `let` keeps its annotation as the bound type and never
+        // substitutes a `Never` initializer with `Int` when checking against
+        // `T` (a `Never` initializer adapts to the expected type). Still keep
+        // the initializer's real inferred type for the annotation fit checks
+        // below so `let y: T = 0;` / `let y: Int = x;` are rejected. Unannotated
+        // `let` uses `Context::Init` fallback (`Int` for `Never`) for the binding.
+        let state = self.expr_state(init, env, return_ty, tp);
+        let init_t = state.ast_type();
+        let bound_ty = match ty {
             Some(want) => Some(*want),
-            None => {
-                let state = self.expr_state(init, env, return_ty, tp);
-                self.unannotated_init_type_from_state(state)
-            }
+            None => self.unannotated_init_type_from_state(state),
         };
         if let (Some(want), Some(it)) = (ty, init_t)
             && (type_mentions_param(*want, tp) || type_mentions_param(it, tp))
@@ -421,7 +422,6 @@ impl<'a> Specializer<'a> {
                 ));
             }
         }
-        let bound_ty = ty.or(init_t);
         env.insert_last(name.clone(), BindingInfo::typed(bound_ty, *mutable));
         Ok(())
     }
