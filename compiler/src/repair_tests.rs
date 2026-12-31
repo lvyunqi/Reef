@@ -315,7 +315,7 @@ fn m1_m2_unary_skeletons() -> Vec<UnarySkeleton> {
             "!1",
         ),
         (
-            "fn f(x: Int) -> Bool { x == {{U}} } fn main() { print(f(1)); }",
+            "fn f(x: Bool) -> Bool { x == {{U}} } fn main() { print(f(true)); }",
             "false",
             "!1",
         ),
@@ -440,7 +440,7 @@ fn prose_unary_skeletons() -> Vec<UnarySkeleton> {
         ("fn u(a: Int) {} fn main() { u({{U}}); }", "1", "!true"),
         ("fn u(a: Bool) {} fn main() { u({{U}}); }", "true", "-true"),
         (
-            "fn f(x: Int) -> Bool { x == {{U}} } fn main() { print(f(1)); }",
+            "fn f(x: Bool) -> Bool { x == {{U}} } fn main() { print(f(true)); }",
             "false",
             "!1",
         ),
