@@ -9173,7 +9173,7 @@ fn uncalled_templates_share_binding_and_case_rules() {
         "fn f<T: Copy>(x: T) -> T {\n",
         "    let mut n = 0;\n",
         "    n = 1;\n",
-        "    { let n = 2; n }\n",
+        "    { let n = 2; print(n); }\n",
         "    let c = Color::Green(3);\n",
         "    match c { Color::Red => { print(1); }, Color::Green(v) => { print(v); }, Color::Blue => { print(0); } }\n",
         "    x\n",
