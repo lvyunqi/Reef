@@ -621,7 +621,7 @@ fn pick<T: Copy>(a: T, b: T, first: Bool) -> T { if first { a } else { b } }
 fn solve<T: Copy>(x: T, y: T, first: Bool, p: Point, fa: Bool, fb: Bool) -> Result<Int, ParseError> {
     let chosen = pick(x, y, first);
     let bonus = match Option::Some(chosen) {
-        Option::Some(_) => { p.y },
+        Option::Some(inner_v) => { p.y },
         Option::None => { 0 },
     };
     let m = first_ok(fa)?;
@@ -725,7 +725,7 @@ fn pick_i(a: Int, b: Int, first: Bool) -> Int { if first { a } else { b } }
 fn solve_i(x: Int, y: Int, first: Bool, p: Point, fa: Bool, fb: Bool) -> Result<Int, ParseError> {
     let chosen = pick_i(x, y, first);
     let bonus = match Option::Some(chosen) {
-        Option::Some(_) => { p.y },
+        Option::Some(inner_v) => { p.y },
         Option::None => { 0 },
     };
     let m = first_ok(fa)?;
@@ -740,7 +740,7 @@ fn pick_b(a: Bool, b: Bool, first: Bool) -> Bool { if first { a } else { b } }
 fn solve_b(x: Bool, y: Bool, first: Bool, p: Point, fa: Bool, fb: Bool) -> Result<Int, ParseError> {
     let chosen = pick_b(x, y, first);
     let bonus = match Option::Some(chosen) {
-        Option::Some(_) => { p.y },
+        Option::Some(inner_v) => { p.y },
         Option::None => { 0 },
     };
     let m = first_ok(fa)?;
