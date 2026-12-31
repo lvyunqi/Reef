@@ -1,7 +1,7 @@
 //! Pure type-parameter substitution and layout conversion helpers for
 //! generic monomorphization (split from `generic.rs`, no behaviour change).
 
-use crate::ast::{Expr, ExprKind, Stmt, Type};
+use crate::ast::{self, Expr, ExprKind, Stmt, Type};
 use crate::diag::Location;
 use crate::hir::HType;
 use crate::intern;
