@@ -125,12 +125,13 @@ fn fmt_diag(src: &str, d: Option<&Diagnostic>) -> String {
 
 fn check_cases(label: &str, cases: &[String]) -> Vec<String> {
     let mut bad = Vec::new();
-    for body in cases {
+    for raw_body in cases {
+        let body = complete_int_body(raw_body);
         let plain_src = format!(
-            "{COMMON}{PLAIN_DECLS}fn probe(t: Int, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n0\n}}\nfn main() {{}}\n"
+            "{COMMON}{PLAIN_DECLS}fn probe(t: Int, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n}}\nfn main() {{}}\n"
         );
         let gen_src = format!(
-            "{COMMON}{GEN_DECLS}fn probe<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n0\n}}\nfn main() {{}}\n"
+            "{COMMON}{GEN_DECLS}fn probe<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n}}\nfn main() {{}}\n"
         );
         let dp = check_m2(&plain_src).err();
         let dg = check_m2(&gen_src).err();
@@ -156,6 +157,21 @@ fn check_cases(label: &str, cases: &[String]) -> Vec<String> {
         }
     }
     bad
+}
+
+fn complete_int_body(raw: &str) -> String {
+    let t = raw.trim();
+    let block_like = (t.ends_with('}')
+        && !t.starts_with("let ")
+        && !t.starts_with("return ")
+        && !t.starts_with("discard "))
+        || t.starts_with("loop ")
+        || t.starts_with("while ");
+    if t.ends_with(';') || block_like {
+        format!("{raw}\nreturn 0;")
+    } else {
+        raw.to_string()
+    }
 }
 
 #[test]

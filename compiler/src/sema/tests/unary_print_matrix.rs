@@ -116,17 +116,7 @@ fn fmt_diag(src: &str, d: Option<&Diagnostic>) -> String {
 fn run_matrix(label: &str, cases: &[String]) -> Vec<String> {
     let mut bad = Vec::new();
     for raw_body in cases {
-        let trimmed = raw_body.trim();
-        let is_stmt = trimmed.ends_with(';')
-            || (trimmed.ends_with('}')
-                && !trimmed.starts_with("let ")
-                && !trimmed.starts_with("return ")
-                && !trimmed.starts_with("discard "));
-        let body_owned = if is_stmt {
-            format!("{raw_body}\n0")
-        } else {
-            raw_body.clone()
-        };
+        let body_owned = complete_int_body(raw_body);
         let body = body_owned.as_str();
         let plain_src = format!(
             "{COMMON}{PLAIN_DECLS}fn probe(flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n}}\nfn main() {{}}\n"
@@ -159,6 +149,21 @@ fn run_matrix(label: &str, cases: &[String]) -> Vec<String> {
         }
     }
     bad
+}
+
+fn complete_int_body(raw: &str) -> String {
+    let t = raw.trim();
+    let block_like = (t.ends_with('}')
+        && !t.starts_with("let ")
+        && !t.starts_with("return ")
+        && !t.starts_with("discard "))
+        || t.starts_with("loop ")
+        || t.starts_with("while ");
+    if t.ends_with(';') || block_like {
+        format!("{raw}\nreturn 0;")
+    } else {
+        raw.to_string()
+    }
 }
 
 #[test]
@@ -270,14 +275,14 @@ fn unary_and_print_unbridged_matrix() {
     let mut print_cases = Vec::new();
     for pe in &print_exprs {
         for sh in [
-            "__VAL__;",
-            "{ __VAL__; }",
+            "let _u = __VAL__;",
+            "{ let _u = __VAL__; }",
             "{ __VAL__ }",
-            "if flag { __VAL__; }",
+            "if flag { let _u = __VAL__; }",
             "if flag { __VAL__ }",
-            "while flag { __VAL__; }",
-            "loop { __VAL__; break; }",
-            "loop { __VAL__ break; }",
+            "while flag { let _u = __VAL__; }",
+            "loop { let _lp = __VAL__; break; }",
+            "loop { let _lp = __VAL__; break; }",
             "discard __VAL__;",
             "let a = __VAL__;",
             "let a: Int = __VAL__;",
@@ -286,9 +291,9 @@ fn unary_and_print_unbridged_matrix() {
             "if __VAL__ { return 1; }",
             "while __VAL__ { break; }",
             "return __VAL__;",
-            "let a = take(__VAL__);",
+            "let a = take_int(__VAL__);",
         ] {
-            if sh.contains("[0]") || sh.contains("take(") {
+            if sh.is_empty() {
                 continue;
             }
             print_cases.push(sh.replace("__VAL__", pe));

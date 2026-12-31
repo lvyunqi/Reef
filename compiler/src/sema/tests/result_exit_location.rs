@@ -81,23 +81,13 @@ fn fmt_diag(src: &str, d: Option<&Diagnostic>) -> String {
 fn assert_matrix_parity(label: &str, cases: &[String]) {
     let mut bad = Vec::new();
     for raw_body in cases {
-        let trimmed = raw_body.trim();
-        let is_stmt = trimmed.ends_with(';')
-            || (trimmed.ends_with('}')
-                && !trimmed.starts_with("let ")
-                && !trimmed.starts_with("return ")
-                && !trimmed.starts_with("discard "));
-        let body_owned = if is_stmt {
-            format!("{raw_body}\n0")
-        } else {
-            raw_body.clone()
-        };
+        let body_owned = complete_int_body(raw_body);
         let body = body_owned.as_str();
         let plain_src = format!(
-            "{COMMON}{PLAIN_DECLS}fn probe(t: Int, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n0\n}}\nfn main() {{}}\n"
+            "{COMMON}{PLAIN_DECLS}fn probe(t: Int, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n}}\nfn main() {{}}\n"
         );
         let gen_src = format!(
-            "{COMMON}{GEN_DECLS}fn probe<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n0\n}}\nfn main() {{}}\n"
+            "{COMMON}{GEN_DECLS}fn probe<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n}}\nfn main() {{}}\n"
         );
         let dp = check_m2(&plain_src).err();
         let dg = check_m2(&gen_src).err();
@@ -129,6 +119,21 @@ fn assert_matrix_parity(label: &str, cases: &[String]) {
         cases.len(),
         bad.join("\n")
     );
+}
+
+fn complete_int_body(raw: &str) -> String {
+    let t = raw.trim();
+    let block_like = (t.ends_with('}')
+        && !t.starts_with("let ")
+        && !t.starts_with("return ")
+        && !t.starts_with("discard "))
+        || t.starts_with("loop ")
+        || t.starts_with("while ");
+    if t.ends_with(';') || block_like {
+        format!("{raw}\nreturn 0;")
+    } else {
+        raw.to_string()
+    }
 }
 
 #[test]

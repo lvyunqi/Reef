@@ -118,7 +118,7 @@ fn non_t_fragments() -> Vec<&'static str> {
         "let b = 1; let mut b = 2; b = true;",
         "{ let b = true; let b = 1; }",
         "{ let z = 1; } let q: Int = z;",
-        "{ missing_in_block; }",
+        "{ let _m = missing_in_block; }",
         "if n { print(1); }",
         "if b { print(n); } else { print(b); }",
         "if print(1) { print(1); }",
