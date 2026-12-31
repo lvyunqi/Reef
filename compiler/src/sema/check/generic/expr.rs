@@ -305,20 +305,6 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    fn concrete_expr_htype(
-        &self,
-        expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-    ) -> Option<HType> {
-        let ty = self.expr_type(expr, env, return_ty, tp)?;
-        if type_mentions_param(ty, tp) {
-            return None;
-        }
-        resolve_type_pos(ty, self.records, self.functions, Edition::M2, false).ok()
-    }
-
     fn check_binary_bound(
         &self,
         expr: &Expr,
