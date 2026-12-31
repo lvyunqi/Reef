@@ -320,7 +320,7 @@ fn m1_m2_unary_skeletons() -> Vec<UnarySkeleton> {
             "!1",
         ),
         (
-            "fn f(x: Int) -> Bool { if x < {{U}} { true } else { false } } fn main() { print(f(1)); }",
+            "fn f(x: Int) -> Bool { if x < {{U}} { return true; } else { return false; } } fn main() { print(f(1)); }",
             "1",
             "-true",
         ),
