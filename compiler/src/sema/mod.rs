@@ -91,3 +91,7 @@ mod tests_return_match_parity;
 #[cfg(test)]
 #[path = "tests/field_assign_result_parity.rs"]
 mod tests_field_assign_result_parity;
+
+#[cfg(test)]
+#[path = "tests/option_unit_probe.rs"]
+mod tests_option_unit_probe;
