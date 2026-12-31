@@ -17,6 +17,8 @@ use crate::edition::Edition;
 use crate::hir::{HType, TypeId};
 use crate::intern;
 
+#[path = "generic/bindings.rs"]
+mod bindings;
 #[path = "generic/bound.rs"]
 mod bound;
 #[path = "generic/branch.rs"]
@@ -409,7 +411,32 @@ struct Specializer<'a> {
     current_template_body: std::cell::RefCell<Option<super::BodySummary>>,
 }
 
-type Env = Vec<HashMap<String, Type>>;
+#[derive(Clone, Copy)]
+struct BindingInfo {
+    ty: Type,
+    mutable: bool,
+    parameter: bool,
+}
+
+impl BindingInfo {
+    fn local(ty: Type, mutable: bool) -> Self {
+        Self {
+            ty,
+            mutable,
+            parameter: false,
+        }
+    }
+
+    fn param(ty: Type) -> Self {
+        Self {
+            ty,
+            mutable: false,
+            parameter: true,
+        }
+    }
+}
+
+type Env = Vec<HashMap<String, BindingInfo>>;
 
 fn param_result_type_location(ty: Type, param: &str) -> Option<Location> {
     match ty {
@@ -489,7 +516,7 @@ fn find_unknown_var(
                     ..
                 } = &arm.pattern.kind
                 {
-                    scope.insert(bname.clone(), Type::Int);
+                    scope.insert(bname.clone(), BindingInfo::local(Type::Int, false));
                 }
                 let mut arm_env = env.clone();
                 arm_env.push(scope);
@@ -515,7 +542,10 @@ fn find_unknown_var_in_block(
         if let Stmt::Let { name, ty, .. } = stmt
             && let Some(top) = local.last_mut()
         {
-            top.insert(name.clone(), ty.unwrap_or(Type::Int));
+            top.insert(
+                name.clone(),
+                BindingInfo::local(ty.unwrap_or(Type::Int), false),
+            );
         }
     }
     block
@@ -603,7 +633,7 @@ fn env_with_arm_binding(env: &Env, binding: Option<(String, Type)>) -> Env {
     let mut local = env.clone();
     let mut scope = HashMap::new();
     if let Some((name, ty)) = binding {
-        scope.insert(name, ty);
+        scope.insert(name, BindingInfo::local(ty, false));
     }
     local.push(scope);
     local
@@ -650,9 +680,13 @@ impl<'a> Specializer<'a> {
     }
 
     fn env_get(env: &Env, name: &str) -> Option<Type> {
+        Self::env_binding(env, name).map(|b| b.ty)
+    }
+
+    fn env_binding<'e>(env: &'e Env, name: &str) -> Option<&'e BindingInfo> {
         for scope in env.iter().rev() {
-            if let Some(&t) = scope.get(name) {
-                return Some(t);
+            if let Some(b) = scope.get(name) {
+                return Some(b);
             }
         }
         None
@@ -735,7 +769,7 @@ impl<'a> Specializer<'a> {
     fn param_env(params: &[ast::Param]) -> Env {
         let mut m = HashMap::new();
         for p in params {
-            m.insert(p.name.clone(), p.ty);
+            m.insert(p.name.clone(), BindingInfo::param(p.ty));
         }
         vec![m]
     }
@@ -1071,7 +1105,7 @@ impl<'a> Specializer<'a> {
                     if let Some(t) = t
                         && let Some(top) = env.last_mut()
                     {
-                        top.insert(name.clone(), t);
+                        top.insert(name.clone(), BindingInfo::local(t, false));
                     }
                 }
                 Stmt::Block(b) => {
@@ -1116,7 +1150,7 @@ impl<'a> Specializer<'a> {
                 if let Some(t) = inferred
                     && let Some(top) = env.last_mut()
                 {
-                    top.insert(name.clone(), t);
+                    top.insert(name.clone(), BindingInfo::local(t, false));
                 }
             }
             Stmt::Assign { value, .. } => self.rewrite_expr(value, env, return_ty, tp)?,

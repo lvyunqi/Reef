@@ -9079,6 +9079,111 @@ fn uncalled_templates_share_return_let_and_propagation_rules() {
 }
 
 #[test]
+fn uncalled_templates_share_binding_and_case_rules() {
+    let prelude = concat!(
+        "variant Color { Red, Green(Int), Blue }\n",
+        "record Point { x: Int }\n",
+    );
+    let cases = [
+        (
+            "fn plain(x: Int) { x = 2; }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { x = x; }\nfn main() {}\n",
+            codes::E1106,
+        ),
+        (
+            "fn plain(x: Int) { x = 2; }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { x = 2; }\nfn main() {}\n",
+            codes::E1106,
+        ),
+        (
+            "fn plain() { let y = 1; y = 2; }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { let y = 1; y = 2; }\nfn main() {}\n",
+            codes::E1106,
+        ),
+        (
+            "fn plain() { let y = 1; let y = 2; }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { let y = 1; let y = 2; }\nfn main() {}\n",
+            codes::E1009,
+        ),
+        (
+            "fn plain(b: Bool) { if true { let b = 1; } }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T, b: Bool) { if b { let b = 1; } }\nfn main() {}\n",
+            codes::E1009,
+        ),
+        (
+            "fn plain() { Point = 2; }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { Point = 2; }\nfn main() {}\n",
+            codes::E1121,
+        ),
+        (
+            "fn plain() { Color = 2; }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { Color = 2; }\nfn main() {}\n",
+            codes::E1018,
+        ),
+        (
+            "fn helper() {}\nfn plain() { helper = 2; }\nfn main() {}\n",
+            "fn helper() {}\nfn f<T: Copy>(x: T) { helper = 2; }\nfn main() {}\n",
+            codes::E1008,
+        ),
+        (
+            "fn plain() { let c = Color::Purple; }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { let c = Color::Purple; }\nfn main() {}\n",
+            codes::E1019,
+        ),
+        (
+            "fn plain() { let c = Color::Red(); }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { let c = Color::Red(); }\nfn main() {}\n",
+            codes::E1017,
+        ),
+        (
+            "fn plain() { let c = Color::Red(1); }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { let c = Color::Red(1); }\nfn main() {}\n",
+            codes::E1017,
+        ),
+        (
+            "fn plain() { let c = Color::Green; }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { let c = Color::Green; }\nfn main() {}\n",
+            codes::E1017,
+        ),
+        (
+            "fn plain() { let c = Point::Red; }\nfn main() {}\n",
+            "fn f<T: Copy>(x: T) { let c = Point::Red; }\nfn main() {}\n",
+            codes::E1128,
+        ),
+    ];
+    for (plain_src, gen_src, want_code) in cases {
+        let plain_full = format!("{prelude}{plain_src}");
+        let gen_full = format!("{prelude}{gen_src}");
+        let d_plain = err_m2(&plain_full);
+        assert_eq!(
+            d_plain.code, want_code,
+            "plain control must produce {want_code} for {plain_src}: {d_plain:?}"
+        );
+        let d_gen = err_m2(&gen_full);
+        assert_eq!(
+            d_gen.code, want_code,
+            "uncalled template must produce {want_code} for {gen_src}: {d_gen:?}"
+        );
+    }
+
+    // Positive controls: mut locals reassigned, inner block local shadowing an
+    // outer local (allowed in M2), valid case constructors and payload patterns.
+    let ok = concat!(
+        "variant Color { Red, Green(Int), Blue }\n",
+        "fn f<T: Copy>(x: T) -> T {\n",
+        "    let mut n = 0;\n",
+        "    n = 1;\n",
+        "    { let n = 2; print(n); }\n",
+        "    let c = Color::Green(3);\n",
+        "    match c { Color::Red => { print(1); }, Color::Green(v) => { print(v); }, Color::Blue => { print(0); } }\n",
+        "    x\n",
+        "}\n",
+        "fn main() { print(f(true)); }\n",
+    );
+    ok_m2(ok);
+}
+
+#[test]
 fn hir_calls_use_function_id_boundary_not_name_strings() {
     let program = checked_m2(
         "fn add(a: Int, b: Int) -> Int { a + b }\nfn main() { print(add(2, 3)); print(add(4, 5)); }\n",
