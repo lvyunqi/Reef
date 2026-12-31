@@ -418,6 +418,28 @@ impl<'a> Specializer<'a> {
         // forbidding `T` in a condition. Previously `if id_g(t, missing)` or
         // `if t && missing` reported `E1137` before noticing `missing` (`E1001`),
         // hiding inner errors that a plain `t: Bool` function reports first.
+        let mut inner_cond = cond;
+        let mut wrapped = false;
+        while let ExprKind::Paren(next) = &inner_cond.kind {
+            wrapped = true;
+            inner_cond = next;
+        }
+        if let ExprKind::Print { kw_loc, args } = &inner_cond.kind {
+            self.check_print_args_bound(
+                super::expr::PrintSite {
+                    args,
+                    kw_loc: *kw_loc,
+                    ctx: Context::Condition,
+                    parenthesised: wrapped,
+                },
+                (env, return_ty, tp, loop_depth),
+            )?;
+            return Err(super::super::diagnostic::print_where_value_in(
+                *kw_loc,
+                Context::Condition,
+                wrapped,
+            ));
+        }
         self.check_expr_bound(cond, env, return_ty, tp, loop_depth, Context::Condition)?;
         if self.mentions(cond, env, return_ty, tp) {
             let label = if keyword == "if" {

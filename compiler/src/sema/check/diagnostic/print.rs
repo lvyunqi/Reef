@@ -21,6 +21,23 @@ pub(in crate::sema::check) fn print_argument_type(location: Location, ty: HType)
     )
 }
 
+/// Wraps a `print` argument error raised inside an `if`/`while` condition with
+/// the step that moves the `print` to a statement first. Shared verbatim by
+/// `Checker::condition` and template condition precheck (`check_cond_bound`).
+pub(in crate::sema::check) fn print_condition_arg_error(
+    diagnostic: Diagnostic,
+    wrapped: bool,
+) -> Diagnostic {
+    let move_first = if wrapped {
+        "remove the parentheses around the `print` and move the `print(...);` to a statement first"
+    } else {
+        "move the `print(...);` to a statement first"
+    };
+    diagnostic.append_then_help(&format!(
+        "{move_first} and write a `Bool` condition such as `0 < 1`"
+    ))
+}
+
 pub(in crate::sema::check) fn print_where_value_in(
     location: Location,
     context: Context,

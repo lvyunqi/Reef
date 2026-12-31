@@ -63,3 +63,7 @@ mod tests_mixed_param_matrix;
 #[cfg(test)]
 #[path = "tests/binary_sibling_parity.rs"]
 mod tests_binary_sibling_parity;
+
+#[cfg(test)]
+#[path = "tests/unary_print_matrix.rs"]
+mod tests_unary_print_matrix;

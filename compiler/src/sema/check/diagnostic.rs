@@ -21,7 +21,8 @@ pub(super) use branch::{
     non_bool_condition, type_mismatch, type_mismatch_in_main, type_mismatch_in_main_return,
 };
 pub(super) use print::{
-    print_argument_type, print_where_value, print_where_value_in, string_outside_print,
+    print_argument_type, print_condition_arg_error, print_where_value, print_where_value_in,
+    string_outside_print,
 };
 pub(super) use unit::{
     missing_value_at_name, missing_value_with_label, type_mismatch_in_unit_return,
