@@ -565,7 +565,9 @@ impl<'a> Specializer<'a> {
                 branches,
                 else_block,
             } => {
-                self.check_if_conditions(branches, env, return_ty, tp, loop_depth)?;
+                for (cond, _) in branches {
+                    self.check_cond_bound(cond, env, return_ty, tp, "if", loop_depth)?;
+                }
                 for (_, b) in branches {
                     self.check_body_bound(b, env, return_ty, tp, false, loop_depth)?;
                 }
