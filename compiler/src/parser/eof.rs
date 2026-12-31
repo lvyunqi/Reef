@@ -239,7 +239,8 @@ impl Parser<'_> {
             && !illegal_main
             && main_ok
             && !what.alternative
-            && named_is_innermost;
+            && named_is_innermost
+            && !self.unsafe_semicolon_after_value_block(open);
         let mut repair = AppendRepair::start(what, trusted);
         let parts = self.eof_closing_parts(owed, tail, illegal_main, &mut repair);
         let mut help = format!("{ordinary_suffix} at the end of the file");
@@ -253,6 +254,26 @@ impl Parser<'_> {
         }
         help.push('.');
         (help, repair.finish())
+    }
+
+    /// Under M2 a block-like `if`, `match` or `{ ... }` takes no trailing
+    /// semicolon (RFC 0007 REQ-001). When a statement's `;` is still open
+    /// below an open `{` block inside the expression (for example
+    /// `let x = if true {`), appending `};` closes the block into a value
+    /// position that requires an `else` and also appends an illegal `;`
+    /// after the block expression. Such completions stay prose-only.
+    fn unsafe_semicolon_after_value_block(&self, open: &[Closer]) -> bool {
+        if self.edition != Edition::M2 {
+            return false;
+        }
+        let Some(last_brace) = open.iter().rposition(|c| *c == Closer::Brace) else {
+            return false;
+        };
+        // A `;` owed below the innermost open `{` belongs to an outer
+        // `let`/assignment whose initializer is the block-like expression.
+        open[..last_brace]
+            .iter()
+            .any(|c| matches!(c, Closer::Semicolon | Closer::Stmt))
     }
 
     /// The closers still owed after the named closer and the accounted
@@ -394,6 +415,60 @@ impl Parser<'_> {
             ));
         }
         parts
+    }
+
+    /// Expects the `;` terminating a `let` or assignment statement after its
+    /// value expression `value` has parsed. Offers the mechanical `;` append
+    /// only when `value` is already a self-contained value at EOF; a bare type
+    /// name (`Point`), a string literal, or an `if` missing `else` needs a
+    /// value edit that an append cannot express (REQ-902).
+    pub(super) fn expect_statement_semicolon(
+        &mut self,
+        value: &Expr,
+        what: Expected,
+    ) -> Result<Location, Diagnostic> {
+        if self.peek().kind == TokenKind::Eof
+            && self.edition == Edition::M2
+            && !self.statement_value_complete_at_eof(value)
+        {
+            return Err(Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected a value before `;` at the end of file",
+                "the preceding expression does not produce a value that this statement can store or return.",
+                "give the statement a complete value expression (for example a constructor with its arguments or a complete `if` with `else`), then write `;` and close the block with `}`.".to_string(),
+            ));
+        }
+        self.expect(&TokenKind::Semicolon, what)
+    }
+
+    fn statement_value_complete_at_eof(&self, expr: &Expr) -> bool {
+        if missing_else_in_value_if(expr) {
+            return false;
+        }
+        let mut inner = expr;
+        while let ExprKind::Paren(next) = &inner.kind {
+            inner = next;
+        }
+        match &inner.kind {
+            ExprKind::Int(_) | ExprKind::Bool(_) => true,
+            ExprKind::Var { name, .. } => self.locals.get(name).is_some(),
+            ExprKind::Construct { .. } | ExprKind::Field { .. } => true,
+            ExprKind::If { else_block, .. } => else_block.is_some(),
+            ExprKind::Unary { .. } | ExprKind::Binary { .. } | ExprKind::Call { .. } => match self
+                .static_type(inner)
+            {
+                Some(ht) => ht != HType::Unit && !matches!(ht, HType::Variant(v) if v.is_result()),
+                None => false,
+            },
+            ExprKind::Str(_)
+            | ExprKind::Print { .. }
+            | ExprKind::Case { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Block(_)
+            | ExprKind::Propagate { .. }
+            | ExprKind::Paren(_) => false,
+        }
     }
 
     /// The declared return type's name and a sample value of that type, for
