@@ -9622,7 +9622,7 @@ fn repair_slices(source: &str, d: &Diagnostic) -> Vec<(String, String)> {
 fn call_result_step_names_actual_needed_and_found_types_for_non_scalar_types() {
     // Inner `E1001` inside a call argument triggers `append_help` -> `call_result_step`.
     // Returning a `Bool` function result into an `Int` parameter:
-    let d = err(
+    let d = err_m2(
         "fn b(x: Int) -> Bool { x == 0 }\nfn take(v: Int) {}\nfn main() { take(b(missing)); }\n",
     );
     assert_eq!(d.code, codes::E1001);
@@ -9633,7 +9633,7 @@ fn call_result_step_names_actual_needed_and_found_types_for_non_scalar_types() {
     );
 
     // A record-returning call placed inside an `Int` parameter position must not say the call returns `Bool`.
-    let d = err(
+    let d = err_m2(
         "record P { x: Int }\nfn make(x: Int) -> P { P(x: x) }\nfn take(v: Int) {}\nfn main() { take(make(missing)); }\n",
     );
     assert_eq!(d.code, codes::E1001);
@@ -9646,7 +9646,7 @@ fn call_result_step_names_actual_needed_and_found_types_for_non_scalar_types() {
     assert!(!d.help.contains("returns a `Bool`"), "{}", d.help);
 
     // A `Bool`-returning call placed inside a record-typed parameter position: help names the record type, not `Int`.
-    let d = err(
+    let d = err_m2(
         "record P { x: Int }\nfn flag(x: Int) -> Bool { true }\nfn take_p(p: P) {}\nfn main() { take_p(flag(missing)); }\n",
     );
     assert_eq!(d.code, codes::E1001);
@@ -9669,7 +9669,7 @@ fn call_result_step_names_actual_needed_and_found_types_for_non_scalar_types() {
 
     // An `Int`-returning call inside a `Bool` parameter position: `needed` is `Bool` and `result` is `Int`,
     // comparing its result (`== 0`) is a valid `Bool` edit.
-    let d = err(
+    let d = err_m2(
         "fn count(x: Int) -> Int { x }\nfn take_b(v: Bool) {}\nfn main() { take_b(count(missing)); }\n",
     );
     assert_eq!(d.code, codes::E1001);
