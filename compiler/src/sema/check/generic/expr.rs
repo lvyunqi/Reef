@@ -186,11 +186,7 @@ impl<'a> Specializer<'a> {
                 name,
                 name_loc,
             } => {
-                self.check_expr_bound(base, env, return_ty, tp, loop_depth, Context::Value)?;
-                if self.mentions(base, env, return_ty, tp) {
-                    return Err(bound_body_op(name_loc, "field access on `T`"));
-                }
-                self.check_concrete_field(base, name, name_loc, env, return_ty, tp)?;
+                self.check_field_bound(base, name, name_loc, (env, return_ty, tp, loop_depth))?;
             }
             ExprKind::Case { .. } => {
                 self.check_case_bound(expr, env, return_ty, tp, loop_depth, ctx)?;

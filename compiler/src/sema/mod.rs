@@ -69,5 +69,5 @@ mod tests_binary_sibling_parity;
 mod tests_unary_print_matrix;
 
 #[cfg(test)]
-#[path = "tests/shared_precheck_probe.rs"]
-mod tests_shared_precheck_probe;
+#[path = "tests/field_projection_parity.rs"]
+mod tests_field_projection_parity;

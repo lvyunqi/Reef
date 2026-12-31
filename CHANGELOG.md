@@ -9,6 +9,7 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 ## [Unreleased]
 
 ### Fixed
+- Template precheck now checks field projection bases (`base.name`) in `Context::Value` and resolves record, scalar, unit, variant and branch base types (including nested field projections) so unbridged template expressions report the same `E1119`/`E1117` errors as ordinary functions.
 - Shared `print_condition_arg_error` between `Checker::condition` and template condition precheck so invalid `print(...)` conditions report the move-to-statement repair step after inner argument errors on both paths.
 - Aligned generic template precheck binary operator checks on unbridged expressions with `Checker::check_binary`: share `name_wrong_sibling` help for non-equality operators and pass checked left-operand types into right comparison peer contexts.
 - Fixed template precheck reporting undefined variables inside call arguments with the wrong position/operator context (or extra enclosing-step help) due to an eager `UnknownScan` pre-pass that bypassed expression context propagation.
