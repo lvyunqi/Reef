@@ -82,7 +82,8 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    /// Checks one generic body against only the declared `Copy` bound.
+    /// Checks one generic body against only the declared `Copy` bound in a
+    /// fresh child scope pushed above `env`.
     pub(super) fn check_body_bound(
         &self,
         block: &ast::Block,
@@ -93,19 +94,37 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         let local = env.pushed();
+        self.check_body_bound_in_scope(&local, block, return_ty, tp, tail_mode, loop_depth)
+    }
+
+    /// Runs `check_body_bound` inside `local`, which must already be a freshly
+    /// created innermost scope for `block` (used by `match` arms, where the
+    /// pattern payload binding and the arm's top-level `let` statements share
+    /// one scope in `Checker::match_arm_body` — a second `pushed()` frame would
+    /// wrongly treat `Some(x) => { let x = ... }` as nested shadowing instead
+    /// of duplicate binding `E1009`).
+    pub(super) fn check_body_bound_in_scope(
+        &self,
+        local: &Env,
+        block: &ast::Block,
+        return_ty: Option<Type>,
+        tp: &str,
+        tail_mode: BlockTail,
+        loop_depth: usize,
+    ) -> Result<(), Diagnostic> {
         for stmt in &block.statements {
-            self.check_stmt_bound(stmt, &local, return_ty, tp, loop_depth)?;
+            self.check_stmt_bound(stmt, local, return_ty, tp, loop_depth)?;
         }
         if let Some(tail) = &block.tail {
             let tail_reaches = super::super::flow::body_summary(block, "").reaches_tail;
             if matches!(tail_mode, BlockTail::Function) && tail_reaches {
-                if self.bridge_return_or_tail(tail, &local, return_ty, tp, loop_depth, true)? {
-                    self.check_return_value_bound(tail, &local, return_ty, tp)?;
+                if self.bridge_return_or_tail(tail, local, return_ty, tp, loop_depth, true)? {
+                    self.check_return_value_bound(tail, local, return_ty, tp)?;
                     return Ok(());
                 }
             } else if (matches!(tail_mode, BlockTail::Discard) || !tail_reaches)
                 && self
-                    .bridge_block_discard_tail(tail, &local, return_ty, tp, loop_depth)?
+                    .bridge_block_discard_tail(tail, local, return_ty, tp, loop_depth)?
                     .is_some()
             {
                 return Ok(());
@@ -124,20 +143,19 @@ impl<'a> Specializer<'a> {
             };
             let spec = PosSpec::from_context(ctx, tail.location).with_opt_inner(opt_inner);
             if is_branch_expr(tail) {
-                self.check_branch_pos(tail, spec, &local, return_ty, tp, loop_depth)?;
+                self.check_branch_pos(tail, spec, local, return_ty, tp, loop_depth)?;
                 if matches!(tail_mode, BlockTail::Function) {
-                    self.check_return_value_bound(tail, &local, return_ty, tp)?;
+                    self.check_return_value_bound(tail, local, return_ty, tp)?;
                 }
                 return Ok(());
             }
             if ctx == Context::Discarded {
-                return self
-                    .check_discarded_tail_nonbranch(tail, &local, return_ty, tp, loop_depth);
+                return self.check_discarded_tail_nonbranch(tail, local, return_ty, tp, loop_depth);
             }
-            self.check_expr_bound_opt(tail, &local, return_ty, tp, loop_depth, (ctx, opt_inner))?;
+            self.check_expr_bound_opt(tail, local, return_ty, tp, loop_depth, (ctx, opt_inner))?;
             if matches!(tail_mode, BlockTail::Function) {
-                self.check_return_concrete_value(tail, &local, return_ty, tp, true)?;
-                self.check_return_value_bound(tail, &local, return_ty, tp)?;
+                self.check_return_concrete_value(tail, local, return_ty, tp, true)?;
+                self.check_return_value_bound(tail, local, return_ty, tp)?;
             }
         }
         Ok(())
