@@ -447,7 +447,7 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
         keyword: &str,
-    ) -> Result<Option<()>, Diagnostic> {
+    ) -> Result<Option<HType>, Diagnostic> {
         if !self.plain_expr_ok(cond, env, return_ty, tp) {
             return Ok(None);
         }
