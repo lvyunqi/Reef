@@ -142,7 +142,10 @@ Implementation boundary: generic templates go through a definition-site
 and structural `T` inference, then each reachable `(template, T)` instance is
 expanded into a concrete AST function and re-checked by the ordinary semantic
 checker (`sema/check.rs`), which produces the HIR with typed `FunctionId` call
-edges. All three `T`-inference consumers — expression typing
+edges. Symbolic `T` unification,
+`Copy`-substitution validation and shared call-argument inference live in
+`sema/check/generic/unify.rs`, and concrete AST instance expansion plus
+internal instance-name isolation live in `sema/check/generic/rewrite.rs`. All three `T`-inference consumers — expression typing
 (`infer_template_return_type`), template-definition call validation and AST
 instance rewriting — share one symbolic unifier (`Specializer::infer_template_call`),
 so caller-`T` arguments are unified symbolically rather than skipped or probed
@@ -165,7 +168,8 @@ branch-tail `Result` positions) share a single context model
 `let` initializers (`E1105`/`E1111`) and postfix `?` operand/enclosing/error-domain
 rules (`E1132`–`E1134`) are shared through `sema/check/generic/returns.rs`;
 `Result` constructor context (`E1135`) and concrete `Result` exit (`E1130`/`E1131`)
-rules are shared through `sema/check/generic/results.rs`;
+`Option` case context rules (`E1021`/`E1017`) are shared through
+`sema/check/generic/options.rs`; rules are shared through `sema/check/generic/results.rs`;
 `let` duplicate/parameter-shadowing (`E1009`), immutable or parameter assignment
 (`E1106`), non-variable targets/references and case-constructor path/payload-shape
 rules are shared through `sema/check/generic/bindings.rs` (templates track
