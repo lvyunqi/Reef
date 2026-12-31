@@ -9494,10 +9494,10 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
         for e in exprs {
             let body = body_tpl.replace("{E}", e);
             let plain_src = format!(
-                "{prelude}fn plain(flag: Bool, n: Int, p: Point) -> {ret_ty} { {body} }\nfn main() {}\n"
+                "{prelude}fn plain(flag: Bool, n: Int, p: Point) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n"
             );
             let gen_src = format!(
-                "{prelude}fn gen<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> {ret_ty} { {body} }\nfn main() {}\n"
+                "{prelude}fn gen<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n"
             );
             total += 1;
             let dp = checked_m2(&plain_src).err().map(|d| d.code);
