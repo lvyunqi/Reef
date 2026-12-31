@@ -601,8 +601,11 @@ impl<'a> Specializer<'a> {
             return Ok(false);
         }
         if return_ty.is_some_and(|rt| type_mentions_param(rt, tp)) {
+            // Grouping is transparent (REQ-011): `(Option::None)` in a
+            // `-> Option<T>` template must take the same non-bridge path as
+            // bare `Option::None` so its expected `T` element context is kept.
             if matches!(
-                expr.kind,
+                strip_parens(expr).kind,
                 ExprKind::Case { .. }
                     | ExprKind::If { .. }
                     | ExprKind::Match { .. }
@@ -638,7 +641,7 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
     ) -> Result<bool, Diagnostic> {
         if !self.plain_expr_ok(expr, env, return_ty, tp)
-            || matches!(expr.kind, ExprKind::Case { .. })
+            || matches!(strip_parens(expr).kind, ExprKind::Case { .. })
             || self.expr_has_result_case(expr)
         {
             return Ok(false);
@@ -744,4 +747,12 @@ impl<'a> Specializer<'a> {
             })
             .unwrap_or(HType::Unit)
     }
+}
+
+/// Strips outer grouping parentheses (`ExprKind::Paren`) transparently.
+fn strip_parens(mut expr: &Expr) -> &Expr {
+    while let ExprKind::Paren(inner) = &expr.kind {
+        expr = inner;
+    }
+    expr
 }

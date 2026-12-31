@@ -107,3 +107,7 @@ mod tests_let_init_typestate;
 #[cfg(test)]
 #[path = "tests/symbolic_unit_parity.rs"]
 mod tests_symbolic_unit_parity;
+
+#[cfg(test)]
+#[path = "tests/option_symbolic_shape.rs"]
+mod tests_option_symbolic_shape;

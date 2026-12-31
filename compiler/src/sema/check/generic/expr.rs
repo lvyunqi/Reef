@@ -721,7 +721,18 @@ impl<'a> Specializer<'a> {
         for (i, a) in args.iter().enumerate() {
             let pty = declared.params[i].ty;
             let param_ctx = self.call_arg_context(name, i, tp);
-            if let Err(d) = self.check_expr_bound(a, env, return_ty, tp, loop_depth, param_ctx) {
+            let param_opt_inner = match pty {
+                Type::Option(inner, _) => Some(*inner),
+                _ => None,
+            };
+            if let Err(d) = self.check_expr_bound_opt(
+                a,
+                env,
+                return_ty,
+                tp,
+                loop_depth,
+                (param_ctx, param_opt_inner),
+            ) {
                 // Only wrap with the call's outer position (`ctx`), not the
                 // argument's own `param_ctx`: `Checker::check_call` wraps
                 // errors raised inside `self.expected(arg, param_ty)` using

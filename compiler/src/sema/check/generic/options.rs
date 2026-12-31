@@ -93,7 +93,13 @@ impl<'a> Specializer<'a> {
                     let at = open_loc.unwrap_or(expr.location);
                     return Err(case_payload_shape(&at, ov, decl_case, true));
                 }
-                return Ok(None);
+                // Reached with `expected_option_inner == None`: the surrounding
+                // position expects bare `T`, not an `Option` container, so
+                // `Option::None` has no `Option` element context to infer from
+                // (`Option<T>`'s `Some` payload of type `T`, `let v: T`, etc.).
+                // Report `E1021` just like `Checker::option_none_layout` when
+                // no `Option` type is required by the position.
+                return Err(unresolved_option_type(&expr.location, "None"));
             }
             // Matches `Checker::option_none_layout`: without an expected
             // `Option<T>`, `None` cannot be resolved and reports `E1021` at
@@ -220,20 +226,33 @@ impl<'a> Specializer<'a> {
         {
             return Err(d);
         }
-        let mentions = self
-            .expr_type(v, env, return_ty, tp)
-            .is_some_and(|t| type_mentions_param(t, tp));
-        if mentions {
-            if !type_mentions_param(pty, tp) {
-                return Err(super::bound::bound_concrete_mismatch(&v.location, pty, tp));
+        let vt_opt = self.expr_type(v, env, return_ty, tp);
+        if type_mentions_param(pty, tp) {
+            // Structural agreement for `T` / `Option<T>` expectations: `T`,
+            // `Option<T>` and `Option<Option<T>>` are distinct shapes. Concrete
+            // non-`T` payloads such as `Option::Some(1)` in `-> Option<T>` (or
+            // `Option::None` in an `Option::Some` payload expecting bare `T`,
+            // handled above via `E1021`) do not satisfy arbitrary `T`.
+            // Diverging (`Never`) payloads yield `None` from `expr_type` and
+            // adapt to the expected `T`-dependent type.
+            if let Some(vt) = vt_opt
+                && !same_type(pty, vt)
+            {
+                return Err(super::bound::bound_concrete_mismatch(
+                    &v.location,
+                    pty,
+                    &vt.display(),
+                ));
             }
             return Ok(());
         }
-        if let Some(vt) = self.expr_type(v, env, return_ty, tp)
-            && !type_mentions_param(vt, tp)
-            && let Some(d) = self.ast_type_mismatch(v.location, pty, vt)
-        {
-            return Err(d);
+        if let Some(vt) = vt_opt {
+            if type_mentions_param(vt, tp) {
+                return Err(super::bound::bound_concrete_mismatch(&v.location, pty, tp));
+            }
+            if let Some(d) = self.ast_type_mismatch(v.location, pty, vt) {
+                return Err(d);
+            }
         }
         Ok(())
     }
