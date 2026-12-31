@@ -1,9 +1,7 @@
 {
   "file_line_threshold": 2000,
   "file_cap_min_lines": 1200,
-  "file_caps": {
-    "link.rs": 1229
-  },
+  "file_caps": {},
   "large_files": {},
   "allowed_long_functions": {}
 }
