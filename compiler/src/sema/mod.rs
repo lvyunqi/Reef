@@ -23,5 +23,8 @@ mod tests_generic_consistency;
 #[path = "tests/generic_matrix.rs"]
 mod tests_generic_matrix;
 #[cfg(test)]
+#[path = "tests/generic_non_t_matrix.rs"]
+mod tests_generic_non_t_matrix;
+#[cfg(test)]
 #[path = "tests/precheck_bridge.rs"]
 mod tests_precheck_bridge;
