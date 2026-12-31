@@ -14,5 +14,8 @@ pub(crate) use resource::verify_hir_program;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
+#[path = "tests/generic_consistency.rs"]
+mod tests_generic_consistency;
+#[cfg(test)]
 #[path = "tests/precheck_bridge.rs"]
 mod tests_precheck_bridge;

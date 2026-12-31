@@ -5,7 +5,6 @@
 //! generic templates so symbolic `T` consistency matches instantiation.
 
 use super::super::diagnostic::{loop_control_outside_loop, non_bool_condition};
-use super::super::flow::body_summary;
 use super::branch::{PosSpec, is_branch_expr};
 use super::*;
 
@@ -94,7 +93,7 @@ impl<'a> Specializer<'a> {
             self.check_stmt_bound(stmt, &mut local, return_ty, tp, loop_depth)?;
         }
         if let Some(tail) = &block.tail {
-            let tail_reaches = body_summary(block, "").reaches_tail;
+            let tail_reaches = super::super::flow::body_summary(block, "").reaches_tail;
             if matches!(tail_mode, BlockTail::Function) && tail_reaches {
                 if self.bridge_return_or_tail(tail, &local, return_ty, tp, loop_depth, true)? {
                     self.check_return_value_bound(tail, &local, return_ty, tp)?;
@@ -191,6 +190,12 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
+        if let Stmt::Let { name, name_loc, .. } = stmt {
+            // Shadowing is a name-scope rule independent of types: check it
+            // before any bridge delegation so `T`-typed parameters and locals
+            // cannot be hidden from the ordinary checker.
+            self.check_binding_shadowing(env, name, *name_loc)?;
+        }
         if let Some(let_ty) = self.bridge_stmt(stmt, env, return_ty, tp, loop_depth)? {
             if let Stmt::Let { name, mutable, .. } = stmt
                 && let Some(top) = env.last_mut()
@@ -278,7 +283,6 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        self.check_binding_shadowing(env, name, *name_loc)?;
         if let Some(want) = ty
             && self.bridge_let_init(name, init, *want, (env, return_ty, tp, loop_depth))?
         {
@@ -413,6 +417,16 @@ impl<'a> Specializer<'a> {
             return Err(d);
         }
         if type_mentions_param(target, tp) && !self.mentions(value, env, return_ty, tp) {
+            // `Option::None` (or `Option::Some` of a context-dependent value)
+            // whose inner type is not independently known takes its element
+            // type from the target `Option<...>`; never substitute `Int` for an
+            // unknown type here. Shape rules already ran in `check_expr_bound`,
+            // and every monomorphized instance re-checks the assignment.
+            if matches!(target, Type::Option(..))
+                && self.expr_type(value, env, return_ty, tp).is_none()
+            {
+                return Ok(());
+            }
             let vt = self
                 .expr_type(value, env, return_ty, tp)
                 .unwrap_or(Type::Int);

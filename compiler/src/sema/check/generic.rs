@@ -565,7 +565,7 @@ impl<'a> Specializer<'a> {
                     f.type_param.is_none() && f.name == name.as_str() && f.return_type.is_none()
                 })
             }
-            ExprKind::Block(b) if b.tail.is_none() => true,
+            ExprKind::Block(b) if b.tail.is_none() => super::block_completes(b),
             _ => false,
         }
     }

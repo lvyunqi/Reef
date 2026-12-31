@@ -2,10 +2,13 @@
 //!
 //! A position or expression is delegated to `PlainBridge` only when its
 //! evaluation never depends on the symbolic `T` (no reference to a local whose
-//! written/inferred type mentions `T`, and no call to a generic template) and
-//! its position's expected type is not `Context::SymbolicParam`. Everything
-//! else stays on the symbolic `Copy`-bound precheck path and is checked by the
-//! ordinary checker again after monomorphization.
+//! written/inferred type mentions `T`, and no call to a generic template).
+//! Symbolic bindings remain visible in the bridge's scopes with a placeholder
+//! layout solely to preserve parameter identity and shadowing rules (`E1009`);
+//! plain-safe expressions never read them. Outer type expectations that involve
+//! `T` (`Context::SymbolicParam`) never impose an `Int` placeholder on the
+//! expression's own type — `T` agreement is checked symbolically or after
+//! monomorphization.
 
 use super::super::checker::plain_bridge::{BridgeContext, BridgeLocal, PlainBridge};
 use super::*;
@@ -17,6 +20,20 @@ impl<'a> Specializer<'a> {
             let mut map = HashMap::new();
             for (name, b) in scope {
                 if type_mentions_param(b.ty, tp) {
+                    // Keep symbolic bindings in the bridge's scope stack with
+                    // their real `parameter`/`mutable` flags so `let` shadowing
+                    // (`E1009`/`E1004`) and binding existence see the same names
+                    // as the symbolic environment. Plain-safe expressions never
+                    // read their values, so the placeholder `Int` layout never
+                    // participates in a type verdict.
+                    map.insert(
+                        name.clone(),
+                        BridgeLocal {
+                            ty: HType::Int,
+                            mutable: b.mutable,
+                            parameter: b.parameter,
+                        },
+                    );
                     continue;
                 }
                 let rt = resolve_type_pos(b.ty, self.records, self.functions, Edition::M2, false);
@@ -74,12 +91,17 @@ impl<'a> Specializer<'a> {
             Some(_) => HType::Int,
         };
         let local_scopes = self.bridge_local_scopes(env, tp);
+        let summary = self
+            .current_template_body
+            .borrow()
+            .unwrap_or_else(|| super::super::flow::body_summary(&function.body, &function.name));
         let ctx = BridgeContext {
             program: self.program,
             names: self.functions,
             records: self.records,
             function,
             return_type,
+            body_summary: summary,
         };
         Some(PlainBridge::new(ctx, &local_scopes, loop_depth))
     }
@@ -252,17 +274,7 @@ impl<'a> Specializer<'a> {
             return Ok(None);
         }
         if matches!(ctx, Context::SymbolicParam(_)) {
-            if matches!(expr.kind, ExprKind::Case { .. }) {
-                return Ok(None);
-            }
-            let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
-                return Ok(None);
-            };
-            if matches!(ctx, Context::SymbolicParam(rm) if rm == ResultUse::Discard) {
-                bridge.infer_with_use(expr, ctx, ResultUse::Discard, expr.location)?;
-            } else {
-                bridge.expected(expr, HType::Int)?;
-            }
+            self.bridge_symbolic_value(expr, env, return_ty, tp, loop_depth)?;
             return Ok(None);
         }
         let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
@@ -406,17 +418,10 @@ impl<'a> Specializer<'a> {
             let Some(idx) = self.current_template_idx.get() else {
                 return Ok(false);
             };
-            let local_scopes = self.bridge_local_scopes(env, tp);
-            let ctx = BridgeContext {
-                program: self.program,
-                names: self.functions,
-                records: self.records,
-                function: &self.program.functions[idx],
-                return_type: HType::Int,
-            };
-            let mut bridge = PlainBridge::new(ctx, &local_scopes, loop_depth);
-            bridge.expected(expr, HType::Int)?;
-            return Ok(true);
+            if self.bridge_symbolic_value(expr, env, return_ty, tp, loop_depth)? {
+                return Ok(true);
+            }
+            return Ok(false);
         }
         let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
             return Ok(false);
@@ -429,6 +434,50 @@ impl<'a> Specializer<'a> {
         }
         Ok(true)
     }
+    /// Checks inner concrete errors of a non-`T` expression in a symbolic
+    /// `T` position without imposing an `Int` placeholder on its type. Unit
+    /// values are always rejected (`E1105`); other concrete values (`Bool`,
+    /// records, variants, nested generic calls) pass inner validation and are
+    /// compared symbolically with `T` by `check_return_value_bound` (returns
+    /// `true` so the caller runs that check) or by instantiation.
+    fn bridge_symbolic_value(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<bool, Diagnostic> {
+        if !self.expr_plain_ok(expr, env, return_ty, tp)
+            || matches!(expr.kind, ExprKind::Case { .. })
+            || self.expr_has_result_case(expr)
+        {
+            return Ok(false);
+        }
+        let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
+            return Ok(false);
+        };
+        let checked =
+            bridge.infer_with_use(expr, Context::Value, ResultUse::Consume, expr.location)?;
+        if checked == HType::Unit
+            || self.tail_concrete_htype(expr, env, return_ty, tp) == Some(HType::Unit)
+        {
+            return Err(super::super::diagnostic::unit_where_value(expr.location));
+        }
+        Ok(true)
+    }
+
+    fn expr_has_result_case(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Case { qualifier, .. } => qualifier.as_deref() == Some("Result"),
+            ExprKind::Paren(inner) | ExprKind::Unary { operand: inner, .. } => {
+                self.expr_has_result_case(inner)
+            }
+            ExprKind::Propagate { operand, .. } => self.expr_has_result_case(operand),
+            _ => false,
+        }
+    }
+
     pub(super) fn bridge_block_discard_tail(
         &self,
         tail: &Expr,

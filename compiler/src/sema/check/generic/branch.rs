@@ -305,6 +305,7 @@ impl<'a> Specializer<'a> {
             env: &tail_env,
             ..site
         };
+        self.check_branch_tail_not_symbolic(tail, tail_expected, &tail_env, spec.ctx, site)?;
         let ht = self.walk_tail(tail, tail_spec, tail_expected, tail_site)?;
         if ht == Some(HType::Unit) {
             return Err(block_unit_value(tail.location, tail_expected));
@@ -557,6 +558,7 @@ impl<'a> Specializer<'a> {
             Some(exp) => (spec.forwarding_tail(exp), Some(exp)),
             None => (spec.untyped_tail(), None),
         };
+        self.check_branch_tail_not_symbolic(tail, tail_expected, &local, spec.ctx, &branch_site)?;
         let ht = self.walk_tail(tail, tail_spec, tail_expected, branch_site)?;
         if is_match {
             if let Some(ht_val) = ht {
@@ -593,6 +595,86 @@ impl<'a> Specializer<'a> {
             join.current = Some(ht);
         }
         Ok(())
+    }
+
+    /// Preserves symbolic `T` types through branch joins until they are
+    /// checked against the position's expectation: a completing branch tail
+    /// whose type involves `T` cannot satisfy a concrete expected type
+    /// (`E1137`), and is never replaced by `tail_expected` or `fallback_ht`
+    /// merely because its concrete `HType` is not yet known. Diverging
+    /// branches never reach here, matching the ordinary checker's join.
+    fn check_branch_tail_not_symbolic(
+        &self,
+        tail: &Expr,
+        tail_expected: Option<HType>,
+        tail_env: &Env,
+        pos_ctx: Context,
+        site: &BranchSite<'_>,
+    ) -> Result<(), Diagnostic> {
+        if tail_expected.is_none() || matches!(pos_ctx, Context::SymbolicParam(_)) {
+            return Ok(());
+        }
+        if let Some(vt) = self.tail_symbolic_type(tail, tail_env, site, 0)
+            && let Some(exp) = tail_expected
+        {
+            let expected_ty = htype_to_type(exp, tail.location);
+            return Err(bound_concrete_mismatch(
+                &tail.location,
+                expected_ty,
+                &vt.display(),
+            ));
+        }
+        Ok(())
+    }
+
+    /// Symbolic AST type of a branch tail when its value depends on `T`.
+    /// Follows nested blocks and `Paren` directly, and falls back to
+    /// `expr_type` (which already walks `if`/`match` arm environments) so
+    /// pattern bindings of type `T` are visible.
+    fn tail_symbolic_type(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        site: &BranchSite<'_>,
+        depth: usize,
+    ) -> Option<Type> {
+        if depth > 32 || site.tp.is_empty() {
+            return None;
+        }
+        if let ExprKind::Paren(inner) = &expr.kind {
+            return self.tail_symbolic_type(inner, env, site, depth + 1);
+        }
+        if let ExprKind::Block(b) = &expr.kind {
+            if !block_completes(b) {
+                return None;
+            }
+            let mut local = env.clone();
+            local.push(HashMap::new());
+            for stmt in &b.statements {
+                if let Stmt::Let {
+                    name,
+                    ty,
+                    init,
+                    mutable,
+                    ..
+                } = stmt
+                    && let Some(t) =
+                        ty.or_else(|| self.expr_type(init, &local, site.return_ty, site.tp))
+                    && let Some(top) = local.last_mut()
+                {
+                    top.insert(name.clone(), BindingInfo::local(t, *mutable));
+                }
+            }
+            return b.tail.as_ref().and_then(|t| {
+                self.tail_symbolic_type(t, &local, site, depth + 1)
+                    .or_else(|| {
+                        self.expr_type(t, &local, site.return_ty, site.tp)
+                            .filter(|ty| type_mentions_param(*ty, site.tp))
+                    })
+            });
+        }
+        self.expr_type(expr, env, site.return_ty, site.tp)
+            .filter(|t| type_mentions_param(*t, site.tp))
     }
 
     fn walk_tail(

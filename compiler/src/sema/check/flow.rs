@@ -455,27 +455,41 @@ pub(super) fn expr_completes(expr: &ast::Expr) -> bool {
     expr_flow(expr).next
 }
 
-/// Flow facts of an `if` chain: it falls through when the `else` is missing
-/// or some branch body falls through, and a `break` or `continue` in any
-/// branch body or condition propagates to the enclosing loop.
+/// Flow facts of an `if` chain in evaluation order: a branch body and the
+/// rest of the chain are reached only when every preceding condition completes
+/// normally. When a condition never completes normally (for example
+/// `{ return 7; }`), neither its body nor later branches or `else` can run.
+/// `break` and `continue` propagate only from paths that can execute.
 fn if_flow(branches: &[(ast::Expr, ast::Block)], else_block: Option<&ast::Block>) -> Flow {
-    let mut next = else_block.is_none();
+    let mut next = false;
     let mut breaks_loop = false;
     let mut continues_loop = false;
+    let mut chain_reachable = true;
     for (cond, body) in branches {
+        if !chain_reachable {
+            break;
+        }
         let cond_flow = expr_flow(cond);
         breaks_loop |= cond_flow.breaks_loop;
         continues_loop |= cond_flow.continues_loop;
+        if !cond_flow.next {
+            chain_reachable = false;
+            break;
+        }
         let flow = block_flow_with(body, true);
         next |= flow.next;
         breaks_loop |= flow.breaks_loop;
         continues_loop |= flow.continues_loop;
     }
-    if let Some(body) = else_block {
-        let flow = block_flow_with(body, true);
-        next |= flow.next;
-        breaks_loop |= flow.breaks_loop;
-        continues_loop |= flow.continues_loop;
+    if chain_reachable {
+        if let Some(body) = else_block {
+            let flow = block_flow_with(body, true);
+            next |= flow.next;
+            breaks_loop |= flow.breaks_loop;
+            continues_loop |= flow.continues_loop;
+        } else {
+            next = true;
+        }
     }
     Flow {
         next,

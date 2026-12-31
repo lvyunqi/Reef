@@ -26,6 +26,8 @@ pub(in crate::sema::check) struct BridgeContext<'a> {
     pub(in crate::sema::check) records: &'a RecordTable,
     pub(in crate::sema::check) function: &'a ast::Function,
     pub(in crate::sema::check) return_type: HType,
+    /// Precomputed summary of `function.body` (owned by the template pass).
+    pub(in crate::sema::check) body_summary: BodySummary,
 }
 
 pub(in crate::sema::check) struct PlainBridge<'a> {
@@ -38,9 +40,8 @@ impl<'a> PlainBridge<'a> {
         local_scopes: &[HashMap<String, BridgeLocal>],
         loop_depth: usize,
     ) -> Self {
-        let summary = body_summary(&ctx.function.body, &ctx.function.name);
         let body_cell = std::cell::OnceCell::new();
-        let _ = body_cell.set(summary);
+        let _ = body_cell.set(ctx.body_summary);
         let mut scopes: Vec<HashMap<String, Binding>> = Vec::new();
         let mut next_slot = 0u32;
         for scope in local_scopes {

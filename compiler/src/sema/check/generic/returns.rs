@@ -42,7 +42,10 @@ impl<'a> Specializer<'a> {
         if rt_ht == HType::Unit {
             return Ok(());
         }
-        let summary = body_summary(&f.body, &f.name);
+        let summary = self
+            .current_template_body
+            .borrow()
+            .unwrap_or_else(|| body_summary(&f.body, &f.name));
         if summary.completes && f.body.tail.is_none() {
             return Err(missing_value_at_name(&f.name_loc, &f.name, rt_ht));
         }
