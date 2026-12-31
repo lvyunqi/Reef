@@ -216,8 +216,9 @@ fn unbridged_unit_field_base_reports_e1119_at_field_name() {
         "{COMMON}{GEN_DECLS}fn probe<T: Copy>(t: T) -> Int {{\n    let a = gu(1).x;\n    0\n}}\nfn main() {{}}\n"
     );
     let d = check_m2(&source).expect_err("unit base field must fail");
-    let expected_line = (source.lines().position(|l| l.contains("gu(1).x")).unwrap() + 1) as u64;
-    let line_text = source.lines().nth(expected_line - 1).unwrap();
+    let expected_idx = source.lines().position(|l| l.contains("gu(1).x")).unwrap();
+    let expected_line = (expected_idx + 1) as u64;
+    let line_text = source.lines().nth(expected_idx).unwrap();
     let expected_col = (line_text.find("x;").unwrap() + 1) as u64;
     assert_eq!(d.code, "E1119");
     assert_eq!(d.location.line, expected_line);
