@@ -17,20 +17,6 @@ fn check_m2(source: &str) -> Result<(), Diagnostic> {
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
-fn repairs_of(source: &str, d: &Diagnostic) -> Vec<String> {
-    d.repairs()
-        .iter()
-        .map(|r| match r {
-            RepairAction::Replace { start, end, text } => {
-                format!("replace({}:{})={text}", start, end)
-                    .replace(&start.to_string(), "s")
-                    .replace(&end.to_string(), "e")
-            }
-            RepairAction::Append { text } => format!("append:{text}"),
-        })
-        .collect()
-}
-
 // Simpler offset-independent repair comparison (only text matters for exact text diff)
 fn repair_texts(d: &Diagnostic) -> Vec<String> {
     d.repairs()
@@ -96,7 +82,8 @@ fn diff_one(prelude: &str, wrap: &str, frag: &str) -> Option<String> {
     }
 }
 
-const PRELUDE: &str = "record Point { x: Int, y: Int }\nrecord Wrap { inner: Point, ok: Bool }\nvariant Color { Red, Green(Int) }\nvariant ErrKind { Bad, Worse }\nfn u() {}\nfn one() -> Int { 1 }\nfn flag_fn() -> Bool { true }\nfn take_int(x: Int) -> Int { x }\nfn take_bool(b: Bool) -> Bool { b }\nfn take_pt(p: Point) -> Int { p.x }\nfn take_pair(a: Int, b: Bool) -> Int { a }\nfn id_g<U: Copy>(v: U) -> U { v }\nfn parse_res(b: Bool) -> Result<Int, ErrKind> {\n    if b { Result::Ok(5) } else { Result::Err(ErrKind::Bad) }\n}\n";
+const PRELUDE: &str = "record Point { x: Int, y: Int }\nrecord Wrap { inner: Point, ok: Bool }\nvariant Color { Red, Green(Int) }\nvariant ErrKind { Bad, Worse }\nfn u() {}\nfn one() -> Int { 1 }\nfn flag_fn() -> Bool { true }\nfn take_int(x: Int) -> Int { x }\nfn take_bool(b: Bool) -> Bool { b }\nfn take_pt(p: Point) -> Int { p.x }\nfn take_pair(a: Int, b: Bool) -> Int { a }\nfn id_g<U: Copy>(v: U) -> U { v }\nfn opt_none() -> Option<Int> { Option::None }
+fn parse_res(b: Bool) -> Result<Int, ErrKind> {\n    if b { Result::Ok(5) } else { Result::Err(ErrKind::Bad) }\n}\n";
 
 #[test]
 fn non_t_fragments_in_t_outer_scopes_match_plain_checker() {
@@ -277,7 +264,6 @@ fn non_t_fragments_in_t_outer_scopes_match_plain_checker() {
             }
         }
     }
-    let _ = repairs_of;
     panic!(
         "PROBE620 total={total} mismatches={} (first 80 shown):\n{}",
         failures.len(),
@@ -288,10 +274,4 @@ fn non_t_fragments_in_t_outer_scopes_match_plain_checker() {
             .collect::<Vec<_>>()
             .join("\n")
     );
-}
-
-// Helper referenced in a fragment; declare via prelude extension inside test if needed.
-#[allow(dead_code)]
-fn unused_guard() -> &'static str {
-    "fn opt_none() -> Option<Int> { Option::None }\n"
 }
