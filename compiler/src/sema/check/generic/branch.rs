@@ -356,6 +356,20 @@ impl<'a> Specializer<'a> {
         }
     }
 
+    /// Checks a block in a `discard_block` position (block statement, loop
+    /// body, or statement branch): statements via `check_body_bound`, and a
+    /// completing tail as an implicitly discarded value.
+    pub(super) fn check_discard_block(
+        &self,
+        block: &ast::Block,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<(), Diagnostic> {
+        self.check_discard_block_bound(block, bscope(env, return_ty, tp, loop_depth))
+    }
+
     fn check_discard_block_bound(
         &self,
         block: &ast::Block,
@@ -379,6 +393,17 @@ impl<'a> Specializer<'a> {
     }
 
     fn check_tail_discarded(&self, tail: &Expr, scope: BranchScope<'_>) -> Result<(), Diagnostic> {
+        if let ExprKind::Paren(inner) = &tail.kind {
+            self.check_tail_discarded(inner, scope)?;
+            return Ok(());
+        }
+        if matches!(
+            tail.kind,
+            ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_)
+        ) {
+            self.check_branch_in_pos(tail, BranchPos::Discard, scope)?;
+            return Ok(());
+        }
         if let Some(ht) = self.non_branch_htype(tail, scope)
             && ht != HType::Unit
         {

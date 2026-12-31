@@ -96,8 +96,6 @@ impl<'a> Specializer<'a> {
             if check_tail {
                 self.check_return_value_bound(tail, &local, return_ty, tp)?;
                 self.check_function_tail_branches(tail, &local, return_ty, tp, loop_depth)?;
-            } else {
-                self.check_discard_value_branches(tail, false, &local, return_ty, tp, loop_depth)?;
             }
         }
         Ok(())
@@ -138,13 +136,13 @@ impl<'a> Specializer<'a> {
             }
             Stmt::While { cond, body } => {
                 self.check_cond_bound(cond, env, return_ty, tp, "while", loop_depth)?;
-                self.check_body_bound(body, env, return_ty, tp, false, loop_depth + 1)?;
+                self.check_discard_block(body, env, return_ty, tp, loop_depth + 1)?;
             }
             Stmt::Loop { body } => {
-                self.check_body_bound(body, env, return_ty, tp, false, loop_depth + 1)?;
+                self.check_discard_block(body, env, return_ty, tp, loop_depth + 1)?;
             }
             Stmt::Block(body) => {
-                self.check_body_bound(body, env, return_ty, tp, false, loop_depth)?;
+                self.check_discard_block(body, env, return_ty, tp, loop_depth)?;
             }
             Stmt::Return { value, .. } => {
                 self.check_return_bound(value.as_ref(), env, return_ty, tp, loop_depth)?;
