@@ -40,22 +40,22 @@ fn assert_match_parity(label: &str, arms_block: &str) {
 fn let_shadowing_arm_pattern_binding_in_same_block_is_e1009() {
     assert_match_parity(
         "Some(v) same-block let v",
-        "match opt { Option::Some(v) => { let v = 1; print(v); } Option::None => { print(0); } }",
+        "match opt { Option::Some(v) => { let v = 1; print(v); }, Option::None => { print(0); } }",
     );
     assert_match_parity(
         "Some(v) same-block let mut v",
-        "match opt { Option::Some(v) => { let mut v = 1; print(v); } Option::None => { print(0); } }",
+        "match opt { Option::Some(v) => { let mut v = 1; print(v); }, Option::None => { print(0); } }",
     );
     assert_match_parity(
         "Color::Green(v) same-block let v",
-        "match c { Color::Red => { print(0); } Color::Green(v) => { let v = 2; print(v); } Color::Blue(v) => { print(v); } }",
+        "match c { Color::Red => { print(0); }, Color::Green(v) => { let v = 2; print(v); }, Color::Blue(v) => { print(v); } }",
     );
 
     let plain_src = format!(
-        "{PRELUDE}\nfn probe(opt: Option<Int>, n: Int) -> Int {{\n    match opt {{ Option::Some(v) => {{ let v = 1; v }} Option::None => {{ 0 }} }}\n}}\nfn main() {{}}\n"
+        "{PRELUDE}\nfn probe(opt: Option<Int>, n: Int) -> Int {{\n    match opt {{ Option::Some(v) => {{ let v = 1; v }}, Option::None => {{ 0 }} }}\n}}\nfn main() {{}}\n"
     );
     let gen_src = format!(
-        "{PRELUDE}\nfn probe<T: Copy>(opt: Option<Int>, t: T) -> T {{\n    match opt {{ Option::Some(v) => {{ let v = t; v }} Option::None => {{ t }} }}\n}}\nfn main() {{}}\n"
+        "{PRELUDE}\nfn probe<T: Copy>(opt: Option<Int>, t: T) -> T {{\n    match opt {{ Option::Some(v) => {{ let v = t; v }}, Option::None => {{ t }} }}\n}}\nfn main() {{}}\n"
     );
     let dp = check_m2(&plain_src).expect_err("plain same-block let v must fail");
     let dg = check_m2(&gen_src).expect_err("template same-block let v must fail");
@@ -67,11 +67,11 @@ fn let_shadowing_arm_pattern_binding_in_same_block_is_e1009() {
 fn nested_block_shadowing_pattern_binding_remains_legal() {
     assert_match_parity(
         "nested block shadow v",
-        "match opt { Option::Some(v) => { { let v = 5; print(v); } print(v); } Option::None => { print(0); } }",
+        "match opt { Option::Some(v) => { { let v = 5; print(v); } print(v); }, Option::None => { print(0); } }",
     );
     assert_match_parity(
         "pattern binding named n like outer param",
-        "match opt { Option::Some(n) => { print(n); } Option::None => { print(0); } }",
+        "match opt { Option::Some(n) => { print(n); }, Option::None => { print(0); } }",
     );
 }
 
@@ -79,7 +79,7 @@ fn nested_block_shadowing_pattern_binding_remains_legal() {
 fn assign_to_immutable_pattern_binding_reports_e1106() {
     assert_match_parity(
         "assign to Some(v) binding",
-        "match opt { Option::Some(v) => { v = 2; } Option::None => { print(0); } }",
+        "match opt { Option::Some(v) => { v = 2; }, Option::None => { print(0); } }",
     );
 }
 
@@ -87,7 +87,7 @@ fn assign_to_immutable_pattern_binding_reports_e1106() {
 fn arm_pattern_let_shadowing_outer_param_after_pattern_binding() {
     assert_match_parity(
         "let n in Some(n) arm",
-        "match opt { Option::Some(n) => { let n = 1; print(n); } Option::None => { print(0); } }",
+        "match opt { Option::Some(n) => { let n = 1; print(n); }, Option::None => { print(0); } }",
     );
 }
 
