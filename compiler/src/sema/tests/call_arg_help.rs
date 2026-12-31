@@ -81,7 +81,7 @@ fn undefined_arg_in_plain_call_inside_template_has_outer_step() {
 
 #[test]
 fn symbolic_param_call_arg_does_not_fake_int_sample_or_return_type() {
-    let src = "fn probe<T: Copy>(t: T) -> T {\n    let x = id_g(u);\n    t\n}\nfn main() {}\n";
+    let src = "fn id_g<U: Copy>(v: U) -> U { v }\nfn u() {}\nfn probe<T: Copy>(t: T) -> T {\n    let x = id_g(u);\n    t\n}\nfn main() {}\n";
     let dg = check_m2(src).expect_err("u passed to id_g must fail");
     assert_eq!(dg.code, codes::E1008, "{dg:?}");
     assert!(
