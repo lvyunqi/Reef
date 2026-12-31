@@ -628,23 +628,6 @@ impl Checker<'_> {
         wanted: HType,
         sibling: Option<HType>,
     ) {
-        let Some(sibling) = sibling else {
-            return;
-        };
-        if sibling == wanted || sibling == HType::Unit {
-            return;
-        }
-        if diagnostic.sibling_operand {
-            return;
-        }
-        let replacement = match wanted {
-            HType::Int => "an `Int` expression",
-            HType::Bool => "a `Bool` expression such as `0 < 1`",
-            HType::Unit | HType::Record(_) | HType::Variant(_) => return,
-        };
-        diagnostic.push_help(&format!(
-            "replace the other operand of the enclosing operator with {replacement}"
-        ));
-        diagnostic.sibling_operand = true;
+        super::operand_context::name_wrong_sibling(diagnostic, wanted, sibling);
     }
 }

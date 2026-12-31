@@ -254,6 +254,23 @@ impl<'a> PlainBridge<'a> {
         self.checker.fresh_local_name(name)
     }
 
+    /// Read-only `Checker::probe_type` in the given context, never reading a
+    /// `placeholder_ty` binding as a real layout (`probe_type` uses
+    /// `known_type()`, which is `None` for placeholders). Used by template
+    /// binary precheck to compute peer operand types identically to
+    /// `Checker::check_binary`.
+    pub(in crate::sema::check) fn probe_type_in(
+        &mut self,
+        expr: &ast::Expr,
+        context: Context,
+    ) -> Option<HType> {
+        let saved = self.checker.context;
+        self.checker.context = context;
+        let out = self.checker.probe_type(expr);
+        self.checker.context = saved;
+        out
+    }
+
     pub(in crate::sema::check) fn statement(
         &mut self,
         stmt: &ast::Stmt,
