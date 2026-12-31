@@ -61,14 +61,6 @@ impl ScopeFrame {
         self.log.borrow()
     }
 
-    pub(super) fn from_pairs<I: IntoIterator<Item = (String, BindingInfo)>>(pairs: I) -> Rc<Self> {
-        let frame = Self::new();
-        for (name, info) in pairs {
-            frame.insert(name, info);
-        }
-        frame
-    }
-
     pub(super) fn with_binding(binding: Option<(String, ast::Type)>) -> Rc<Self> {
         let frame = Self::new();
         if let Some((name, ty)) = binding {
@@ -91,10 +83,6 @@ impl Env {
 
     pub(super) fn last(&self) -> Option<&Rc<ScopeFrame>> {
         self.frames.last()
-    }
-
-    pub(super) fn from_frames(frames: Vec<Rc<ScopeFrame>>) -> Self {
-        Self { frames }
     }
 
     /// Returns an environment with one fresh innermost scope appended.
