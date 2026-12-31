@@ -276,7 +276,7 @@ fn unit_operand_cut_help(
                         operand_article(ty),
                         operand_article(ty)
                     ),
-                    step.clause(),
+                    step,
                 ),
                 true,
             )
@@ -289,7 +289,7 @@ fn unit_operand_cut_help(
                     other.name(),
                     operand_article(ty)
                 ),
-                step.clause(),
+                step,
             ),
             true,
         ),
@@ -301,7 +301,7 @@ fn unit_operand_cut_help(
                     other.name(),
                     operand_article(own)
                 ),
-                step.clause(),
+                step,
             ),
             true,
         ),
@@ -311,7 +311,7 @@ fn unit_operand_cut_help(
                     "call the function as a separate statement first, then use {} here",
                     operand_article(ty)
                 ),
-                step.clause(),
+                step,
             ),
             false,
         ),
@@ -326,7 +326,7 @@ fn unit_operand_cut_help(
                     &format!(
                         "call the function as a separate statement first, {unwrap}call the `()` operand as a statement too, then compare two values of the same type, either `Int` or `Bool`"
                     ),
-                    step.clause(),
+                    step,
                 ),
                 false,
             )
@@ -337,14 +337,14 @@ fn unit_operand_cut_help(
                     "call the function as a separate statement first, then use {} here",
                     operand_article(ty)
                 ),
-                step.clause(),
+                step,
             ),
             false,
         ),
         (None, None) => (
             and_step(
                 "call the function as a separate statement first, then use a value here",
-                step.clause(),
+                step,
             ),
             false,
         ),
@@ -723,7 +723,7 @@ fn print_operand_cut_help(
                         operand_article(ty),
                         operand_article(ty)
                     ),
-                    step.clause(),
+                    step,
                 ),
                 true,
             )
@@ -736,7 +736,7 @@ fn print_operand_cut_help(
                     other.name(),
                     operand_article(ty)
                 ),
-                step.clause(),
+                step,
             ),
             true,
         ),
@@ -746,7 +746,7 @@ fn print_operand_cut_help(
                     "{statement}, then use {} as the operand instead",
                     operand_article(ty)
                 ),
-                step.clause(),
+                step,
             ),
             false,
         ),
@@ -761,7 +761,7 @@ fn print_operand_cut_help(
                     &format!(
                         "{statement}, {unwrap}call the unit function as a statement too, then compare two values of the same type, either `Int` or `Bool`"
                     ),
-                    step.clause(),
+                    step,
                 ),
                 false,
             )
@@ -776,7 +776,7 @@ fn print_operand_cut_help(
                         "{statement}, then use {} as the operand instead",
                         operand_article(replacement)
                     ),
-                    step.clause(),
+                    step,
                 ),
                 false,
             )
@@ -784,7 +784,7 @@ fn print_operand_cut_help(
         (None, None) => (
             and_step(
                 &format!("{statement}, then use a comparable expression as the operand instead"),
-                step.clause(),
+                step,
             ),
             false,
         ),

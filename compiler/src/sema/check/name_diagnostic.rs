@@ -812,7 +812,7 @@ fn wrong_argument_wanted_help(cut: &WrongArgCut<'_>, wanted: HType) -> (String, 
                         ty.name(),
                         operand_article(repaired)
                     ),
-                    step.clause(),
+                    step,
                 ),
                 true,
             );
@@ -833,7 +833,7 @@ fn wrong_argument_wanted_help(cut: &WrongArgCut<'_>, wanted: HType) -> (String, 
                         type_article(wanted),
                         operand_article(repaired)
                     ),
-                    step.clause(),
+                    step,
                 ),
                 true,
             );
@@ -844,7 +844,7 @@ fn wrong_argument_wanted_help(cut: &WrongArgCut<'_>, wanted: HType) -> (String, 
                     "{call} and use its `{}` result as the operand",
                     wanted.name()
                 ),
-                step.clause(),
+                step,
             ),
             false,
         );
@@ -856,7 +856,7 @@ fn wrong_argument_wanted_help(cut: &WrongArgCut<'_>, wanted: HType) -> (String, 
                     "{call}, then call it as a statement first, because the function returns no value, and use {} instead",
                     operand_article(wanted)
                 ),
-                step.clause(),
+                step,
             ),
             false,
         );
@@ -868,7 +868,7 @@ fn wrong_argument_wanted_help(cut: &WrongArgCut<'_>, wanted: HType) -> (String, 
                 type_article(wanted),
                 callee_return.name()
             ),
-            step.clause(),
+            step,
         ),
         false,
     )
@@ -901,7 +901,7 @@ fn wrong_argument_unit_peer_help(cut: &WrongArgCut<'_>) -> (String, bool) {
             callee_return.name()
         ),
     };
-    (and_step(&clause, step.clause()), false)
+    (and_step(&clause, step), false)
 }
 
 /// The wrong-argument help when the sibling operand is a typed value other
@@ -921,7 +921,7 @@ fn wrong_argument_typed_peer_help(cut: &WrongArgCut<'_>, ty: HType) -> (String, 
                     ty.name(),
                     ty.name()
                 ),
-                step.clause(),
+                step,
             ),
             false,
         );
@@ -936,12 +936,12 @@ fn wrong_argument_typed_peer_help(cut: &WrongArgCut<'_>, ty: HType) -> (String, 
                     operand_article(callee_return),
                     callee_return.name()
                 ),
-                step.clause(),
+                step,
             ),
             true,
         );
     }
-    (and_step(call, step.clause()), false)
+    (and_step(call, step), false)
 }
 
 /// The wrong-argument help for an equality operand with no sibling type of
@@ -964,7 +964,7 @@ fn wrong_argument_no_peer_help(cut: &WrongArgCut<'_>) -> (String, bool) {
             callee_return.name()
         )
     };
-    (and_step(&clause, step.clause()), true)
+    (and_step(&clause, step), true)
 }
 
 /// The help for a wrong-argument-count call in an equality operand
