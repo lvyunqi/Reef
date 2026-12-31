@@ -179,7 +179,7 @@ fn report(label: &str, b: Buckets) -> String {
     for (k, cnt, items) in b {
         out.push_str(&format!("BUCKET {k} count={cnt}\n"));
         for it in items {
-            out.push_str(it);
+            out.push_str(it.as_str());
             out.push('\n');
         }
     }
