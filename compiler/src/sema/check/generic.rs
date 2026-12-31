@@ -56,7 +56,7 @@ use super::operand_context::{comparison_operand_context, operand_context, unary_
 use super::{Context, RecordTable, ast_type, is_result_type, resolve_type_pos};
 use rewrite::reject_internal_instance_calls;
 use subst::{htype_to_type, subst_let_types_in_block, subst_type, type_mentions_param};
-pub(super) use unify::{
+use unify::{
     cannot_infer, instance_limit, is_copy_substitution, non_copy_label, non_copy_substitution,
     param_result_type_location, same_type, type_param_disagree,
 };
