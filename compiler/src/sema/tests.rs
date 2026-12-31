@@ -8935,7 +8935,8 @@ fn uncalled_templates_distinguish_statement_and_value_if_rules() {
     let ok = concat!(
         "fn u() {}\n",
         "variant V { A(Int), B }\n",
-        "fn f<T: Copy>(b: Bool, x: T, v: V) -> T {\n",
+        "fn f<T: Copy>(b: Bool, x: T) -> T {\n",
+        "    let v = V::A(4);\n",
         "    if b { print(1); }\n",
         "    if b { u(); } else { print(2); }\n",
         "    { print(3); }\n",
