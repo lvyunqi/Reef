@@ -1,0 +1,169 @@
+//! Context-aware `Option::None` / `Option::Some` checks for generic templates.
+//!
+//! Mirrors `case_match::check_option_case`: an enclosing concrete `Option<T>`
+//! expectation (from `required_type(ctx)`) supplies the element type; without
+//! one, `None` (or bare `Some` without a payload) reports `E1021` in concrete
+//! positions, while `Some(value)` infers from `value` itself rather than
+//! forcing the template's type parameter `T`.
+//!
+//! Positions whose expectation depends on the template's own `T` carry
+//! `Context::ConsumeResult` in the precheck and are left to instantiation
+//! (for example `fn f<T: Copy>() -> Option<T> { Option::None }`).
+
+use super::super::operand_context::required_type;
+use super::super::sum_diagnostic::{case_payload_shape, unknown_case, unresolved_option_type};
+use super::*;
+
+#[derive(Clone, Copy)]
+struct OptionCaseSite<'e> {
+    case: &'e str,
+    loc: Location,
+    value: Option<&'e Expr>,
+    parenthesised: bool,
+    variant: &'static crate::hir::VariantType,
+}
+
+impl<'a> Specializer<'a> {
+    /// Checks an `Option::...` expression in a template and returns
+    /// `Some(payload_target_type)` when the payload must match a specific
+    /// element type (from context), or `None` when `Some` infers from its
+    /// argument (or in a `T`-dependent position where inference is deferred).
+    pub(super) fn check_option_case_bound(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        ctx: Context,
+        loop_depth: usize,
+    ) -> Result<Option<Type>, Diagnostic> {
+        let ExprKind::Case {
+            case,
+            case_loc,
+            value,
+            parenthesised,
+            open_loc,
+            ..
+        } = &expr.kind
+        else {
+            return Ok(None);
+        };
+        if !matches!(case.as_str(), "None" | "Some") {
+            return Err(unknown_case(case_loc, "Option", case, true));
+        }
+        let expected_option: Option<&'static crate::hir::VariantType> = match required_type(ctx) {
+            Some(HType::Variant(v)) if v.builtin_name == Some("Option") => Some(v),
+            _ => None,
+        };
+        let loc = open_loc.unwrap_or(expr.location);
+        if let Some(ov) = expected_option {
+            let site = OptionCaseSite {
+                case,
+                loc,
+                value: value.as_deref(),
+                parenthesised: *parenthesised,
+                variant: ov,
+            };
+            return self.check_expected_option_payload(expr, site, env, return_ty, tp, loop_depth);
+        }
+        // No concrete `Option` expectation in `ctx`.
+        if case == "None" {
+            if matches!(ctx, Context::ConsumeResult | Context::PropagateResult) {
+                // `Option<T>` expectation involving template `T` (e.g. a
+                // `-> Option<T>` function tail forwarded via ConsumeResult):
+                // keep checking the inner expression only if present.
+                if let Some(v) = value {
+                    self.check_expr_bound(v, env, return_ty, tp, loop_depth, Context::Value)?;
+                }
+                return Ok(None);
+            }
+            if let Some(inner) = value {
+                self.check_expr_bound(inner, env, return_ty, tp, loop_depth, Context::Value)?;
+            }
+            return Err(unresolved_option_type(&expr.location, "None"));
+        }
+        // `case == "Some"` without a known expected Option.
+        let Some(v) = value.as_ref() else {
+            if matches!(ctx, Context::ConsumeResult | Context::PropagateResult) {
+                return Ok(None);
+            }
+            return Err(unresolved_option_type(&expr.location, "Some"));
+        };
+        self.check_expr_bound(v, env, return_ty, tp, loop_depth, Context::Value)?;
+        // `Option::Some()` empty parentheses: ordinary checker checks
+        // payload shape after inferring from value (value is Some syntactically
+        // with `parenthesised: true` and inner expr, so shape is valid unless
+        // value is unit).
+        if self.non_param_htype(v, env, return_ty, tp) == Some(HType::Unit) {
+            return Err(super::super::diagnostic::unit_where_value_for_init(
+                v.location, v,
+            ));
+        }
+        Ok(None)
+    }
+
+    fn check_expected_option_payload(
+        &self,
+        expr: &Expr,
+        ctx_site: OptionCaseSite<'_>,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<Option<Type>, Diagnostic> {
+        let OptionCaseSite {
+            case,
+            loc,
+            value,
+            parenthesised,
+            variant: ov,
+        } = ctx_site;
+        let decl_case = ov.case(case).expect("Option has None and Some");
+        if case == "None" {
+            if value.is_some() || parenthesised {
+                return Err(case_payload_shape(&loc, ov, decl_case, true));
+            }
+            return Ok(None);
+        }
+        let Some(v) = value else {
+            return Err(case_payload_shape(&loc, ov, decl_case, false));
+        };
+        let pty = decl_case
+            .payload
+            .map(|pht| htype_to_type(pht, expr.location));
+        let vctx = pty
+            .map(|pt| self.expected_pos_context(pt, tp, false))
+            .unwrap_or(Context::Value);
+        self.check_expr_bound(v, env, return_ty, tp, loop_depth, vctx)?;
+        if let Some(pty) = pty {
+            self.check_option_payload_type(v, pty, env, return_ty, tp)?;
+        }
+        Ok(None)
+    }
+
+    fn check_option_payload_type(
+        &self,
+        v: &Expr,
+        pty: Type,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        let mentions = self
+            .expr_type(v, env, return_ty, tp)
+            .is_some_and(|t| type_mentions_param(t, tp));
+        if mentions {
+            if !type_mentions_param(pty, tp) {
+                return Err(super::bound::bound_concrete_mismatch(&v.location, pty, tp));
+            }
+            return Ok(());
+        }
+        if let Some(vt) = self.expr_type(v, env, return_ty, tp)
+            && !type_mentions_param(vt, tp)
+            && let Some(d) = self.ast_type_mismatch(v.location, pty, vt)
+        {
+            return Err(d);
+        }
+        Ok(())
+    }
+}
