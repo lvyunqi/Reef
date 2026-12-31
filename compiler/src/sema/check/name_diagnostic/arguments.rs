@@ -367,6 +367,56 @@ pub(in crate::sema::check) fn wrong_argument_count(call: WrongArgumentCall<'_>) 
     .with_sibling_operand(names_sibling)
 }
 
+/// E1103 for a generic template call whose return type depends on its type
+/// parameter (`-> T` or `-> Option<T>`): the call's return `HType` is not
+/// known at definition time, so the help must not claim the call returns
+/// `()` ("returns no value") or fabricate an `Int` result.
+pub(in crate::sema::check) fn wrong_argument_count_symbolic_return(
+    location: &Location,
+    name: &str,
+    expected: usize,
+    found: usize,
+    context: Context,
+    parenthesised: bool,
+) -> Diagnostic {
+    let plural = if expected == 1 { "" } else { "s" };
+    let call = format!("pass exactly {expected} argument{plural} to `{name}`");
+    let base = match context {
+        Context::Value | Context::Init | Context::SymbolicParam(_) => format!("{call}."),
+        Context::Discarded => {
+            format!(
+                "{call}, then consume the call's result with `let` or `discard expr;` (an implicit non-unit discard is rejected under M2)."
+            )
+        }
+        Context::Condition => {
+            format!(
+                "{call}; this call returns a type depending on its type parameter, so a condition also needs a comparison producing `Bool`."
+            )
+        }
+        _ => format!(
+            "{call}; this call returns a type depending on its type parameter, so make sure the surrounding position accepts that result."
+        ),
+    };
+    let help = if parenthesised {
+        format!(
+            "remove the parentheses around the call and {}",
+            lower_first(&base)
+        )
+    } else {
+        base
+    };
+    Diagnostic::new(
+        codes::E1103,
+        *location,
+        format!(
+            "function `{name}` takes {} argument{}, found {found}",
+            expected, plural
+        ),
+        "the number of arguments in a call must equal the number of parameters in the declaration.",
+        help,
+    )
+}
+
 /// Help wording for a wrong argument count at a control-flow position
 /// (return, a function tail or a condition).
 ///

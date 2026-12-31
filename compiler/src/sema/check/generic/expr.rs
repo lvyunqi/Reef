@@ -9,6 +9,7 @@
 use super::super::checker::result_mode_for_context as result_mode_for_ctx;
 use super::super::diagnostic::is_parenthesised;
 use super::super::diagnostic::string_outside_print;
+use super::super::name_diagnostic::function_return_type;
 use super::bound::{bound_body_op, bound_concrete_mismatch};
 use super::branch::PosSpec;
 use super::subst::value_htype_to_ast;
@@ -118,7 +119,7 @@ impl<'a> Specializer<'a> {
         self.expr_parenthesised.set(false);
         match &expr.kind {
             ExprKind::Var { name, name_loc } => {
-                self.check_var_reference_bound(name, name_loc, env)?;
+                self.check_var_reference_bound(name, name_loc, env, (ctx, parenthesised))?;
             }
             ExprKind::Str(_) => {
                 return Err(string_outside_print(expr.location, ctx));
@@ -453,49 +454,81 @@ impl<'a> Specializer<'a> {
                 }
                 self.check_concrete_construct((name, fields, name_loc, ctx), (env, return_ty, tp))?;
             }
-            ExprKind::Call { name, args, .. } => {
-                for (i, a) in args.iter().enumerate() {
-                    self.check_expr_bound(
-                        a,
-                        env,
-                        return_ty,
-                        tp,
-                        loop_depth,
-                        self.call_arg_context(name, i, tp),
-                    )?;
-                }
-                self.check_template_call_bound(expr, env, return_ty, tp)?;
-                self.check_plain_call_concrete(expr, env, return_ty, tp, ctx)?;
-                let callee = self
-                    .templates
-                    .get(name.as_str())
-                    .map(|&idx| (&self.program.functions[idx], true))
-                    .or_else(|| {
-                        self.functions
-                            .get(name.as_str())
-                            .map(|&idx| (&self.program.functions[idx], false))
-                    });
-                if let Some((callee_fn, is_template)) = callee {
-                    let callee_tp = if is_template {
-                        callee_fn
-                            .type_param
-                            .as_ref()
-                            .map(|t| t.name.as_str())
-                            .unwrap_or("")
-                    } else {
-                        ""
-                    };
-                    for (i, a) in args.iter().enumerate() {
-                        if self.mentions(a, env, return_ty, tp)
-                            && let Some(pty) = callee_fn.params.get(i).map(|p| p.ty)
-                            && !type_mentions_param(pty, callee_tp)
-                        {
-                            return Err(bound_concrete_mismatch(&a.location, pty, tp));
-                        }
-                    }
-                }
+            ExprKind::Call { .. } => {
+                self.check_call_bound(expr, (env, return_ty, tp, loop_depth, ctx), parenthesised)?;
             }
-            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Definition-site precheck of a `Call` expression in the same order as
+    /// `Checker::check_call`: resolve the callee and check its arity first,
+    /// then check each argument in source order (inner errors first, then
+    /// parameter-type fit) in the argument's real position `Context`.
+    fn check_call_bound(
+        &self,
+        expr: &Expr,
+        scope: (&Env, Option<Type>, &str, usize, Context),
+        parenthesised: bool,
+    ) -> Result<(), Diagnostic> {
+        let (env, return_ty, tp, loop_depth, ctx) = scope;
+        let ExprKind::Call {
+            name,
+            args,
+            callee_loc,
+            ..
+        } = &expr.kind
+        else {
+            return Ok(());
+        };
+        let is_template = self.templates.contains_key(name.as_str());
+        let fn_index = if is_template {
+            self.templates.get(name.as_str()).copied()
+        } else {
+            self.functions.get(name.as_str()).copied()
+        };
+        let Some(idx) = fn_index else {
+            self.check_plain_call_concrete(expr, (ctx, env, tp))?;
+            for a in args {
+                self.check_expr_bound(a, env, return_ty, tp, loop_depth, Context::Value)?;
+            }
+            return Ok(());
+        };
+        let declared = &self.program.functions[idx];
+        if is_template {
+            self.check_template_arity(declared, args.len(), (*callee_loc, ctx, parenthesised))?;
+        } else if declared.params.len() != args.len() {
+            return Err(wrong_argument_count(WrongArgumentCall {
+                location: callee_loc,
+                name,
+                expected: declared.params.len(),
+                found: args.len(),
+                context: ctx,
+                callee_return: function_return_type(declared, self.records),
+                parenthesised,
+                edition: Edition::M2,
+            }));
+        }
+
+        let callee_tp = declared
+            .type_param
+            .as_ref()
+            .map(|t| t.name.as_str())
+            .unwrap_or("");
+        for (i, a) in args.iter().enumerate() {
+            let pty = declared.params[i].ty;
+            let param_ctx = self.call_arg_context(name, i, tp);
+            self.check_expr_bound(a, env, return_ty, tp, loop_depth, param_ctx)?;
+            if self.mentions(a, env, return_ty, tp) {
+                if !type_mentions_param(pty, callee_tp) {
+                    return Err(bound_concrete_mismatch(&a.location, pty, tp));
+                }
+            } else {
+                self.check_single_param_concrete_fit(a, pty, (env, return_ty, tp))?;
+            }
+        }
+        if is_template {
+            self.check_template_call_bound(expr, (env, return_ty, tp), (ctx, parenthesised))?;
         }
         Ok(())
     }

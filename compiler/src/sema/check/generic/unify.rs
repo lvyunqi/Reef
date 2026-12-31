@@ -244,7 +244,12 @@ impl<'a> Specializer<'a> {
         tp: &str,
     ) -> Option<Type> {
         let inf = self
-            .infer_template_call(template_idx, Location::start(), args, env, return_ty, tp)
+            .infer_template_call(
+                template_idx,
+                args,
+                (env, return_ty, tp),
+                (Location::start(), Context::Value, false),
+            )
             .ok()?;
         let tmpl = &self.program.functions[template_idx];
         let tname = tmpl.type_param.as_ref()?.name.as_str();
@@ -256,35 +261,20 @@ impl<'a> Specializer<'a> {
     /// The single structural unifier for a generic call's `T` positions.
     ///
     /// Checks callee arity (`E1103`), concrete non-`T` positions (`E1101`),
-    /// unit/undefined/caller-`T` shape rules (`E1137`/`E1139`), and collects
+    /// unit/caller-`T` shape rules (`E1137`/`E1139`), and collects
     /// both the concrete substitution and any caller-template symbolic
     /// substitution. Never emits or enqueues an instance.
     pub(super) fn infer_template_call(
         &self,
         template_idx: usize,
-        callee_loc: Location,
         args: &[Expr],
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
+        scope: (&Env, Option<Type>, &str),
+        call_site: (Location, Context, bool),
     ) -> Result<TemplateCallInference, Diagnostic> {
+        let (env, return_ty, tp) = scope;
+        let (callee_loc, ctx, parenthesised) = call_site;
         let tmpl = &self.program.functions[template_idx];
-        if args.len() != tmpl.params.len() {
-            let callee_return = tmpl
-                .return_type
-                .map(|rt| ast_type(rt, self.records))
-                .unwrap_or(HType::Unit);
-            return Err(wrong_argument_count(WrongArgumentCall {
-                location: &callee_loc,
-                name: &tmpl.name,
-                expected: tmpl.params.len(),
-                found: args.len(),
-                context: Context::Value,
-                callee_return,
-                parenthesised: false,
-                edition: Edition::M2,
-            }));
-        }
+        self.check_template_arity(tmpl, args.len(), (callee_loc, ctx, parenthesised))?;
         let tname = tmpl
             .type_param
             .as_ref()
@@ -298,9 +288,6 @@ impl<'a> Specializer<'a> {
             }
             if self.expr_is_unit(arg, env, return_ty, tp) {
                 return Err(non_copy_label(&arg.location, "unit"));
-            }
-            if let Some((uname, uloc)) = find_unknown_var(arg, env, self.records, self.functions) {
-                return Err(undefined_variable(&uloc, &uname, Context::Value));
             }
             // Explicitly separate inference-contributing states from
             // context-dependent ones: `Never` (never-completing argument)
@@ -324,6 +311,53 @@ impl<'a> Specializer<'a> {
             }
         }
         Ok(inf)
+    }
+
+    /// Checks a generic template call's argument count (`E1103`) without
+    /// coercing a `T`-dependent return type into a placeholder `Int` or `Unit`.
+    /// When the callee's return type mentions its own type parameter, the
+    /// return `HType` is unknown at definition time and a symbolic-aware help
+    /// is emitted.
+    pub(super) fn check_template_arity(
+        &self,
+        tmpl: &ast::Function,
+        found: usize,
+        site: (Location, Context, bool),
+    ) -> Result<(), Diagnostic> {
+        if found == tmpl.params.len() {
+            return Ok(());
+        }
+        let (location, context, parenthesised) = site;
+        let tname = tmpl
+            .type_param
+            .as_ref()
+            .map(|p| p.name.as_str())
+            .unwrap_or("");
+        let concrete_return = match tmpl.return_type {
+            None => Some(HType::Unit),
+            Some(rt) if type_mentions_param(rt, tname) => None,
+            Some(rt) => resolve_type_pos(rt, self.records, self.functions, Edition::M2, true).ok(),
+        };
+        match concrete_return {
+            Some(callee_return) => Err(wrong_argument_count(WrongArgumentCall {
+                location: &location,
+                name: &tmpl.name,
+                expected: tmpl.params.len(),
+                found,
+                context,
+                callee_return,
+                parenthesised,
+                edition: Edition::M2,
+            })),
+            None => Err(wrong_argument_count_symbolic_return(
+                &location,
+                &tmpl.name,
+                tmpl.params.len(),
+                found,
+                context,
+                parenthesised,
+            )),
+        }
     }
 
     /// Checks a non-`T` parameter position of a generic call against an

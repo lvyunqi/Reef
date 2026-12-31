@@ -393,8 +393,15 @@ pub(in super::super) fn function_used_as_value(
         Context::Value => function_value_value(name, function_type),
         Context::Init => function_value_init(name, function_type),
         Context::OperandCut { .. } => function_value_operand_cut(name, function_type, context),
-        Context::ConsumeResult | Context::PropagateResult | Context::SymbolicParam(_) => (
+        Context::ConsumeResult | Context::PropagateResult => (
             format!("call `{name}(...)` to obtain a `Result` value here."),
+            false,
+            false,
+        ),
+        Context::SymbolicParam(_) => (
+            format!(
+                "call the function as `{name}(...)` to produce the value required by the surrounding type parameter position."
+            ),
             false,
             false,
         ),
@@ -665,6 +672,41 @@ fn function_used_as_value_init(
         help,
     )
     .with_unit_function(function_type == HType::Unit && function_type != expected)
+}
+
+/// E1008 for a generic function/template name used as a value when its
+/// declared return type depends on its type parameter (`-> T`): never claim
+/// the function returns no value (`()`) or substitute `Int`.
+pub(in crate::sema::check) fn function_used_as_symbolic_return(
+    location: &Location,
+    name: &str,
+    context: Context,
+    parenthesised: bool,
+) -> Diagnostic {
+    let reason = "a function name may appear only as the callee of a call, and Reef has no first-class functions.";
+    let base = match context {
+        Context::Discarded => format!(
+            "call the function as `{name}(...)` (and consume its result with `discard {name}(...);` if non-unit under M2), or use a variable here."
+        ),
+        _ => format!(
+            "call the function as `{name}(...)` to produce its result for the surrounding position."
+        ),
+    };
+    let help = if parenthesised {
+        format!(
+            "remove the parentheses around `{name}` and {}",
+            lower_first(&base)
+        )
+    } else {
+        base
+    };
+    Diagnostic::new(
+        codes::E1008,
+        *location,
+        format!("function `{name}` cannot be used as a value"),
+        reason,
+        help,
+    )
 }
 
 /// E1008 at the left side of an assignment statement. Calling the function,

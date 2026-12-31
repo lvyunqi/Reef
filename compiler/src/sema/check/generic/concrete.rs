@@ -10,7 +10,7 @@ use super::super::diagnostic::{
     is_parenthesised, print_argument_type, type_mismatch, unit_where_value_parenthesised,
 };
 use super::super::name_diagnostic::{
-    function_return_type, variable_called_as_function, variable_called_as_function_symbolic,
+    variable_called_as_function, variable_called_as_function_symbolic,
 };
 use super::super::operator_diagnostic::bad_unary_operand;
 use super::super::record_diagnostic::{
@@ -222,14 +222,41 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
+    /// Checks one argument's value fit against one parameter type
+    /// (unit-in-value and concrete `HType` mismatch), matching the
+    /// per-argument body of `Checker::check_call`'s `self.expected` call.
+    pub(super) fn check_single_param_concrete_fit(
+        &self,
+        arg: &Expr,
+        param_ty: Type,
+        scope: (&Env, Option<Type>, &str),
+    ) -> Result<(), Diagnostic> {
+        let (env, return_ty, tp) = scope;
+        let pctx = self.expected_pos_context(param_ty, tp, false);
+        if let Some(d) = self.unit_in_value_pos(arg, pctx, env, return_ty, tp) {
+            return Err(d);
+        }
+        if let Some(vht) = self.concrete_htype(arg, env, return_ty, tp)
+            && let Ok(pht) =
+                resolve_type_pos(param_ty, self.records, self.functions, Edition::M2, false)
+            && pht != vht
+            && pht != HType::Unit
+            && !is_result_type(pht)
+        {
+            return Err(type_mismatch(arg.location, pht, vht));
+        }
+        Ok(())
+    }
+
+    /// Reports callee errors for non-function callees (records, variants,
+    /// local variables, unknown names) before any argument is checked,
+    /// matching `Checker::check_call`.
     pub(super) fn check_plain_call_concrete(
         &self,
         expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        ctx: Context,
+        call_site: (Context, &Env, &str),
     ) -> Result<(), Diagnostic> {
+        let (ctx, env, tp) = call_site;
         let ExprKind::Call {
             name,
             args,
@@ -254,36 +281,7 @@ impl<'a> Specializer<'a> {
             }
             return Err(positional_record(&loc, record));
         }
-        if let Some(&idx) = self.functions.get(name.as_str()) {
-            let declared = &self.program.functions[idx];
-            if declared.params.len() != args.len() {
-                let callee_return = function_return_type(declared, self.records);
-                return Err(wrong_argument_count(WrongArgumentCall {
-                    location: callee_loc,
-                    name,
-                    expected: declared.params.len(),
-                    found: args.len(),
-                    context: ctx,
-                    callee_return,
-                    parenthesised: false,
-                    edition: Edition::M2,
-                }));
-            }
-            for (arg, param) in args.iter().zip(&declared.params) {
-                let pctx = self.expected_pos_context(param.ty, tp, false);
-                if let Some(d) = self.unit_in_value_pos(arg, pctx, env, return_ty, tp) {
-                    return Err(d);
-                }
-                if let Some(vht) = self.concrete_htype(arg, env, return_ty, tp)
-                    && let Ok(pht) =
-                        resolve_type_pos(param.ty, self.records, self.functions, Edition::M2, false)
-                    && pht != vht
-                    && pht != HType::Unit
-                    && !is_result_type(pht)
-                {
-                    return Err(type_mismatch(arg.location, pht, vht));
-                }
-            }
+        if self.functions.contains_key(name.as_str()) {
             return Ok(());
         }
         if Self::env_has(env, name) {
