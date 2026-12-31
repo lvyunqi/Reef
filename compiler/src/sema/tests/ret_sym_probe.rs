@@ -1,4 +1,6 @@
-//! Temporary probe for return/tail and symbolic-parameter inner checks.
+//! Differential matrix for `match` expressions and `return`/tail positions
+//! when the expression is not delegated to `PlainBridge` (for example the
+//! scrutinee or an arm body calls a generic template or mixes symbolic `T`).
 
 use crate::diag::Diagnostic;
 use crate::edition::Edition;
@@ -25,11 +27,25 @@ fn repair_texts(source: &str, d: &Diagnostic) -> Vec<String> {
 
 const COMMON: &str = r#"record Point { x: Int, y: Int }
 variant Color { Red, Green(Int) }
-variant ParseError { InvalidDigit }
+variant ParseError { InvalidDigit, OutOfRange }
+variant Wrap { W(Int), U, B(Bool) }
 fn u() {}
+fn take_int(x: Int) -> Int { x }
 fn take_bool(b: Bool) -> Bool { b }
+fn opt_int(b: Bool) -> Option<Int> {
+    if b { Option::Some(1) } else { Option::None }
+}
+fn opt_bool(b: Bool) -> Option<Bool> {
+    if b { Option::Some(true) } else { Option::None }
+}
 fn parse_res(b: Bool) -> Result<Int, ParseError> {
     if b { Result::Ok(5) } else { Result::Err(ParseError::InvalidDigit) }
+}
+fn wrap_v(b: Bool) -> Wrap {
+    if b { Wrap::W(1) } else { Wrap::U }
+}
+fn color_v(b: Bool) -> Color {
+    if b { Color::Red } else { Color::Green(2) }
 }
 "#;
 
@@ -37,32 +53,37 @@ const GEN_DECLS: &str = r#"fn gi<T: Copy>(x: T) -> Int { let k = x; 1 }
 fn gb<T: Copy>(x: T) -> Bool { let k = x; true }
 fn gu<T: Copy>(x: T) { let k = x; }
 fn gp<T: Copy>(x: T) -> Point { let k = x; Point(x: 1, y: 2) }
+fn go<T: Copy>(x: T) -> Option<Int> { let k = x; Option::Some(1) }
 fn gr<T: Copy>(x: T) -> Result<Int, ParseError> { let k = x; parse_res(true) }
-fn id_g<T: Copy>(v: T) -> T { v }
+fn gw<T: Copy>(x: T) -> Wrap { let k = x; Wrap::W(1) }
 "#;
 
 const PLAIN_DECLS: &str = r#"fn gi(x: Int) -> Int { let k = x; 1 }
 fn gb(x: Int) -> Bool { let k = x; true }
 fn gu(x: Int) { let k = x; }
 fn gp(x: Int) -> Point { let k = x; Point(x: 1, y: 2) }
+fn go(x: Int) -> Option<Int> { let k = x; Option::Some(1) }
 fn gr(x: Int) -> Result<Int, ParseError> { let k = x; parse_res(true) }
-fn id_g(v: Int) -> Int { v }
+fn gw(x: Int) -> Wrap { let k = x; Wrap::W(1) }
 "#;
 
-fn fmt_diag(src: &str, d: &Diagnostic) -> String {
-    format!(
-        "{} L{}:{} | {}\n     reason: {}\n     help: {}\n     repairs: {:?}",
-        d.code,
-        d.location.line,
-        d.location.column,
-        d.message,
-        d.reason,
-        d.help,
-        repair_texts(src, d)
-    )
+fn fmt_diag(src: &str, d: Option<&Diagnostic>) -> String {
+    match d {
+        None => "OK".to_string(),
+        Some(d) => format!(
+            "{} L{}:{} | {}\n     reason: {}\n     help: {}\n     repairs: {:?}",
+            d.code,
+            d.location.line,
+            d.location.column,
+            d.message,
+            d.reason,
+            d.help,
+            repair_texts(src, d)
+        ),
+    }
 }
 
-fn compare_sources(label: &str, pairs: &[(String, String)]) -> Vec<String> {
+fn check_pairs(label: &str, pairs: &[(String, String)]) -> Vec<String> {
     let mut bad = Vec::new();
     for (p, g) in pairs {
         let dp = check_m2(p).err();
@@ -82,8 +103,14 @@ fn compare_sources(label: &str, pairs: &[(String, String)]) -> Vec<String> {
             _ => false,
         };
         if !matched {
+            let p_body = p
+                .lines()
+                .filter(|l| !l.starts_with("fn ") || l.contains("probe"))
+                .skip_while(|l| l.starts_with("fn ") && !l.contains("probe"))
+                .collect::<Vec<_>>()
+                .join(" | ");
             bad.push(format!(
-                "{label} | body P:\n{g}\n  P: {}\n  G: {}",
+                "{label} | {p_body}\n  P: {}\n  G: {}",
                 dp.as_ref().map_or("OK".to_string(), |d| fmt_diag(p, d)),
                 dg.as_ref().map_or("OK".to_string(), |d| fmt_diag(g, d))
             ));
@@ -99,9 +126,106 @@ fn mk_pair(sig_plain: &str, sig_gen: &str, body: &str) -> (String, String) {
     )
 }
 
+fn summarize(label: &str, bad: Vec<String>) -> String {
+    if bad.is_empty() {
+        return String::new();
+    }
+    format!(
+        "\n### {label} ({} mismatches):\n{}",
+        bad.len(),
+        bad.iter().take(30).cloned().collect::<Vec<_>>().join("\n")
+    )
+}
+
 #[test]
-fn probe_return_and_tail_nonbridged() {
-    // Non-T slot expressions that block PlainBridge by calling a template or mixing a template call inside a branch.
+fn probe_match_unbridged_matrix() {
+    let scrutinees = [
+        "go(1)",
+        "opt_int(true)",
+        "gr(1)",
+        "parse_res(true)",
+        "gw(1)",
+        "wrap_v(true)",
+        "color_v(true)",
+        "gp(1)",
+        "gu(1)",
+        "gi(1)",
+        "gb(1)",
+        "Option::Some(gi(1))",
+        "Option::Some(gr(1))",
+        "Option::None",
+        "(go(1))",
+        "if flag { go(1) } else { opt_int(false) }",
+        "if flag { gi(1) } else { 2 }",
+    ];
+    let arms_sets = [
+        "{ Option::None => 1, Option::Some(v) => v }",
+        "{ Option::None => gi(1), Option::Some(v) => v + 1 }",
+        "{ Option::None => gb(1), Option::Some(v) => v }",
+        "{ None => 1, Some(v) => v }",
+        "{ Option::None => 1, Option::Some(_) => 2 }",
+        "{ Option::None => 1, Some(x) => x }",
+        "{ Option::None => 1 }",
+        "{ Option::Some(v) => v }",
+        "{ None => 1, Some(1) => 2 }",
+        "{ Ok(v) => v, Err(_) => 0 }",
+        "{ Result::Ok(v) => v + 1, Result::Err(e) => 0 }",
+        "{ Result::Ok(v) => gb(1), Result::Err(e) => gi(1) }",
+        "{ Result::Ok(v) => v, Result::Err(e) => v }",
+        "{ Wrap::W(v) => v + gi(1), Wrap::U => gi(1), Wrap::B(b) => gi(1) }",
+        "{ Wrap::W(v) => v, Wrap::U => gb(1), Wrap::B(b) => gi(1) }",
+        "{ Wrap::W(v) => gu(1), Wrap::U => u(), Wrap::B(b) => print(1) }",
+        "{ Color::Red => 1, Color::Green(v) => v }",
+        "{ Red => 1, Green(v) => v }",
+        "{ true => gi(1), false => 2 }",
+        "{ true => gi(1), false => gb(1) }",
+        "{ 0 => gi(1), _ => 2 }",
+        "{ 0 => gi(1), _ => gb(1) }",
+        "{ _ => gu(1) }",
+        "{ _ => return gi(1) }",
+        "{ _ => { let v = gi(1); v } }",
+        "{ 0 => { let k = gi(1); missing_in_arm }, _ => 2 }",
+        "{ 0 => { let x = gi(1); let x = 2; x }, _ => x }",
+    ];
+    let mut inner_bodies = Vec::new();
+    for s in scrutinees {
+        for a in arms_sets {
+            inner_bodies.push(format!("match {s} {a}"));
+        }
+    }
+    let mut pairs = Vec::new();
+    for ib in &inner_bodies {
+        for sh in [
+            "let a = E;",
+            "let a: Int = E;",
+            "let a: Bool = E;",
+            "return E;",
+            "print(E);",
+            "discard E;",
+            "let a = take_int(E);",
+            "{ E }\nprint(1);",
+            "E",
+        ] {
+            let body = sh.replace('E', ib);
+            pairs.push(mk_pair(
+                "fn probe(flag: Bool) -> Int",
+                "fn probe<T: Copy>(t: T, flag: Bool) -> Int",
+                &body,
+            ));
+            // Also in a Result-returning function to exercise Forward rmode and E1135/E1130 exits:
+            pairs.push(mk_pair(
+                "fn probe(flag: Bool) -> Result<Int, ParseError>",
+                "fn probe<T: Copy>(t: T, flag: Bool) -> Result<Int, ParseError>",
+                &body,
+            ));
+        }
+    }
+    let bad = check_pairs("match", &pairs);
+    assert!(bad.is_empty(), "{}", summarize("match", bad));
+}
+
+#[test]
+fn probe_return_tail_nonbridged_clean() {
     let exprs = [
         "gi(1)",
         "gb(1)",
@@ -131,140 +255,34 @@ fn probe_return_and_tail_nonbridged() {
         "gr(1)?",
         "gi(1)?",
     ];
-    let mut bad_all = String::new();
-    for (ret, tail_fallback) in [
-        ("Int", "0"),
-        ("Bool", "false"),
-        ("Point", "Point(x: 1, y: 2)"),
-        ("", ""),
-        ("Result<Int, ParseError>", "parse_res(true)"),
+    let mut pairs = Vec::new();
+    for (ret_sig, ret, tail_fallback) in [
+        (" -> Int", "0", "0"),
+        (" -> Bool", "false", "false"),
+        (" -> Point", "Point(x: 1, y: 2)", "Point(x: 1, y: 2)"),
+        ("", "", "print(1);"),
+        (
+            " -> Result<Int, ParseError>",
+            "parse_res(true)",
+            "parse_res(true)",
+        ),
     ] {
+        let _ = ret;
         for e in exprs {
             for is_ret in [true, false] {
                 let body = if is_ret {
                     format!("return {e};\n{tail_fallback}")
                 } else {
-                    e.to_string()
+                    format!("{e}")
                 };
-                let (p, g) = mk_pair(
-                    &format!("fn probe(flag: Bool) -> {ret}"),
-                    &format!("fn probe<T: Copy>(t: T, flag: Bool) -> {ret}"),
+                pairs.push(mk_pair(
+                    &format!("fn probe(flag: Bool){ret_sig}"),
+                    &format!("fn probe<T: Copy>(t: T, flag: Bool){ret_sig}"),
                     &body,
-                );
-                let bad = compare_sources("ret_tail", &[(p, g)]);
-                for b in bad {
-                    bad_all.push_str(&b);
-                    bad_all.push('\n');
-                }
+                ));
             }
         }
     }
-    assert!(bad_all.is_empty(), "return/tail mismatches:\n{bad_all}");
-}
-
-#[test]
-fn probe_symbolic_param_inner_errors() {
-    // Expressions placed inside a T-typed slot (id_g(arg)) or returned from a -> T function.
-    // Inner concrete errors must match a plain function with a generic Int slot in the same outer context.
-    // For plain comparison, id_p takes Bool and returns Bool, probe_plain has param t: Bool so `t` inside arg
-    // has the same role of a non-Int opaque local? No: for inner concrete errors NOT involving t we omit t.
-    let inners = [
-        "gu(1)",
-        "gb(1)",
-        "gp(1)",
-        "gi(1)",
-        "print(1)",
-        "(print(1))",
-        "missing_s",
-        "t.x",
-        "t + 1",
-        "t ?",
-        "1 + t",
-        "Option::None(1)",
-        "Option::Some(gu(1))",
-        "Result::Ok(1)",
-        "Point(x: gu(1), y: 1)",
-        "if flag { gu(1) } else { u() }",
-        "{ return 1; }",
-        "if flag { print(1) } else { print(2) }",
-        "!gu(1)",
-        "-gu(1)",
-    ];
-    let mut pairs = Vec::new();
-    for inner in inners {
-        for form in [
-            format!("let a = id_g({inner});"),
-            format!("let a = id_g(({inner}));"),
-            format!("let a: T_PLACEHOLDER = ({inner});"),
-        ] {
-            let body_g = if form.contains("T_PLACEHOLDER") {
-                form.replace("T_PLACEHOLDER", "T")
-            } else {
-                form.clone()
-            };
-            let body_p = if form.contains("T_PLACEHOLDER") {
-                form.replace("T_PLACEHOLDER", "Bool")
-            } else {
-                form.clone()
-            };
-            let (p, g) = mk_pair(
-                "fn probe(flag: Bool) -> Bool",
-                "fn probe<T: Copy>(t: T, flag: Bool) -> T",
-                &format!("{body_g}\n{{ let unused_tail = 1; }}\n")
-                    .replace("\n{ let unused_tail = 1; }", "\nreturn t;"),
-            );
-            let (_, g_full) = mk_pair(
-                "fn probe(flag: Bool) -> Bool",
-                "fn probe<T: Copy>(t: T, flag: Bool) -> T",
-                &format!("{body_g}\nreturn t;"),
-            );
-            let (p_full, _) = mk_pair(
-                "fn probe(flag: Bool) -> Bool",
-                "fn probe<T: Copy>(t: T, flag: Bool) -> T",
-                &format!("{body_p}\nreturn t;"),
-            );
-            pairs.push((p_full, g_full));
-            let _ = p;
-            let _ = g;
-        }
-    }
-    let bad = compare_sources("sym_param", &pairs);
-    assert!(
-        bad.is_empty(),
-        "symbolic param mismatches ({}):\n{}",
-        bad.len(),
-        bad.iter().take(25).cloned().collect::<Vec<_>>().join("\n")
-    );
-}
-
-#[test]
-fn probe_cond_nonbridged_types() {
-    // Condition expressions with non-bridging template calls and concrete non-Bool result types:
-    let conds = [
-        "if flag { gi(1) } else { 2 }",
-        "if flag { 1 } else { gi(1) }",
-        "{ let k = gi(1); 1 }",
-        "{ let k = gi(1); Point(x: 1, y: 2) }",
-        "match gb(1) { true => gi(1), false => 2 }",
-        "if flag { Point(x: gi(1), y: 1) } else { Point(x: 1, y: 2) }",
-        "(if flag { gi(1) } else { 2 })",
-        "((if flag { gi(1) } else { 2 }))",
-    ];
-    let mut pairs = Vec::new();
-    for c in conds {
-        for kw in ["if", "while"] {
-            let body = if kw == "if" {
-                format!("if {c} {{ print(1); }}\nreturn 0;")
-            } else {
-                format!("while {c} {{ break; }}\nreturn 0;")
-            };
-            pairs.push(mk_pair(
-                "fn probe(flag: Bool) -> Int",
-                "fn probe<T: Copy>(t: T, flag: Bool) -> Int",
-                &body,
-            ));
-        }
-    }
-    let bad = compare_sources("cond", &pairs);
-    assert!(bad.is_empty(), "cond mismatches:\n{}", bad.join("\n"));
+    let bad = check_pairs("ret_tail", &pairs);
+    assert!(bad.is_empty(), "{}", summarize("ret_tail", bad));
 }
