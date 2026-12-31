@@ -55,3 +55,7 @@ mod tests_precheck_bridge;
 #[cfg(test)]
 #[path = "tests/result_exit_location.rs"]
 mod tests_result_exit_location;
+
+#[cfg(test)]
+#[path = "tests/mixed_param_matrix.rs"]
+mod tests_mixed_param_matrix;
