@@ -214,11 +214,6 @@ impl<'a> Specializer<'a> {
             .unwrap_or(HType::Unit)
     }
 
-    fn expr_mentions_tp(&self, expr: &Expr, env: &Env, return_ty: Option<Type>, tp: &str) -> bool {
-        self.expr_type(expr, env, return_ty, tp)
-            .is_some_and(|t| type_mentions_param(t, tp))
-    }
-
     fn value_is_unit(&self, expr: &Expr, env: &Env, return_ty: Option<Type>, tp: &str) -> bool {
         if matches!(expr.kind, ExprKind::Print { .. }) {
             return true;
