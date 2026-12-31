@@ -208,14 +208,7 @@ fn match_unbridged_matrix_matches_plain() {
             "let a = take_int(__VAL__);",
             "__VAL__",
         ] {
-            let mut body = sh.replace("__VAL__", ib);
-            if !body.ends_with(';')
-                && !body.starts_with('{')
-                && !body.starts_with("if ")
-                && !body.starts_with("match ")
-            {
-                // keep bare tail as tail
-            }
+            let body = sh.replace("__VAL__", ib);
             pairs.push(mk_pair(
                 "fn probe(flag: Bool) -> Int",
                 "fn probe<T: Copy>(t: T, flag: Bool) -> Int",
