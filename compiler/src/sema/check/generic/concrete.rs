@@ -6,13 +6,16 @@
 //! Multi-branch expressions (`if`/`match`) are left to the ordinary checker
 //! on expanded instances to avoid join-order false positives.
 
-use super::super::diagnostic::{is_parenthesised, print_argument_type, type_mismatch};
+use super::super::diagnostic::{
+    is_parenthesised, print_argument_type, type_mismatch, unit_where_value_parenthesised,
+};
 use super::super::name_diagnostic::{function_return_type, variable_called_as_function};
 use super::super::operator_diagnostic::bad_unary_operand;
 use super::super::record_diagnostic::{
     duplicate_initializer, field_access_non_record, field_order, missing_fields, positional_record,
     unknown_field,
 };
+use super::check_binary_operand_types;
 use super::*;
 
 impl<'a> Specializer<'a> {
@@ -41,9 +44,12 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         let op_loc = *op_loc;
-        let Some(ht) = self.concrete_htype(operand, env, return_ty, tp) else {
+        let Some(ht) = self.tail_concrete_htype(operand, env, return_ty, tp) else {
             return Ok(());
         };
+        if is_result_type(ht) {
+            return Ok(());
+        }
         let wanted = HType::unary_operand(*op);
         if ht != wanted {
             return Err(bad_unary_operand(
@@ -76,12 +82,15 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         let (Some(lht), Some(rht)) = (
-            self.concrete_htype(lhs, env, return_ty, tp),
-            self.concrete_htype(rhs, env, return_ty, tp),
+            self.tail_concrete_htype(lhs, env, return_ty, tp),
+            self.tail_concrete_htype(rhs, env, return_ty, tp),
         ) else {
             return Ok(());
         };
-        super::check_binary_operand_types(
+        if is_result_type(lht) || is_result_type(rht) {
+            return Ok(());
+        }
+        check_binary_operand_types(
             *op_loc,
             *op,
             lht,
@@ -111,10 +120,17 @@ impl<'a> Specializer<'a> {
         tp: &str,
     ) -> Result<(), Diagnostic> {
         self.check_print_result_arg(arg, env, return_ty, tp)?;
-        if let Some(ht) = self.concrete_htype(arg, env, return_ty, tp)
-            && !matches!(ht, HType::Unit | HType::Int | HType::Bool)
-        {
-            return Err(print_argument_type(arg.location, ht));
+        if let Some(ht) = self.tail_concrete_htype(arg, env, return_ty, tp) {
+            if ht == HType::Unit {
+                return Err(unit_where_value_parenthesised(
+                    arg.location,
+                    Context::Value,
+                    arg,
+                ));
+            }
+            if !is_result_type(ht) && !matches!(ht, HType::Int | HType::Bool) {
+                return Err(print_argument_type(arg.location, ht));
+            }
         }
         Ok(())
     }

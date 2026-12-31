@@ -10,7 +10,7 @@ use super::super::checker::result_mode_for_context as result_mode_for_ctx;
 use super::super::diagnostic::is_parenthesised;
 use super::super::diagnostic::string_outside_print;
 use super::bound::{bound_body_op, bound_concrete_mismatch};
-use super::branch::PosSpec;
+use super::branch::{PosSpec, is_branch_expr};
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -195,18 +195,30 @@ impl<'a> Specializer<'a> {
         let ExprKind::Propagate { operand, q_loc } = &expr.kind else {
             return Ok(());
         };
-        self.check_expr_bound_rmode(
-            operand,
-            env,
-            return_ty,
-            tp,
-            loop_depth,
-            (Context::PropagateResult, Some(ResultUse::Consume)),
-        )?;
+        let operand_ht = if is_branch_expr(operand) {
+            self.check_branch_pos(
+                operand,
+                PosSpec::from_context(Context::PropagateResult, operand.location),
+                env,
+                return_ty,
+                tp,
+                loop_depth,
+            )?
+        } else {
+            self.check_expr_bound_rmode(
+                operand,
+                env,
+                return_ty,
+                tp,
+                loop_depth,
+                (Context::PropagateResult, Some(ResultUse::Consume)),
+            )?;
+            self.prop_operand_htype(operand, env, return_ty, tp)
+        };
         if self.mentions(operand, env, return_ty, tp) {
             return Err(bound_body_op(q_loc, "postfix `?` on `T`"));
         }
-        self.check_propagate_bound(operand, q_loc, env, return_ty, tp)
+        self.check_propagate_htype(operand_ht, *q_loc, return_ty)
     }
 
     fn check_print_bound(

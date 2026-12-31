@@ -173,27 +173,24 @@ impl<'a> Specializer<'a> {
         })
     }
 
-    pub(super) fn check_propagate_bound(
+    pub(super) fn check_propagate_htype(
         &self,
-        operand: &Expr,
-        q_loc: &Location,
-        env: &Env,
+        operand_ht: Option<HType>,
+        q_loc: Location,
         return_ty: Option<Type>,
-        tp: &str,
     ) -> Result<(), Diagnostic> {
-        let operand_ht = self.prop_operand_htype(operand, env, return_ty, tp);
         if let Some(oht) = operand_ht {
             let is_result = matches!(oht, HType::Variant(v) if v.is_result());
             if !is_result {
-                return Err(question_non_result(q_loc, oht));
+                return Err(question_non_result(&q_loc, oht));
             }
         }
         let rt_ht = self.return_htype(return_ty);
         let HType::Variant(enclosing_variant) = rt_ht else {
-            return Err(question_in_non_result_fn(q_loc, rt_ht));
+            return Err(question_in_non_result_fn(&q_loc, rt_ht));
         };
         if !enclosing_variant.is_result() {
-            return Err(question_in_non_result_fn(q_loc, rt_ht));
+            return Err(question_in_non_result_fn(&q_loc, rt_ht));
         }
         if let Some(HType::Variant(ov)) = operand_ht
             && let Some(oerr) = ov.case("Err").and_then(|c| c.payload)
@@ -203,13 +200,13 @@ impl<'a> Specializer<'a> {
                 .and_then(|c| c.payload)
                 .unwrap_or(HType::Int);
             if oerr != rerr {
-                return Err(question_error_domain(q_loc, oerr.name(), rerr.name()));
+                return Err(question_error_domain(&q_loc, oerr.name(), rerr.name()));
             }
         }
         Ok(())
     }
 
-    fn prop_operand_htype(
+    pub(super) fn prop_operand_htype(
         &self,
         operand: &Expr,
         env: &Env,

@@ -361,6 +361,26 @@ impl<'a> Specializer<'a> {
         Ok(Some(ty))
     }
 
+    fn check_scrutinee(
+        &self,
+        scrutinee: &Expr,
+        site: BranchSite<'_>,
+    ) -> Result<Option<HType>, Diagnostic> {
+        if is_branch_expr(scrutinee) {
+            let spec = PosSpec::from_context(Context::ConsumeResult, scrutinee.location);
+            return self.walk_branch(scrutinee, spec, site);
+        }
+        self.check_expr_bound_rmode(
+            scrutinee,
+            site.env,
+            site.return_ty,
+            site.tp,
+            site.loop_depth,
+            (Context::ConsumeResult, Some(ResultUse::Consume)),
+        )?;
+        Ok(self.tail_concrete_htype(scrutinee, site.env, site.return_ty, site.tp))
+    }
+
     fn walk_match(
         &self,
         scrutinee: &Expr,
@@ -374,24 +394,15 @@ impl<'a> Specializer<'a> {
             return Err(bound_body_op(&kw_loc, "a `match` scrutinee of type `T`"));
         }
         self.check_match_scrutinee_options(scrutinee, site)?;
-        self.check_expr_bound(
-            scrutinee,
-            site.env,
-            site.return_ty,
-            site.tp,
-            site.loop_depth,
-            Context::ConsumeResult,
-        )?;
-        self.check_template_match_patterns(scrutinee, sty, arms, &kw_loc, site.tp)?;
-        let sty_ht = match sty {
-            Some(t) if type_mentions_param(t, site.tp) => None,
-            Some(t) => resolve_type_pos(t, self.records, self.functions, Edition::M2, true).ok(),
-            None => self.tail_concrete_htype(scrutinee, site.env, site.return_ty, site.tp),
-        };
-        if let Some(ht) = sty_ht
-            && (ht == HType::Unit || matches!(ht, HType::Record(_)))
-        {
-            return Err(invalid_match_target(&scrutinee.location, ht));
+        let scrut_ht = self.check_scrutinee(scrutinee, site)?;
+        match scrut_ht {
+            Some(ht) => {
+                if ht == HType::Unit || matches!(ht, HType::Record(_)) {
+                    return Err(invalid_match_target(&scrutinee.location, ht));
+                }
+                super::super::checker::plan_match_coverage(ht, arms, scrutinee.location, &kw_loc)?;
+            }
+            None => self.check_template_match_patterns(scrutinee, sty, arms, &kw_loc, site.tp)?,
         }
         if spec.statement_like() {
             for arm in arms {
