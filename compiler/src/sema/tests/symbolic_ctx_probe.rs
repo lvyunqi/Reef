@@ -102,7 +102,7 @@ fn run_case(pos: &Ctx, e: &str) -> (Result<(), Diagnostic>, Result<(), Diagnosti
         pb.replace(": T =", ": Int =")
             .replace("Option<T>", "Option<Int>")
     } else {
-        pb
+        pb.clone()
     };
     let p_src = format!(
         "{PRELUDE}{PLAIN_ID}{}\n{{\n{p_ann}\n}}\nfn main() {{}}\n",
@@ -148,10 +148,8 @@ fn bucketize(
             }
         }
     };
-    Some((
-        key,
-        format!("{key}\n  E = {e}\n  P: {}\n  G: {}", fmt_d(rp), fmt_d(rg)),
-    ))
+    let entry = format!("{key}\n  E = {e}\n  P: {}\n  G: {}", fmt_d(rp), fmt_d(rg));
+    Some((key, entry))
 }
 
 fn report(buckets: &[(String, usize, Vec<String>)]) {
@@ -275,4 +273,104 @@ fn probe_legal_exprs_in_arg_u_never_rejected() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn probe_plain_caller_template_arg_inner_errors() {
+    // A non-generic function (and main) calling a template `id_t(arg)` with a
+    // buggy concrete `arg`: inner argument errors should be reported at the
+    // argument before any outer template inference (`E1138`) / Copy (`E1137`) error,
+    // and never expose `__mono_` names.
+    let args = [
+        "missing_var_xyz",
+        "missing_fn_xyz(1)",
+        "u(1)",
+        "take_bool(1)",
+        "1 + true",
+        "1 == true",
+        "gi(1)?",
+        "u().x",
+        "gu(1).x",
+        "PointMissing(x: 1)",
+        "if 1 { 1 } else { 2 }",
+        "if flag { 1 }",
+        "gu(1)",
+        "(gu(1))",
+        "print(1)",
+        "(print(1))",
+        "parse_res(flag)",
+        "(parse_res(flag))",
+        "{ parse_res(flag) }",
+        "parse_res(flag)?",
+        "1 + missing_var2",
+        "(u()) + 1",
+    ];
+    let wrappers = [
+        (
+            "let_init",
+            "fn caller(x: Int)",
+            "    let v = id_t(\"__E__\");\n    print(1);",
+        ),
+        (
+            "return_val",
+            "fn caller(x: Int) -> Int",
+            "    return id_t(\"__E__\");",
+        ),
+        (
+            "arg_of_take_int",
+            "fn caller(x: Int)",
+            "    take_int(id_t(\"__E__\"));\n    print(1);",
+        ),
+        (
+            "cond_if",
+            "fn caller(x: Int)",
+            "    if id_t(\"__E__\") { print(1); }",
+        ),
+    ];
+    type Bk = (String, usize, Vec<String>);
+    let mut buckets: Vec<Bk> = Vec::new();
+    for (wl, sig, tpl) in wrappers {
+        for a in args {
+            let body = tpl.replace("\"__E__\"", a);
+            let src = format!("{PRELUDE}{GEN_ID}{sig} {{\n{body}\n}}\nfn main() {{}}\n");
+            let rg = check_m2(&src);
+            let key = match &rg {
+                Ok(()) => format!("{wl}: G_OK"),
+                Err(d) => {
+                    let leak = d.message.contains("__mono_")
+                        || d.help.contains("__mono_")
+                        || d.reason.contains("__mono_");
+                    format!(
+                        "{wl}: {}@{}:{}{}",
+                        d.code,
+                        d.location.line,
+                        d.location.column,
+                        if leak { "_MONO_LEAK" } else { "" }
+                    )
+                }
+            };
+            let entry = format!("{key}\n  E = {a}\n  G: {}", fmt_d(&rg));
+            if let Some(b) = buckets.iter_mut().find(|(k, _, _)| *k == key) {
+                b.1 += 1;
+                if b.2.len() < 6 {
+                    b.2.push(entry);
+                }
+            } else {
+                buckets.push((key, 1, vec![entry]));
+            }
+        }
+    }
+    let mut out = String::new();
+    for (k, cnt, items) in buckets {
+        out.push_str(&format!("BUCKET {k} count={cnt}\n"));
+        for it in items {
+            out.push_str(&it);
+            out.push('\n');
+        }
+    }
+    assert!(
+        out.is_empty(),
+        "{}",
+        out.chars().take(30000).collect::<String>()
+    );
 }
