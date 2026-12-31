@@ -87,3 +87,7 @@ mod tests_value_fit_parity;
 #[cfg(test)]
 #[path = "tests/return_match_parity.rs"]
 mod tests_return_match_parity;
+
+#[cfg(test)]
+#[path = "tests/field_assign_result_parity.rs"]
+mod tests_field_assign_result_parity;
