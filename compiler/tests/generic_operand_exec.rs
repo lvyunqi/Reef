@@ -137,7 +137,7 @@ fn tag_of(n: Int) -> Tag {
     if n == 5 { Tag::Beta } else { if n == 6 { Tag::Gamma } else { Tag::Alpha(n) } }
 }
 fn select_i(a: Int, b: Int, mode: Int, flag: Bool) -> Int {
-    touch(a);
+    touch_i(a);
     let base = {
         let c = a;
         { c }
@@ -154,7 +154,7 @@ fn select_i(a: Int, b: Int, mode: Int, flag: Bool) -> Int {
     }
 }
 fn select_b(a: Bool, b: Bool, mode: Int, flag: Bool) -> Bool {
-    touch(a);
+    touch_b(a);
     let base = {
         let c = a;
         { c }
@@ -171,7 +171,7 @@ fn select_b(a: Bool, b: Bool, mode: Int, flag: Bool) -> Bool {
     }
 }
 fn select_p(a: Point, b: Point, mode: Int, flag: Bool) -> Point {
-    touch(a);
+    touch_p(a);
     let base = {
         let c = a;
         { c }
@@ -188,7 +188,7 @@ fn select_p(a: Point, b: Point, mode: Int, flag: Bool) -> Point {
     }
 }
 fn select_t(a: Tag, b: Tag, mode: Int, flag: Bool) -> Tag {
-    touch(a);
+    touch_t(a);
     let base = {
         let c = a;
         { c }
