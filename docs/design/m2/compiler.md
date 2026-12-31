@@ -166,11 +166,17 @@ carrying the ordinary position `Context` (including operand-cut and untyped
 branch-tail prose-only rules so partial `Replace` edits are not emitted);
 statement-like and value-position `if`/`match`/block rules (`else` presence,
 branch discard `E1112` versus value joins `E1113`/`E1114`/`E1129`/`E1105`,
-branch-tail `Result` positions) share a single context model
-(`sema/check/generic/branch.rs` carries both the position `Context` and
-`ResultUse` through value blocks and continuing branch tails, while
-`sema/check/generic/stmts.rs` handles implicit discard and explicit
-`discard expr;`); bare/missing return (`E1107`), unit return or
+branch-tail `Result` positions, `match` scrutinee and `?` operand types) share
+a single context model (`sema/check/generic/branch.rs` carries both the
+position `Context` and `ResultUse` through value blocks and continuing branch
+tails, and exposes `Specializer::check_operand_htype` so unary, binary, `print`,
+`?` and `match` positions obtain an operand's concrete `HType` from the same
+walker; `sema/check/generic/stmts.rs` handles implicit discard and explicit
+`discard expr;`); `return` operands, function tails and annotated/unannotated
+`let` unit initializers share `sema/check/generic/returns.rs` constructors
+(`type_mismatch_in_return`, `type_mismatch_in_tail`,
+`unit_where_value_parenthesised`) and the template's `BodySummary`, and
+`concrete.rs` routes binary operand types through `check_binary_operand_types`; bare/missing return (`E1107`), unit return or
 `let` initializers (`E1105`/`E1111`) and postfix `?` operand/enclosing/error-domain
 rules (`E1132`–`E1134`) are shared through `sema/check/generic/returns.rs`;
 `Result` constructor context (`E1135`) and concrete `Result` exit

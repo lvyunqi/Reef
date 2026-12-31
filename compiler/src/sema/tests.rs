@@ -9569,7 +9569,7 @@ fn main() {{}}
             let code_p = dp.as_ref().map(|d| d.code);
             let code_g = dg.as_ref().map(|d| d.code);
             if code_p != code_g {
-                if mismatches.len() < 500 {
+                if mismatches.len() < 5000 {
                     mismatches.push(format!(
                         "CODE {pos_name} | E = {e:?} => plain={code_p:?} ({:?}) gen={code_g:?} ({:?})",
                         dp.as_ref().map(|d| &d.message),
@@ -9580,7 +9580,7 @@ fn main() {{}}
             }
             if let (Some(x), Some(y)) = (&dp, &dg) {
                 if (x.message != y.message || x.reason != y.reason || x.help != y.help)
-                    && mismatches.len() < 500
+                    && mismatches.len() < 5000
                 {
                     mismatches.push(format!(
                         "TEXT {pos_name} | E = {e:?} ({code_p:?}):\n  msg P: {} | G: {}\n  help P: {}\n  help G: {}",
@@ -9589,7 +9589,7 @@ fn main() {{}}
                 }
                 let ra = repair_slices(&plain_src, x);
                 let rb = repair_slices(&gen_src, y);
-                if ra != rb && mismatches.len() < 500 {
+                if ra != rb && mismatches.len() < 5000 {
                     mismatches.push(format!(
                         "REPAIR {pos_name} | E = {e:?}: plain={ra:?} gen={rb:?}"
                     ));
@@ -9599,7 +9599,7 @@ fn main() {{}}
     }
     assert!(
         mismatches.is_empty(),
-        "MATRIX mismatches (up to 500 shown, total vec {}) of {}:\n{}",
+        "MATRIX mismatches {} of {}:\n{}",
         mismatches.len(),
         total,
         mismatches.join("\n")
