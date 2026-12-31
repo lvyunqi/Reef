@@ -118,7 +118,10 @@ fn run_group(label: &str, bodies: &[String], ret: &str) -> Vec<(String, Vec<Stri
     buckets
 }
 
-fn finish(label: &str, groups: Vec<(String, Vec<(String, Vec<String>)>, usize)>) {
+type Buckets = Vec<(String, Vec<String>)>;
+type GroupReport = (String, Buckets, usize);
+
+fn finish(label: &str, groups: Vec<GroupReport>) {
     let mut sum = 0usize;
     let mut out = String::new();
     for (name, buckets, n) in &groups {
