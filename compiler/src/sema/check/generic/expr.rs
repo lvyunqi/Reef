@@ -592,7 +592,6 @@ impl<'a> Specializer<'a> {
     ) -> Result<(), Diagnostic> {
         let (env, return_ty, tp, loop_depth) = scope;
         let (callee_tp, ctx) = ctxs;
-        let scan = UnknownScan::new(self.records, self.functions, &self.templates);
         let param_htypes = |idx_param: usize| -> Option<HType> {
             let pty = declared.params[idx_param].ty;
             if type_mentions_param(pty, callee_tp) || type_mentions_param(pty, tp) {
@@ -626,17 +625,6 @@ impl<'a> Specializer<'a> {
         for (i, a) in args.iter().enumerate() {
             let pty = declared.params[i].ty;
             let param_ctx = self.call_arg_context(name, i, tp);
-            if let Some((uname, uloc)) = scan.find(a, env) {
-                let undef_ctx = match param_ctx {
-                    Context::SymbolicParam(_) => Context::Value,
-                    other => other,
-                };
-                return Err(wrap_arg(
-                    undefined_variable(&uloc, &uname, undef_ctx),
-                    i,
-                    param_ctx,
-                ));
-            }
             if let Err(d) = self.check_expr_bound(a, env, return_ty, tp, loop_depth, param_ctx) {
                 // Only wrap with the call's outer position (`ctx`), not the
                 // argument's own `param_ctx`: `Checker::check_call` wraps

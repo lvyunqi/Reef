@@ -218,17 +218,8 @@ fn probe_non_t_param_positions_in_mixed_templates() {
         "match 1 { 1 => 2 }",
         "match missing_scrut { Option::Some(v) => v, Option::None => 0 }",
         "rfn_g(1, 1)",
-        "rget_opt_g(1)",
     ];
-    // Drop last placeholder entry and replace with valid non-T expressions.
-    let mut exprs_owned: Vec<&str> = exprs[..exprs.len() - 1].to_vec();
-    exprs_owned.extend([
-        "val_inner(1)",
-        "t", // t: Int in plain, t: T in template, but in a non-T Int parameter slot both fail E1137 only in template -> filtered below? Keep only pure non-T for strict assertions.
-    ]);
-    // Strict set excludes `t` (symbolic T) and `val_inner` unknown function; test those separately.
-    exprs_owned.pop();
-    exprs_owned.pop();
+    let exprs_owned: Vec<&str> = exprs.to_vec();
 
     let slots = [
         "let a = mix_g(1, E, true);",
