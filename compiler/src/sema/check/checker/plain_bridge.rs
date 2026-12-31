@@ -45,6 +45,7 @@ pub(crate) fn synced_binding_insertions() -> usize {
 #[derive(Clone, Copy)]
 pub(in crate::sema::check) struct BridgeLocal {
     pub(in crate::sema::check) ty: HType,
+    pub(in crate::sema::check) placeholder_ty: bool,
     pub(in crate::sema::check) mutable: bool,
     pub(in crate::sema::check) parameter: bool,
 }
@@ -95,6 +96,7 @@ impl<'a> PlainBridge<'a> {
                         id: hir::BindingId(next_slot),
                         mutable: local.mutable,
                         parameter: local.parameter,
+                        placeholder_ty: local.placeholder_ty,
                     },
                 );
                 next_slot += 1;
@@ -117,6 +119,11 @@ impl<'a> PlainBridge<'a> {
             loop_depth: loop_depth as u32,
             return_type: ctx.return_type,
             symbolic_return_type: ctx.symbolic_return_type,
+            type_param: ctx
+                .function
+                .type_param
+                .as_ref()
+                .map(|param| param.name.as_str()),
             is_main: false,
             context: Context::Value,
             parenthesised: false,
@@ -229,6 +236,7 @@ impl<'a> PlainBridge<'a> {
                     id: hir::BindingId(slot),
                     mutable: local.mutable,
                     parameter: local.parameter,
+                    placeholder_ty: local.placeholder_ty,
                 },
             );
         }

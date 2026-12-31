@@ -551,17 +551,17 @@ impl Checker<'_> {
             ExprKind::Str(_) => None,
             ExprKind::Var { name, .. } => {
                 if let Some(binding) = self.lookup(name) {
-                    Some(binding.ty)
+                    binding.known_type()
                 } else {
-                    self.names.get(name).map(|&index| {
-                        function_return_type(&self.program.functions[index], self.records)
-                    })
+                    self.names
+                        .get(name)
+                        .and_then(|&index| self.probe_callable_return(index))
                 }
             }
             ExprKind::Call { name, .. } => self
                 .names
                 .get(name)
-                .map(|&index| function_return_type(&self.program.functions[index], self.records)),
+                .and_then(|&index| self.probe_callable_return(index)),
             ExprKind::Unary { op, .. } => Some(HType::unary_result(*op)),
             ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
             ExprKind::If { .. } | ExprKind::Block(_) => None,
@@ -600,6 +600,20 @@ impl Checker<'_> {
                 _ => None,
             },
             ExprKind::Match { .. } => None,
+        }
+    }
+
+    /// Return type a callable name produces for `probe_type` without
+    /// reporting anything: `None` when the return type mentions the
+    /// template's `type_param` (never an `Int` placeholder). Ordinary
+    /// functions and non-bridge checkers keep `function_return_type`.
+    fn probe_callable_return(&self, index: usize) -> Option<HType> {
+        let function = &self.program.functions[index];
+        match self.type_param {
+            Some(_) => function
+                .return_type
+                .and_then(|ty| type_hint(ty, self.records, self.type_param)),
+            None => Some(function_return_type(function, self.records)),
         }
     }
 

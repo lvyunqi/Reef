@@ -187,15 +187,18 @@ impl Walk<'_> {
             None => Position::Free,
         };
         self.expr(init, position);
-        let binding = ty.map(|ty| ast_type(*ty, self.lookup.records)).or_else(|| {
-            syntactic_type(
-                init,
-                &self.scope,
-                self.lookup.functions,
-                self.lookup.program,
-                self.lookup.records,
-            )
-        });
+        let binding = ty
+            .and_then(|ty| binding_type_hint(*ty, self.lookup.records, self.lookup.type_param))
+            .or_else(|| {
+                syntactic_type(
+                    init,
+                    &self.scope,
+                    self.lookup.functions,
+                    self.lookup.program,
+                    self.lookup.records,
+                    self.lookup.type_param,
+                )
+            });
         self.scope.push(bound.to_string(), binding);
         // A binding initialized from the tracked binding (or an
         // alias) reads the same value, so uses of the alias
@@ -206,7 +209,9 @@ impl Walk<'_> {
             self.aliases.retain(|(alias, _)| alias != bound);
             self.aliases.push((
                 bound.to_string(),
-                ty.map(|ty| ast_type(*ty, self.lookup.records)),
+                ty.and_then(|ty| {
+                    binding_type_hint(*ty, self.lookup.records, self.lookup.type_param)
+                }),
             ));
         } else {
             self.aliases.retain(|(alias, _)| alias != bound);
@@ -228,6 +233,7 @@ impl Walk<'_> {
                 self.lookup.functions,
                 self.lookup.program,
                 self.lookup.records,
+                self.lookup.type_param,
             ) {
                 Some(HType::Int) => self.uses.int_write = true,
                 Some(HType::Bool) => self.uses.bool_write = true,
@@ -256,6 +262,7 @@ impl Walk<'_> {
                     self.lookup.functions,
                     self.lookup.program,
                     self.lookup.records,
+                    self.lookup.type_param,
                 ) {
                     Some(HType::Int) => self.uses.int_write = true,
                     Some(HType::Bool) => self.uses.bool_write = true,
@@ -288,22 +295,23 @@ impl Walk<'_> {
     }
 
     fn call_args(&mut self, callee: &str, args: &[ast::Expr]) {
-        let params: Option<Vec<HType>> = self.lookup.functions.get(callee).map(|&index| {
+        let params: Option<Vec<Option<HType>>> = self.lookup.functions.get(callee).map(|&index| {
             self.lookup.program.functions[index]
                 .params
                 .iter()
-                .map(|p| ast_type(p.ty, self.lookup.records))
+                .map(|p| type_hint(p.ty, self.lookup.records, self.lookup.type_param))
                 .collect()
         });
         for (i, arg) in args.iter().enumerate() {
-            let pos = params.as_ref().and_then(|v| v.get(i).copied()).map_or(
-                Position::Free,
-                |ty| match ty {
+            let pos = params
+                .as_ref()
+                .and_then(|v| v.get(i).copied())
+                .flatten()
+                .map_or(Position::Free, |ty| match ty {
                     HType::Int => Position::Int,
                     HType::Bool => Position::Bool,
                     HType::Unit | HType::Record(_) | HType::Variant(_) => Position::Free,
-                },
-            );
+                });
             self.expr(arg, pos);
         }
     }
@@ -337,6 +345,7 @@ impl Walk<'_> {
                         self.lookup.functions,
                         self.lookup.program,
                         self.lookup.records,
+                        self.lookup.type_param,
                     );
                     let lhs_type = syntactic_type(
                         lhs,
@@ -344,6 +353,7 @@ impl Walk<'_> {
                         self.lookup.functions,
                         self.lookup.program,
                         self.lookup.records,
+                        self.lookup.type_param,
                     );
                     self.expr(lhs, position_for(rhs_type));
                     self.expr(rhs, position_for(lhs_type));
@@ -563,6 +573,7 @@ pub(super) struct UseLookup<'a> {
     pub(super) functions: &'a HashMap<String, usize>,
     pub(super) program: &'a ast::Program,
     pub(super) records: &'a RecordTable,
+    pub(super) type_param: Option<&'a str>,
 }
 
 /// Collects how the binding named `name` introduced by the initializer

@@ -31,7 +31,10 @@ impl Checker<'_> {
                 return Err(variant_as_value(callee_loc, variant));
             }
             return Err(if let Some(binding) = self.lookup(name) {
-                variable_called_as_function(callee_loc, name, binding.ty, self.context)
+                match binding.known_type() {
+                    Some(ty) => variable_called_as_function(callee_loc, name, ty, self.context),
+                    None => variable_called_as_function_symbolic(callee_loc, name, self.context),
+                }
             } else {
                 unknown_callee(callee_loc, name, self.context)
             });
@@ -282,12 +285,10 @@ impl Checker<'_> {
         }
         let Some(record) = self.records.get(name) else {
             if let Some(binding) = self.lookup(name) {
-                return Err(variable_called_as_function(
-                    name_loc,
-                    name,
-                    binding.ty,
-                    self.context,
-                ));
+                return Err(match binding.known_type() {
+                    Some(ty) => variable_called_as_function(name_loc, name, ty, self.context),
+                    None => variable_called_as_function_symbolic(name_loc, name, self.context),
+                });
             }
             return Err(unknown_callee(name_loc, name, self.context));
         };

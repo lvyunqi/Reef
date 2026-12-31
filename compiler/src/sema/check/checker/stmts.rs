@@ -111,6 +111,7 @@ impl Checker<'_> {
                 id,
                 mutable,
                 parameter: false,
+                placeholder_ty: false,
             },
         );
         Ok(hir::Stmt::Let {

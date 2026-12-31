@@ -6,7 +6,9 @@ use crate::edition::Edition;
 use crate::hir::{self, HType};
 
 mod main_signature;
-use main_signature::{assignment_target_type, bad_main_signature, syntactic_type};
+use main_signature::{
+    assignment_target_type, bad_main_signature, binding_type_hint, syntactic_type, type_hint,
+};
 
 mod binding_use;
 use binding_use::{NameUses, UseLookup, name_use_in};
@@ -41,7 +43,7 @@ mod name_diagnostic;
 use name_diagnostic::{
     WrongArgumentCall, function_as_assignment_target, function_return_type, function_used_as_value,
     undefined_assignment_target, undefined_variable, unknown_callee, variable_called_as_function,
-    wrong_argument_count,
+    variable_called_as_function_symbolic, wrong_argument_count,
 };
 
 mod checker;
@@ -181,6 +183,23 @@ struct Binding {
     /// names shadowing it with a mutable local instead of adding `mut` to
     /// a parameter list that cannot carry it.
     parameter: bool,
+    /// True when `ty` is an `HType::Int` placeholder standing in for a
+    /// symbolic or unknown binding layout supplied by `PlainBridge`. Only
+    /// non-type facts (name shadowing, `parameter`, `mutable`) may read such
+    /// a binding; type help and probes treat its type as unknown (`None`).
+    placeholder_ty: bool,
+}
+
+impl Binding {
+    /// The real `HType` of this binding, or `None` when `ty` is only a
+    /// placeholder layout for a symbolic `T` or unknown-typed binding.
+    fn known_type(&self) -> Option<HType> {
+        if self.placeholder_ty {
+            None
+        } else {
+            Some(self.ty)
+        }
+    }
 }
 
 /// Which surrounding position requires a value type, for the help of an
@@ -361,6 +380,10 @@ pub(in crate::sema::check) struct Checker<'a> {
     /// standing in for a generic template's `T`-dependent return type. Help
     /// generators must not treat that placeholder as the real return type.
     symbolic_return_type: bool,
+    /// Name of the enclosing generic template's type parameter when running
+    /// inside `PlainBridge`, so syntactic probes and the binding-use walk
+    /// never treat a `T`-mentioning type written in the template AST as `Int`.
+    type_param: Option<&'a str>,
     /// Whether this is the entry function. `main` cannot declare a return
     /// type, so a tail type mismatch needs a different help sentence.
     is_main: bool,
@@ -402,6 +425,7 @@ fn build_function_params(
                 id,
                 mutable: false,
                 parameter: true,
+                placeholder_ty: false,
             },
         );
         declaration_uses.push(hir::BindingUse {
@@ -446,6 +470,7 @@ fn check_function<'a>(
         loop_depth: 0,
         return_type,
         symbolic_return_type: false,
+        type_param: None,
         is_main: function.name == "main",
         context: Context::Value,
         parenthesised: false,
