@@ -97,5 +97,5 @@ mod tests_field_assign_result_parity;
 mod tests_let_diverging_option_parity;
 
 #[cfg(test)]
-#[path = "tests/context_matrix_probe.rs"]
-mod tests_context_matrix_probe;
+#[path = "tests/context_operand_parity.rs"]
+mod tests_context_operand_parity;

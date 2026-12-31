@@ -1,4 +1,8 @@
-//! Temporary strict-parse differential probe for PR #635.
+//! Differential regression tests for precheck operand contexts on
+//! non-`PlainBridge` expressions: unannotated `let` initializers
+//! (`Context::Init`), deep unary/binary operands (including unit-typed
+//! sibling template calls in `==` / `+` / `&&` hints), `print` arguments and
+//! nesting, field projection chains, and assignment right-hand sides.
 
 use crate::diag::Diagnostic;
 use crate::edition::Edition;
@@ -179,7 +183,7 @@ fn assert_empty(label: &str, b: Buckets) {
 }
 
 #[test]
-fn probe_t1_unannotated_let_context_init() {
+fn unannotated_let_init_context_matches_plain() {
     let mut b = Vec::new();
     let exprs: Vec<String> = [
         "gu(1)",
@@ -226,7 +230,7 @@ fn probe_t1_unannotated_let_context_init() {
 }
 
 #[test]
-fn probe_t2_unary_binary_deep_operands() {
+fn unary_binary_deep_operands_and_unit_siblings_match_plain() {
     let mut b = Vec::new();
     let atoms = [
         "gu(1)",
@@ -247,11 +251,16 @@ fn probe_t2_unary_binary_deep_operands() {
     ];
     let mut exprs = Vec::new();
     for a in atoms {
+        exprs.push(format!("-{a}"));
+        exprs.push(format!("!{a}"));
         exprs.push(format!("-({a})"));
         exprs.push(format!("!({a})"));
-        exprs.push(format!("-({a})"));
-        exprs.push(format!("!({a})"));
-        for other in ["1", "true", "gu(1)", "gi(1)", "gb(1)"] {
+        exprs.push(format!("{a} == u()"));
+        exprs.push(format!("u() == {a}"));
+        exprs.push(format!("({a}) == (u())"));
+        exprs.push(format!("({a}) + gu(1)"));
+        exprs.push(format!("gu(1) + ({a})"));
+        for other in ["1", "true", "gu(1)", "u()", "gi(1)", "gb(1)"] {
             exprs.push(format!("({a}) + {other}"));
             exprs.push(format!("{other} + ({a})"));
             exprs.push(format!("({a}) == {other}"));
@@ -274,7 +283,7 @@ fn probe_t2_unary_binary_deep_operands() {
 }
 
 #[test]
-fn probe_t3_print_arguments_and_nesting() {
+fn print_arguments_and_nesting_unbridged_match_plain() {
     let mut b = Vec::new();
     let args = [
         "gi(1)",
@@ -319,7 +328,7 @@ fn probe_t3_print_arguments_and_nesting() {
 }
 
 #[test]
-fn probe_t4_field_chain_and_method_positions() {
+fn field_projection_chain_positions_match_plain() {
     let mut b = Vec::new();
     let bases = [
         "gp(1)",
@@ -356,7 +365,7 @@ fn probe_t4_field_chain_and_method_positions() {
 }
 
 #[test]
-fn probe_t5_assignment_rhs_context() {
+fn assignment_rhs_contexts_match_plain() {
     let mut b = Vec::new();
     let vals: Vec<String> = [
         "gu(1)",

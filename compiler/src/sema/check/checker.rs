@@ -610,9 +610,12 @@ impl Checker<'_> {
     fn probe_callable_return(&self, index: usize) -> Option<HType> {
         let function = &self.program.functions[index];
         match self.type_param {
-            Some(_) => function
-                .return_type
-                .and_then(|ty| type_hint(ty, self.records, self.type_param)),
+            Some(_) => match function.return_type {
+                // A unit-returning function always has type `()` regardless of
+                // the template's type parameter (mirrors `function_return_type`).
+                None => Some(HType::Unit),
+                Some(ty) => type_hint(ty, self.records, self.type_param),
+            },
             None => Some(function_return_type(function, self.records)),
         }
     }
