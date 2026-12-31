@@ -218,8 +218,8 @@ impl<'a> Specializer<'a> {
         &self,
         init: &Expr,
         want: Type,
-        env: &Env,
-        return_ty: Option<Type>,
+        _env: &Env,
+        _return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
         if type_mentions_param(want, tp) {

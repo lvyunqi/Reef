@@ -278,7 +278,6 @@ impl<'a> Specializer<'a> {
             Some(exp) => (spec.forwarding_tail(exp), Some(exp)),
             None => (spec.untyped_tail(), None),
         };
-        let tail_env = local;
         let tail_site = BranchSite {
             env: &tail_env,
             ..site

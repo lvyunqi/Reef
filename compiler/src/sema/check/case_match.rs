@@ -807,7 +807,7 @@ fn missing_gaps(
 }
 
 /// The default `Result` consumption mode for an ordinary `Context` entry.
-pub(super) fn result_mode_for_context(context: Context) -> ResultUse {
+pub(in crate::sema::check) fn result_mode_for_context(context: Context) -> ResultUse {
     match context {
         Context::Return(ty) | Context::Tail(ty) => {
             if is_result_type(ty) {
@@ -826,7 +826,10 @@ pub(super) fn result_mode_for_context(context: Context) -> ResultUse {
 /// A return or function tail (`Context::Return` / `Context::Tail`) forwards its
 /// `Result` expectation so `Result::Ok`/`Result::Err` infer from the declared
 /// return type; an explicit non-tail expected type uses `Context::Expected`.
-pub(super) fn forwarding_tail_context(context_origin: Context, expected: HType) -> Context {
+pub(in crate::sema::check) fn forwarding_tail_context(
+    context_origin: Context,
+    expected: HType,
+) -> Context {
     match context_origin {
         Context::Return(_) | Context::Tail(_) => Context::Tail(expected),
         _ => Context::Expected(expected),
@@ -834,7 +837,7 @@ pub(super) fn forwarding_tail_context(context_origin: Context, expected: HType) 
 }
 
 /// Context for a branch tail whose type is inferred from the tail itself.
-pub(super) fn untyped_forward_context(rmode: ResultUse) -> Context {
+pub(in crate::sema::check) fn untyped_forward_context(rmode: ResultUse) -> Context {
     match rmode {
         ResultUse::Forward | ResultUse::Consume => Context::ConsumeResult,
         ResultUse::Discard => Context::Discarded,

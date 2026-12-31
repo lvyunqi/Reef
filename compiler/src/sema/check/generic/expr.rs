@@ -47,7 +47,7 @@ impl<'a> Specializer<'a> {
     ) -> Result<(), Diagnostic> {
         // Mirrors `infer_with_use` resetting `parenthesised` at entry and
         // `infer_parenthesised` setting it only for the direct inner chain.
-        let parenthesised = self.expr_parenthesised.replace(false);
+        self.expr_parenthesised.replace(false);
         self.check_expr_bound_rmode(expr, env, return_ty, tp, loop_depth, ctx, None)
     }
 
@@ -62,6 +62,7 @@ impl<'a> Specializer<'a> {
         rmode_override: Option<ResultUse>,
     ) -> Result<(), Diagnostic> {
         let prev_rmode = self.expr_rmode.get();
+        self.expr_parenthesised.set(false);
         if let Some(rm) = rmode_override {
             self.expr_rmode.set(rm);
         } else if !matches!(expr.kind, ExprKind::Paren(_)) {
@@ -82,6 +83,7 @@ impl<'a> Specializer<'a> {
         ctx: Context,
     ) -> Result<(), Diagnostic> {
         let parenthesised = self.expr_parenthesised.get();
+        self.expr_parenthesised.set(false);
         match &expr.kind {
             ExprKind::Var { name, name_loc } => {
                 self.check_var_reference_bound(name, name_loc, env)?;
@@ -92,15 +94,7 @@ impl<'a> Specializer<'a> {
             ExprKind::Int(_) | ExprKind::Bool(_) => {}
             ExprKind::Paren(inner) => {
                 self.expr_parenthesised.set(true);
-                self.check_expr_bound_rmode(
-                    inner,
-                    env,
-                    return_ty,
-                    tp,
-                    loop_depth,
-                    ctx,
-                    Some(self.expr_rmode.get()),
-                )?
+                self.check_expr_inner(inner, env, return_ty, tp, loop_depth, ctx)?
             }
             ExprKind::Unary { .. } => {
                 self.check_unary_bound(expr, env, return_ty, tp, ctx, loop_depth)?;
