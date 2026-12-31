@@ -403,3 +403,194 @@ fn cross_feature_composition_propagate_match_and_diverging_tails_execute_nativel
     assert_eq!(run.out(), "22\n3\n12\n");
     assert_eq!(run.err(), "");
 }
+
+#[test]
+fn differential_composed_short_circuit_diverging_match_and_nested_loops() {
+    require_linux!();
+    let cases: Vec<(&str, String, String)> = vec![
+        (
+            "short_circuit_side_effect_order_with_generic_selector",
+            concat!(
+                "fn pick<T: Copy>(a: T, b: T, first: Bool) -> T { if first { a } else { b } }\n",
+                "fn tap(n: Int, flag: Bool) -> Bool { print(n); flag }\n",
+                "fn run(x: Int, first: Bool) -> Int {\n",
+                "    let mut acc = 0;\n",
+                "    if tap(x, false) && tap(x + 1, true) || tap(x + 2, first) {\n",
+                "        acc = pick(1, 2, first);\n",
+                "    }\n",
+                "    if tap(x + 3, true) && (tap(x + 4, false) || tap(x + 5, first)) {\n",
+                "        acc = acc + pick(10, 20, first);\n",
+                "    }\n",
+                "    acc\n",
+                "}\n",
+                "fn main() {\n",
+                "    print(run(1, true));\n",
+                "    print(run(10, false));\n",
+                "}\n",
+            ).to_string(),
+            concat!(
+                "fn pick_i(a: Int, b: Int, first: Bool) -> Int { if first { a } else { b } }\n",
+                "fn tap(n: Int, flag: Bool) -> Bool { print(n); flag }\n",
+                "fn run(x: Int, first: Bool) -> Int {\n",
+                "    let mut acc = 0;\n",
+                "    if tap(x, false) && tap(x + 1, true) || tap(x + 2, first) {\n",
+                "        acc = pick_i(1, 2, first);\n",
+                "    }\n",
+                "    if tap(x + 3, true) && (tap(x + 4, false) || tap(x + 5, first)) {\n",
+                "        acc = acc + pick_i(10, 20, first);\n",
+                "    }\n",
+                "    acc\n",
+                "}\n",
+                "fn main() {\n",
+                "    print(run(1, true));\n",
+                "    print(run(10, false));\n",
+                "}\n",
+            ).to_string(),
+        ),
+        (
+            "diverging_match_arms_in_generic_instantiations",
+            concat!(
+                "fn choose<T: Copy>(flag: Int, a: T, b: T) -> T {\n",
+                "    match flag {\n",
+                "        0 => { return a; },\n",
+                "        1 => { loop { break; } { b } },\n",
+                "        _ => { if flag < 0 { return b; } else { a } },\n",
+                "    }\n",
+                "}\n",
+                "fn main() {\n",
+                "    print(choose(0, 11, 22), choose(1, 11, 22), choose(-2, 11, 22), choose(5, 11, 22));\n",
+                "    print(choose(0, true, false), choose(3, true, false));\n",
+                "}\n",
+            ).to_string(),
+            concat!(
+                "fn choose_i(flag: Int, a: Int, b: Int) -> Int {\n",
+                "    match flag {\n",
+                "        0 => { return a; },\n",
+                "        1 => { loop { break; } { b } },\n",
+                "        _ => { if flag < 0 { return b; } else { a } },\n",
+                "    }\n",
+                "}\n",
+                "fn choose_b(flag: Int, a: Bool, b: Bool) -> Bool {\n",
+                "    match flag {\n",
+                "        0 => { return a; },\n",
+                "        1 => { loop { break; } { b } },\n",
+                "        _ => { if flag < 0 { return b; } else { a } },\n",
+                "    }\n",
+                "}\n",
+                "fn main() {\n",
+                "    print(choose_i(0, 11, 22), choose_i(1, 11, 22), choose_i(-2, 11, 22), choose_i(5, 11, 22));\n",
+                "    print(choose_b(0, true, false), choose_b(3, true, false));\n",
+                "}\n",
+            ).to_string(),
+        ),
+        (
+            "generic_option_and_user_variant_nested_matching",
+            concat!(
+                "variant BoxVal { Has(Int), Empty }\n",
+                "fn describe<T: Copy>(opt: Option<T>, boxed: BoxVal, fallback: T) -> T {\n",
+                "    let inner = match opt {\n",
+                "        Option::Some(v) => { v },\n",
+                "        Option::None => { return fallback; },\n",
+                "    };\n",
+                "    match boxed {\n",
+                "        BoxVal::Has(n) => { if n > 0 { inner } else { fallback } },\n",
+                "        BoxVal::Empty => { fallback },\n",
+                "    }\n",
+                "}\n",
+                "fn main() {\n",
+                "    print(describe(Option::Some(7), BoxVal::Has(1), 99), describe(Option::None, BoxVal::Has(1), 88));\n",
+                "    print(describe(Option::Some(7), BoxVal::Has(-3), 99), describe(Option::Some(7), BoxVal::Empty, 66));\n",
+                "    print(describe(Option::Some(true), BoxVal::Has(1), false), describe(Option::None, BoxVal::Empty, true));\n",
+                "}\n",
+            ).to_string(),
+            concat!(
+                "variant BoxVal { Has(Int), Empty }\n",
+                "fn describe_i(opt: Option<Int>, boxed: BoxVal, fallback: Int) -> Int {\n",
+                "    let inner = match opt {\n",
+                "        Option::Some(v) => { v },\n",
+                "        Option::None => { return fallback; },\n",
+                "    };\n",
+                "    match boxed {\n",
+                "        BoxVal::Has(n) => { if n > 0 { inner } else { fallback } },\n",
+                "        BoxVal::Empty => { fallback },\n",
+                "    }\n",
+                "}\n",
+                "fn describe_b(opt: Option<Bool>, boxed: BoxVal, fallback: Bool) -> Bool {\n",
+                "    let inner = match opt {\n",
+                "        Option::Some(v) => { v },\n",
+                "        Option::None => { return fallback; },\n",
+                "    };\n",
+                "    match boxed {\n",
+                "        BoxVal::Has(n) => { if n > 0 { inner } else { fallback } },\n",
+                "        BoxVal::Empty => { fallback },\n",
+                "    }\n",
+                "}\n",
+                "fn main() {\n",
+                "    print(describe_i(Option::Some(7), BoxVal::Has(1), 99), describe_i(Option::None, BoxVal::Has(1), 88));\n",
+                "    print(describe_i(Option::Some(7), BoxVal::Has(-3), 99), describe_i(Option::Some(7), BoxVal::Empty, 66));\n",
+                "    print(describe_b(Option::Some(true), BoxVal::Has(1), false), describe_b(Option::None, BoxVal::Empty, true));\n",
+                "}\n",
+            ).to_string(),
+        ),
+    ];
+
+    for (idx, (name, generic_src, manual_src)) in cases.iter().enumerate() {
+        let g_run = build_and_run_timed(&format!("xc_{idx}_g"), generic_src);
+        let m_run = build_and_run_timed(&format!("xc_{idx}_m"), manual_src);
+        assert_eq!(g_run.status, 0, "{name} generic failed: {}", g_run.err());
+        assert_eq!(m_run.status, 0, "{name} manual failed: {}", m_run.err());
+        assert_eq!(
+            (g_run.status, g_run.out(), g_run.err()),
+            (m_run.status, m_run.out(), m_run.err()),
+            "{name}: generic and handwritten specializations diverged"
+        );
+    }
+}
+
+#[test]
+fn nested_loops_short_circuit_and_discard_compose_natively() {
+    require_linux!();
+    let body = concat!(
+        "fn probe(n: Int, stop: Bool) -> Bool {\n",
+        "    if stop && n == 2 { return false; }\n",
+        "    n % 2 == 0\n",
+        "}\n",
+        "fn outer(n: Int, stop: Bool) -> Int {\n",
+        "    let mut sum = 0;\n",
+        "    let mut i = 0;\n",
+        "    while i < n {\n",
+        "        i = i + 1;\n",
+        "        let mut j = 0;\n",
+        "        while j < 5 {\n",
+        "            j = j + 1;\n",
+        "            if probe(j, stop) { continue; }\n",
+        "            if j == 4 { break; }\n",
+        "            sum = sum + keep(j) + i;\n",
+        "        }\n",
+        "        if i == 3 { break; }\n",
+        "    }\n",
+        "    sum\n",
+        "}\n",
+    );
+    let generic_src = format!(
+        "fn keep<T: Copy>(v: T) -> T {{ v }}\n{body}fn main() {{\n    print(outer(4, true));\n    print(outer(4, false));\n}}\n"
+    );
+    let manual_src = format!(
+        "fn keep(v: Int) -> Int {{ v }}\n{body}fn main() {{\n    print(outer(4, true));\n    print(outer(4, false));\n}}\n"
+    );
+    let g_run = build_and_run_timed("nest_loop_g", &generic_src);
+    let m_run = build_and_run_timed("nest_loop_m", &manual_src);
+    assert_eq!(g_run.status, 0, "generic failed: {}", g_run.err());
+    assert_eq!(
+        (g_run.status, g_run.out(), g_run.err()),
+        (m_run.status, m_run.out(), m_run.err()),
+        "nested loop generic and handwritten monomorphic diverged"
+    );
+
+    // For outer(4, true): j=4 continues (j remains 4 so `j < 5` runs j=5 once),
+    // adding (j+i) for j=1,2,3,5 gives 15 + 19 + 23 = 57 before i==3 breaks.
+    // For outer(4, false): probe(j, false) skips j=2 and j=4; j=4's continue
+    // enters the j=5 iteration (since j is still 4 < 5), adding j=1,3,5:
+    // (2+4+6) + (3+5+7) + (4+6+8) = 12 + 15 + 18 = 45.
+    assert_eq!(g_run.out(), "57\n45\n");
+}
