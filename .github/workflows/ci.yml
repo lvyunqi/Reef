@@ -33,8 +33,15 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_TITLE: ${{ github.event.pull_request.title }}
         run: python3 scripts/check_repo.py
+      - name: Test complexity measurement script
+        run: python3 scripts/test_measure_complexity.py
       - name: Check complexity ratchet
         run: python3 scripts/measure_complexity.py --check
+      - name: Report complexity delta against pull request base
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/measure_complexity.py --base "$BASE_SHA" --summary-file "$GITHUB_STEP_SUMMARY"
 
   compiler:
     name: compiler
