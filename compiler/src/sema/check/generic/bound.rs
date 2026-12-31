@@ -177,14 +177,16 @@ impl<'a> Specializer<'a> {
     ) -> Result<(), Diagnostic> {
         let Stmt::Let {
             name,
+            name_loc,
+            mutable,
             ty,
             init,
-            location,
             ..
         } = stmt
         else {
             return Ok(());
         };
+        self.check_binding_shadowing(env, name, *name_loc)?;
         self.check_expr_bound(init, env, return_ty, tp, loop_depth)?;
         self.check_let_init_branches(init, *ty, env, return_ty, tp, loop_depth)?;
         if ty.is_none() {
@@ -197,16 +199,16 @@ impl<'a> Specializer<'a> {
             && !same_type(*want, it)
         {
             if !type_mentions_param(*want, tp) {
-                return Err(bound_concrete_mismatch(location, *want, tp));
+                return Err(bound_concrete_mismatch(name_loc, *want, tp));
             }
-            return Err(bound_concrete_mismatch(location, *want, &it.display()));
+            return Err(bound_concrete_mismatch(name_loc, *want, &it.display()));
         }
         if let Some(want) = ty {
             self.check_concrete_let_init(init, *want, env, return_ty, tp)?;
         }
         let bound_ty = *ty.as_ref().or(init_t.as_ref()).unwrap_or(&Type::Int);
         if let Some(top) = env.last_mut() {
-            top.insert(name.clone(), bound_ty);
+            top.insert(name.clone(), BindingInfo::local(bound_ty, *mutable));
         }
         Ok(())
     }
@@ -275,12 +277,14 @@ impl<'a> Specializer<'a> {
         if let Some(target_ty) = Self::env_get(env, name) {
             self.check_assign_value_branches(value, target_ty, env, return_ty, tp, loop_depth)?;
         }
-        let Some(target) = Self::env_get(env, name) else {
-            if !self.functions.contains_key(name) {
-                return Err(undefined_assignment_target(name_loc, name));
-            }
+        let Some(binding) = Self::env_binding(env, name) else {
+            self.check_assign_non_binding_target(name, name_loc)?;
             return Ok(());
         };
+        let target = binding.ty;
+        if !binding.mutable {
+            self.check_immutable_assign(name, *name_loc, binding.parameter)?;
+        }
         if !type_mentions_param(target, tp)
             && expr_has_single_type(value)
             && let Some(vt) = self.expr_type(value, env, return_ty, tp)
@@ -383,13 +387,7 @@ impl<'a> Specializer<'a> {
     ) -> Result<(), Diagnostic> {
         match &expr.kind {
             ExprKind::Var { name, name_loc } => {
-                if Self::env_get(env, name).is_none()
-                    && !self.functions.contains_key(name.as_str())
-                    && self.records.get(name).is_none()
-                    && self.records.variant(name).is_none()
-                {
-                    return Err(undefined_variable(name_loc, name, Context::Value));
-                }
+                self.check_var_reference_bound(name, name_loc, env)?;
             }
             ExprKind::Str(_) => {
                 return Err(string_outside_print(expr.location, Context::Value));
@@ -473,17 +471,33 @@ impl<'a> Specializer<'a> {
     ) -> Result<(), Diagnostic> {
         let ExprKind::Case {
             qualifier,
+            qualifier_loc,
             case,
+            case_loc,
             value,
+            parenthesised,
+            open_loc,
             ..
         } = &expr.kind
         else {
             return Ok(());
         };
+        if let Some(v) = value {
+            self.check_expr_bound(v, env, return_ty, tp, loop_depth)?;
+        }
+        self.check_concrete_case_bound(
+            expr,
+            qualifier.as_deref(),
+            case,
+            value.as_deref(),
+            *parenthesised,
+            *open_loc,
+            *case_loc,
+            *qualifier_loc,
+        )?;
         let Some(v) = value else {
             return Ok(());
         };
-        self.check_expr_bound(v, env, return_ty, tp, loop_depth)?;
         let Some(pty) = self.case_payload_target(qualifier.as_deref(), case, tp) else {
             return Ok(());
         };
