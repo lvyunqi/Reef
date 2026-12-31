@@ -153,13 +153,19 @@ non-`Copy` substitutions before any expansion. Non-branch concrete subexpression
 inside templates (`let`/`assign`/`return` concrete types, unary/binary operands,
 `print` arguments, field projections, record construction and plain function
 calls) reuse the ordinary checker's operand rules and diagnostic builders
-(`sema/check/generic/concrete.rs`) even when the template is never called;
+(`sema/check/generic/concrete.rs`, with the expression precheck walk in
+`sema/check/generic/expr.rs` and bound rules in `generic/bound.rs`) even when
+the template is never called,
+carrying the ordinary position `Context` (including operand-cut and untyped
+branch-tail prose-only rules so partial `Replace` edits are not emitted);
 statement-like and value-position `if`/`match`/block rules (`else` presence,
 branch discard `E1112` versus value joins `E1113`/`E1114`/`E1129`/`E1105`,
 branch-tail `Result` positions) share a single context model
 (`sema/check/generic/branch.rs`); bare/missing return (`E1107`), unit return or
 `let` initializers (`E1105`/`E1111`) and postfix `?` operand/enclosing/error-domain
 rules (`E1132`–`E1134`) are shared through `sema/check/generic/returns.rs`;
+`Result` constructor context (`E1135`) and concrete `Result` exit (`E1130`/`E1131`)
+rules are shared through `sema/check/generic/results.rs`;
 `let` duplicate/parameter-shadowing (`E1009`), immutable or parameter assignment
 (`E1106`), non-variable targets/references and case-constructor path/payload-shape
 rules are shared through `sema/check/generic/bindings.rs` (templates track
