@@ -97,7 +97,7 @@ fn select_g<T: Copy>(a: T, b: T, mode: Int, flag: Bool) -> T {
     } else {
         if mode < 0 { return b; }
         match tag_of(mode) {
-            Tag::Alpha(_) => { { b } },
+            Tag::Alpha(tag_n) => { { b } },
             Tag::Beta => { base },
             Tag::Gamma => { let z = b; z },
         }
@@ -147,7 +147,7 @@ fn select_i(a: Int, b: Int, mode: Int, flag: Bool) -> Int {
     } else {
         if mode < 0 { return b; }
         match tag_of(mode) {
-            Tag::Alpha(_) => { { b } },
+            Tag::Alpha(tag_n) => { { b } },
             Tag::Beta => { base },
             Tag::Gamma => { let z = b; z },
         }
@@ -164,7 +164,7 @@ fn select_b(a: Bool, b: Bool, mode: Int, flag: Bool) -> Bool {
     } else {
         if mode < 0 { return b; }
         match tag_of(mode) {
-            Tag::Alpha(_) => { { b } },
+            Tag::Alpha(tag_n) => { { b } },
             Tag::Beta => { base },
             Tag::Gamma => { let z = b; z },
         }
@@ -181,7 +181,7 @@ fn select_p(a: Point, b: Point, mode: Int, flag: Bool) -> Point {
     } else {
         if mode < 0 { return b; }
         match tag_of(mode) {
-            Tag::Alpha(_) => { { b } },
+            Tag::Alpha(tag_n) => { { b } },
             Tag::Beta => { base },
             Tag::Gamma => { let z = b; z },
         }
@@ -198,7 +198,7 @@ fn select_t(a: Tag, b: Tag, mode: Int, flag: Bool) -> Tag {
     } else {
         if mode < 0 { return b; }
         match tag_of(mode) {
-            Tag::Alpha(_) => { { b } },
+            Tag::Alpha(tag_n) => { { b } },
             Tag::Beta => { base },
             Tag::Gamma => { let z = b; z },
         }
