@@ -471,7 +471,7 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> String {
-        if let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) {
+        if let Some(bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) {
             return bridge.fresh_local_name(name);
         }
         let mut names: HashSet<String> = self.functions.keys().cloned().collect();

@@ -188,7 +188,7 @@ impl<'a> Specializer<'a> {
             let samples: Vec<String> = declared
                 .params
                 .iter()
-                .map(|param| param_sample_text(param.ty, self.records, tp))
+                .map(|param| Self::param_sample_text(param.ty, self.records, tp))
                 .collect();
             let call = format!("{name}({})", samples.join(", "));
             let loc = fields.first().map_or(*name_loc, |f| f.name_loc);
@@ -246,9 +246,9 @@ impl<'a> Specializer<'a> {
     fn is_type_param_ref(ty: Type, records: &RecordTable) -> bool {
         match ty {
             Type::Record(name, _) => records.get(name).is_none() && records.variant(name).is_none(),
-            Type::Option(inner, _) => is_type_param_ref(*inner, records),
+            Type::Option(inner, _) => Self::is_type_param_ref(*inner, records),
             Type::Result(ok, err, _) => {
-                is_type_param_ref(*ok, records) || is_type_param_ref(*err, records)
+                Self::is_type_param_ref(*ok, records) || Self::is_type_param_ref(*err, records)
             }
             Type::Int | Type::Bool => false,
         }
@@ -258,7 +258,7 @@ impl<'a> Specializer<'a> {
     /// whose type is (or contains) a type parameter must never fall back to
     /// `ast_type`'s `Int` placeholder (`0`).
     fn param_sample_text(param_ty: Type, records: &RecordTable, tp: &str) -> String {
-        if type_mentions_param(param_ty, tp) || is_type_param_ref(param_ty, records) {
+        if type_mentions_param(param_ty, tp) || Self::is_type_param_ref(param_ty, records) {
             return "value".to_string();
         }
         super::super::sample_value(super::super::ast_type(param_ty, records)).to_string()
