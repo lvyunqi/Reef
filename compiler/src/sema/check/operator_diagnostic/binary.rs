@@ -95,18 +95,7 @@ pub(super) fn binary_operand_result_help(
             operand_type,
         },
         help,
+        (location, symbol, lhs, rhs, reason),
     );
-    let names_sibling = rewritten.names_sibling;
-    Diagnostic::new(
-        codes::E1104,
-        location,
-        format!(
-            "operator `{symbol}` cannot be applied to `{}` and `{}`",
-            lhs.name(),
-            rhs.name()
-        ),
-        reason,
-        rewritten.into_sentence(),
-    )
-    .with_sibling_operand(names_sibling)
+    rewritten.into_diagnostic()
 }

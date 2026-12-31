@@ -94,32 +94,35 @@ pub(super) struct StatementAlternative {
     pub(super) operand_type: Option<HType>,
 }
 
-/// A binary-operand help after its statement alternative is rendered for
-/// the surrounding position: the sentence with the alternative clause
-/// resolved or retained, an appended `instead` still deferred, and the
-/// sibling and step facts for the caller.
-struct RewrittenHelp {
-    help: String,
+/// An `E1104` diagnostic after its statement alternative is rendered for
+/// the surrounding position: the help carried on a `Diagnostic` so further
+/// outer steps go through `Diagnostic`'s clause composition, and whether
+/// `instead` is still deferred.
+pub(super) struct RewrittenHelp {
+    pub(super) help: Diagnostic,
     /// Whether the rewritten help already names the position's final step.
-    handled_step: bool,
-    /// Whether the help names replacing the other operand or both operands
-    /// of an enclosing comparison, either before or after the rewrite.
-    names_sibling: bool,
+    pub(super) handled_step: bool,
     /// Whether the sentence ends with `instead` when no further step is
     /// appended; a rewrite or an appended step clears it.
     ends_instead: bool,
 }
 
 impl RewrittenHelp {
-    /// The sentence to report: a help still flagged `instead` gets the word
-    /// before its final period, and one that already ends with its step keeps
-    /// its period.
-    pub(super) fn into_sentence(self) -> String {
+    /// Appends an enclosing position's `, then` step through `Diagnostic`'s
+    /// composition rule: a further step makes the deferred `instead` word
+    /// redundant, so it is cleared.
+    pub(super) fn push_outer_step(&mut self, step: &str) {
+        self.help.push_then_help(step);
+        self.ends_instead = false;
+    }
+
+    /// Finishes the diagnostic: a help still flagged `instead` gets the word
+    /// through `Diagnostic::push_instead`.
+    pub(super) fn into_diagnostic(mut self) -> Diagnostic {
         if self.ends_instead {
-            format!("{} instead.", self.help.trim_end_matches('.'))
-        } else {
-            self.help
+            self.help.push_instead();
         }
+        self.help
     }
 }
 
@@ -133,7 +136,9 @@ impl RewrittenHelp {
 pub(super) fn rewrite_statement_alternative(
     alternative: StatementAlternative,
     help: OperandHelp,
+    diagnostic_parts: (Location, &str, HType, HType, String),
 ) -> RewrittenHelp {
+    let (location, symbol, lhs, rhs, reason) = diagnostic_parts;
     let StatementAlternative {
         context,
         result,
@@ -155,25 +160,37 @@ pub(super) fn rewrite_statement_alternative(
     let plural = clause.is_some_and(Alternative::is_plural);
     let (replacement, handled_step, replacement_names_sibling) =
         statement_alternative(context, result, operand_type, unwrap, plural);
-    match clause {
-        Some(_) if !replacement.is_empty() => RewrittenHelp {
-            help: format!("{text} {replacement}"),
+    let (help_text, handled_step, names_sibling, ends_instead) = match clause {
+        Some(_) if !replacement.is_empty() => (
+            format!("{text} {replacement}"),
             handled_step,
-            names_sibling: base_names_sibling || replacement_names_sibling,
-            ends_instead: false,
-        },
-        Some(clause) => RewrittenHelp {
-            help: format!("{text} {}.", clause.clause()),
-            handled_step: false,
-            names_sibling: base_names_sibling,
+            base_names_sibling || replacement_names_sibling,
+            false,
+        ),
+        Some(clause) => (
+            format!("{text} {}.", clause.clause()),
+            false,
+            base_names_sibling,
             ends_instead,
-        },
-        None => RewrittenHelp {
-            help: text,
-            handled_step: false,
-            names_sibling: base_names_sibling,
-            ends_instead,
-        },
+        ),
+        None => (text, false, base_names_sibling, ends_instead),
+    };
+    let help = Diagnostic::new(
+        codes::E1104,
+        location,
+        format!(
+            "operator `{symbol}` cannot be applied to `{}` and `{}`",
+            lhs.name(),
+            rhs.name()
+        ),
+        reason,
+        help_text,
+    )
+    .with_sibling_operand(names_sibling);
+    RewrittenHelp {
+        help,
+        handled_step,
+        ends_instead,
     }
 }
 

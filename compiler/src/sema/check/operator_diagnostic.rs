@@ -160,6 +160,7 @@ pub(super) fn bad_binary_operands(operands: BinaryOperands, context: Context) ->
             operand_type,
         },
         help,
+        (location, symbol, lhs, rhs, reason.clone()),
     );
     if !rewritten.handled_step
         && let Some((needed, kind)) = outer_value_need(context)
@@ -167,22 +168,7 @@ pub(super) fn bad_binary_operands(operands: BinaryOperands, context: Context) ->
     {
         let (source, produces) = binary_source(op);
         let step = outer_need_step(kind, needed, result, source, produces);
-        let step = step.clause();
-        let base = rewritten.help.trim_end_matches('.');
-        rewritten.help = continue_step(base, step);
-        rewritten.ends_instead = false;
+        rewritten.push_outer_step(step.clause());
     }
-    let names_sibling = rewritten.names_sibling;
-    Diagnostic::new(
-        codes::E1104,
-        location,
-        format!(
-            "operator `{symbol}` cannot be applied to `{}` and `{}`",
-            lhs.name(),
-            rhs.name()
-        ),
-        reason,
-        rewritten.into_sentence(),
-    )
-    .with_sibling_operand(names_sibling)
+    rewritten.into_diagnostic()
 }

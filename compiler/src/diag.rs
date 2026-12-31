@@ -415,6 +415,44 @@ fn ends_in_line_comment(source: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Repairs(Vec<RepairAction>);
 
+/// How one help clause follows the text before it when composing one
+/// suggestion sentence. Every connective lives here so callers never hand
+/// trim a period and re-format `, and ` or `, then ` themselves.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HelpJoin {
+    /// `, <clause>`: the clause already carries its own leading connective
+    /// (such as `and ...`) or is a list continuation.
+    Comma,
+    /// `, and <clause>`: an additional coordinated edit.
+    And,
+    /// `, then <clause>`: a step performed after the preceding edit.
+    Then,
+}
+
+/// The comparable body of a clause fragment: surrounding whitespace and any
+/// trailing period are dropped so the joiner controls spacing and the single
+/// final period. Empty or whitespace-only (or bare `.`) clauses yield `""`.
+fn clause_body(clause: &str) -> &str {
+    clause.trim().trim_end_matches('.').trim_end()
+}
+
+/// Joins `base` and `clause` into one help sentence with `join`, ending in
+/// exactly one period. A fragment used as `base` is trimmed of trailing dots
+/// before joining so `base` never grows `..`; an empty `clause` appends no
+/// connective at all (`"do x."`, never `"do x, then ."`).
+pub(crate) fn join_help(base: &str, join: HelpJoin, clause: &str) -> String {
+    let base = clause_body(base);
+    let clause = clause_body(clause);
+    if clause.is_empty() {
+        return format!("{base}.");
+    }
+    match join {
+        HelpJoin::Comma => format!("{base}, {clause}."),
+        HelpJoin::And => format!("{base}, and {clause}."),
+        HelpJoin::Then => format!("{base}, then {clause}."),
+    }
+}
+
 /// A single error found while compiling a source file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -489,13 +527,13 @@ impl Diagnostic {
     /// caller that wants actions for a composed edit adds the complete set
     /// after composing the sentence.
     pub(crate) fn push_help(&mut self, clause: &str) {
-        let base = self.help.trim_end_matches('.');
-        if clause.is_empty() {
-            self.help = format!("{base}.");
-        } else {
-            self.help = format!("{base}, and {clause}.");
-        }
-        if !clause.is_empty() {
+        self.push_joined(HelpJoin::And, clause);
+    }
+
+    fn push_joined(&mut self, join: HelpJoin, clause: &str) {
+        let adds_step = !clause_body(clause).is_empty();
+        self.help = join_help(&self.help, join, clause);
+        if adds_step {
             self.repairs = None;
         }
     }
@@ -503,14 +541,28 @@ impl Diagnostic {
     /// Appends a clause to the help sentence joined with `, then `, replacing
     /// the final period so the result still ends with one. Like `push_help`,
     /// a nonempty clause drops the actions recorded so far because the
-    /// sentence now names a further edit the actions do not cover.
+    /// sentence now names a further edit the actions do not cover. An empty
+    /// or whitespace-only clause leaves the diagnostic unchanged.
     pub(crate) fn append_then_help(mut self, clause: &str) -> Self {
-        let base = self.help.trim_end_matches('.');
-        self.help = format!("{base}, then {clause}.");
-        if !clause.is_empty() {
-            self.repairs = None;
-        }
+        self.push_then_help(clause);
         self
+    }
+
+    /// In-place form of `append_then_help` for a diagnostic borrowed mutably.
+    pub(crate) fn push_then_help(&mut self, clause: &str) {
+        self.push_joined(HelpJoin::Then, clause);
+    }
+
+    /// Appends `instead` before the help sentence's final period (for
+    /// builders that defer the trailing word until outer steps are known),
+    /// keeping one final period and dropping partial repair actions.
+    pub(crate) fn push_instead(&mut self) {
+        let base = clause_body(&self.help);
+        if base.ends_with(" instead") {
+            return;
+        }
+        self.help = format!("{base} instead.");
+        self.repairs = None;
     }
 
     /// Records a mechanical repair action the help sentence describes.
@@ -725,9 +777,60 @@ mod tests {
             chained.repairs().is_empty(),
             "a `then` step drops the earlier actions too"
         );
-        // An empty `then` clause leaves the action in place.
-        let kept = single.append_then_help("");
+        // An empty `then` clause leaves the whole diagnostic unchanged (no `, then .`).
+        let kept = single.clone().append_then_help("");
+        assert_eq!(kept, single);
         assert_eq!(kept.repairs(), &[replace]);
+        // Whitespace-only or bare-period clauses also add nothing and keep repairs.
+        for blank in ["   ", ".", " . ", "\t"] {
+            assert_eq!(single.clone().append_help(blank), single, "blank {blank:?}");
+            assert_eq!(
+                single.clone().append_then_help(blank),
+                single,
+                "blank {blank:?}"
+            );
+        }
+        // Nonempty clauses trim surrounding whitespace and trailing periods so
+        // the composed sentence never grows `..` or double spaces.
+        assert_eq!(
+            plain.clone().append_help("  pass a value.  ").help,
+            "change the expression, and pass a value."
+        );
+        assert_eq!(
+            plain.clone().append_then_help(" call it first. ").help,
+            "change the expression, then call it first."
+        );
+        assert_eq!(
+            plain.clone().append_then_help("").help,
+            "change the expression."
+        );
+    }
+
+    #[test]
+    fn help_join_connectives_and_instead_keep_one_clean_sentence() {
+        assert_eq!(
+            join_help("do a.", HelpJoin::Comma, "and do b"),
+            "do a, and do b."
+        );
+        assert_eq!(join_help("do a.", HelpJoin::Comma, ""), "do a.");
+        assert_eq!(join_help("do a", HelpJoin::And, "do b."), "do a, and do b.");
+        assert_eq!(
+            join_help("do a", HelpJoin::Then, "do b"),
+            "do a, then do b."
+        );
+        assert_eq!(join_help("do a", HelpJoin::Then, "  "), "do a.");
+
+        let mut d = Diagnostic::new(
+            codes::E1104,
+            Location::new(1, 1),
+            "m",
+            "r.",
+            "compare the two values",
+        );
+        d.push_instead();
+        assert_eq!(d.help, "compare the two values instead.");
+        d.push_instead();
+        assert_eq!(d.help, "compare the two values instead.");
     }
 
     // A repair that only appends missing text is safe to apply without
