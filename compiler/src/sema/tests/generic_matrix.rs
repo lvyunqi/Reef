@@ -617,3 +617,113 @@ fn never_argument_differential_plain_vs_generic_and_unit_controls() {
     assert_eq!(d_opt.code, codes::E1133);
     assert!(d_opt.message.contains("`Option<U>`"), "{}", d_opt.message);
 }
+
+// ---------------------------------------------------------------------------
+// Bridge return-type placeholder invariants (PR C)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn nested_return_inside_block_never_checks_against_bridge_int_placeholder() {
+    struct BadCase {
+        src: &'static str,
+        code: &'static str,
+        line: u64,
+        needle: &'static str,
+    }
+    let cases = [
+        BadCase {
+            src: "fn bad<T: Copy>(t: T) -> T {\n    { return 1; }\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 2,
+            needle: "1",
+        },
+        BadCase {
+            src: "fn bad<T: Copy>(t: T, b: Bool) -> T {\n    if b { return 1; }\n    t\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 2,
+            needle: "1",
+        },
+        BadCase {
+            src: "fn bad<T: Copy>(t: T) -> T {\n    loop { return 1; }\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 2,
+            needle: "1",
+        },
+        BadCase {
+            src: "fn bad<T: Copy>(t: T) -> T {\n    {\n        {\n            return 0;\n        }\n    }\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 4,
+            needle: "0",
+        },
+        BadCase {
+            src: "fn bad<T: Copy>(t: T) -> Bool {\n    { return 0; }\n}\nfn main() {}",
+            code: codes::E1101,
+            line: 2,
+            needle: "0",
+        },
+        BadCase {
+            src: "fn bad<T: Copy>(t: T) -> T {\n    { return; }\n}\nfn main() {}",
+            code: codes::E1107,
+            line: 2,
+            needle: "return",
+        },
+        BadCase {
+            src: "variant ErrT { Bad }\nfn get() -> Result<Int, ErrT> { Result::Ok(1) }\nfn bad<T: Copy>(t: T) -> T {\n    { let x = get()?; return t; }\n    t\n}\nfn main() {}",
+            code: codes::E1133,
+            line: 4,
+            needle: "?",
+        },
+    ];
+
+    for case in &cases {
+        let d = assert_err_at_token(case.src, case.code, case.line, case.needle);
+        if case.code == codes::E1107 || case.code == codes::E1133 {
+            assert!(
+                d.message.contains("`T`"),
+                "diagnostic must name T, got: {}",
+                d.message
+            );
+        }
+
+        let inst_call = if case.src.contains("b: Bool") {
+            "discard bad(1, true);"
+        } else {
+            "discard bad(1);"
+        };
+        let with_call = case
+            .src
+            .replace("fn main() {}", &format!("fn main() {{ {inst_call} }}"));
+        assert_eq!(
+            err_m2(&with_call).code,
+            case.code,
+            "instantiated bad definition must fail with same code:\n{with_call}"
+        );
+    }
+}
+
+#[test]
+fn nested_return_in_symbolic_return_templates_accepts_valid_values() {
+    ok_m2(concat!(
+        "fn ok_opt<T: Copy>(t: T, b: Bool) -> Option<T> {\n",
+        "    if b { { return Option::None; } }\n",
+        "    { return Option::Some(t); }\n",
+        "}\n",
+        "fn ok_t<T: Copy>(t: T) -> T { { return t; } }\n",
+        "fn ok_bare_after_never<T: Copy>(t: T, b: Bool) -> T {\n",
+        "    if b { { loop {} } }\n",
+        "    return t;\n",
+        "}\n",
+        "fn main() {\n",
+        "    match ok_opt(1, true) { Option::Some(_) => { print(1); }, Option::None => { print(2); } }\n",
+        "    match ok_opt(true, false) { Option::Some(v) => { print(v); }, Option::None => { print(0); } }\n",
+        "    print(ok_t(42));\n",
+        "    print(ok_bare_after_never(true, false));\n",
+        "}\n",
+    ));
+
+    let bad_concrete =
+        "fn bad<T: Copy>(t: T) -> Int {\n    { return true; }\n    0\n}\nfn main() {}";
+    let d = err_m2(bad_concrete);
+    assert_eq!(d.code, codes::E1101, "{d:?}");
+    assert_eq!((d.location.line, d.location.column), (2, 14), "{d:?}");
+}

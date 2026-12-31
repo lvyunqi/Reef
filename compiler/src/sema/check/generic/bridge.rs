@@ -173,6 +173,9 @@ impl<'a> Specializer<'a> {
     ) -> bool {
         let local = env.pushed();
         for stmt in &block.statements {
+            if self.stmt_hits_placeholder_return(stmt, return_ty, tp) {
+                return false;
+            }
             match stmt {
                 Stmt::Let {
                     name,
@@ -310,7 +313,20 @@ impl<'a> Specializer<'a> {
     }
 
     fn block_uses_return_or_propagate(block: &ast::Block) -> bool {
-        block.statements.iter().any(|s| match s {
+        block
+            .statements
+            .iter()
+            .any(Self::stmt_uses_return_or_propagate)
+            || block
+                .tail
+                .as_ref()
+                .is_some_and(Self::expr_uses_return_or_propagate)
+    }
+
+    /// Syntactic check: executing `stmt` can reach a `return` or postfix `?`
+    /// anywhere in its subtree (statements or value expressions).
+    fn stmt_uses_return_or_propagate(stmt: &Stmt) -> bool {
+        match stmt {
             Stmt::Return { .. } => true,
             Stmt::Let { init, .. }
             | Stmt::Assign { value: init, .. }
@@ -325,7 +341,7 @@ impl<'a> Specializer<'a> {
                         || Self::block_uses_return_or_propagate(b)
                 }) || else_block
                     .as_ref()
-                    .is_some_and(Self::block_uses_return_or_propagate)
+                    .is_none_or(|b| Self::block_uses_return_or_propagate(b))
             }
             Stmt::While { cond, body } => {
                 Self::expr_uses_return_or_propagate(cond)
@@ -333,10 +349,19 @@ impl<'a> Specializer<'a> {
             }
             Stmt::Loop { body } | Stmt::Block(body) => Self::block_uses_return_or_propagate(body),
             Stmt::Break { .. } | Stmt::Continue { .. } => false,
-        }) || block
-            .tail
-            .as_ref()
-            .is_some_and(Self::expr_uses_return_or_propagate)
+        }
+    }
+
+    /// When the template's return type involves `T`, the bridge's `return_type`
+    /// is a placeholder `Int` layout. Neither `bridge_stmt` nor
+    /// `block_plain_safe` may delegate a statement subtree that can execute
+    /// `return` or `?` to `Checker::statement`, which would check it against
+    /// that placeholder `Int` (silently accepting `{ return 1; }` in a `-> T`
+    /// template or mislabeling a bare `return;`). Such statements always run
+    /// through the symbolic precheck walker.
+    fn stmt_hits_placeholder_return(&self, stmt: &Stmt, return_ty: Option<Type>, tp: &str) -> bool {
+        return_ty.is_some_and(|rt| type_mentions_param(rt, tp))
+            && Self::stmt_uses_return_or_propagate(stmt)
     }
 
     /// Delegates `(expr, ctx, rmode)` to the ordinary checker when the position
@@ -409,7 +434,15 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<Option<Option<Type>>, Diagnostic> {
-        if tp.is_empty() {
+        // `Stmt::Return` always runs in the symbolic precheck walker so the
+        // enclosing template's real declared return type (never a placeholder)
+        // and `loop_depth` facts are used. When the return type mentions `T`,
+        // the bridge's `return_type` is a placeholder `Int`, so no statement
+        // subtree containing `return` or `?` may be bridged either.
+        if tp.is_empty()
+            || matches!(stmt, Stmt::Return { .. })
+            || self.stmt_hits_placeholder_return(stmt, return_ty, tp)
+        {
             return Ok(None);
         }
         let safe = match stmt {
@@ -442,18 +475,9 @@ impl<'a> Specializer<'a> {
             Stmt::Discard { expr, .. } | Stmt::Expr { expr } => {
                 self.plain_expr_ok(expr, env, return_ty, tp)
             }
-            Stmt::Return { value, .. } => value
-                .as_ref()
-                .is_none_or(|v| self.plain_expr_ok(v, env, return_ty, tp)),
-            Stmt::Break { .. } | Stmt::Continue { .. } => return Ok(None),
+            Stmt::Return { .. } | Stmt::Break { .. } | Stmt::Continue { .. } => return Ok(None),
         };
         if !safe {
-            return Ok(None);
-        }
-        // Return statements and loop bodies containing break/continue are
-        // handled by the precheck statement walker so `loop_depth` flow and
-        // `check_template_return_completeness` facts stay intact.
-        if matches!(stmt, Stmt::Return { .. }) {
             return Ok(None);
         }
         let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
