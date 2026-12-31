@@ -146,7 +146,7 @@ fn p1_03_if_condition_that_never_completes_stops_branch_reachability() {
     let bad = concat!(
         "fn f(flag: Bool) -> Int {\n",
         "    loop {\n",
-        "        if flag { 1 } else { break; }\n",
+        "        if flag { print(1); } else { break; }\n",
         "    }\n",
         "}\n",
         "fn main() { print(f(true)); }\n",
