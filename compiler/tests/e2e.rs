@@ -4619,3 +4619,154 @@ fn m2_symbolic_generic_bounds_execute_natively_and_reject_invalid_templates() {
         bad_built.err()
     );
 }
+
+// P1 cross-feature machine-code differential: templates combined with Option,
+// Result + `?`, match, value blocks, short-circuit side effects and nested
+// Option instantiations must produce byte-for-byte identical native output to
+// hand-written concrete functions with the same evaluation order.
+#[test]
+fn m2_cross_feature_generic_templates_match_concrete_aot() {
+    require_linux!();
+    let dir = TempDir::new("m2-cross-generic-aot");
+    let source = concat!(
+        "record Pair { left: Int, right: Int }\n",
+        "variant Fail { Code(Int), Empty }\n",
+        "fn choose<T: Copy>(left: T, right: T, first: Bool) -> T {\n",
+        "    if first { left } else { right }\n",
+        "}\n",
+        "fn choose_int(left: Int, right: Int, first: Bool) -> Int {\n",
+        "    if first { left } else { right }\n",
+        "}\n",
+        "fn first_or<T: Copy>(value: Option<T>, fallback: T) -> T {\n",
+        "    match value { Option::Some(v) => { v }, Option::None => { fallback } }\n",
+        "}\n",
+        "fn first_or_int(value: Option<Int>, fallback: Int) -> Int {\n",
+        "    match value { Option::Some(v) => { v }, Option::None => { fallback } }\n",
+        "}\n",
+        "fn wrap<T: Copy>(value: T) -> Option<T> { Option::Some(value) }\n",
+        "fn wrap_int(value: Int) -> Option<Int> { Option::Some(value) }\n",
+        "fn compose<T: Copy>(outer: Option<Option<T>>, inner_fallback: T, fallback: T) -> T {\n",
+        "    match outer {\n",
+        "        Option::Some(inner) => { first_or(inner, inner_fallback) },\n",
+        "        Option::None => { fallback },\n",
+        "    }\n",
+        "}\n",
+        "fn compose_int(outer: Option<Option<Int>>, inner_fallback: Int, fallback: Int) -> Int {\n",
+        "    match outer {\n",
+        "        Option::Some(inner) => { first_or_int(inner, inner_fallback) },\n",
+        "        Option::None => { fallback },\n",
+        "    }\n",
+        "}\n",
+        "fn score(p: Pair, bias: Int) -> Int { p.left * 10 + p.right + bias }\n",
+        "fn score_int(p: Pair, bias: Int) -> Int { p.left * 10 + p.right + bias }\n",
+        "fn pair_identity<T: Copy>(p: Pair, v: T) -> Pair { p }\n",
+        "fn pair_int(p: Pair, v: Int) -> Pair { p }\n",
+        "fn side(v: Int) -> Int { print(v); v }\n",
+        "fn maybe(ok: Bool) -> Result<Int, Fail> {\n",
+        "    if ok { Result::Ok(7) } else { Result::Err(Fail::Code(9)) }\n",
+        "}\n",
+        "fn chain(ok: Bool) -> Result<Int, Fail> {\n",
+        "    let a = maybe(ok)?;\n",
+        "    let b = maybe(!ok)?;\n",
+        "    Result::Ok(choose(a, b, ok))\n",
+        "}\n",
+        "fn chain_ok() -> Result<Int, Fail> {\n",
+        "    let a = maybe(true)?;\n",
+        "    let b = maybe(true)?;\n",
+        "    Result::Ok(choose(a, b, a < b))\n",
+        "}\n",
+        "fn chain_plain(ok: Bool) -> Result<Int, Fail> {\n",
+        "    let a = match maybe(ok) { Result::Ok(v) => { v }, Result::Err(e) => { return Result::Err(e); } };\n",
+        "    let b = match maybe(!ok) { Result::Ok(v) => { v }, Result::Err(e) => { return Result::Err(e); } };\n",
+        "    Result::Ok(choose_int(a, b, ok))\n",
+        "}\n",
+        "fn show(r: Result<Int, Fail>) {\n",
+        "    match r {\n",
+        "        Result::Ok(v) => { print(\"ok\"); print(v); },\n",
+        "        Result::Err(e) => {\n",
+        "            match e { Fail::Code(n) => { print(\"err\"); print(n); }, Fail::Empty => { print(\"empty\"); } }\n",
+        "        }\n",
+        "    }\n",
+        "}\n",
+        "fn main() {\n",
+        "    print(compose(wrap(wrap(3)), 11, 13));\n",
+        "    print(compose_int(wrap_int(wrap_int(3)), 11, 13));\n",
+        "    print(compose(wrap(Option::None), 11, 13));\n",
+        "    print(compose_int(wrap_int(Option::None), 11, 13));\n",
+        "    print(compose(Option::None, 11, 13));\n",
+        "    print(compose_int(Option::None, 11, 13));\n",
+        "    let a = choose(Pair { left: 2, right: 3 }, Pair { left: 4, right: 5 }, true);\n",
+        "    let b = choose(Pair { left: 2, right: 3 }, Pair { left: 4, right: 5 }, false);\n",
+        "    print(score(pair_identity(a, side(99)), 1));\n",
+        "    print(score(pair_identity(b, side(98)), 2));\n",
+        "    print(score_int(a, 1));\n",
+        "    print(score_int(b, 2));\n",
+        "    print(choose(side(1), side(2), side(0) == 0));\n",
+        "    print(choose_int(side(1), side(2), side(0) == 0));\n",
+        "    show(chain(true));\n",
+        "    show(chain_plain(true));\n",
+        "    show(chain(false));\n",
+        "    show(chain_plain(false));\n",
+        "    show(chain_ok());\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "cross_gen.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "cross_gen"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    let run = run_program_with_timeout(&dir.join("cross_gen"), std::time::Duration::from_secs(5))
+        .expect("cross_gen must terminate within 5s");
+    assert_ran(
+        &run,
+        0,
+        concat!(
+            "3\n3\n11\n11\n13\n13\n",
+            "99\n23\n98\n47\n23\n47\n",
+            "1\n2\n0\n1\n",
+            "1\n2\n0\n1\n",
+            "err\n9\nerr\n9\nerr\n9\nerr\n9\n",
+            "ok\n7\n"
+        ),
+    );
+}
+
+// Nested `Option<T>` substitution where `T` itself is `Option<Int>`: a
+// template with `-> Option<T>` returning bare `Option::None` in an untyped
+// else-branch must instantiate and execute with the right runtime tags.
+#[test]
+fn m2_nested_option_substitution_executes_natively() {
+    require_linux!();
+    let dir = TempDir::new("m2-nested-opt-aot");
+    let source = concat!(
+        "fn outer_or_none<T: Copy>(b: Bool, o: Option<T>) -> Option<T> {\n",
+        "    if b { o } else { Option::None }\n",
+        "}\n",
+        "fn id<T: Copy>(x: T) -> T { x }\n",
+        "fn show_nested(o: Option<Option<Int>>) {\n",
+        "    match o {\n",
+        "        Option::None => { print(\"outer-none\"); },\n",
+        "        Option::Some(inner) => {\n",
+        "            match inner {\n",
+        "                Option::None => { print(\"inner-none\"); },\n",
+        "                Option::Some(v) => { print(\"value\"); print(v); }\n",
+        "            }\n",
+        "        }\n",
+        "    }\n",
+        "}\n",
+        "fn main() {\n",
+        "    let a: Option<Option<Int>> = outer_or_none(true, Option::Some(Option::Some(41)));\n",
+        "    let b: Option<Option<Int>> = outer_or_none(false, Option::Some(Option::Some(42)));\n",
+        "    let c: Option<Option<Int>> = outer_or_none(true, Option::Some(Option::None));\n",
+        "    let d: Option<Option<Int>> = id(a);\n",
+        "    show_nested(a);\n",
+        "    show_nested(b);\n",
+        "    show_nested(c);\n",
+        "    show_nested(d);\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "nested_opt.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "nested_opt"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    let run = run_program_with_timeout(&dir.join("nested_opt"), std::time::Duration::from_secs(5))
+        .expect("nested_opt must terminate within 5s");
+    assert_ran(&run, 0, "value\n41\nouter-none\ninner-none\nvalue\n41\n");
+}
