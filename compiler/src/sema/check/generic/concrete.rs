@@ -146,14 +146,11 @@ impl<'a> Specializer<'a> {
 
     pub(super) fn check_concrete_construct(
         &self,
-        name: &str,
-        fields: &[ast::FieldInit],
-        name_loc: &Location,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        ctx: Context,
+        site: (&str, &[ast::FieldInit], &Location, Context),
+        scope: (&Env, Option<Type>, &str),
     ) -> Result<(), Diagnostic> {
+        let (name, fields, name_loc, ctx) = site;
+        let (env, return_ty, tp) = scope;
         let Some(rt) = self.records.get(name) else {
             if !self.functions.contains_key(name)
                 && !self.templates.contains_key(name)

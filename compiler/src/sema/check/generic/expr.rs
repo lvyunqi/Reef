@@ -451,7 +451,7 @@ impl<'a> Specializer<'a> {
                         }
                     }
                 }
-                self.check_concrete_construct(name, fields, name_loc, env, return_ty, tp, ctx)?;
+                self.check_concrete_construct((name, fields, name_loc, ctx), (env, return_ty, tp))?;
             }
             ExprKind::Call { name, args, .. } => {
                 for (i, a) in args.iter().enumerate() {
