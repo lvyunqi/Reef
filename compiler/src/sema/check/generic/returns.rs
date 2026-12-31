@@ -112,6 +112,15 @@ impl<'a> Specializer<'a> {
         let Some(found) = self.tail_concrete_htype(v, env, return_ty, tp) else {
             return Ok(());
         };
+        if found == HType::Unit {
+            // A `T`-dependent return type (`T` or `Option<T>`) is never unit
+            // under `T: Copy`, so `return gu(1);` / a unit tail in such a
+            // template is always `E1105` even before instantiation. Never
+            // substitute an `Int` placeholder for the symbolic type name.
+            if return_ty.is_some_and(|rt| type_mentions_param(rt, tp)) {
+                return Err(super::super::diagnostic::unit_where_value(v.location));
+            }
+        }
         let want = match return_ty {
             None => HType::Unit,
             Some(rt) if !type_mentions_param(rt, tp) => self.return_htype(Some(rt)),

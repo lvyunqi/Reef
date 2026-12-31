@@ -203,6 +203,16 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
+        // An `Option<T>` element is non-unit under `T: Copy` too: a unit
+        // payload such as `Option::Some(gu(1))` or `Option::Some(u())` must
+        // report `E1105` at definition time rather than passing `resolve_type_pos`
+        // (which cannot resolve symbolic `T`) and failing later or escaping.
+        if type_mentions_param(pty, tp)
+            && !self.mentions(v, env, return_ty, tp)
+            && self.tail_concrete_htype(v, env, return_ty, tp) == Some(HType::Unit)
+        {
+            return Err(super::super::diagnostic::unit_where_value(v.location));
+        }
         if let Ok(pht) = resolve_type_pos(pty, self.records, self.functions, Edition::M2, false)
             && pht != HType::Unit
             && !is_result_type(pht)
