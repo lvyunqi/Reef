@@ -123,8 +123,9 @@ against `scripts/complexity-ratchet.json` and unit-tests the script with
   the same pull request) but may not grow past their recorded cap without
   splitting the module.
 
-Both `large_files` and `allowed_long_functions` are currently `{}`:
-every scanned file is below 2,000 lines and every function below 100 lines.
+All three maps (`large_files`, `allowed_long_functions` and `file_caps`) are currently
+`{}`: every scanned file is below 1,200 lines (and below 2,000 lines) and every
+function is below 100 lines.
 
 ## Incremental complexity monitoring
 
