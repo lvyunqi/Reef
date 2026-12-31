@@ -94,6 +94,33 @@ pub(in crate::sema::check) fn non_bool_condition(
 /// `HType` (`Some`) or symbolic (`None`, e.g. template return type `T` where a
 /// concrete value is not known to satisfy `T`). When `None`, the help never
 /// suggests `return it` from a concrete type.
+/// E1112 for a discarded tail or implicit-discard expression statement whose
+/// type involves the symbolic `T` parameter (`T` or `Option<T>`). Since `T: Copy`
+/// can never substitute for `()`, a `T`-typed value is always non-unit in a
+/// discarded position — so definition-site precheck rejects it with `E1112`
+/// instead of skipping the check until instantiation. The message names the
+/// real symbolic type (`T`, `Option<T>`) rather than a placeholder `Int`, and
+/// the help never offers `print` (`Copy` alone does not guarantee printable)
+/// and offers `return` only when the enclosing return type is that exact type.
+pub(in crate::sema::check) fn discarded_symbolic_value(
+    location: Location,
+    type_label: &str,
+    can_return: bool,
+) -> Diagnostic {
+    let help = if can_return {
+        "bind the value with `let`, discard it with `discard expr;`, return it (removing the function's tail if that return would leave the tail unreachable), or remove the statement or tail expression."
+    } else {
+        "bind the value with `let`, discard it with `discard expr;`, or remove the statement or tail expression."
+    };
+    Diagnostic::new(
+        codes::E1112,
+        location,
+        format!("value of type `{type_label}` is discarded here"),
+        "the M2 edition does not allow a non-unit value to be discarded implicitly; an expression statement or a discarded block tail accepts only a unit value.",
+        help,
+    )
+}
+
 pub(in crate::sema::check) fn discarded_value_with_return_hint(
     location: Location,
     found: HType,
