@@ -67,3 +67,7 @@ mod tests_binary_sibling_parity;
 #[cfg(test)]
 #[path = "tests/unary_print_matrix.rs"]
 mod tests_unary_print_matrix;
+
+#[cfg(test)]
+#[path = "tests/shared_precheck_probe.rs"]
+mod tests_shared_precheck_probe;
