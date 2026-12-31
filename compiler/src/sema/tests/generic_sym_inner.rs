@@ -100,7 +100,7 @@ fn legal_symbolic_templates_pass_at_definition_and_instantiation() {
         if let Err(d) = check_m2(&uncalled) {
             failures.push(format!(
                 "#{idx} UNCALLED rejected: {} {} at L{}:{} help={} | decl={decl}",
-                d.code, d.message, d.location.line, d.location.column, d.help, decl
+                d.code, d.message, d.location.line, d.location.column, d.help
             ));
         }
         // Instantiated definition must pass both definition and instantiation
