@@ -189,10 +189,22 @@ rules are shared through `sema/check/generic/bindings.rs` (templates track
 `mutable`/`parameter` in precheck `Env` bindings). Remaining template-specific
 rules are only `Copy`-bound prohibitions on `T` (operators, `print`, `?`, field
 access, direct `T` scrutinee, `T`/`Option<T>` branch and annotation consistency).
-Differential
+Positions and subexpressions that do not reference symbolic `T` locals or
+call generic templates are delegated directly to short-lived ordinary
+`Checker` instances (`sema/check/checker/plain_bridge.rs`, bridged via
+`sema/check/generic/bridge.rs` while preserving enclosing `let` scope
+boundaries, `mutable` and `parameter` flags and `BodySummary`), so non-`T`
+code inside templates runs the exact `infer_with_use`, `expected`,
+`expected_let_init`, `expected_tail`, `return_value`, `discard_block` and
+statement rules rather than a parallel implementation. Positions whose
+expected type involves symbolic `T` carry `Context::SymbolicParam(ResultUse)`
+(never `Context::ConsumeResult`, which is reserved for `match` scrutinee and
+`?` operand consumption) so `Result` exit modes forward the outer `ResultUse`
+and `Option::None`/`Some` constructor context does not leak into `match` or `?`
+operands. Differential
 execution tests comparing generic instances against handwritten
 specializations (`compiler/tests/cross_feature_differential.rs`) and
-plain-versus-template diagnostic code comparisons guard these boundaries.
+plain-versus-template diagnostic comparisons guard these boundaries.
 
 `choose(1, 2, true)` and `choose(false, true, false)` give two instances.
 Repeated calls with the same type in the same graph reuse the same instance.

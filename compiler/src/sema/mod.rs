@@ -13,3 +13,6 @@ pub(crate) use resource::verify_hir_program;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[path = "tests/precheck_bridge.rs"]
+mod tests_precheck_bridge;

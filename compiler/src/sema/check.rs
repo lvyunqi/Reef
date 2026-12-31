@@ -272,6 +272,11 @@ enum Context {
     /// must keep the binding, so it also names the value to initialize it
     /// with.
     Init,
+    /// Template precheck only: the expected type involves the template's
+    /// symbolic `T` and is checked after monomorphization. The `ResultUse`
+    /// preserves the outer position's `Result` forwarding/discard/consume
+    /// behaviour so `Result` exit rules do not read this as `match` or `?`.
+    SymbolicParam(ResultUse),
 }
 
 /// A sample value of `ty` for a help sentence, such as `0`, `false` or a
@@ -327,7 +332,7 @@ pub(super) enum ResultUse {
 }
 
 /// A checker for one function body.
-struct Checker<'a> {
+pub(in crate::sema::check) struct Checker<'a> {
     program: &'a ast::Program,
     names: &'a HashMap<String, usize>,
     /// The resolved record types of the program, for record annotations,

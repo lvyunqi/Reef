@@ -53,8 +53,12 @@ impl PosSpec {
     }
 
     fn untyped_tail(self) -> Self {
+        let ctx = match self.ctx {
+            Context::SymbolicParam(rmode) => Context::SymbolicParam(rmode),
+            _ => untyped_forward_context(self.rmode),
+        };
         Self {
-            ctx: untyped_forward_context(self.rmode),
+            ctx,
             rmode: self.rmode,
             outer_loc: self.outer_loc,
         }
@@ -216,6 +220,19 @@ impl<'a> Specializer<'a> {
         spec: PosSpec,
         site: BranchSite<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
+        if let Some(ht) = self.bridge_expr_rmode(
+            expr,
+            site.env,
+            site.return_ty,
+            site.tp,
+            (site.loop_depth, spec.ctx, Some(spec.rmode)),
+        )? {
+            return Ok(if matches!(spec.ctx, Context::SymbolicParam(_)) {
+                None
+            } else {
+                Some(ht)
+            });
+        }
         match &expr.kind {
             ExprKind::Paren(inner) => self.walk_branch(inner, spec, site),
             ExprKind::Block(b) => self.walk_block(expr.location, b, spec, site),

@@ -10,6 +10,8 @@ use super::*;
 mod case_match;
 #[path = "checker/let_init.rs"]
 mod let_init;
+#[path = "checker/plain_bridge.rs"]
+pub(in crate::sema::check) mod plain_bridge;
 use case_match::CaseSite;
 pub(super) use case_match::case_qualifier_matches;
 pub(in crate::sema) use case_match::plan_match_coverage;

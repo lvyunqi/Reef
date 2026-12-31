@@ -329,7 +329,7 @@ pub(super) fn variable_called_as_function(
             names_sibling = sibling;
             help
         }
-        Context::ConsumeResult | Context::PropagateResult => format!(
+        Context::ConsumeResult | Context::PropagateResult | Context::SymbolicParam(_) => format!(
             "remove the argument list after `{name}`, or call a function returning `Result` here instead."
         ),
     };
@@ -557,7 +557,7 @@ pub(super) fn unknown_callee(location: &Location, name: &str, context: Context) 
             "declare the function at the top level, or fix the spelling of the name.".to_string(),
             false,
         ),
-        Context::ConsumeResult | Context::PropagateResult => (
+        Context::ConsumeResult | Context::PropagateResult | Context::SymbolicParam(_) => (
             format!("{declare} a `Result` return type and call it as `{name}(...)` here."),
             false,
         ),

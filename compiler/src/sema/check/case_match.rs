@@ -87,14 +87,7 @@ impl Checker<'_> {
             return Err(unknown_case(&site.case_loc, "Option", site.case, true));
         }
         if site.case == "None" {
-            let inner = match expected_option {
-                Some(HType::Variant(v)) => v
-                    .case("Some")
-                    .and_then(|case| case.payload)
-                    .unwrap_or(HType::Int),
-                _ => return Err(unresolved_option_type(&site.location, "None")),
-            };
-            let variant = self.records.option_checked(inner, site.location)?;
+            let variant = self.option_none_layout(expected_option, site.location)?;
             let case = variant.case("None").expect("Option has None");
             let payload = self.check_case_payload_shape(
                 site.value,
@@ -118,6 +111,11 @@ impl Checker<'_> {
         // `Some`: check payload against inner type when known from context,
         // otherwise infer from the payload itself (which must be non-unit).
         if site.value.is_none() {
+            if matches!(self.context, Context::SymbolicParam(_)) {
+                let variant = self.records.option_checked(HType::Int, site.location)?;
+                let case = variant.case("Some").expect("Option has Some");
+                return Err(case_payload_shape(&site.location, variant, case, false));
+            }
             if expected_option.is_some() {
                 let inner = expected_option
                     .and_then(|ty| match ty {
@@ -168,6 +166,22 @@ impl Checker<'_> {
     /// arguments come from the declared `Result<T, E>` return or tail type of
     /// the surrounding function or branch (`Context::Return` or `Context::Tail`
     /// propagated through value forwarding); otherwise `E1135`.
+    fn option_none_layout(
+        &self,
+        expected_option: Option<HType>,
+        loc: Location,
+    ) -> Result<&'static crate::hir::VariantType, Diagnostic> {
+        let inner = match expected_option {
+            Some(HType::Variant(v)) => v
+                .case("Some")
+                .and_then(|case| case.payload)
+                .unwrap_or(HType::Int),
+            _ if matches!(self.context, Context::SymbolicParam(_)) => HType::Int,
+            _ => return Err(unresolved_option_type(&loc, "None")),
+        };
+        self.records.option_checked(inner, loc)
+    }
+
     pub(super) fn check_result_case(
         &mut self,
         site: CaseSite<'_>,
@@ -818,6 +832,7 @@ pub(in crate::sema::check) fn result_mode_for_context(context: Context) -> Resul
         }
         Context::Discarded => ResultUse::Discard,
         Context::ConsumeResult | Context::PropagateResult => ResultUse::Consume,
+        Context::SymbolicParam(rmode) => rmode,
         _ => ResultUse::Store,
     }
 }
@@ -832,6 +847,7 @@ pub(in crate::sema::check) fn forwarding_tail_context(
 ) -> Context {
     match context_origin {
         Context::Return(_) | Context::Tail(_) => Context::Tail(expected),
+        Context::SymbolicParam(rmode) => Context::SymbolicParam(rmode),
         _ => Context::Expected(expected),
     }
 }

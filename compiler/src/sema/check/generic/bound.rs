@@ -94,8 +94,21 @@ impl<'a> Specializer<'a> {
             self.check_stmt_bound(stmt, &mut local, return_ty, tp, loop_depth)?;
         }
         if let Some(tail) = &block.tail {
+            let tail_reaches = body_summary(block, "").reaches_tail;
+            if matches!(tail_mode, BlockTail::Function) && tail_reaches {
+                if self.bridge_return_or_tail(tail, &local, return_ty, tp, loop_depth, true)? {
+                    self.check_return_value_bound(tail, &local, return_ty, tp)?;
+                    return Ok(());
+                }
+            } else if (matches!(tail_mode, BlockTail::Discard) || !tail_reaches)
+                && self
+                    .bridge_block_discard_tail(tail, &local, return_ty, tp, loop_depth)?
+                    .is_some()
+            {
+                return Ok(());
+            }
             let ctx = match tail_mode {
-                BlockTail::Function if !body_summary(block, "").reaches_tail => Context::Discarded,
+                BlockTail::Function if !tail_reaches => Context::Discarded,
                 BlockTail::Function => {
                     template_tail_context(self.records, self.functions, return_ty, tp)
                 }
@@ -178,6 +191,21 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
+        if let Some(let_ty) = self.bridge_stmt(stmt, env, return_ty, tp, loop_depth)? {
+            if let Stmt::Let { name, mutable, .. } = stmt
+                && let Some(top) = env.last_mut()
+            {
+                top.insert(
+                    name.clone(),
+                    BindingInfo {
+                        ty: let_ty,
+                        mutable: *mutable,
+                        parameter: false,
+                    },
+                );
+            }
+            return Ok(());
+        }
         match stmt {
             Stmt::Let { .. } => {
                 self.check_let_bound(stmt, env, return_ty, tp, loop_depth)?;
@@ -251,6 +279,14 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         self.check_binding_shadowing(env, name, *name_loc)?;
+        if let Some(want) = ty
+            && self.bridge_let_init(name, init, *want, (env, return_ty, tp, loop_depth))?
+        {
+            if let Some(top) = env.last_mut() {
+                top.insert(name.clone(), BindingInfo::local(*want, *mutable));
+            }
+            return Ok(());
+        }
         let init_ctx = self.let_init_context(*ty, tp);
         self.check_expr_bound(init, env, return_ty, tp, loop_depth, init_ctx)?;
         self.check_let_unit_init(init, *ty, env, return_ty, tp)?;
@@ -284,6 +320,12 @@ impl<'a> Specializer<'a> {
         keyword: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
+        if self
+            .bridge_condition(cond, env, return_ty, tp, loop_depth, keyword)?
+            .is_some()
+        {
+            return Ok(());
+        }
         if self.mentions(cond, env, return_ty, tp) {
             let label = if keyword == "if" {
                 "an `if` condition on `T`"
@@ -394,6 +436,10 @@ impl<'a> Specializer<'a> {
         let Some(v) = value else {
             return self.check_bare_return_bound(kw_loc, return_ty, tp);
         };
+        if self.bridge_return_or_tail(v, env, return_ty, tp, loop_depth, false)? {
+            self.check_return_value_bound(v, env, return_ty, tp)?;
+            return Ok(());
+        }
         let ret_ctx = match return_ty {
             None => Context::Return(HType::Unit),
             Some(rt) => self.expected_pos_context(rt, tp, true),
@@ -453,16 +499,17 @@ impl<'a> Specializer<'a> {
 
     pub(super) fn expected_pos_context(&self, ty: Type, tp: &str, return_pos: bool) -> Context {
         if type_mentions_param(ty, tp) {
-            return Context::ConsumeResult;
+            let rmode = if return_pos {
+                ResultUse::Discard
+            } else {
+                ResultUse::Store
+            };
+            return Context::SymbolicParam(rmode);
         }
-        let Ok(ht) = resolve_type_pos(ty, self.records, self.functions, Edition::M2, return_pos)
-        else {
-            return Context::ConsumeResult;
-        };
-        if return_pos {
-            Context::Return(ht)
-        } else {
-            Context::Expected(ht)
+        match resolve_type_pos(ty, self.records, self.functions, Edition::M2, return_pos) {
+            Ok(ht) if return_pos => Context::Return(ht),
+            Ok(ht) => Context::Expected(ht),
+            Err(_) => Context::SymbolicParam(ResultUse::Store),
         }
     }
 
@@ -470,12 +517,12 @@ impl<'a> Specializer<'a> {
         match ty {
             None => Context::Init,
             Some(want) if !type_mentions_param(want, tp) => {
-                match resolve_type_pos(want, self.records, self.functions, Edition::M2, true) {
+                match resolve_type_pos(want, self.records, self.functions, Edition::M2, false) {
                     Ok(ht) => Context::ExpectedInit(ht),
-                    Err(_) => Context::ConsumeResult,
+                    Err(_) => Context::Init,
                 }
             }
-            Some(_) => Context::ConsumeResult,
+            Some(_) => Context::SymbolicParam(ResultUse::Store),
         }
     }
 
@@ -529,10 +576,10 @@ pub(super) fn template_tail_context(
         Some(rt) if !type_mentions_param(rt, tp) => {
             match resolve_type_pos(rt, records, functions, Edition::M2, true) {
                 Ok(ht) => Context::Tail(ht),
-                Err(_) => Context::ConsumeResult,
+                Err(_) => Context::SymbolicParam(ResultUse::Discard),
             }
         }
-        Some(_) => Context::ConsumeResult,
+        Some(_) => Context::SymbolicParam(ResultUse::Discard),
     }
 }
 

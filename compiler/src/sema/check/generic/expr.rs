@@ -38,9 +38,6 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
         ctx: Context,
     ) -> Result<(), Diagnostic> {
-        // Mirrors `infer_with_use` resetting `parenthesised` at entry and
-        // `infer_parenthesised` setting it only for the direct inner chain.
-        self.expr_parenthesised.replace(false);
         self.check_expr_bound_rmode(expr, env, return_ty, tp, loop_depth, (ctx, None))
     }
 
@@ -54,6 +51,12 @@ impl<'a> Specializer<'a> {
         pos: (Context, Option<ResultUse>),
     ) -> Result<(), Diagnostic> {
         let (ctx, rmode_override) = pos;
+        if let Some(ht) =
+            self.bridge_expr_rmode(expr, env, return_ty, tp, (loop_depth, ctx, rmode_override))?
+        {
+            let _ = ht;
+            return Ok(());
+        }
         let prev_rmode = self.expr_rmode.get();
         self.expr_parenthesised.set(false);
         if let Some(rm) = rmode_override {
@@ -475,7 +478,7 @@ impl<'a> Specializer<'a> {
         if (!callee_tp.is_empty() && type_mentions_param(param.ty, callee_tp))
             || (!outer_tp.is_empty() && type_mentions_param(param.ty, outer_tp))
         {
-            return Context::ConsumeResult;
+            return Context::SymbolicParam(ResultUse::Store);
         }
         self.expected_pos_context(param.ty, outer_tp, false)
     }

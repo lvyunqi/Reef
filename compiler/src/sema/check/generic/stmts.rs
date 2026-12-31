@@ -17,6 +17,12 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
+        if self
+            .bridge_explicit_discard(expr, env, return_ty, tp, loop_depth)?
+            .is_some()
+        {
+            return Ok(());
+        }
         let spec = PosSpec {
             ctx: Context::Value,
             rmode: ResultUse::Discard,
@@ -63,6 +69,9 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
+        if self.bridge_discarded_expr(expr, env, return_ty, tp, loop_depth)? {
+            return Ok(());
+        }
         if is_branch_expr(expr) {
             self.check_branch_pos(
                 expr,
