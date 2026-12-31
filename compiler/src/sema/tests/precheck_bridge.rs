@@ -1,7 +1,7 @@
 //! Differential and regression tests for generic template precheck bridging.
 
 use super::check::check_with_edition;
-use crate::diag::{Diagnostic, codes};
+use crate::diag::{Diagnostic, Location, codes};
 use crate::edition::Edition;
 use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
