@@ -9698,17 +9698,17 @@ fn non_scalar_expected_positions_name_real_type_in_unary_and_binary_help() {
         (
             "fn main() { let a: Apple = {{OP}}; }",
             "-true",
-            "an `Apple` value is required here, so write an `Apple` expression instead.",
+            "`-` produces an `Int`, but an `Apple` value is required here, so write an `Apple` expression instead.",
         ),
         (
             "fn f() -> Point { {{OP}} }\nfn main() {}",
             "-true",
-            "a `Point` value is required here, so write a `Point` expression instead.",
+            "`-` produces an `Int`, but a `Point` value is required here, so write a `Point` expression instead.",
         ),
         (
             "fn f() -> Point { return {{OP}}; }\nfn main() {}",
             "!1",
-            "a `Point` value is required here, so write a `Point` expression instead.",
+            "`!` produces a `Bool`, but a `Point` value is required here, so write a `Point` expression instead.",
         ),
         (
             "fn main() { let p: Point = {{OP}}; }",
@@ -9728,12 +9728,12 @@ fn non_scalar_expected_positions_name_real_type_in_unary_and_binary_help() {
         (
             "fn f() -> Point { {{OP}} }\nfn main() {}",
             "true < false",
-            "a `Point` value is required here, so write a `Point` expression instead.",
+            "`<` produces a `Bool`, but a `Point` value is required here, so write a `Point` expression instead.",
         ),
         (
             "fn main() { let c: Color = {{OP}}; }",
             "!1",
-            "a `Color` value is required here, so write a `Color` expression instead.",
+            "`!` produces a `Bool`, but a `Color` value is required here, so write a `Color` expression instead.",
         ),
     ];
     for (template, bad, expected_help) in cases {
