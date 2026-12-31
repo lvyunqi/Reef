@@ -4,7 +4,10 @@
 
 use super::*;
 impl Checker<'_> {
-    pub(super) fn statement(&mut self, statement: &Stmt) -> Result<hir::Stmt, Diagnostic> {
+    pub(in crate::sema::check) fn statement(
+        &mut self,
+        statement: &Stmt,
+    ) -> Result<hir::Stmt, Diagnostic> {
         match statement {
             Stmt::Let {
                 name,
@@ -51,7 +54,7 @@ impl Checker<'_> {
     /// Checks a `let` statement: the annotated initializer runs through
     /// `expected_let_init`, the unannotated one through `value_in` with the
     /// `Init` context, and the binding is recorded after the initializer.
-    fn let_statement(
+    pub(super) fn let_statement(
         &mut self,
         name: &str,
         name_loc: &Location,
@@ -118,7 +121,7 @@ impl Checker<'_> {
     }
     /// Checks an assignment statement: the target must be a mutable binding
     /// and the value must have its type.
-    fn assign_statement(
+    pub(super) fn assign_statement(
         &mut self,
         name: &str,
         name_loc: &Location,
@@ -156,7 +159,7 @@ impl Checker<'_> {
     }
     /// Checks an `if` statement: every condition is `Bool` and every branch
     /// body is discarded.
-    fn if_statement(
+    pub(super) fn if_statement(
         &mut self,
         branches: &[(ast::Expr, ast::Block)],
         else_block: Option<&ast::Block>,
@@ -178,7 +181,7 @@ impl Checker<'_> {
     }
     /// Checks a `while` statement: the condition is `Bool` and the body is
     /// discarded with one more loop in scope.
-    fn while_statement(
+    pub(super) fn while_statement(
         &mut self,
         cond: &ast::Expr,
         body: &ast::Block,
@@ -191,7 +194,7 @@ impl Checker<'_> {
     }
     /// Checks a `return` statement: a value is checked against the function's
     /// return type, and a bare `return` is valid only in a unit function.
-    fn return_statement(
+    pub(super) fn return_statement(
         &mut self,
         kw_loc: &Location,
         value: Option<&ast::Expr>,
@@ -219,7 +222,7 @@ impl Checker<'_> {
     /// produces nothing, so it is E1111 with the statement step; any other
     /// expression that produces unit is E1105 because there is no value to
     /// consume.
-    fn discard_expression(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
+    pub(super) fn discard_expression(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
         let mut inner = expr;
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
@@ -241,7 +244,7 @@ impl Checker<'_> {
         Ok(checked)
     }
     /// Checks a block whose value is discarded.
-    fn discard_block(&mut self, block: &ast::Block) -> Result<hir::Block, Diagnostic> {
+    pub(super) fn discard_block(&mut self, block: &ast::Block) -> Result<hir::Block, Diagnostic> {
         self.push_scope();
         let mut statements = Vec::with_capacity(block.statements.len());
         for statement in &block.statements {
@@ -255,7 +258,11 @@ impl Checker<'_> {
         Ok(hir::Block { statements, tail })
     }
     /// Checks a condition, which must have type `Bool`.
-    fn condition(&mut self, expr: &ast::Expr, keyword: &str) -> Result<hir::Expr, Diagnostic> {
+    pub(super) fn condition(
+        &mut self,
+        expr: &ast::Expr,
+        keyword: &str,
+    ) -> Result<hir::Expr, Diagnostic> {
         let mut inner = expr;
         let mut wrapped = false;
         while let ExprKind::Paren(next) = &inner.kind {

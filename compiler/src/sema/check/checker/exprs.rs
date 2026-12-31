@@ -4,12 +4,13 @@
 //! calls, binary/unary operators, record construction, field access, name
 //! references, `print` expressions, groups, blocks and `if` expressions.
 
+use super::case_match::CaseSite;
 use super::*;
 impl Checker<'_> {
     /// Checks a call expression: resolves the callee (REQ-024), checks
     /// the argument count, checks each argument against its parameter
     /// type, and completes the enclosing step for an argument error.
-    fn check_call(
+    pub(super) fn check_call(
         &mut self,
         location: Location,
         name: &str,
@@ -84,7 +85,7 @@ impl Checker<'_> {
     /// the operator requirement as its context (REQ-072), the operand types
     /// are checked at the operator after both operands in source order, and
     /// a failing non-equality operand also names a wrong-type sibling.
-    fn check_binary(
+    pub(super) fn check_binary(
         &mut self,
         location: Location,
         op: BinOp,
@@ -177,7 +178,7 @@ impl Checker<'_> {
     /// Infers the type of an expression in the current context and lowers it
     /// to typed HIR; literal, name, call, print, unary, binary and group
     /// forms are checked by their helpers.
-    fn infer(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
+    pub(super) fn infer(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
         let location = expr.location;
         match &expr.kind {
             ExprKind::Int(value) => Ok(hir::Expr {
@@ -260,7 +261,7 @@ impl Checker<'_> {
     /// Checks a record construction (M2 edition): the named fields must
     /// match the declared fields exactly, in declaration order, each value
     /// is checked against its field type, and every field must be present.
-    fn check_construct(
+    pub(super) fn check_construct(
         &mut self,
         location: Location,
         name: &str,
@@ -340,7 +341,7 @@ impl Checker<'_> {
     }
     /// Checks a field projection `base.field` (M2 edition): the base must
     /// be a record value, and the field must be one of its declared fields.
-    fn check_field(
+    pub(super) fn check_field(
         &mut self,
         location: Location,
         base: &ast::Expr,
@@ -365,7 +366,7 @@ impl Checker<'_> {
     }
     /// Infers a variable reference: the visible binding, a function name
     /// used as a value, or an undefined name.
-    fn infer_variable(
+    pub(super) fn infer_variable(
         &mut self,
         location: Location,
         name: &str,
@@ -398,7 +399,7 @@ impl Checker<'_> {
     }
     /// Infers a `print` reached as an expression: its arguments are checked
     /// first, then the position rejects the value.
-    fn infer_print(
+    pub(super) fn infer_print(
         &mut self,
         kw_loc: &Location,
         args: &[ast::Expr],
@@ -419,7 +420,7 @@ impl Checker<'_> {
     /// Infers a unary operator expression: the operand is checked with the
     /// operator's requirement as its context, and a wrong operand type is
     /// reported at the operator.
-    fn infer_unary(
+    pub(super) fn infer_unary(
         &mut self,
         location: Location,
         op: UnOp,
@@ -466,7 +467,7 @@ impl Checker<'_> {
     /// Infers a parenthesised group: the inner expression is inferred with
     /// the parenthesised flag set, and the group's own location replaces the
     /// inner one.
-    fn infer_parenthesised(
+    pub(super) fn infer_parenthesised(
         &mut self,
         location: Location,
         inner: &ast::Expr,
@@ -489,7 +490,7 @@ impl Checker<'_> {
     /// a block with no tail or a unit tail is E1105 at the block's opening
     /// brace or at the unit tail, and a tail of another type is E1101 at the
     /// tail.
-    fn infer_block(
+    pub(super) fn infer_block(
         &mut self,
         location: Location,
         body: &ast::Block,
@@ -584,7 +585,7 @@ impl Checker<'_> {
     /// complete normally produces a value of one type (`E1114` when it does
     /// not), and a branch that always returns, breaks or continues takes no
     /// part in the join.
-    fn infer_if(
+    pub(super) fn infer_if(
         &mut self,
         location: Location,
         branches: &[(ast::Expr, ast::Block)],
@@ -652,7 +653,7 @@ impl Checker<'_> {
     /// The type a diverging value expression takes when no branch produces a
     /// value: the type the surrounding position requires when it fixes one,
     /// otherwise `Int` (or `Bool` in a condition).
-    fn fallback_value_type(&self) -> HType {
+    pub(super) fn fallback_value_type(&self) -> HType {
         match self.context {
             Context::Return(ty) => ty,
             _ => match required_type(self.context) {
@@ -665,7 +666,7 @@ impl Checker<'_> {
     /// Checks one branch body of a value `if`: a branch that cannot complete
     /// normally is checked like a discarded block and takes no part in the
     /// join; every other branch must produce `branch_ty` when it is known.
-    fn if_branch(
+    pub(super) fn if_branch(
         &mut self,
         body: &ast::Block,
         branch_ty: Option<HType>,

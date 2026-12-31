@@ -22,8 +22,9 @@ use crate::hir::{self, HType, RecordType};
 #[path = "codegen/analysis.rs"]
 mod analysis;
 use analysis::{
-    assigned_slots, called_functions, function_literals, function_traps, print_staging_by_depth,
-    string_literals, trap_message, trap_messages, widest_print_line,
+    assigned_slots, called_functions, function_literals, function_traps, literal_index,
+    print_line_width, print_staging_by_depth, string_literals, trap_message, trap_messages,
+    widest_print_line,
 };
 
 #[path = "codegen/branch.rs"]
