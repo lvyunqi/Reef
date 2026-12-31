@@ -20,19 +20,17 @@ fn err_m2(source: &str) -> Diagnostic {
 
 #[test]
 fn implicit_discard_of_t_value_is_e1112_at_definition() {
-    let prelude = "fn one() -> Int { 1 }\n";
     for (ret, tail, frag) in [
-        ("T", "t", "t;"),
-        ("T", "t", "(t);"),
-        ("Int", "1", "t;"),
         ("T", "t", "{ t }"),
+        ("T", "t", "{ (t) }"),
         ("Int", "1", "{ t }"),
-        ("T", "t", "if b { t } else { t };"),
+        ("T", "t", "if b { t } else { t }"),
+        ("T", "t", "{ if b { t } else { t } }"),
         ("T", "t", "loop { continue; } t"),
         ("Int", "1", "loop { continue; } t"),
     ] {
         let src = format!(
-            "{prelude}fn f<T: Copy>(t: T, b: Bool) -> {ret} {{\n    {frag}\n    {tail}\n}}\nfn main() {{}}\n"
+            "fn f<T: Copy>(t: T, b: Bool) -> {ret} {{\n    {frag}\n    {tail}\n}}\nfn main() {{}}\n"
         );
         let d = err_m2(&src);
         assert_eq!(d.code, codes::E1112, "frag=`{frag}` ret={ret}: {d:?}");
@@ -48,28 +46,37 @@ fn implicit_discard_of_t_value_is_e1112_at_definition() {
         );
     }
 
-    let src = "fn f<T: Copy>(t: T, o: Option<T>) -> T {\n    o;\n    t\n}\nfn main() {}\n";
+    let src = "fn f<T: Copy>(t: T, o: Option<T>) -> T {\n    { o }\n    t\n}\nfn main() {}\n";
     let d = err_m2(src);
     assert_eq!(d.code, codes::E1112, "{d:?}");
     assert!(d.message.contains("Option<T>"), "{}", d.message);
+
+    let src = "fn f<T: Copy>(t: T, b: Bool) -> T {\n    { t + missing }\n    t\n}\nfn main() {}\n";
+    let d = err_m2(src);
+    assert_eq!(
+        d.code,
+        codes::E1001,
+        "inner undefined name beats E1112: {d:?}"
+    );
 }
 
 #[test]
 fn discarded_symbolic_value_return_suggestion_only_when_return_type_matches() {
-    let d1 = err_m2("fn f<T: Copy>(t: T) -> T {\n    t;\n    t\n}\nfn main() {}\n");
-    assert_eq!(d1.code, codes::E1112);
+    let d1 = err_m2("fn f<T: Copy>(t: T) -> T {\n    { t }\n    t\n}\nfn main() {}\n");
+    assert_eq!(d1.code, codes::E1112, "{d1:?}");
     assert!(d1.help.contains("return it"), "{}", d1.help);
 
-    let d2 = err_m2("fn f<T: Copy>(t: T) -> T {\n    Option::Some(t);\n    t\n}\nfn main() {}\n");
-    assert_eq!(d2.code, codes::E1112);
+    let d2 =
+        err_m2("fn f<T: Copy>(t: T) -> T {\n    { Option::Some(t) }\n    t\n}\nfn main() {}\n");
+    assert_eq!(d2.code, codes::E1112, "{d2:?}");
     assert!(!d2.help.contains("return it"), "{}", d2.help);
 }
 
 #[test]
 fn symbolic_discard_rejected_even_in_uncalled_template() {
-    let src = "fn unused<T: Copy>(t: T) {\n    t;\n}\nfn main() {}\n";
+    let src = "fn unused<T: Copy>(t: T) {\n    { t }\n}\nfn main() {}\n";
     let d = err_m2(src);
-    assert_eq!(d.code, codes::E1112);
+    assert_eq!(d.code, codes::E1112, "{d:?}");
 }
 
 const PRELUDE: &str = "record Point { x: Int, y: Int }\nrecord Wrap { inner: Point, ok: Bool }\nvariant Color { Red, Green(Int) }\nvariant ErrKind { Bad, Worse }\nfn opt_none() -> Option<Int> { Option::None }\nfn u() {}\nfn one() -> Int { 1 }\nfn flag_fn() -> Bool { true }\nfn take_int(x: Int) -> Int { x }\nfn take_bool(b: Bool) -> Bool { b }\nfn take_pt(p: Point) -> Int { p.x }\nfn take_pair(a: Int, b: Bool) -> Int { a }\nfn id_g<U: Copy>(v: U) -> U { v }\nfn parse_res(b: Bool) -> Result<Int, ErrKind> {\n    if b { Result::Ok(5) } else { Result::Err(ErrKind::Bad) }\n}\n";
@@ -116,7 +123,6 @@ fn non_t_fragments() -> Vec<&'static str> {
         "while 1 { print(1); }",
         "while print(1) { print(1); }",
         "loop { break; }",
-        "loop { continue; }",
         "if b { break; }",
         "while b { n = 1; }",
         "let r = take_int(true);",
@@ -191,6 +197,19 @@ fn repair_texts(d: &Diagnostic) -> Vec<String> {
             crate::diag::RepairAction::Append { text } => format!("append:{text}"),
         })
         .collect()
+}
+
+#[test]
+fn unreachable_tail_after_infinite_loop_rejects_symbolic_and_concrete_tails_with_e1112() {
+    let plain = "fn f() -> Int {\n    loop { continue; }\n    0\n}\nfn main() {}\n";
+    let gen_src = "fn f<T: Copy>(t: T) -> T {\n    loop { continue; }\n    t\n}\nfn main() {}\n";
+    let dp = err_m2(plain);
+    let dg = err_m2(gen_src);
+    assert_eq!(dp.code, codes::E1112);
+    assert_eq!(dg.code, codes::E1112);
+    assert_eq!(dp.location.line, dg.location.line);
+    assert_eq!(dp.location.column, dg.location.column);
+    assert_eq!(dp.reason, dg.reason);
 }
 
 #[test]
