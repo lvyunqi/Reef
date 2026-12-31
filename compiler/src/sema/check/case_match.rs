@@ -540,6 +540,7 @@ impl Checker<'_> {
                 id,
                 mutable: false,
                 parameter: false,
+                placeholder_ty: false,
             },
         );
         Some((slot, *ty))

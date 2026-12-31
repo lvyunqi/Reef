@@ -22,7 +22,7 @@ impl Checker<'_> {
         let scope = VisibleScope::from_bindings(self.scopes.iter().flat_map(|scope| {
             scope
                 .iter()
-                .map(|(name, binding)| (name.clone(), Some(binding.ty)))
+                .map(|(name, binding)| (name.clone(), binding.known_type()))
         }));
         let return_hint = if self.symbolic_return_type {
             None
@@ -40,6 +40,7 @@ impl Checker<'_> {
                 functions: self.names,
                 program: self.program,
                 records: self.records,
+                type_param: self.type_param,
             },
         );
         let_init_value_use(expected, found, location, &uses)

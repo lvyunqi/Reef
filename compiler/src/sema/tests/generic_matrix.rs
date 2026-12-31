@@ -852,3 +852,113 @@ fn bridge_discard_and_let_help_do_not_use_placeholder_int_return_type() {
     assert_eq!(dg.message, dp.message);
     assert_eq!(dg.help, dp.help);
 }
+
+#[test]
+fn bridge_let_init_help_ignores_symbolic_local_writes() {
+    // `b` is annotated `Bool` but initialized to `1`; later `b = t;` assigns a
+    // symbolic `T` value and `if b` reads `b` as `Bool`. If the placeholder
+    // `HType::Int` synced for `t` were counted as an `Int` write, help would
+    // tell the user to also change the assigned value to a `Bool` (or change
+    // the annotation to `Int`), which still fails once `t` is not `Bool`.
+    let src = "fn bad<T: Copy>(t: T) -> Bool {\n    let mut b: Bool = 1;\n    b = t;\n    if b { print(1); }\n    b\n}\nfn main() {}";
+    let d = err_m2(src);
+    assert_eq!(d.code, codes::E1101, "{d:?}");
+    assert!(
+        !d.help.contains("change the assigned value")
+            && !d.help.contains("both `Int` and `Bool`")
+            && !d.help.contains("both `Bool` and `Int`"),
+        "placeholder `Int` of symbolic `t` must not count as an `Int` write on `b`: {}",
+        d.help
+    );
+
+    // Plain vs template parity: the only difference is `b = t;` (a symbolic
+    // write that imposes no concrete `Int` requirement on `b`), so both helps
+    // must agree verbatim.
+    let plain = "fn plain() -> Bool {\n    let mut b: Bool = 1;\n    if b { print(1); }\n    b\n}\nfn main() {}";
+    let dp = err_m2(plain);
+    assert_eq!(dp.code, codes::E1101, "{dp:?}");
+    assert_eq!(d.message, dp.message);
+    assert_eq!(d.help, dp.help, "template help must match plain help");
+
+    // Assignment from `t` into another concrete binding `x` must not count
+    // as an `Int` write on `x` either.
+    let src = "fn bad<T: Copy>(t: T) -> T {\n    let mut x: Int = true;\n    x = t;\n    if x == true { print(1); }\n    t\n}\nfn main() {}";
+    let d = err_m2(src);
+    assert_eq!(d.code, codes::E1101, "{d:?}");
+    assert!(
+        !d.help.contains("change the assigned value") && !d.help.contains("both `Int` and `Bool`"),
+        "`x = t` must not count as a concrete Int write on `x`: {}",
+        d.help
+    );
+}
+
+#[test]
+fn bridge_let_init_help_ignores_annotations_and_template_calls() {
+    // `let u: T = t;` in template scope must not enter `Walk`'s scope with
+    // `ast_type(T) == HType::Int`: otherwise `b = u;` records an `Int` write.
+    let src = concat!(
+        "fn bad<T: Copy>(t: T) -> Bool {\n",
+        "    let mut b: Bool = 1;\n",
+        "    let u: T = t;\n",
+        "    b = u;\n",
+        "    if b { print(1); }\n",
+        "    b\n",
+        "}\n",
+        "fn main() {}"
+    );
+    let dt = err_m2(src);
+    assert_eq!(dt.code, codes::E1101, "{dt:?}");
+    let plain = "fn plain() -> Bool {\n    let mut b: Bool = 1;\n    if b { print(1); }\n    b\n}\nfn main() {}";
+    let dp = err_m2(plain);
+    assert_eq!(
+        dt.help, dp.help,
+        "local `let u: T` must not force Int on `b`"
+    );
+
+    // Passing `b` to a generic template parameter `U` (`consume(b)`) inside
+    // the template body must not make `Walk::call_args` treat `b` as read in
+    // an `Int` position via `ast_type(U)`.
+    let src = concat!(
+        "fn consume<U: Copy>(x: U) -> Int { 0 }\n",
+        "fn bad<T: Copy>(t: T) -> Bool {\n",
+        "    let b: Int = true;\n",
+        "    consume(b);\n",
+        "    if b { print(1); }\n",
+        "    b\n",
+        "}\n",
+        "fn main() {}"
+    );
+    let dt = err_m2(src);
+    assert_eq!(dt.code, codes::E1101, "{dt:?}");
+    assert!(
+        !dt.help.contains("both `Int` and `Bool`"),
+        "call argument position for template type parameter `U` must be Free: {}",
+        dt.help
+    );
+    let plain = "fn plain() -> Bool {\n    let b: Int = true;\n    if b { print(1); }\n    b\n}\nfn main() {}";
+    let dp = err_m2(plain);
+    assert_eq!(dt.help, dp.help, "template call arg must match plain help");
+}
+
+#[test]
+fn bridge_valid_symbolic_assignments_and_concrete_locals_still_pass() {
+    // Marking placeholder bindings' types unknown to diagnostic helpers must
+    // not affect valid templates: synced names, `mutable` and `parameter`
+    // flags still drive duplicate/shadowing/assignment rules, and concrete
+    // bindings still type-check normally through the bridge.
+    ok_m2(concat!(
+        "fn n_ok() -> Bool { true }\n",
+        "fn ok<T: Copy>(t: T, n: Int) -> T {\n",
+        "    let mut m: Int = n;\n",
+        "    m = 2;\n",
+        "    if m > 1 { m = 3; }\n",
+        "    { let u: T = t; u }\n",
+        "}\n",
+        "fn ok_bool<T: Copy>(t: T) -> Bool {\n",
+        "    let mut b: Bool = true;\n",
+        "    if n_ok() { b = false; }\n",
+        "    b\n",
+        "}\n",
+        "fn main() { print(ok(1, 0)); print(ok_bool(true)); }\n"
+    ));
+}

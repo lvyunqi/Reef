@@ -305,7 +305,7 @@ impl<'a> Specializer<'a> {
             .and_then(|t| {
                 resolve_type_pos(t, self.records, self.functions, Edition::M2, false).ok()
             })
-            .filter(|ht| *ht != HType::Unit && !is_result_type(*ht));
+            .filter(|ht| *ht != HType::Unit);
         match concrete_ht {
             Some(vht) => variable_called_as_function(callee_loc, name, vht, ctx),
             None => variable_called_as_function_symbolic(callee_loc, name, ctx),

@@ -72,24 +72,26 @@ impl<'a> Specializer<'a> {
             for (name, b) in log.iter().skip(start) {
                 // Symbolic `T` bindings keep their real flags in scope so
                 // shadowing (`E1009`), duplicate (`E1009`) and lookup rules
-                // see them; their `Int` layout is never read as a value
-                // because `expr_plain_safe` refuses both `T`-typed and
-                // unknown-type locals.
-                let ty = match b.ty {
+                // see them. Any binding whose layout is not a known concrete
+                // value `HType` (`T` or an unknown type) carries
+                // `placeholder_ty: true` so checker probes and `name_use_in`
+                // never read its placeholder layout as a real `Int`.
+                let (ty, placeholder_ty) = match b.ty {
                     Some(t) if !type_mentions_param(t, tp) => {
                         match resolve_type_pos(t, self.records, self.functions, Edition::M2, false)
                         {
-                            Ok(ht) if ht != HType::Unit && !is_result_type(ht) => ht,
-                            _ => HType::Int,
+                            Ok(ht) if ht != HType::Unit => (ht, false),
+                            _ => (HType::Int, true),
                         }
                     }
-                    _ => HType::Int,
+                    _ => (HType::Int, true),
                 };
                 cached.bridge.push_synced_local(
                     scope_idx,
                     name,
                     BridgeLocal {
                         ty,
+                        placeholder_ty,
                         mutable: b.mutable,
                         parameter: b.parameter,
                     },

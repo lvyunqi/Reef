@@ -60,26 +60,60 @@ pub(super) fn syntactic_type(
     functions: &HashMap<String, usize>,
     program: &ast::Program,
     records: &RecordTable,
+    type_param: Option<&str>,
 ) -> Option<HType> {
     match &expr.kind {
         ast::ExprKind::Int(_) => Some(HType::Int),
         ast::ExprKind::Bool(_) => Some(HType::Bool),
-        ast::ExprKind::Paren(inner) => syntactic_type(inner, locals, functions, program, records),
+        ast::ExprKind::Paren(inner) => {
+            syntactic_type(inner, locals, functions, program, records, type_param)
+        }
         ast::ExprKind::Unary { op, .. } => Some(HType::unary_operand(*op)),
         ast::ExprKind::Binary { op, .. } => Some(HType::binary_result(*op)),
         ast::ExprKind::Var { name, .. } => locals.lookup(name),
         ast::ExprKind::Call { name, .. } => functions.get(name.as_str()).and_then(|&index| {
             program.functions[index]
                 .return_type
-                .and_then(|ty| type_hint(ty, records))
+                .and_then(|ty| type_hint(ty, records, type_param))
         }),
         _ => None,
     }
 }
 
+/// The semantic type of an annotation in a binding-use walk, or `None` when
+/// the annotation mentions `type_param`. With `type_param == None` (ordinary
+/// checking) this is exactly `ast_type`, preserving golden help text.
+pub(super) fn binding_type_hint(
+    ty: ast::Type,
+    records: &RecordTable,
+    type_param: Option<&str>,
+) -> Option<HType> {
+    match type_param {
+        Some(tp) => type_hint(ty, records, Some(tp)),
+        None => Some(ast_type(ty, records)),
+    }
+}
+
+/// Whether the written type mentions the generic type parameter `tp`.
+fn mentions_param(ty: ast::Type, tp: &str) -> bool {
+    match ty {
+        ast::Type::Record(name, _) => name == tp,
+        ast::Type::Option(inner, _) => mentions_param(*inner, tp),
+        ast::Type::Result(ok, err, _) => mentions_param(*ok, tp) || mentions_param(*err, tp),
+        ast::Type::Int | ast::Type::Bool => false,
+    }
+}
+
 /// The semantic type of a written type when it is already resolved, or
-/// `None` for an unknown record name.
-fn type_hint(ty: ast::Type, records: &RecordTable) -> Option<HType> {
+/// `None` for an unknown record name or a type mentioning `type_param`.
+pub(super) fn type_hint(
+    ty: ast::Type,
+    records: &RecordTable,
+    type_param: Option<&str>,
+) -> Option<HType> {
+    if type_param.is_some_and(|tp| mentions_param(ty, tp)) {
+        return None;
+    }
     match ty {
         ast::Type::Int => Some(HType::Int),
         ast::Type::Bool => Some(HType::Bool),
@@ -87,12 +121,11 @@ fn type_hint(ty: ast::Type, records: &RecordTable) -> Option<HType> {
             Some(record) => Some(HType::Record(record)),
             None => records.variant(name).map(HType::Variant),
         },
-        ast::Type::Option(inner, _) => {
-            type_hint(*inner, records).map(|inner| HType::Variant(records.option(inner)))
-        }
+        ast::Type::Option(inner, _) => type_hint(*inner, records, type_param)
+            .map(|inner| HType::Variant(records.option(inner))),
         ast::Type::Result(ok, err, location) => {
-            let ok_ty = type_hint(*ok, records)?;
-            let err_ty = type_hint(*err, records)?;
+            let ok_ty = type_hint(*ok, records, type_param)?;
+            let err_ty = type_hint(*err, records, type_param)?;
             records
                 .result_checked(ok_ty, err_ty, location)
                 .ok()
@@ -286,6 +319,7 @@ impl MainUseWalk<'_> {
                 self.context.functions,
                 self.context.program,
                 self.context.records,
+                None,
             );
             let rhs_type = syntactic_type(
                 rhs,
@@ -293,6 +327,7 @@ impl MainUseWalk<'_> {
                 self.context.functions,
                 self.context.program,
                 self.context.records,
+                None,
             );
             self.visit(lhs, Some(MainUse::Expr(rhs_type)));
             self.visit(rhs, Some(MainUse::Expr(lhs_type)));
@@ -440,6 +475,7 @@ impl MainWalk<'_> {
                 self.context.functions,
                 self.context.program,
                 self.context.records,
+                None,
             )
         });
         self.scope.push(name.to_string(), binding);
@@ -511,6 +547,7 @@ impl MainWalk<'_> {
                 functions: self.context.functions,
                 program: self.context.program,
                 records: self.context.records,
+                type_param: None,
             },
         );
         let needs_bool = uses.bool_read || uses.bool_write;
