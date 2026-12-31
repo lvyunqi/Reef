@@ -7,7 +7,8 @@
 use super::super::declaration_diagnostic::{duplicate_binding, shadowed_parameter};
 use super::super::diagnostic::{assign_to_immutable, assign_to_parameter_with_local};
 use super::super::name_diagnostic::{
-    function_as_assignment_target, function_used_as_value, undefined_variable,
+    function_as_assignment_target, function_used_as_value, undefined_assignment_target,
+    undefined_variable,
 };
 use super::super::record_diagnostic::record_as_value;
 use super::super::sum_diagnostic::{
@@ -137,7 +138,7 @@ impl<'a> Specializer<'a> {
         };
         let loc = open_loc.unwrap_or(case_loc);
         match (decl.payload, value) {
-            (None, Some(inner)) => {
+            (None, Some(_)) => {
                 return Err(case_payload_shape(&loc, variant, decl, true));
             }
             (None, None) if parenthesised => {

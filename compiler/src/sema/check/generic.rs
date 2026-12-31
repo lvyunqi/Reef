@@ -683,7 +683,7 @@ impl<'a> Specializer<'a> {
         Self::env_binding(env, name).map(|b| b.ty)
     }
 
-    fn env_binding(env: &Env, name: &str) -> Option<&BindingInfo> {
+    fn env_binding<'e>(env: &'e Env, name: &str) -> Option<&'e BindingInfo> {
         for scope in env.iter().rev() {
             if let Some(b) = scope.get(name) {
                 return Some(b);

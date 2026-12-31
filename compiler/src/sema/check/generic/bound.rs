@@ -8,7 +8,6 @@ use super::super::diagnostic::{
     loop_control_outside_loop, non_bool_condition, string_outside_print,
 };
 use super::super::flow::block_completes;
-use super::super::name_diagnostic::undefined_assignment_target;
 use super::*;
 
 pub(super) fn bound_body_op(location: &Location, operation: &str) -> Diagnostic {
