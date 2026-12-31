@@ -274,7 +274,7 @@ pub fn escape_text(text: &str) -> String {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 // Internal while M1 is frozen: only tests read the classification until an
 // applier or a public diagnostics interface exists.
-#[allow(dead_code)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum Applicability {
     /// The edit only appends missing text; applying it cannot remove code.
     MachineApplicable,
@@ -293,7 +293,7 @@ pub(crate) enum Applicability {
 /// `RequiresReview`, because the compiler cannot prove the replaced
 /// expression had no side effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[allow(dead_code)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum RepairAction {
     /// Append text at the end of the source file.
     ///
@@ -330,7 +330,7 @@ impl RepairAction {
     /// so it is `RequiresReview` even though the type checker proved the
     /// replacement type-correct.
     // Internal while M1 is frozen, like `RepairAction` above.
-    #[allow(dead_code)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn applicability(&self) -> Applicability {
         match self {
             RepairAction::Append { .. } => Applicability::MachineApplicable,
@@ -480,7 +480,7 @@ pub struct Diagnostic {
     /// Mechanical edits the help sentence describes, kept out of the
     /// rendered text and JSON forms; internal to the crate while M1 is
     /// frozen.
-    #[allow(dead_code)]
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) repairs: Option<Box<Repairs>>,
 }
 
