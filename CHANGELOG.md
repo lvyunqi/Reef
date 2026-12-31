@@ -9,6 +9,7 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 ## [Unreleased]
 
 ### Fixed
+- Shared `print_condition_arg_error` between `Checker::condition` and template condition precheck so invalid `print(...)` conditions report the move-to-statement repair step after inner argument errors on both paths.
 - Aligned generic template precheck binary operator checks on unbridged expressions with `Checker::check_binary`: share `name_wrong_sibling` help for non-equality operators and pass checked left-operand types into right comparison peer contexts.
 - Fixed template precheck reporting undefined variables inside call arguments with the wrong position/operator context (or extra enclosing-step help) due to an eager `UnknownScan` pre-pass that bypassed expression context propagation.
 - Fixed generic template precheck reporting `E1130`/`E1131` `Result` exit errors and parenthesised discard locations at inner leaf expressions instead of the outermost position (`result_outer_loc`), and aligned outer `PlainBridge` forwarding positions.

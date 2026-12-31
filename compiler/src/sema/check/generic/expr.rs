@@ -17,11 +17,11 @@ use super::subst::value_htype_to_ast;
 use super::*;
 
 #[derive(Clone, Copy)]
-struct PrintSite<'e> {
-    args: &'e [Expr],
-    kw_loc: Location,
-    ctx: Context,
-    parenthesised: bool,
+pub(super) struct PrintSite<'e> {
+    pub(super) args: &'e [Expr],
+    pub(super) kw_loc: Location,
+    pub(super) ctx: Context,
+    pub(super) parenthesised: bool,
 }
 
 type BoundPos = ((Context, Option<ResultUse>), Option<Type>);
@@ -281,26 +281,58 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
-        for a in site.args {
-            if self.is_direct_str(a) {
-                continue;
-            }
-            self.check_print_result_arg(a, env, return_ty, tp)?;
-            let aht =
-                self.check_operand_htype(a, env, return_ty, tp, (loop_depth, Context::Value))?;
-            if self.mentions(a, env, return_ty, tp) {
-                return Err(bound_body_op(&site.kw_loc, "`print` of a `T` value"));
-            }
-            if let Some(aht) = aht {
-                self.check_concrete_print_arg_htype(a, aht)?;
-            }
-        }
+        self.check_print_args_bound(site, (env, return_ty, tp, loop_depth))?;
         if !is_statement_like_ctx(site.ctx) {
             return Err(super::super::diagnostic::print_where_value_in(
                 site.kw_loc,
                 site.ctx,
                 site.parenthesised,
             ));
+        }
+        Ok(())
+    }
+
+    /// Checks `print` arguments in order. When `site.ctx` is `Context::Condition`,
+    /// argument errors are wrapped with the shared `print_condition_arg_error`
+    /// step, mirroring `Checker::condition` and `Checker::print_arguments`.
+    pub(super) fn check_print_args_bound(
+        &self,
+        site: PrintSite<'_>,
+        scope: (&Env, Option<Type>, &str, usize),
+    ) -> Result<(), Diagnostic> {
+        let (env, return_ty, tp, loop_depth) = scope;
+        for a in site.args {
+            let r = self.check_one_print_arg(a, site.kw_loc, (env, return_ty, tp, loop_depth));
+            if let Err(d) = r {
+                if site.ctx == Context::Condition {
+                    return Err(super::super::diagnostic::print_condition_arg_error(
+                        d,
+                        site.parenthesised,
+                    ));
+                }
+                return Err(d);
+            }
+        }
+        Ok(())
+    }
+
+    fn check_one_print_arg(
+        &self,
+        a: &Expr,
+        kw_loc: Location,
+        scope: (&Env, Option<Type>, &str, usize),
+    ) -> Result<(), Diagnostic> {
+        let (env, return_ty, tp, loop_depth) = scope;
+        if self.is_direct_str(a) {
+            return Ok(());
+        }
+        self.check_print_result_arg(a, env, return_ty, tp)?;
+        let aht = self.check_operand_htype(a, env, return_ty, tp, (loop_depth, Context::Value))?;
+        if self.mentions(a, env, return_ty, tp) {
+            return Err(bound_body_op(&kw_loc, "`print` of a `T` value"));
+        }
+        if let Some(aht) = aht {
+            self.check_concrete_print_arg_htype(a, aht)?;
         }
         Ok(())
     }

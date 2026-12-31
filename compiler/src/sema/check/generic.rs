@@ -30,7 +30,7 @@ mod concrete;
 #[path = "generic/env.rs"]
 mod env;
 #[path = "generic/expr.rs"]
-mod expr;
+pub(super) mod expr;
 #[path = "generic/options.rs"]
 mod options;
 #[path = "generic/results.rs"]

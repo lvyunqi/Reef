@@ -277,14 +277,9 @@ impl Checker<'_> {
             // empty condition behind. A parenthesised print in
             // a condition is rejected the same way, naming the parentheses.
             if let Err(diagnostic) = self.print_arguments(args) {
-                let move_first = if wrapped {
-                    "remove the parentheses around the `print` and move the `print(...);` to a statement first"
-                } else {
-                    "move the `print(...);` to a statement first"
-                };
-                return Err(diagnostic.append_then_help(&format!(
-                    "{move_first} and write a `Bool` condition such as `0 < 1`"
-                )));
+                return Err(super::super::diagnostic::print_condition_arg_error(
+                    diagnostic, wrapped,
+                ));
             }
             return Err(print_where_value_in(*kw_loc, Context::Condition, wrapped));
         }
