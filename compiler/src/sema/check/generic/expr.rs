@@ -58,7 +58,7 @@ impl<'a> Specializer<'a> {
         self.expr_parenthesised.set(false);
         if let Some(rm) = rmode_override {
             self.expr_rmode.set(rm);
-        } else if !matches!(expr.kind, ExprKind::Paren(_)) {
+        } else {
             self.expr_rmode.set(result_mode_for_ctx(ctx));
         }
         let out = self.check_expr_inner(expr, env, return_ty, tp, loop_depth, ctx);
@@ -221,6 +221,7 @@ impl<'a> Specializer<'a> {
             if self.is_direct_str(a) {
                 continue;
             }
+            self.check_print_result_arg(a, env, return_ty, tp)?;
             self.check_expr_bound(a, env, return_ty, tp, loop_depth, Context::Value)?;
             if self.mentions(a, env, return_ty, tp) {
                 return Err(bound_body_op(&site.kw_loc, "`print` of a `T` value"));

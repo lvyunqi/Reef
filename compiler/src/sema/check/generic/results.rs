@@ -145,7 +145,6 @@ impl<'a> Specializer<'a> {
             ExprKind::If { .. }
                 | ExprKind::Match { .. }
                 | ExprKind::Block(_)
-                | ExprKind::Paren(_)
                 | ExprKind::Print { .. }
         ) {
             return Ok(());
