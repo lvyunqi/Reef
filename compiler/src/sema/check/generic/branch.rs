@@ -360,7 +360,7 @@ impl<'a> Specializer<'a> {
                 "if",
                 site.loop_depth,
             )?;
-            let tail_ht = self.walk_if_branch(body, &mut join, spec, site, false)?;
+            let tail_ht = self.walk_if_branch(body, &mut join, spec, site, (false, None))?;
             if block_completes(body) && join.current.is_none() && tail_ht.is_some() {
                 join.current = tail_ht;
             }
@@ -369,7 +369,7 @@ impl<'a> Specializer<'a> {
         let Some(eb) = else_block else {
             return Err(missing_if_value(location, join.current));
         };
-        let tail_ht = self.walk_if_branch(eb, &mut join, spec, site, false)?;
+        let tail_ht = self.walk_if_branch(eb, &mut join, spec, site, (false, None))?;
         if block_completes(eb) && join.current.is_none() && tail_ht.is_some() {
             join.current = tail_ht;
         }
@@ -454,15 +454,19 @@ impl<'a> Specializer<'a> {
             }
             None => self.check_template_match_patterns(scrutinee, sty, arms, &kw_loc, site.tp)?,
         }
+        // Each arm gets exactly one fresh scope frame holding its pattern
+        // payload binding, and the arm body's statements execute in that same
+        // frame — mirroring `Checker::match_arm_body`'s single `push_scope`.
         if spec.statement_like() {
             for arm in arms {
                 let arm_env = self.arm_env_for(sty, arm, site.env);
-                self.check_discard_block_pos(
+                self.check_body_bound_in_scope(
+                    &arm_env,
                     &arm.body,
-                    BranchSite {
-                        env: &arm_env,
-                        ..site
-                    },
+                    site.return_ty,
+                    site.tp,
+                    BlockTail::Discard,
+                    site.loop_depth,
                 )?;
             }
             return Ok(Some(HType::Unit));
@@ -476,7 +480,7 @@ impl<'a> Specializer<'a> {
                 env: &arm_env,
                 ..site
             };
-            self.walk_if_branch(&arm.body, &mut join, spec, arm_site, true)?;
+            self.walk_if_branch(&arm.body, &mut join, spec, arm_site, (true, Some(&arm_env)))?;
             if block_completes(&arm.body) && join.current.is_none() {
                 join.current = self.branch_tail_htype(&arm.body, &arm_env, site.return_ty, site.tp);
             }
@@ -521,10 +525,21 @@ impl<'a> Specializer<'a> {
 
     fn branch_local_env(&self, body: &ast::Block, site: BranchSite<'_>) -> Result<Env, Diagnostic> {
         let local = site.env.pushed();
+        self.branch_local_env_in_scope(body, &local, site)
+    }
+
+    /// Runs top-level `let`/statement checks into `local` (an already-pushed
+    /// fresh scope frame owned by this branch or arm) and returns it.
+    fn branch_local_env_in_scope(
+        &self,
+        body: &ast::Block,
+        local: &Env,
+        site: BranchSite<'_>,
+    ) -> Result<Env, Diagnostic> {
         for stmt in &body.statements {
-            self.check_stmt_bound(stmt, &local, site.return_ty, site.tp, site.loop_depth)?;
+            self.check_stmt_bound(stmt, local, site.return_ty, site.tp, site.loop_depth)?;
         }
-        Ok(local)
+        Ok(local.clone())
     }
 
     fn walk_if_branch(
@@ -533,13 +548,27 @@ impl<'a> Specializer<'a> {
         join: &mut JoinState,
         spec: PosSpec,
         site: BranchSite<'_>,
-        is_match: bool,
+        scope: (bool, Option<&Env>),
     ) -> Result<Option<HType>, Diagnostic> {
+        let (is_match, pre_scope) = scope;
         if !block_completes(body) {
-            self.check_discard_block_pos(body, site)?;
+            match pre_scope {
+                Some(local) => self.check_body_bound_in_scope(
+                    local,
+                    body,
+                    site.return_ty,
+                    site.tp,
+                    BlockTail::Discard,
+                    site.loop_depth,
+                )?,
+                None => self.check_discard_block_pos(body, site)?,
+            }
             return Ok(None);
         }
-        let local = self.branch_local_env(body, site)?;
+        let local = match pre_scope {
+            Some(local) => self.branch_local_env_in_scope(body, local, site)?,
+            None => self.branch_local_env(body, site)?,
+        };
         let branch_site = BranchSite {
             env: &local,
             ..site

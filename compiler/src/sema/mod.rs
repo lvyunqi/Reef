@@ -33,5 +33,9 @@ mod tests_generic_shared_order;
 #[path = "tests/generic_sym_inner.rs"]
 mod tests_generic_sym_inner;
 #[cfg(test)]
+#[path = "tests/match_arm_scope.rs"]
+mod tests_match_arm_scope;
+
+#[cfg(test)]
 #[path = "tests/precheck_bridge.rs"]
 mod tests_precheck_bridge;
