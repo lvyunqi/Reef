@@ -835,9 +835,7 @@ fn main_binding_help(
 
 /// The step for a declared return type whose body returns or tails a value.
 fn main_return_help(function: &ast::Function) -> Option<String> {
-    if function.return_type.is_none() {
-        return None;
-    }
+    let _ = function.return_type?;
     let body = body_summary(&function.body, &function.name);
     let has_tail = body.has_tail && body.completes;
     if has_tail || body.value_returns > 0 {
