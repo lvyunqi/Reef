@@ -24,7 +24,8 @@ pub(super) use print::{
 };
 pub(super) use unit::{
     missing_value_at_name, type_mismatch_in_unit_return, unit_in_unit_return,
-    unit_return_where_value, unit_where_value_for_init, unit_where_value_parenthesised,
+    unit_return_where_value, unit_where_value, unit_where_value_for_init,
+    unit_where_value_parenthesised,
 };
 
 /// Returns "an `Int` expression", "a `Bool` expression" or the matching

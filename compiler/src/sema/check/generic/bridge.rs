@@ -415,13 +415,7 @@ impl<'a> Specializer<'a> {
             ) {
                 return Ok(false);
             }
-            let Some(idx) = self.current_template_idx.get() else {
-                return Ok(false);
-            };
-            if self.bridge_symbolic_value(expr, env, return_ty, tp, loop_depth)? {
-                return Ok(true);
-            }
-            return Ok(false);
+            return self.bridge_symbolic_value(expr, env, return_ty, tp, loop_depth);
         }
         let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
             return Ok(false);
@@ -448,7 +442,7 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<bool, Diagnostic> {
-        if !self.expr_plain_ok(expr, env, return_ty, tp)
+        if !self.plain_expr_ok(expr, env, return_ty, tp)
             || matches!(expr.kind, ExprKind::Case { .. })
             || self.expr_has_result_case(expr)
         {

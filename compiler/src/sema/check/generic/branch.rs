@@ -18,7 +18,7 @@ use super::super::flow::block_completes;
 use super::super::operand_context::required_type;
 use super::super::result_diagnostic::{result_discarded, result_stored};
 use super::super::sum_diagnostic::{invalid_match_target, match_branch_type_mismatch};
-use super::bound::{bound_body_op, check_types_agree_on_param};
+use super::bound::{bound_body_op, bound_concrete_mismatch, check_types_agree_on_param};
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -305,7 +305,7 @@ impl<'a> Specializer<'a> {
             env: &tail_env,
             ..site
         };
-        self.check_branch_tail_not_symbolic(tail, tail_expected, &tail_env, spec.ctx, site)?;
+        self.check_branch_tail_not_symbolic(tail, tail_expected, &tail_env, spec.ctx, &site)?;
         let ht = self.walk_tail(tail, tail_spec, tail_expected, tail_site)?;
         if ht == Some(HType::Unit) {
             return Err(block_unit_value(tail.location, tail_expected));
