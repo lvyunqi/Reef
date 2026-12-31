@@ -283,7 +283,7 @@ impl<'a> Specializer<'a> {
         if let Some(want) = ty
             && self.bridge_let_init(name, init, *want, env, return_ty, tp, loop_depth)?
         {
-            let bound_ty = *ty;
+            let bound_ty = want;
             if let Some(top) = env.last_mut() {
                 top.insert(name.clone(), BindingInfo::local(bound_ty, *mutable));
             }

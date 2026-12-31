@@ -263,7 +263,7 @@ impl<'a> Specializer<'a> {
                     return bridge.expected_tail(expr, ht).map(Some);
                 }
                 Context::Return(ht) => {
-                    return bridge.return_value(expr).map(|_| ht);
+                    return bridge.return_value(expr).map(Some);
                 }
                 _ => {}
             }
@@ -313,7 +313,7 @@ impl<'a> Specializer<'a> {
                 !ty.is_some_and(|t| type_mentions_param(t, tp))
                     && self.plain_expr_ok(init, env, return_ty, tp)
             }
-            Stmt::Assign { name, value } => {
+            Stmt::Assign { name, value, .. } => {
                 Self::env_get(env, name).is_none_or(|t| !type_mentions_param(t, tp))
                     && self.plain_expr_ok(value, env, return_ty, tp)
             }
@@ -422,80 +422,79 @@ impl<'a> Specializer<'a> {
         }
         Ok(true)
     }
-}
-
-pub(super) fn bridge_block_discard_tail(
-    &self,
-    tail: &Expr,
-    env: &Env,
-    return_ty: Option<Type>,
-    tp: &str,
-    loop_depth: usize,
-) -> Result<Option<HType>, Diagnostic> {
-    if !self.plain_expr_ok(tail, env, return_ty, tp) {
-        return Ok(None);
+    pub(super) fn bridge_block_discard_tail(
+        &self,
+        tail: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<Option<HType>, Diagnostic> {
+        if !self.plain_expr_ok(tail, env, return_ty, tp) {
+            return Ok(None);
+        }
+        let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
+            return Ok(None);
+        };
+        bridge.discarded(tail).map(Some)
     }
-    let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
-        return Ok(None);
-    };
-    bridge.discarded(tail).map(Some)
-}
 
-pub(super) fn bridge_condition(
-    &self,
-    cond: &Expr,
-    env: &Env,
-    return_ty: Option<Type>,
-    tp: &str,
-    loop_depth: usize,
-    keyword: &str,
-) -> Result<Option<()>, Diagnostic> {
-    if !self.plain_expr_ok(cond, env, return_ty, tp) {
-        return Ok(None);
+    pub(super) fn bridge_condition(
+        &self,
+        cond: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+        keyword: &str,
+    ) -> Result<Option<()>, Diagnostic> {
+        if !self.plain_expr_ok(cond, env, return_ty, tp) {
+            return Ok(None);
+        }
+        let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
+            return Ok(None);
+        };
+        bridge.condition(cond, keyword).map(Some)
     }
-    let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
-        return Ok(None);
-    };
-    bridge.condition(cond, keyword).map(Some)
-}
 
-pub(super) fn bridge_explicit_discard(
-    &self,
-    expr: &Expr,
-    env: &Env,
-    return_ty: Option<Type>,
-    tp: &str,
-    loop_depth: usize,
-) -> Result<Option<HType>, Diagnostic> {
-    if !self.plain_expr_ok(expr, env, return_ty, tp) {
-        return Ok(None);
+    pub(super) fn bridge_explicit_discard(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<Option<HType>, Diagnostic> {
+        if !self.plain_expr_ok(expr, env, return_ty, tp) {
+            return Ok(None);
+        }
+        let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
+            return Ok(None);
+        };
+        bridge.discard_expression(expr).map(Some)
     }
-    let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
-        return Ok(None);
-    };
-    bridge.discard_expression(expr).map(Some)
-}
 
-pub(super) fn bridge_discarded_expr(
-    &self,
-    expr: &Expr,
-    env: &Env,
-    return_ty: Option<Type>,
-    tp: &str,
-    loop_depth: usize,
-) -> Result<bool, Diagnostic> {
-    if !self.plain_expr_ok(expr, env, return_ty, tp) {
-        return Ok(false);
+    pub(super) fn bridge_discarded_expr(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<bool, Diagnostic> {
+        if !self.plain_expr_ok(expr, env, return_ty, tp) {
+            return Ok(false);
+        }
+        let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
+            return Ok(false);
+        };
+        bridge.discarded(expr)?;
+        Ok(true)
     }
-    let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
-        return Ok(false);
-    };
-    bridge.discarded(expr)?;
-    Ok(true)
-}
 
-fn bridge_return_ht(s: &Specializer<'_>, return_ty: Option<Type>) -> HType {
-    return_ty
-        .and_then(|rt| resolve_type_pos(rt, s.records, s.functions, Edition::M2, true).ok())
-        .unwrap_or(HType::Unit)
+    fn bridge_return_ht(s: &Specializer<'_>, return_ty: Option<Type>) -> HType {
+        return_ty
+            .and_then(|rt| resolve_type_pos(rt, s.records, s.functions, Edition::M2, true).ok())
+            .unwrap_or(HType::Unit)
+    }
 }
