@@ -206,27 +206,6 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    pub(super) fn prop_operand_htype(
-        &self,
-        operand: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-    ) -> Option<HType> {
-        let mut inner = operand;
-        while let ExprKind::Paren(next) = &inner.kind {
-            inner = next;
-        }
-        if self.expr_mentions_unit_call(inner) {
-            return Some(HType::Unit);
-        }
-        if self.expr_mentions_tp(operand, env, return_ty, tp) {
-            return None;
-        }
-        let ty = self.expr_type(operand, env, return_ty, tp)?;
-        resolve_type_pos(ty, self.records, self.functions, Edition::M2, true).ok()
-    }
-
     fn return_htype(&self, return_ty: Option<Type>) -> HType {
         return_ty
             .and_then(|rt| {

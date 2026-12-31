@@ -366,19 +366,46 @@ impl<'a> Specializer<'a> {
         scrutinee: &Expr,
         site: BranchSite<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
-        if is_branch_expr(scrutinee) {
-            let spec = PosSpec::from_context(Context::ConsumeResult, scrutinee.location);
-            return self.walk_branch(scrutinee, spec, site);
-        }
-        self.check_expr_bound_rmode(
+        self.check_operand_htype(
             scrutinee,
             site.env,
             site.return_ty,
             site.tp,
-            site.loop_depth,
-            (Context::ConsumeResult, Some(ResultUse::Consume)),
-        )?;
-        Ok(self.tail_concrete_htype(scrutinee, site.env, site.return_ty, site.tp))
+            (site.loop_depth, Context::ConsumeResult),
+        )
+    }
+
+    /// Checks `expr` in position `ctx` and returns its concrete `HType`
+    /// (or `None` when its type depends on the template parameter `T`).
+    /// Branch expressions go through the shared `PosSpec` walker so value
+    /// blocks, diverging blocks and `if`/`match` tails report the same type
+    /// as the ordinary checker's `infer_block`/`infer_if`.
+    pub(super) fn check_operand_htype(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_and_ctx: (usize, Context),
+    ) -> Result<Option<HType>, Diagnostic> {
+        let (loop_depth, ctx) = loop_and_ctx;
+        let mentions_t = self
+            .expr_type(expr, env, return_ty, tp)
+            .is_some_and(|t| type_mentions_param(t, tp));
+        let ht = if is_branch_expr(expr) {
+            self.check_branch_pos(
+                expr,
+                PosSpec::from_context(ctx, expr.location),
+                env,
+                return_ty,
+                tp,
+                loop_depth,
+            )?
+        } else {
+            self.check_expr_bound_rmode(expr, env, return_ty, tp, loop_depth, (ctx, None))?;
+            self.tail_concrete_htype(expr, env, return_ty, tp)
+        };
+        Ok(if mentions_t { None } else { ht })
     }
 
     fn walk_match(

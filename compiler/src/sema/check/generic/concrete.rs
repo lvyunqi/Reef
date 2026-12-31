@@ -27,12 +27,10 @@ impl<'a> Specializer<'a> {
         }
     }
 
-    pub(super) fn check_concrete_unary(
+    pub(super) fn check_concrete_unary_htype(
         &self,
         expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
+        ht: HType,
         ctx: Context,
     ) -> Result<(), Diagnostic> {
         let ExprKind::Unary {
@@ -43,17 +41,13 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        let op_loc = *op_loc;
-        let Some(ht) = self.tail_concrete_htype(operand, env, return_ty, tp) else {
-            return Ok(());
-        };
+        let wanted = HType::unary_operand(*op);
         if is_result_type(ht) {
             return Ok(());
         }
-        let wanted = HType::unary_operand(*op);
         if ht != wanted {
             return Err(bad_unary_operand(
-                op_loc,
+                *op_loc,
                 *op,
                 ht,
                 ctx,
@@ -64,12 +58,11 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    pub(super) fn check_concrete_binary(
+    pub(super) fn check_concrete_binary_htype(
         &self,
         expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
+        lht: HType,
+        rht: HType,
         ctx: Context,
     ) -> Result<(), Diagnostic> {
         let ExprKind::Binary {
@@ -79,12 +72,6 @@ impl<'a> Specializer<'a> {
             op,
         } = &expr.kind
         else {
-            return Ok(());
-        };
-        let (Some(lht), Some(rht)) = (
-            self.tail_concrete_htype(lhs, env, return_ty, tp),
-            self.tail_concrete_htype(rhs, env, return_ty, tp),
-        ) else {
             return Ok(());
         };
         if is_result_type(lht) || is_result_type(rht) {
@@ -102,6 +89,24 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
+    pub(super) fn check_concrete_print_arg_htype(
+        &self,
+        arg: &Expr,
+        ht: HType,
+    ) -> Result<(), Diagnostic> {
+        if ht == HType::Unit {
+            return Err(unit_where_value_parenthesised(
+                arg.location,
+                Context::Value,
+                arg,
+            ));
+        }
+        if !is_result_type(ht) && !matches!(ht, HType::Int | HType::Bool) {
+            return Err(print_argument_type(arg.location, ht));
+        }
+        Ok(())
+    }
+
     pub(super) fn non_param_htype(
         &self,
         expr: &Expr,
@@ -110,29 +115,6 @@ impl<'a> Specializer<'a> {
         tp: &str,
     ) -> Option<HType> {
         self.concrete_htype(expr, env, return_ty, tp)
-    }
-
-    pub(super) fn check_concrete_print_arg(
-        &self,
-        arg: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-    ) -> Result<(), Diagnostic> {
-        self.check_print_result_arg(arg, env, return_ty, tp)?;
-        if let Some(ht) = self.tail_concrete_htype(arg, env, return_ty, tp) {
-            if ht == HType::Unit {
-                return Err(unit_where_value_parenthesised(
-                    arg.location,
-                    Context::Value,
-                    arg,
-                ));
-            }
-            if !is_result_type(ht) && !matches!(ht, HType::Int | HType::Bool) {
-                return Err(print_argument_type(arg.location, ht));
-            }
-        }
-        Ok(())
     }
 
     pub(super) fn check_concrete_field(
