@@ -9400,7 +9400,7 @@ fn one() -> Int { 1 }
 fn take_int(x: Int) -> Int { x }
 fn take_bool(b: Bool) -> Bool { b }
 fn take_pt(p: Point) -> Int { p.x }
-fn take_wrap(w: Wrap) -> Int { w.ok }
+fn take_wrap(w: Wrap) -> Bool { w.ok }
 fn parse_res(b: Bool) -> Result<Int, ParseError> {
     if b { Result::Ok(5) } else { Result::Err(ParseError::InvalidDigit) }
 }
@@ -9569,34 +9569,37 @@ fn main() {{}}
             let code_p = dp.as_ref().map(|d| d.code);
             let code_g = dg.as_ref().map(|d| d.code);
             if code_p != code_g {
-                if mismatches.len() < 8 {
+                if mismatches.len() < 500 {
                     mismatches.push(format!(
-                        "CODE {pos_name} | E = {e:?} => plain={code_p:?} loc={:?} gen={code_g:?} loc={:?}\nPLAIN_SRC:\n{plain_src}\nMSG_P={:?} MSG_G={:?}",
-                        dp.as_ref().map(|d| d.location),
-                        dg.as_ref().map(|d| d.location),
+                        "CODE {pos_name} | E = {e:?} => plain={code_p:?} ({:?}) gen={code_g:?} ({:?})",
                         dp.as_ref().map(|d| &d.message),
                         dg.as_ref().map(|d| &d.message),
                     ));
                 }
                 continue;
             }
-            if let (Some(x), Some(y)) = (&dp, &dg)
-                && (x.message != y.message
-                    || x.reason != y.reason
-                    || x.help != y.help
-                    || repair_slices(&plain_src, x) != repair_slices(&gen_src, y))
-                && mismatches.len() < 8
-            {
-                mismatches.push(format!(
-                    "TEXT {pos_name} | E = {e:?} ({code_p:?}) loc={:?} vs {:?}:\n  msg P: {}\n  msg G: {}\n  help P: {}\n  help G: {}",
-                    x.location, y.location, x.message, y.message, x.help, y.help
-                ));
+            if let (Some(x), Some(y)) = (&dp, &dg) {
+                if (x.message != y.message || x.reason != y.reason || x.help != y.help)
+                    && mismatches.len() < 500
+                {
+                    mismatches.push(format!(
+                        "TEXT {pos_name} | E = {e:?} ({code_p:?}):\n  msg P: {} | G: {}\n  help P: {}\n  help G: {}",
+                        x.message, y.message, x.help, y.help
+                    ));
+                }
+                let ra = repair_slices(&plain_src, x);
+                let rb = repair_slices(&gen_src, y);
+                if ra != rb && mismatches.len() < 500 {
+                    mismatches.push(format!(
+                        "REPAIR {pos_name} | E = {e:?}: plain={ra:?} gen={rb:?}"
+                    ));
+                }
             }
         }
     }
     assert!(
         mismatches.is_empty(),
-        "MATRIX mismatches {} of {}:\n{}",
+        "MATRIX mismatches (up to 500 shown, total vec {}) of {}:\n{}",
         mismatches.len(),
         total,
         mismatches.join("\n")
