@@ -81,7 +81,7 @@ struct Specializer<'a> {
     records: &'a RecordTable,
     functions: &'a HashMap<String, usize>,
     templates: HashMap<String, usize>,
-    instances: Vec<(usize, TypeId, String)>,
+    instances: Vec<(usize, TypeId, Type, String)>,
     keys: HashMap<(usize, TypeId), usize>,
     queue: VecDeque<usize>,
     used_names: BTreeSet<String>,
@@ -360,11 +360,11 @@ impl<'a> Specializer<'a> {
         if let Some(inst) = self
             .instances
             .iter()
-            .find(|(_, _, mangled)| mangled == name)
+            .find(|(_, _, _, mangled)| mangled == name)
         {
             let f = &self.program.functions[inst.0];
             let tp = f.type_param.as_ref()?;
-            let concrete_ast = htype_to_type(inst.1.htype(), Location::start());
+            let concrete_ast = inst.2;
             return f
                 .return_type
                 .map(|rt| subst_type(rt, &tp.name, concrete_ast));
@@ -429,9 +429,16 @@ impl<'a> Specializer<'a> {
         if !is_copy_substitution(concrete, self.records, self.functions) {
             return Err(non_copy_substitution(&call_loc, concrete));
         }
-        let ht = resolve_type_pos(concrete, self.records, self.functions, Edition::M2, false)
-            .map(TypeId::of)
-            .unwrap_or(TypeId::of(HType::Int));
+        // Resolve `T` to its semantic `HType` before touching the instance
+        // cache: an unresolved type name must never fall back to `Int`'s
+        // `TypeId` and reuse a real `Int` instance.
+        let ht = TypeId::of(resolve_type_pos(
+            concrete,
+            self.records,
+            self.functions,
+            Edition::M2,
+            false,
+        )?);
         let key = (template_idx, ht);
         if let Some(&existing) = self.keys.get(&key) {
             return Ok(existing);
@@ -448,7 +455,7 @@ impl<'a> Specializer<'a> {
             }
         };
         let idx = self.instances.len();
-        self.instances.push((template_idx, ht, mangled));
+        self.instances.push((template_idx, ht, concrete, mangled));
         self.keys.insert(key, idx);
         self.queue.push_back(idx);
         Ok(idx)
@@ -470,9 +477,10 @@ impl<'a> Specializer<'a> {
                 }
                 self.return_type_of(name)
             }
-            ExprKind::Construct { name, .. } => {
-                Some(Type::Record(intern::intern(name), expr.location))
-            }
+            ExprKind::Construct { name, .. } => self
+                .records
+                .get(name)
+                .map(|r| Type::Record(r.name, expr.location)),
             ExprKind::Field { base, name, .. } => {
                 let bty = self.expr_type(base, env, return_ty, tp)?;
                 let Type::Record(rname, _) = bty else {

@@ -27,9 +27,7 @@ impl<'a> Specializer<'a> {
 
         let mut expanded = Vec::new();
         while let Some(idx) = self.queue.pop_front() {
-            let (template_idx, type_id, mangled) = self.instances[idx].clone();
-            let concrete = type_id.htype();
-            let concrete_ast = htype_to_type(concrete, Location::start());
+            let (template_idx, _, concrete_ast, mangled) = self.instances[idx].clone();
             let template = &self.program.functions[template_idx];
             let tp_name = template
                 .type_param
@@ -227,7 +225,7 @@ impl<'a> Specializer<'a> {
                 return Err(cannot_infer(&expr.location, name, tname));
             };
             let inst_idx = self.ensure_instance(template_idx, concrete, *callee_loc)?;
-            let new_name = self.instances[inst_idx].2.clone();
+            let new_name = self.instances[inst_idx].3.clone();
             let new_args = std::mem::take(args);
             let cl = *callee_loc;
             let cls = *close_loc;

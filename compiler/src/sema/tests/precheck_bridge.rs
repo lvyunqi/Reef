@@ -696,3 +696,151 @@ fn type_parameter_names_cannot_clash_with_type_names_or_underscore() {
         checked("fn f<T: Copy>(t: T) -> T { t }\nfn main() { let T = 1; print(f(T)); }\n").is_ok()
     );
 }
+
+#[test]
+fn non_t_subexpressions_inside_symbolic_contexts_match_plain_diagnostics() {
+    let prelude = r#"record Point { x: Int, y: Int }
+variant E { Bad }
+fn u() {}
+fn plain(v: Int) -> Int { v }
+"#;
+    let anchor_p = "//ANCHOR\n";
+    let bad_exprs = [
+        "main(x: 1)",
+        "main()",
+        "Point(y: 1, x: 2)",
+        "Point(x: 1, x: 2)",
+        "Point(z: 1)",
+        "Point(1)",
+        "u()",
+        "print(1)",
+        "1 + true",
+        "true + 1",
+        "1 == true",
+        "-true",
+        "!1",
+        "1?",
+        "u()?",
+        "take_missing(1)",
+        "missing_var",
+        "Point::Red",
+        "E(1)",
+        "E::Missing",
+    ];
+    // Non-Case subexpressions with a concrete inner error: their error code,
+    // source position and message must match a plain function regardless of
+    // the surrounding context being symbolic `T` (only the outer position's
+    // expected-type noun in `help` legitimately differs when the expectation
+    // is `T` rather than `Int`). `Case` shape rules (`Option::None()`) keep
+    // their symbolic-position contract, tested separately below.
+    let contexts = [
+        (
+            "opt_some_ret",
+            "Option<T>",
+            "Option<Int>",
+            "Option::Some({E})",
+        ),
+        ("block_with_t", "T", "Int", "{ let a = t; {E} }"),
+        (
+            "if_branch_non_t_with_t_other",
+            "T",
+            "Int",
+            "if b { {E} } else { t }",
+        ),
+        (
+            "match_arm_non_t_with_t_other",
+            "T",
+            "Int",
+            "match o { Option::Some(x) => { x }, Option::None => { {E} } }",
+        ),
+        ("let_concrete_then_t", "T", "Int", "{ let k = {E}; t }"),
+        (
+            "call_plain_arg_in_let",
+            "T",
+            "Int",
+            "{ let k = plain({E}); t }",
+        ),
+        ("field_on_non_t", "T", "Int", "{ let k = ({E}).x; t }"),
+        ("print_arg_with_t_stmt", "T", "Int", "{ print({E}); t }"),
+        (
+            "assign_non_t_from_bad",
+            "T",
+            "Int",
+            "{ let mut k = 1; k = {E}; t }",
+        ),
+    ];
+    let mut mismatches = Vec::new();
+    let mut total = 0usize;
+    for (cname, rt, plain_rt, tpl) in contexts {
+        for be in bad_exprs {
+            let body = tpl.replace("{E}", be);
+            let plain_body = body.replace("Option<T>", "Option<Int>");
+            let plain_src = format!(
+                "{prelude}fn plain_fn(t: Int, o: Option<Int>, b: Bool) -> {plain_rt} {{\n{anchor_p}{plain_body}\n}}\nfn main() {{}}\n"
+            );
+            let gen_src = format!(
+                "{prelude}fn gen<T: Copy>(t: T, o: Option<T>, b: Bool) -> {rt} {{\n{anchor_p}{body}\n}}\nfn main() {{}}\n"
+            );
+            total += 1;
+            match (checked(&plain_src).err(), checked(&gen_src).err()) {
+                (Some(p), Some(g)) => {
+                    let lp = loc_rel(&plain_src, p.location, anchor_p);
+                    let lg = loc_rel(&gen_src, g.location, anchor_p);
+                    if p.code != g.code || p.message != g.message || lp != lg {
+                        mismatches.push(format!(
+                            "{cname} | {be}: plain {} L{:?} {:?} vs gen {} L{:?} {:?}",
+                            p.code, lp, p.message, g.code, lg, g.message
+                        ));
+                    }
+                }
+                (p, g) => {
+                    mismatches.push(format!(
+                        "{cname} | {be}: plain={:?} gen={:?}",
+                        p.map(|d| (d.code, d.message)),
+                        g.map(|d| (d.code, d.message)),
+                    ));
+                }
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "non-T subexpression mismatches ({}/{total}):\n{}",
+        mismatches.len(),
+        mismatches.join("\n")
+    );
+
+    // Symbolic `T` position keeps its `Option` container shape rule (`E1017`)
+    // and never accepts a bare unresolved `Option::None` that relies on a
+    // non-`Option` `T` without instantiation checking it.
+    for rt in ["T", "Option<T>"] {
+        let gen_src =
+            format!("fn gen<T: Copy>(t: T) -> {rt} {{ Option::None() }}\nfn main() {{}}\n");
+        assert_eq!(err(&gen_src).code, codes::E1017, "rt={rt}");
+    }
+}
+
+#[test]
+fn generic_instance_keys_never_collapse_unresolved_types_to_int() {
+    // Two different nominal `Copy` record types must not share an instance,
+    // and a `Result` argument must fail `E1137` at the argument, not `E1130`
+    // from an internal `resolve_type_pos` call.
+    let src = r#"
+record A { x: Int }
+record B { x: Int }
+fn id<T: Copy>(v: T) -> T { v }
+fn main() {
+    let a = id(A(x: 1));
+    let b = id(B(x: 2));
+    print(a.x + b.x);
+}
+"#;
+    checked(src).expect("distinct record instances type-check");
+
+    let bad = "variant E { Bad }\nfn ok_f() -> Result<Int, E> { Result::Ok(1) }\nfn unit_f() {}\nfn id<T: Copy>(x: T) -> T { x }\nfn main() {\n    print(id(ok_f()));\n    print(id(unit_f()));\n}\n";
+    // `print(id(ok_f()))` is the first failing statement: `ok_f()` is a Result argument.
+    let d = err(bad);
+    assert_eq!(d.code, codes::E1137, "{d:?}");
+    assert_eq!(d.location.line, 6, "{d:?}");
+    assert_eq!(d.location.column, 11, "{d:?}");
+}
