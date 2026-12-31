@@ -19,6 +19,7 @@ use super::super::operand_context::required_type;
 use super::super::result_diagnostic::{result_discarded, result_stored};
 use super::super::sum_diagnostic::{invalid_match_target, match_branch_type_mismatch};
 use super::bound::{bound_body_op, bound_concrete_mismatch, check_types_agree_on_param};
+use super::subst::value_htype_to_ast;
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -613,7 +614,7 @@ impl<'a> Specializer<'a> {
         }
         if let Some(vt) = self.tail_symbolic_type(tail, tail_env, site, 0)
             && let Some(exp) = tail_expected
-            && let Some(expected_ty) = self.value_htype_to_ast(exp, tail.location)
+            && let Some(expected_ty) = value_htype_to_ast(exp, tail.location)
         {
             return Err(bound_concrete_mismatch(
                 &tail.location,

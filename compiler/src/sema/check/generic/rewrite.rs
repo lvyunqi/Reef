@@ -186,7 +186,7 @@ impl<'a> Specializer<'a> {
                 for arm in arms {
                     let binding =
                         arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
-                    let mut arm_env = env_with_arm_binding(env, binding);
+                    let arm_env = env_with_arm_binding(env, binding);
                     self.rewrite_block(&mut arm.body, &arm_env, return_ty, tp)?;
                 }
             }

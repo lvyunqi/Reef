@@ -10,7 +10,6 @@
 //! in deterministic discovery order.
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::rc::Rc;
 
 use crate::ast::{self, BinOp, Expr, ExprKind, PatternKind, Stmt, Type};
 use crate::diag::{Diagnostic, Location, codes};
