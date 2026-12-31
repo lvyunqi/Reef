@@ -7,8 +7,8 @@
 use super::super::declaration_diagnostic::{duplicate_binding, shadowed_parameter};
 use super::super::diagnostic::{assign_to_immutable, assign_to_parameter_with_local};
 use super::super::name_diagnostic::{
-    function_as_assignment_target, function_used_as_value, undefined_assignment_target,
-    undefined_variable,
+    function_as_assignment_target, function_used_as_symbolic_return, function_used_as_value,
+    undefined_assignment_target, undefined_variable,
 };
 use super::super::record_diagnostic::record_as_value;
 use super::super::sum_diagnostic::{
@@ -68,7 +68,9 @@ impl<'a> Specializer<'a> {
         name: &str,
         name_loc: &Location,
         env: &Env,
+        site: (Context, bool),
     ) -> Result<(), Diagnostic> {
+        let (ctx, parenthesised) = site;
         if Self::env_has(env, name) {
             return Ok(());
         }
@@ -78,13 +80,22 @@ impl<'a> Specializer<'a> {
             .or_else(|| self.templates.get(name))
         {
             let f = &self.program.functions[idx];
-            let rt = f
-                .return_type
-                .and_then(|t| {
-                    resolve_type_pos(t, self.records, self.functions, Edition::M2, true).ok()
-                })
-                .unwrap_or(HType::Unit);
-            return Err(function_used_as_value(name_loc, name, rt, Context::Value));
+            let tname = f.type_param.as_ref().map(|p| p.name.as_str()).unwrap_or("");
+            if let Some(rt) = f.return_type
+                && type_mentions_param(rt, tname)
+            {
+                return Err(function_used_as_symbolic_return(
+                    name_loc,
+                    name,
+                    ctx,
+                    parenthesised,
+                ));
+            }
+            let rt = match f.return_type {
+                None => HType::Unit,
+                Some(t) => resolve_type_pos(t, self.records, self.functions, Edition::M2, true)?,
+            };
+            return Err(function_used_as_value(name_loc, name, rt, ctx));
         }
         if let Some(record) = self.records.get(name) {
             return Err(record_as_value(name_loc, record));
@@ -92,7 +103,7 @@ impl<'a> Specializer<'a> {
         if let Some(variant) = self.records.variant(name) {
             return Err(variant_as_value(name_loc, variant));
         }
-        Err(undefined_variable(name_loc, name, Context::Value))
+        Err(undefined_variable(name_loc, name, ctx))
     }
 
     /// Checks qualifier/case names and payload presence shape (E1128, E1019,

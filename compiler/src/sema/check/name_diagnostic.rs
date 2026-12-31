@@ -12,11 +12,13 @@ mod callable;
 #[path = "name_diagnostic/value.rs"]
 mod value;
 
-pub(super) use arguments::wrong_argument_count;
+pub(super) use arguments::{wrong_argument_count, wrong_argument_count_symbolic_return};
 pub(super) use callable::{
     unknown_callee, variable_called_as_function, variable_called_as_function_symbolic,
 };
-pub(super) use value::{function_as_assignment_target, function_used_as_value};
+pub(super) use value::{
+    function_as_assignment_target, function_used_as_symbolic_return, function_used_as_value,
+};
 
 /// The help for an undefined name inside an operator whose own result cannot
 /// satisfy the surrounding position: the declaration (typed by the operand

@@ -220,8 +220,12 @@ impl<'a> Specializer<'a> {
                 .as_ref()
                 .map(|p| p.name.as_str())
                 .unwrap_or("");
-            let inf =
-                self.infer_template_call(template_idx, *callee_loc, args, env, return_ty, tp)?;
+            let inf = self.infer_template_call(
+                template_idx,
+                args,
+                (env, return_ty, tp),
+                (*callee_loc, Context::Value, false),
+            )?;
             let Some(concrete) = inf.concrete else {
                 return Err(cannot_infer(&expr.location, name, tname));
             };

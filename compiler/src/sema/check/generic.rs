@@ -57,9 +57,10 @@ use super::diagnostic::type_mismatch;
 use super::main_signature::bad_main_signature;
 use super::name_diagnostic::{
     WrongArgumentCall, undefined_variable, unknown_callee, wrong_argument_count,
+    wrong_argument_count_symbolic_return,
 };
 use super::operand_context::{comparison_operand_context, operand_context, unary_operand_context};
-use super::{Context, RecordTable, ResultUse, ast_type, is_result_type, resolve_type_pos};
+use super::{Context, RecordTable, ResultUse, is_result_type, resolve_type_pos};
 use env::{Env, ScopeFrame};
 use rewrite::reject_internal_instance_calls;
 use subst::{subst_let_types_in_block, subst_type, type_mentions_param, value_htype_to_ast};
@@ -134,132 +135,122 @@ impl BindingInfo {
     }
 }
 
-fn find_unknown_var(
-    expr: &Expr,
-    env: &Env,
-    records: &RecordTable,
-    known_fns: &HashMap<String, usize>,
-) -> Option<(String, Location)> {
-    match &expr.kind {
-        ExprKind::Var { name, name_loc } => {
-            if !Specializer::env_has(env, name)
-                && !known_fns.contains_key(name.as_str())
-                && records.get(name).is_none()
-                && records.variant(name).is_none()
-            {
-                return Some((name.clone(), *name_loc));
-            }
-            None
+/// Namespace tables consulted when scanning a template argument for an
+/// undefined variable name before running type-parameter unification.
+#[derive(Clone, Copy)]
+struct UnknownScan<'a> {
+    records: &'a RecordTable,
+    functions: &'a HashMap<String, usize>,
+    templates: &'a HashMap<String, usize>,
+}
+
+impl<'a> UnknownScan<'a> {
+    fn new(
+        records: &'a RecordTable,
+        functions: &'a HashMap<String, usize>,
+        templates: &'a HashMap<String, usize>,
+    ) -> Self {
+        Self {
+            records,
+            functions,
+            templates,
         }
-        ExprKind::Paren(inner) => find_unknown_var(inner, env, records, known_fns),
-        ExprKind::Unary { operand, .. } | ExprKind::Propagate { operand, .. } => {
-            find_unknown_var(operand, env, records, known_fns)
-        }
-        ExprKind::Binary { lhs, rhs, .. } => find_unknown_var(lhs, env, records, known_fns)
-            .or_else(|| find_unknown_var(rhs, env, records, known_fns)),
-        ExprKind::Field { base, .. } => find_unknown_var(base, env, records, known_fns),
-        ExprKind::Case { value, .. } => value
-            .as_deref()
-            .and_then(|v| find_unknown_var(v, env, records, known_fns)),
-        ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => args
-            .iter()
-            .find_map(|a| find_unknown_var(a, env, records, known_fns)),
-        ExprKind::Construct { fields, .. } => fields
-            .iter()
-            .find_map(|f| find_unknown_var(&f.value, env, records, known_fns)),
-        ExprKind::If {
-            branches,
-            else_block,
-        } => branches
-            .iter()
-            .find_map(|(cond, b)| {
-                find_unknown_var(cond, env, records, known_fns)
-                    .or_else(|| find_unknown_var_in_block(b, env, records, known_fns))
-            })
-            .or_else(|| {
-                else_block
-                    .as_ref()
-                    .and_then(|b| find_unknown_var_in_block(b, env, records, known_fns))
-            }),
-        ExprKind::Block(b) => find_unknown_var_in_block(b, env, records, known_fns),
-        ExprKind::Match {
-            scrutinee, arms, ..
-        } => find_unknown_var(scrutinee, env, records, known_fns).or_else(|| {
-            arms.iter().find_map(|arm| {
-                let mut scope = HashMap::new();
-                if let PatternKind::Case {
-                    binding: Some((bname, _)),
-                    ..
-                } = &arm.pattern.kind
-                {
-                    scope.insert(bname.clone(), BindingInfo::local(Type::Int, false));
+    }
+
+    fn is_known_name(&self, env: &Env, name: &str) -> bool {
+        Specializer::env_has(env, name)
+            || self.functions.contains_key(name)
+            || self.templates.contains_key(name)
+            || self.records.get(name).is_some()
+            || self.records.variant(name).is_some()
+            || name == "print"
+    }
+
+    pub(super) fn find(self, expr: &Expr, env: &Env) -> Option<(String, Location)> {
+        match &expr.kind {
+            ExprKind::Var { name, name_loc } => {
+                if !self.is_known_name(env, name) {
+                    Some((name.clone(), *name_loc))
+                } else {
+                    None
                 }
-                let frame = ScopeFrame::from_pairs(scope);
-                let mut frames = env.frames().to_vec();
-                frames.push(frame);
-                let arm_env = Env::from_frames(frames);
-                find_unknown_var_in_block(&arm.body, &arm_env, records, known_fns)
-            })
-        }),
-        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => None,
-    }
-}
-
-fn find_unknown_var_in_block(
-    block: &ast::Block,
-    env: &Env,
-    records: &RecordTable,
-    known_fns: &HashMap<String, usize>,
-) -> Option<(String, Location)> {
-    let local = env.pushed();
-    for stmt in &block.statements {
-        if let Some(found) = find_unknown_var_in_stmt(stmt, &local, records, known_fns) {
-            return Some(found);
-        }
-        if let Stmt::Let { name, ty, .. } = stmt {
-            local.insert_last(name.clone(), BindingInfo::typed(*ty, false));
-        }
-    }
-    block
-        .tail
-        .as_ref()
-        .and_then(|t| find_unknown_var(t, &local, records, known_fns))
-}
-
-fn find_unknown_var_in_stmt(
-    stmt: &Stmt,
-    env: &Env,
-    records: &RecordTable,
-    known_fns: &HashMap<String, usize>,
-) -> Option<(String, Location)> {
-    match stmt {
-        Stmt::Let { init, .. }
-        | Stmt::Assign { value: init, .. }
-        | Stmt::Discard { expr: init, .. }
-        | Stmt::Expr { expr: init } => find_unknown_var(init, env, records, known_fns),
-        Stmt::If {
-            branches,
-            else_block,
-        } => branches
-            .iter()
-            .find_map(|(cond, b)| {
-                find_unknown_var(cond, env, records, known_fns)
-                    .or_else(|| find_unknown_var_in_block(b, env, records, known_fns))
-            })
-            .or_else(|| {
-                else_block
-                    .as_ref()
-                    .and_then(|b| find_unknown_var_in_block(b, env, records, known_fns))
+            }
+            ExprKind::Paren(inner)
+            | ExprKind::Unary { operand: inner, .. }
+            | ExprKind::Propagate { operand: inner, .. }
+            | ExprKind::Field { base: inner, .. } => self.find(inner, env),
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.find(lhs, env).or_else(|| self.find(rhs, env))
+            }
+            ExprKind::Case { value, .. } => value.as_deref().and_then(|v| self.find(v, env)),
+            ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
+                args.iter().find_map(|a| self.find(a, env))
+            }
+            ExprKind::Construct { fields, .. } => {
+                fields.iter().find_map(|f| self.find(&f.value, env))
+            }
+            ExprKind::If {
+                branches,
+                else_block,
+            } => branches
+                .iter()
+                .find_map(|(cond, b)| self.find(cond, env).or_else(|| self.find_block(b, env)))
+                .or_else(|| else_block.as_ref().and_then(|b| self.find_block(b, env))),
+            ExprKind::Block(b) => self.find_block(b, env),
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => self.find(scrutinee, env).or_else(|| {
+                arms.iter().find_map(|arm| {
+                    let arm_env = env.pushed();
+                    if let PatternKind::Case {
+                        binding: Some((bname, _)),
+                        ..
+                    } = &arm.pattern.kind
+                    {
+                        // Type is irrelevant to name resolution: record the
+                        // binding with `None` type rather than `Type::Int`.
+                        arm_env.insert_last(bname.clone(), BindingInfo::typed(None, false));
+                    }
+                    self.find_block(&arm.body, &arm_env)
+                })
             }),
-        Stmt::While { cond, body } => find_unknown_var(cond, env, records, known_fns)
-            .or_else(|| find_unknown_var_in_block(body, env, records, known_fns)),
-        Stmt::Loop { body } | Stmt::Block(body) => {
-            find_unknown_var_in_block(body, env, records, known_fns)
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => None,
         }
-        Stmt::Return { value, .. } => value
-            .as_ref()
-            .and_then(|v| find_unknown_var(v, env, records, known_fns)),
-        Stmt::Break { .. } | Stmt::Continue { .. } => None,
+    }
+
+    fn find_block(&self, block: &ast::Block, env: &Env) -> Option<(String, Location)> {
+        let local = env.pushed();
+        for stmt in &block.statements {
+            if let Some(found) = self.find_stmt(stmt, &local) {
+                return Some(found);
+            }
+            if let Stmt::Let { name, ty, .. } = stmt {
+                local.insert_last(name.clone(), BindingInfo::typed(*ty, false));
+            }
+        }
+        block.tail.as_ref().and_then(|t| self.find(t, &local))
+    }
+
+    fn find_stmt(&self, stmt: &Stmt, env: &Env) -> Option<(String, Location)> {
+        match stmt {
+            Stmt::Let { init, .. }
+            | Stmt::Assign { value: init, .. }
+            | Stmt::Discard { expr: init, .. }
+            | Stmt::Expr { expr: init } => self.find(init, env),
+            Stmt::If {
+                branches,
+                else_block,
+            } => branches
+                .iter()
+                .find_map(|(cond, b)| self.find(cond, env).or_else(|| self.find_block(b, env)))
+                .or_else(|| else_block.as_ref().and_then(|b| self.find_block(b, env))),
+            Stmt::While { cond, body } => {
+                self.find(cond, env).or_else(|| self.find_block(body, env))
+            }
+            Stmt::Loop { body } | Stmt::Block(body) => self.find_block(body, env),
+            Stmt::Return { value, .. } => value.as_ref().and_then(|v| self.find(v, env)),
+            Stmt::Break { .. } | Stmt::Continue { .. } => None,
+        }
     }
 }
 

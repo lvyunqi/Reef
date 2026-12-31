@@ -138,8 +138,11 @@ pub(in crate::sema::check) fn variable_called_as_function(
             names_sibling = sibling;
             help
         }
-        Context::ConsumeResult | Context::PropagateResult | Context::SymbolicParam(_) => format!(
+        Context::ConsumeResult | Context::PropagateResult => format!(
             "remove the argument list after `{name}`, or call a function returning `Result` here instead."
+        ),
+        Context::SymbolicParam(_) => format!(
+            "remove the argument list after `{name}`, or call a declared function producing the value required by the surrounding type parameter position."
         ),
     };
     Diagnostic::new(
@@ -405,8 +408,14 @@ pub(in crate::sema::check) fn unknown_callee(
             "declare the function at the top level, or fix the spelling of the name.".to_string(),
             false,
         ),
-        Context::ConsumeResult | Context::PropagateResult | Context::SymbolicParam(_) => (
+        Context::ConsumeResult | Context::PropagateResult => (
             format!("{declare} a `Result` return type and call it as `{name}(...)` here."),
+            false,
+        ),
+        Context::SymbolicParam(_) => (
+            format!(
+                "{declare} a value type compatible with the surrounding type parameter position and call it as `{name}(...)` here."
+            ),
             false,
         ),
     };

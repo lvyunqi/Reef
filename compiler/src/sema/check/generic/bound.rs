@@ -38,10 +38,10 @@ impl<'a> Specializer<'a> {
     pub(super) fn check_template_call_bound(
         &self,
         expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
+        scope: (&Env, Option<Type>, &str),
+        call_site: (Context, bool),
     ) -> Result<(), Diagnostic> {
+        let (env, return_ty, tp) = scope;
         let ExprKind::Call {
             name,
             args,
@@ -54,7 +54,12 @@ impl<'a> Specializer<'a> {
         let Some(&template_idx) = self.templates.get(name.as_str()) else {
             return Ok(());
         };
-        let inf = self.infer_template_call(template_idx, *callee_loc, args, env, return_ty, tp)?;
+        let inf = self.infer_template_call(
+            template_idx,
+            args,
+            (env, return_ty, tp),
+            (*callee_loc, call_site.0, call_site.1),
+        )?;
         let tname = self.program.functions[template_idx]
             .type_param
             .as_ref()
