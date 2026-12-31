@@ -5,7 +5,6 @@
 //! the linker commits it over the requested output path.
 
 use std::fs;
-use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
 pub(crate) const ELF64_HEADER_SIZE: usize = 64;
