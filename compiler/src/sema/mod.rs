@@ -41,5 +41,9 @@ mod tests_match_arm_scope;
 mod tests_generic_symbolic_discard;
 
 #[cfg(test)]
+#[path = "tests/condition_bound_order.rs"]
+mod tests_condition_bound_order;
+
+#[cfg(test)]
 #[path = "tests/precheck_bridge.rs"]
 mod tests_precheck_bridge;
