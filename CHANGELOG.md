@@ -2307,6 +2307,7 @@ states the new limits and the cleanup rule.
 
 ### Changed
 
+- Split the remaining large parser and checker diagnostic modules by responsibility (pure code move): `parser/eof.rs` drops from 1,628 to 110 lines (`completion`, `context`, `group`, `value_tail` child modules) and `sema/check/diagnostic.rs` drops from 1,475 to 80 lines (`unit`, `print`, `branch` child modules). Both entries are removed from `file_caps` and their external call paths are unchanged. No diagnostic codes or rendered output change (still 72 codes).
 - Coordinated diagnostic help steps now select `HelpJoin::And` explicitly (`and_step`) rather than embedding an `"and "` prefix via `NeedStep::and_clause()`, and the `E1006` `main` signature builder assembles its clauses with `join_help` instead of appending `", and "` to a mutable `String`. Pure refactor: rendered help, golden cases and repair actions are unchanged (still 72 diagnostic codes).
 - The end-of-file completion for a `print` keyword cut off before its `(`
   now records the missing `()` and the owed closers as a

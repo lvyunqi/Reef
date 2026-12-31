@@ -4,8 +4,6 @@
   "file_caps": {
     "parser/mod.rs": 1796,
     "parser/argument_help.rs": 1668,
-    "parser/eof.rs": 1628,
-    "sema/check/diagnostic.rs": 1475,
     "sema/check/name_diagnostic.rs": 1442,
     "link.rs": 1229
   },
