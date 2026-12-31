@@ -5,7 +5,7 @@ use super::*;
 /// satisfy a non-unit function tail: the operands may be valid, but the whole
 /// expression still produces the wrong type, so the help names the value the
 /// function needs.
-pub(super) fn mismatch_in_operator_position(
+pub(in crate::sema::check) fn mismatch_in_operator_position(
     location: Location,
     expected: HType,
     found: HType,
@@ -51,7 +51,7 @@ pub(super) fn mismatch_in_operator_position(
 /// E1101 at a function's tail. Changing the declared return type is only a
 /// local edit when no `return` statement already returns a value of the old
 /// type; otherwise that edit must also change every return.
-pub(super) fn type_mismatch_in_tail(
+pub(in crate::sema::check) fn type_mismatch_in_tail(
     location: Location,
     expected: HType,
     found: HType,
@@ -97,7 +97,7 @@ pub(super) fn type_mismatch_in_tail(
 /// E1101 at the operand of `return`. Changing the declared return type must
 /// also update any reachable tail or other value returns, so the help names
 /// those edits when they exist.
-pub(super) fn type_mismatch_in_return(
+pub(in crate::sema::check) fn type_mismatch_in_return(
     location: Location,
     expected: HType,
     found: HType,
@@ -146,7 +146,7 @@ pub(super) fn type_mismatch_in_return(
 /// E1101 for a value tail in a unit function that already contains a bare
 /// `return;`: declaring a return type would break that return, so only the
 /// local edit is offered.
-pub(super) fn type_mismatch_in_unit_tail_with_bare_return(
+pub(in crate::sema::check) fn type_mismatch_in_unit_tail_with_bare_return(
     location: Location,
     found: HType,
 ) -> Diagnostic {

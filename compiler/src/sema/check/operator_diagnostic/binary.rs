@@ -95,7 +95,7 @@ pub(super) fn binary_operand_result_help(
             operand_type,
         },
         help,
-        (location, symbol, lhs, rhs, reason),
+        (location, symbol, lhs, rhs, reason.to_string()),
     );
     rewritten.into_diagnostic()
 }
