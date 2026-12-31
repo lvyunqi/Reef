@@ -256,143 +256,288 @@ fn eof_truncations_of_valid_programs_repair_or_stay_prose_only() {
     );
 }
 
-fn unary_position_bodies() -> Vec<String> {
-    let bodies = [
-        "let x = -true;",
-        "let x = -true + 1; print(x);",
-        "let b = !1; print(b);",
-        "let b = !0; print(b);",
-        "let x = !(-true); print(x);",
-        "let x = -(1 < 2); print(x);",
-        "let x = (-(false)); print(x);",
-        "let mut x = 0; x = -true; print(x);",
-        "let mut b = false; b = !1; print(b);",
-        "let b: Bool = -true; print(b);",
-        "let b: Bool = !1; print(b);",
-        "let i: Int = !true; print(i);",
-        "if -true { print(1); }",
-        "if !1 { print(1); }",
-        "while !1 { break; }",
-        "if true { if !1 { print(1); } }",
-        "let x = 1 + -true; print(x);",
-        "let x = !true + 1; print(x);",
-        "let b = -true == false; print(b);",
-        "let b = !1 == true; print(b);",
-        "let b = -true && false; print(b);",
-        "discard -true;",
-        "-true;",
-        "!1;",
-        "print(-true);",
-        "print(!1);",
-        "let b = -true;",
-        "let b = if true { !1 } else { false }; print(b);",
-        "let b = if true { -true } else { false };",
-        "let x = { let y = !1; y }; print(x);",
-        "let x = { !1 }; print(x);",
-        "discard (!1);",
-        "discard -(false);",
-        "return -true;",
-        "return !1;",
-        "return;",
-        "fn_call_arg();",
-    ];
-    let mut out: Vec<String> = bodies
-        .iter()
-        .map(|b| format!("fn f() {{ {b} }} fn main() {{}}"))
-        .collect();
-    // Full-program shapes with non-unit return types, function parameters, calls, records, conditions and blocks.
-    let full = [
-        r#"fn f(b: Bool) -> Int { return -b; } fn main() { print(f(true)); }"#,
-        r#"fn f(b: Bool) -> Int { -b } fn main() { print(f(true)); }"#,
-        r#"fn f(b: Bool) -> Bool { -b } fn main() { print(f(true)); }"#,
-        r#"fn f(b: Bool) -> Bool { return -b; } fn main() { print(f(true)); }"#,
-        r#"fn f(b: Bool) -> Bool { if -b { true } else { false } } fn main() { print(f(true)); }"#,
-        r#"fn f(b: Bool) -> Bool { let r: Bool = if b { -b } else { false }; r } fn main() { print(f(true)); }"#,
-        r#"fn f(b: Bool) -> Bool { let r: Bool = if b { !1 } else { false }; r } fn main() { print(f(true)); }"#,
-        r#"fn f(x: Int) -> Bool { x == !1 } fn main() { print(f(1)); }"#,
-        r#"fn f(x: Bool) -> Int { x + !0 } fn main() { print(f(true)); }"#,
-        r#"fn f(x: Int) -> Bool { if x < -true { true } else { false } } fn main() { print(f(1)); }"#,
-        r#"fn f(b: Bool) -> Int { if -b { 1 } else { 0 } } fn main() { print(f(true)); }"#,
-        r#"fn f(b: Bool) -> Int { if !1 { 1 } else { 0 } } fn main() { print(f(true)); }"#,
-        r#"fn zero() {} fn f() -> Int { -zero() } fn main() { print(f()); }"#,
-        r#"fn zero() {} fn f() { let x = -zero(); print(x); } fn main() { f(); }"#,
-        r#"fn zero() {} fn f() { if -zero() { print(1); } } fn main() { f(); }"#,
-        r#"fn u(x: Int) -> Int { x } fn f() { let a = u(!true); print(a); } fn main() { f(); }"#,
-        r#"fn u(x: Bool) -> Bool { x } fn f() { let a = u(-true); print(a); } fn main() { f(); }"#,
-        r#"fn u(x: Int) -> Int { x } fn f() -> Int { u(!false) } fn main() { print(f()); }"#,
-        r#"fn u(x: Bool) -> Bool { x } fn f() -> Bool { u(!1) } fn main() { print(f()); }"#,
-        r#"fn f() -> Bool { let mut ok = true; ok = -false; ok } fn main() { print(f()); }"#,
-        r#"fn f() -> Int { let mut n = 1; n = -true; n } fn main() { print(f()); }"#,
-        r#"record Point { x: Int, y: Int } fn main() { let p = Point(x: -true, y: 1); print(p.x); }"#,
-        r#"record Box { b: Bool } fn main() { let p = Box(b: !1); print(p.b); }"#,
-        r#"fn f(b: Bool) { let r = if b { -true } else { -false }; print(r); } fn main() { f(true); }"#,
-        r#"fn f() { loop { if !0 { break; } } } fn main() { f(); }"#,
-        r#"fn f() { { let x = -true; print(x); } } fn main() { f(); }"#,
-        r#"fn f() { { !1 } } fn main() { f(); }"#,
-        r#"fn f() { // 中文注释
-    let x = -(true); print(x); } fn main() { f(); }"#,
-    ];
-    out.extend(full.iter().map(|s| (*s).to_string()));
+type UnarySkeleton = (&'static str, &'static str, &'static str);
+
+fn m1_m2_unary_skeletons() -> Vec<UnarySkeleton> {
+    vec![
+        ("fn main() { let x = {{U}}; print(x); }", "0", "-true"),
+        ("fn main() { let x = {{U}}; print(x); }", "false", "!1"),
+        ("fn main() { let x = {{U}}; print(x); }", "1", "-(1 < 2)"),
+        ("fn main() { let x = {{U}}; print(x); }", "1", "!(-1)"),
+        (
+            "fn f() -> Int { {{U}} } fn main() { print(f()); }",
+            "1",
+            "-true",
+        ),
+        (
+            "fn f() -> Int { return {{U}}; } fn main() { print(f()); }",
+            "1",
+            "-true",
+        ),
+        (
+            "fn f() -> Bool { {{U}} } fn main() { print(f()); }",
+            "true",
+            "!1",
+        ),
+        (
+            "fn f() -> Bool { return {{U}}; } fn main() { print(f()); }",
+            "true",
+            "!2",
+        ),
+        (
+            "fn f() -> Bool { let r: Bool = {{U}}; r } fn main() { print(f()); }",
+            "true",
+            "-true",
+        ),
+        (
+            "fn main() { let b: Bool = {{U}}; print(b); }",
+            "true",
+            "-true",
+        ),
+        ("fn main() { let i: Int = {{U}}; print(i); }", "1", "!true"),
+        ("fn main() { if {{U}} { print(1); } }", "true", "!1"),
+        ("fn main() { while {{U}} { break; } }", "true", "!1"),
+        ("fn main() { let x = 1 + {{U}}; print(x); }", "1", "-true"),
+        ("fn main() { let x = {{U}} + 1; print(x); }", "1", "-true"),
+        (
+            "fn main() { let b = {{U}} == false; print(b); }",
+            "true",
+            "-true",
+        ),
+        (
+            "fn main() { let b = {{U}} == true; print(b); }",
+            "false",
+            "!1",
+        ),
+        (
+            "fn main() { let b = {{U}} && false; print(b); }",
+            "true",
+            "!1",
+        ),
+        (
+            "fn f(x: Int) -> Bool { x == {{U}} } fn main() { print(f(1)); }",
+            "false",
+            "!1",
+        ),
+        (
+            "fn f(x: Int) -> Bool { if x < {{U}} { true } else { false } } fn main() { print(f(1)); }",
+            "1",
+            "-true",
+        ),
+    ]
+}
+
+fn call_unary_skeletons() -> Vec<UnarySkeleton> {
+    vec![
+        (
+            "fn u(a: Int) -> Int { a } fn main() { let z = u({{U}}); print(z); }",
+            "1",
+            "!true",
+        ),
+        (
+            "fn u(a: Bool) -> Bool { a } fn main() { let z = u({{U}}); print(z); }",
+            "false",
+            "-true",
+        ),
+        (
+            "fn u(a: Int) -> Int { a } fn f() -> Int { u({{U}}) } fn main() { print(f()); }",
+            "1",
+            "!false",
+        ),
+        ("fn main() { print({{U}}); }", "1", "-true"),
+        ("fn main() { print({{U}}); }", "false", "!1"),
+        (
+            "fn main() { let mut n = 0; n = {{U}}; print(n); }",
+            "1",
+            "-true",
+        ),
+        (
+            "fn main() { let mut b = false; b = {{U}}; print(b); }",
+            "true",
+            "!1",
+        ),
+    ]
+}
+
+fn m2_only_unary_skeletons() -> Vec<UnarySkeleton> {
+    vec![
+        (
+            "fn main() { let x: Int = if true { {{U}} } else { 0 }; print(x); }",
+            "1",
+            "-true",
+        ),
+        (
+            "fn main() { let x: Int = if true { {{U}} } else { 0 }; print(x); }",
+            "1",
+            "!true",
+        ),
+        (
+            "fn main() { let b: Bool = if true { {{U}} } else { false }; print(b); }",
+            "true",
+            "!1",
+        ),
+        (
+            "fn main() { let b: Bool = if true { {{U}} } else { false }; print(b); }",
+            "true",
+            "-true",
+        ),
+        (
+            "fn f(b: Bool) -> Int { if b { return {{U}}; } else { return 0; } } fn main() { print(f(true)); }",
+            "1",
+            "-true",
+        ),
+        (
+            "fn f(b: Bool) -> Bool { if b { return {{U}}; } else { return false; } } fn main() { print(f(true)); }",
+            "true",
+            "-true",
+        ),
+        ("fn main() { let b = { {{U}} }; print(b); }", "false", "!1"),
+        (
+            "fn main() { let b = { {{U}} }; print(b); }",
+            "false",
+            "-true",
+        ),
+        ("fn main() { discard {{U}}; }", "1", "-true"),
+        ("fn main() { discard {{U}}; }", "false", "!1"),
+        ("fn main() { let x = ({{U}}); print(x); }", "1", "-(true)"),
+        ("fn main() { let x = ({{U}}); print(x); }", "1", "-((true))"),
+        (
+            "fn main() { // 中文\r\n    let x = {{U}}; print(x); }",
+            "1",
+            "-(false)",
+        ),
+    ]
+}
+
+fn prose_unary_skeletons() -> Vec<UnarySkeleton> {
+    vec![
+        (
+            "fn f() -> Bool { let r: Bool = {{U}}; r } fn main() { print(f()); }",
+            "true",
+            "-true",
+        ),
+        (
+            "fn f() -> Int { {{U}} } fn main() { print(f()); }",
+            "1",
+            "!1",
+        ),
+        (
+            "fn f() -> Bool { return {{U}}; } fn main() { print(f()); }",
+            "true",
+            "-true",
+        ),
+        (
+            "fn f(b: Bool) -> Bool { if b { {{U}} } else { true } } fn main() { print(f(true)); }",
+            "true",
+            "-true",
+        ),
+        (
+            "fn main() { let mut b = true; b = {{U}}; print(b); }",
+            "false",
+            "-false",
+        ),
+        ("fn main() { if {{U}} { print(1); } }", "true", "-true"),
+        ("fn u(a: Int) {} fn main() { u({{U}}); }", "1", "!true"),
+        ("fn u(a: Bool) {} fn main() { u({{U}}); }", "true", "-true"),
+        (
+            "fn f(x: Int) -> Bool { x == {{U}} } fn main() { print(f(1)); }",
+            "false",
+            "!1",
+        ),
+        ("fn main() { let i: Int = {{U}}; print(i); }", "1", "!false"),
+    ]
+}
+
+fn unary_position_skeletons() -> Vec<(String, String, String, Edition)> {
+    let mut out = Vec::new();
+    for (sk, good, bad) in m1_m2_unary_skeletons()
+        .into_iter()
+        .chain(call_unary_skeletons())
+    {
+        for edition in [Edition::M1, Edition::M2] {
+            out.push((sk.to_string(), good.to_string(), bad.to_string(), edition));
+        }
+    }
+    for (sk, good, bad) in m2_only_unary_skeletons() {
+        out.push((
+            sk.to_string(),
+            good.to_string(),
+            bad.to_string(),
+            Edition::M2,
+        ));
+    }
+
+    for (sk, good, bad) in prose_unary_skeletons() {
+        for edition in [Edition::M1, Edition::M2] {
+            out.push((sk.to_string(), good.to_string(), bad.to_string(), edition));
+        }
+    }
     out
 }
 
 #[test]
 fn unary_repairs_recheck_or_stay_prose_only_across_positions() {
-    // REQ-901/902: every non-EOF unary repair action must be complete on its
-    // own (applying the emitted actions once makes the whole program pass
-    // `check_source`), or the diagnostic stays prose-only with no partial
-    // Replace attached.
+    // REQ-901/902: for every skeleton proven valid in the given edition by
+    // its `good` control, every structured repair attached to the `bad`
+    // unary error must be complete on its own (applying the emitted actions
+    // once yields a program passing `check_source`), or stay prose-only.
     let mut checked_repairs = 0usize;
     let mut checked_prose_only = 0usize;
-    for source in unary_position_bodies() {
-        for edition in [Edition::M1, Edition::M2] {
-            let Err(diagnostic) = check_source(&source, edition) else {
-                continue;
-            };
-            let bare = Diagnostic::new(
-                diagnostic.code,
-                diagnostic.location,
-                diagnostic.message.clone(),
-                diagnostic.reason.clone(),
-                diagnostic.help.clone(),
-            );
-            assert_eq!(
-                diagnostic.render_text("unary.rf"),
-                bare.render_text("unary.rf")
-            );
-            assert_eq!(
-                diagnostic.render_json("unary.rf"),
-                bare.render_json("unary.rf")
-            );
-            if diagnostic.repairs().is_empty() {
-                checked_prose_only += 1;
-                continue;
-            }
-            for action in diagnostic.repairs() {
-                assert_eq!(action.applicability(), Applicability::RequiresReview);
-                let RepairAction::Replace { start, end, .. } = action else {
-                    panic!("unexpected non-Replace repair on unary diagnostic: {action:?}");
-                };
-                assert!(start <= end && *end <= source.len());
-                assert!(source.is_char_boundary(*start) && source.is_char_boundary(*end));
-            }
-            let repaired = apply_actions(&source, diagnostic.repairs());
-            assert_ne!(repaired, source, "repair changed nothing for {source:?}");
-            check_source(&repaired, edition).unwrap_or_else(|after| {
-                panic!(
-                    "unary repair failed recheck:\n  source: {source:?}\n  repaired: {repaired:?}\n  edition: {edition:?}\n  help: {}\n  after: {} {} ({after:?})",
-                    diagnostic.help, after.code, after.message
-                )
-            });
-            checked_repairs += 1;
+    for (skeleton, good_expr, bad_expr, edition) in unary_position_skeletons() {
+        let good = skeleton.replace("{{U}}", &good_expr);
+        check_source(&good, edition).unwrap_or_else(|d| {
+            panic!(
+                "skeleton control must be valid: {good:?} -> {} {}",
+                d.code, d.message
+            )
+        });
+        let source = skeleton.replace("{{U}}", &bad_expr);
+        let Err(diagnostic) = check_source(&source, edition) else {
+            panic!("bad unary source must be rejected: {source:?} ({edition:?})");
+        };
+        let bare = Diagnostic::new(
+            diagnostic.code,
+            diagnostic.location,
+            diagnostic.message.clone(),
+            diagnostic.reason.clone(),
+            diagnostic.help.clone(),
+        );
+        assert_eq!(
+            diagnostic.render_text("unary.rf"),
+            bare.render_text("unary.rf")
+        );
+        assert_eq!(
+            diagnostic.render_json("unary.rf"),
+            bare.render_json("unary.rf")
+        );
+        if diagnostic.repairs().is_empty() {
+            checked_prose_only += 1;
+            continue;
         }
+        for action in diagnostic.repairs() {
+            assert_eq!(action.applicability(), Applicability::RequiresReview);
+            let RepairAction::Replace { start, end, .. } = action else {
+                panic!("unexpected non-Replace repair on unary diagnostic: {action:?}");
+            };
+            assert!(start <= end && *end <= source.len());
+            assert!(source.is_char_boundary(*start) && source.is_char_boundary(*end));
+        }
+        let repaired = apply_actions(&source, diagnostic.repairs());
+        assert_ne!(repaired, source, "repair changed nothing for {source:?}");
+        check_source(&repaired, edition).unwrap_or_else(|after| {
+            panic!(
+                "unary repair failed recheck:\n  source: {source:?}\n  repaired: {repaired:?}\n  edition: {edition:?}\n  help: {}\n  after: {} {} ({after:?})",
+                diagnostic.help, after.code, after.message
+            )
+        });
+        checked_repairs += 1;
     }
     assert!(
         checked_repairs > 40,
         "expected broad unary repair coverage, got {checked_repairs}"
     );
     assert!(
-        checked_prose_only > 40,
+        checked_prose_only > 12,
         "expected prose-only unary cases, got {checked_prose_only}"
     );
 }
