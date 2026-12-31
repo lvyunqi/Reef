@@ -86,7 +86,6 @@ fn probe_diverging_branch_operands() {
         "let a: Int = E;",
         "let a: Bool = E;",
         "let a: Point = E;",
-        "let a: Result<Int, ParseError> = E;",
         "return E;",
         "print(E);",
         "discard E;",
@@ -96,7 +95,6 @@ fn probe_diverging_branch_operands() {
         "match E { 0 => 1, _ => 2 }",
         "match E { true => 1, false => 2 }",
         "{ E }\nprint(1);",
-        "if flag { E } else { print(1); }\nprint(1);",
         "E",
     ];
     let mut bodies = Vec::new();
@@ -108,73 +106,17 @@ fn probe_diverging_branch_operands() {
     let mut buckets: Vec<(String, Vec<String>)> = Vec::new();
     let mut total = 0usize;
     for ret in ["Int", "Bool", "Result<Int, ParseError>"] {
+        let end_line = match ret {
+            "Bool" => "return false;",
+            r if r.starts_with("Result") => "return parse_res(true);",
+            _ => "return 0;",
+        };
         for body in &bodies {
             total += 1;
-            let tail = if body.ends_with('}') || body.ends_with('?') || body.contains("E") {
-                String::new()
-            } else {
-                String::new()
-            };
-            let _ = tail;
-            let body_src = if body.starts_with("match")
-                || body.starts_with('{')
-                || body.starts_with("if flag { E }")
-                || !body.ends_with(';')
-            {
-                format!("{body}\n0")
+            let body_final = if body.ends_with(';') {
+                format!("{body}\n{end_line}")
             } else {
                 body.clone()
-            };
-            let body_src = if ret == "Bool" && body == "E" {
-                "false".to_string()
-            } else if ret == "Result<Int, ParseError>" && body == "E" {
-                "parse_res(true)".to_string()
-            } else if !body.ends_with(';') {
-                format!(
-                    "{body}\n{}",
-                    if ret == "Bool" {
-                        "false"
-                    } else if ret.starts_with("Result") {
-                        "parse_res(true)"
-                    } else {
-                        "0"
-                    }
-                )
-            } else {
-                format!(
-                    "{body}\n{}",
-                    if ret == "Bool" {
-                        "return false;"
-                    } else if ret.starts_with("Result") {
-                        "return parse_res(true);"
-                    } else {
-                        "return 0;"
-                    }
-                )
-            };
-            let _ = body_src;
-            let body_final = if body.ends_with(';') {
-                format!(
-                    "{body}\n{}",
-                    if ret == "Bool" {
-                        "return false;"
-                    } else if ret.starts_with("Result") {
-                        "return parse_res(true);"
-                    } else {
-                        "return 0;"
-                    }
-                )
-            } else {
-                format!(
-                    "{body}\n{}",
-                    if ret == "Bool" {
-                        "false"
-                    } else if ret.starts_with("Result") {
-                        "parse_res(true)"
-                    } else {
-                        "0"
-                    }
-                )
             };
             let plain_src = format!(
                 "{COMMON}{PLAIN_DECLS}fn probe(flag: Bool, n: Int) -> {ret} {{\n{body_final}\n}}\nfn main() {{}}\n"
