@@ -113,7 +113,6 @@ impl<'a> Specializer<'a> {
             self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, ctx)?;
             if matches!(tail_mode, BlockTail::Function) {
                 self.check_return_concrete_value(tail, &local, return_ty, tp, true)?;
-                self.check_result_return_operand_bound(tail, ctx, &local, return_ty, tp)?;
                 self.check_return_value_bound(tail, &local, return_ty, tp)?;
             }
         }
@@ -254,10 +253,7 @@ impl<'a> Specializer<'a> {
         self.check_binding_shadowing(env, name, *name_loc)?;
         let init_ctx = self.let_init_context(*ty, tp);
         self.check_expr_bound(init, env, return_ty, tp, loop_depth, init_ctx)?;
-        self.check_let_unit_init(init, env, return_ty, tp)?;
-        if let Some(want) = ty {
-            self.check_let_annot_unit_init(init, *want, env, return_ty, tp)?;
-        }
+        self.check_let_unit_init(init, *ty, env, return_ty, tp)?;
         let init_t = self.expr_type(init, env, return_ty, tp);
         if let Some(want) = ty
             && let Some(it) = init_t
@@ -403,7 +399,6 @@ impl<'a> Specializer<'a> {
             Some(rt) => self.expected_pos_context(rt, tp, true),
         };
         self.check_expr_bound(v, env, return_ty, tp, loop_depth, ret_ctx)?;
-        self.check_result_return_operand_bound(v, ret_ctx, env, return_ty, tp)?;
         self.check_return_concrete_value(v, env, return_ty, tp, false)?;
         self.check_return_value_bound(v, env, return_ty, tp)?;
         Ok(())

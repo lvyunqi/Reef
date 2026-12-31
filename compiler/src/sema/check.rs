@@ -676,7 +676,7 @@ fn check_binary_operand_types(
 /// enclosing parentheses, so a result-type mismatch can keep the
 /// operator-aware help while still being reported at the start of the whole
 /// expression.
-fn outer_binary_operator(expr: &ast::Expr) -> Option<BinOp> {
+pub(in crate::sema::check) fn outer_binary_operator(expr: &ast::Expr) -> Option<BinOp> {
     match &expr.kind {
         ExprKind::Paren(inner) => outer_binary_operator(inner),
         ExprKind::Binary { op, .. } => Some(*op),

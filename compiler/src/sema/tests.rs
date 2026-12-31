@@ -9500,190 +9500,52 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
                 "{prelude}fn gen<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n"
             );
             total += 1;
-            let dp = checked_m2(&plain_src).err().map(|d| d.code);
-            let dg = checked_m2(&gen_src).err().map(|d| d.code);
-            if dp != dg {
-                let dpd = checked_m2(&plain_src).err().map(|d| d.message);
-                let dgd = checked_m2(&gen_src).err().map(|d| d.message);
+            let dp = checked_m2(&plain_src).err();
+            let dg = checked_m2(&gen_src).err();
+            let code_p = dp.as_ref().map(|d| d.code);
+            let code_g = dg.as_ref().map(|d| d.code);
+            if code_p != code_g {
                 mismatches.push(format!(
-                    "{pos_name} | E = {e:?} => plain={dp:?} ({dpd:?}) gen={dg:?} ({dgd:?})"
+                    "{pos_name} | E = {e:?} => plain={code_p:?} gen={code_g:?}"
                 ));
+                continue;
+            }
+            if let (Some(a), Some(b)) = (&dp, &dg)
+                && a.help != b.help
+            {
+                mismatches.push(format!(
+                    "HELP {pos_name} | E = {e:?}:\n  plain: {}\n  gen:   {}",
+                    a.help, b.help
+                ));
+            }
+            if let (Some(a), Some(b)) = (&dp, &dg) {
+                let ra = repair_slices(&plain_src, a);
+                let rb = repair_slices(&gen_src, b);
+                if ra != rb {
+                    mismatches.push(format!(
+                        "REPAIR {pos_name} | E = {e:?}: plain={ra:?} gen={rb:?}"
+                    ));
+                }
             }
         }
     }
     assert!(
         mismatches.is_empty(),
-        "MATRIX mismatches {} of {}:\n{}",
+        "MATRIX help/repair mismatches {} of {}:\n{}",
         mismatches.len(),
         total,
         mismatches.join("\n")
     );
 }
 
-#[test]
-fn probe_help_repair_divergence_counts() {
-    let prelude = r#"record Point { x: Int, y: Int }
-variant Color { Red, Green(Int) }
-variant ParseError { InvalidDigit, OutOfRange }
-fn u() {}
-fn one() -> Int { 1 }
-fn take_int(x: Int) -> Int { x }
-fn take_bool(b: Bool) -> Bool { b }
-fn take_pt(p: Point) -> Int { p.x }
-fn parse_res(b: Bool) -> Result<Int, ParseError> {
-    if b { Result::Ok(5) } else { Result::Err(ParseError::InvalidDigit) }
-}
-"#;
-    let exprs = [
-        "1",
-        "true",
-        "p.x",
-        "p.bad",
-        "print(2)",
-        "(print(2))",
-        "u()",
-        "one()",
-        "parse_res(true)",
-        "Option::Some(1)",
-        "Option::None",
-        "Option::Some",
-        "Option::Some()",
-        "Option::Bad(1)",
-        "Result::Ok(1)",
-        "Result::Err(ParseError::InvalidDigit)",
-        "Result::Bad(1)",
-        "1 + true",
-        "true == 1",
-        "-true",
-        "!1",
-        "1 < true",
-        "1?",
-        "u()?",
-        "Option::None?",
-        "parse_res(flag)?",
-        "if flag { 1 }",
-        "if flag { 1 } else { true }",
-        "if flag { 1 } else { 2 }",
-        "if flag { parse_res(true) } else { parse_res(false) }",
-        "match n { 0 => { 1 }, _ => { 2 } }",
-        "match n { 0 => { true }, _ => { 2 } }",
-        "{ 1 }",
-        "{ print(1) }",
-        "{ print(1); }",
-        "{ return 3; }",
-        "(1)",
-    ];
-    let positions = [
-        ("let_unannot", "Int", "let v = ({E}); 1"),
-        ("let_annot_int", "Int", "let v: Int = ({E}); 1"),
-        ("let_annot_bool", "Int", "let v: Bool = ({E}); 1"),
-        ("let_annot_point", "Int", "let v: Point = ({E}); 1"),
-        ("let_annot_optint", "Int", "let v: Option<Int> = ({E}); 1"),
-        ("assign_int", "Int", "let mut v = 0; v = ({E}); 1"),
-        ("return_stmt", "Int", "return {E}; 1"),
-        ("expr_stmt", "Int", "({E}); 1"),
-        ("explicit_discard", "Int", "discard {E}; 1"),
-        ("discard_block_tail", "Int", "{ {E} } 1"),
-        ("fn_tail_int", "Int", "{E}"),
-        ("if_cond", "Int", "if {E} { print(1); } 1"),
-        ("while_cond", "Int", "while {E} { break; } 1"),
-        (
-            "match_scrut_int",
-            "Int",
-            "match {E} { 0 => { print(1); }, _ => { print(2); } } 1",
-        ),
-        ("val_block_unannot", "Int", "let v = { {E} }; 1"),
-        ("val_block_annot_int", "Int", "let v: Int = { {E} }; 1"),
-        ("val_if_tail_int", "Int", "if flag { {E} } else { 1 }"),
-        ("val_if_let", "Int", "let v = if flag { {E} } else { 1 }; 1"),
-        ("stmt_if_branch_tail", "Int", "if flag { {E} } 1"),
-        ("stmt_if_else_tail", "Int", "if flag { 1 } else { {E} } 1"),
-        ("some_payload", "Int", "let v = Option::Some({E}); 1"),
-        (
-            "some_payload_optint",
-            "Int",
-            "let v: Option<Int> = Option::Some({E}); 1",
-        ),
-        ("field_init_int", "Int", "let v = Point(x: {E}, y: 0); 1"),
-        ("call_int_arg", "Int", "let v = take_int({E}); 1"),
-        ("call_bool_arg", "Int", "let v = take_bool({E}); 1"),
-        ("result_ret_tail", "Result<Int, ParseError>", "{E}"),
-        (
-            "result_ret_stmt",
-            "Result<Int, ParseError>",
-            "return {E}; Result::Ok(1)",
-        ),
-        (
-            "question_operand_in_result",
-            "Result<Int, ParseError>",
-            "let q = ({E})?; Result::Ok(q)",
-        ),
-    ];
-    let mut code_diffs = 0usize;
-    let mut help_diffs = 0usize;
-    let mut repair_diffs = 0usize;
-    let mut help_samples = Vec::new();
-    let mut repair_samples = Vec::new();
-    for (pos_name, ret_ty, body_tpl) in positions {
-        for e in exprs {
-            let body = body_tpl.replace("{E}", e);
-            let plain_src = format!(
-                "{prelude}fn plain(flag: Bool, n: Int, p: Point) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n"
-            );
-            let gen_src = format!(
-                "{prelude}fn gen<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n"
-            );
-            let dp = checked_m2(&plain_src).err();
-            let dg = checked_m2(&gen_src).err();
-            if dp.as_ref().map(|d| d.code) != dg.as_ref().map(|d| d.code) {
-                code_diffs += 1;
+fn repair_slices(source: &str, d: &Diagnostic) -> Vec<(String, String)> {
+    d.repairs()
+        .iter()
+        .map(|r| match r {
+            crate::diag::RepairAction::Replace { start, end, text } => {
+                (source[*start..*end].to_string(), text.clone())
             }
-            if let (Some(a), Some(b)) = (&dp, &dg) {
-                if a.help != b.help {
-                    help_diffs += 1;
-                    if help_samples.len() < 80 {
-                        help_samples.push(format!(
-                            "{pos_name} | {e:?}:\n  P: {}\n  G: {}",
-                            a.help, b.help
-                        ));
-                    }
-                }
-                let norm = |src: &str,
-                            d: &crate::diag::Diagnostic|
-                 -> Vec<(usize, usize, String)> {
-                    d.repairs()
-                        .iter()
-                        .filter_map(|r| match r {
-                            crate::diag::RepairAction::Replace { start, end, text } => {
-                                let prefix = src.find("fn ").unwrap_or(0);
-                                let body_off =
-                                    src[prefix..].find('{').map(|i| i + prefix + 1).unwrap_or(0);
-                                let s = start.saturating_sub(body_off);
-                                let en = end.saturating_sub(body_off);
-                                Some((s, en, text.clone()))
-                            }
-                            _ => None,
-                        })
-                        .collect()
-                };
-                if norm(&plain_src, a) != norm(&gen_src, b) {
-                    repair_diffs += 1;
-                    if repair_samples.len() < 80 {
-                        repair_samples.push(format!(
-                            "{pos_name} | {e:?}: P={} G={} code={}",
-                            a.repairs().len(),
-                            b.repairs().len(),
-                            a.code
-                        ));
-                    }
-                }
-            }
-        }
-    }
-    assert!(
-        code_diffs + help_diffs + repair_diffs == 0,
-        "PROBE_COUNTS code={code_diffs} help={help_diffs} repair={repair_diffs}\nHELP_SAMPLES\n{}\nREPAIR_SAMPLES\n{}",
-        help_samples.join("\n"),
-        repair_samples.join("\n")
-    );
+            crate::diag::RepairAction::Append { text } => (String::new(), text.clone()),
+        })
+        .collect()
 }

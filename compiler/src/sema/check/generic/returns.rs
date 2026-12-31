@@ -6,10 +6,16 @@
 //! leaving `T`-dependent value types to instantiation.
 
 use super::super::diagnostic::{
-    bare_return_in_value_function, is_parenthesised, missing_value_at_name, print_where_value_in,
-    unit_in_unit_return, unit_return_where_value, unit_where_value_for_init,
+    bare_return_in_value_function, is_parenthesised, missing_value_at_name, type_mismatch,
+    type_mismatch_in_unit_return, type_mismatch_in_unit_tail_with_bare_return, unit_in_unit_return,
+    unit_return_where_value, unit_where_value_for_init, unit_where_value_parenthesised,
 };
+use super::super::flow::BodySummary;
 use super::super::flow::body_summary;
+use super::super::operator_diagnostic::{
+    mismatch_in_operator_position, type_mismatch_in_return, type_mismatch_in_tail,
+};
+use super::super::outer_binary_operator;
 use super::super::result_diagnostic::{
     question_error_domain, question_in_non_result_fn, question_non_result,
 };
@@ -73,85 +79,97 @@ impl<'a> Specializer<'a> {
         tp: &str,
         is_tail: bool,
     ) -> Result<(), Diagnostic> {
-        if self.expr_mentions_tp(v, env, return_ty, tp) {
+        if self.mentions(v, env, return_ty, tp) || is_branch_expr(v) {
             return Ok(());
         }
         let mut inner = v;
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
         }
-        if is_tail && return_ty.is_none() {
-            // A unit function tail goes through `expected_tail` -> `expected`,
-            // where `print` and unit expressions are valid (unlike `return u();`).
-            if matches!(inner.kind, ExprKind::Print { .. }) {
+        if matches!(inner.kind, ExprKind::Print { .. }) {
+            return Ok(());
+        }
+        let Some(found) = self.tail_concrete_htype(v, env, return_ty, tp) else {
+            return Ok(());
+        };
+        let want = match return_ty {
+            None => HType::Unit,
+            Some(rt) if !type_mentions_param(rt, tp) => self.return_htype(Some(rt)),
+            Some(_) => return Ok(()),
+        };
+        if found == HType::Unit {
+            if is_tail && want == HType::Unit {
                 return Ok(());
             }
-            if let Some(ht) = self.tail_concrete_htype(v, env, return_ty, tp)
-                && ht != HType::Unit
-                && !is_result_type(ht)
-            {
-                return Err(super::super::diagnostic::type_mismatch(
-                    v.location,
-                    HType::Unit,
-                    ht,
-                ));
-            }
+            let wrapped = is_parenthesised(v);
+            return Err(match (is_tail, want == HType::Unit) {
+                (true, false) => unit_where_value_parenthesised(v.location, Context::Tail(want), v),
+                (true, true) => {
+                    unit_where_value_parenthesised(v.location, Context::Expected(want), v)
+                }
+                (false, true) => unit_in_unit_return(v.location, wrapped),
+                (false, false) => unit_return_where_value(v.location, want, wrapped),
+            });
+        }
+        if found == want {
             return Ok(());
         }
-        if let ExprKind::Print { kw_loc, .. } = &inner.kind {
-            let rt_ht = self.return_htype(return_ty);
-            let pos_ctx = if is_tail {
-                Context::Tail(rt_ht)
-            } else {
-                Context::Return(rt_ht)
-            };
-            return Err(print_where_value_in(*kw_loc, pos_ctx, is_parenthesised(v)));
+        let facts = self.template_facts();
+        if !is_tail {
+            return Err(return_mismatch_help(v, want, found, facts));
         }
-        if !self.value_is_unit(inner, env, return_ty, tp) {
-            return Ok(());
-        }
-        let wrapped = is_parenthesised(v);
-        if return_ty.is_none() {
-            return Err(unit_in_unit_return(v.location, wrapped));
-        }
-        let rt_ht = self.return_htype(return_ty);
-        let label_ht = if rt_ht == HType::Unit {
-            // `-> T` has a non-unit substitution; `T` never unifies with `()`.
-            HType::Int
-        } else {
-            rt_ht
-        };
-        Err(unit_return_where_value(v.location, label_ht, wrapped))
+        Err(tail_mismatch_help(v, want, found, facts))
     }
 
     pub(super) fn check_let_unit_init(
         &self,
         init: &Expr,
+        ty: Option<Type>,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
-        if self.expr_mentions_tp(init, env, return_ty, tp) {
+        if self.mentions(init, env, return_ty, tp) {
             return Ok(());
         }
         let mut inner = init;
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
         }
-        if let ExprKind::Print { kw_loc, .. } = &inner.kind {
-            return Err(print_where_value_in(
-                *kw_loc,
-                Context::Init,
-                is_parenthesised(init),
-            ));
-        }
-        if matches!(inner.kind, ExprKind::If { .. } | ExprKind::Match { .. }) {
+        if matches!(inner.kind, ExprKind::Print { .. }) || is_branch_expr(inner) {
             return Ok(());
         }
-        if self.value_is_unit(inner, env, return_ty, tp) {
+        if !self.value_is_unit(inner, env, return_ty, tp) {
+            return Ok(());
+        }
+        let Some(want) = ty else {
             return Err(unit_where_value_for_init(init.location, init));
+        };
+        if type_mentions_param(want, tp) {
+            return Ok(());
+        }
+        if let Ok(ht) = resolve_type_pos(want, self.records, self.functions, Edition::M2, true)
+            && ht != HType::Unit
+            && !is_result_type(ht)
+        {
+            return Err(unit_where_value_parenthesised(
+                init.location,
+                Context::ExpectedInit(ht),
+                init,
+            ));
         }
         Ok(())
+    }
+
+    fn template_facts(&self) -> BodySummary {
+        (*self.current_template_body.borrow()).unwrap_or(BodySummary {
+            completes: true,
+            reaches_tail: true,
+            has_tail: true,
+            value_returns: 1,
+            bare_return: false,
+            recursive: false,
+        })
     }
 
     pub(super) fn check_propagate_bound(
@@ -238,42 +256,33 @@ impl<'a> Specializer<'a> {
             resolve_type_pos(t, self.records, self.functions, Edition::M2, false).ok()
         }) == Some(HType::Unit)
     }
+}
 
-    pub(super) fn check_let_annot_unit_init(
-        &self,
-        init: &Expr,
-        want: Type,
-        _env: &Env,
-        _return_ty: Option<Type>,
-        tp: &str,
-    ) -> Result<(), Diagnostic> {
-        if type_mentions_param(want, tp) {
-            return Ok(());
-        }
-        let mut inner = init;
-        while let ExprKind::Paren(next) = &inner.kind {
-            inner = next;
-        }
-        if matches!(
-            inner.kind,
-            ExprKind::If { .. }
-                | ExprKind::Match { .. }
-                | ExprKind::Block(_)
-                | ExprKind::Print { .. }
-        ) || !self.expr_mentions_unit_call(inner)
-        {
-            return Ok(());
-        }
-        if let Ok(ht) = resolve_type_pos(want, self.records, self.functions, Edition::M2, false)
-            && ht != HType::Unit
-            && !is_result_type(ht)
-        {
-            return Err(super::super::diagnostic::unit_where_value_parenthesised(
-                init.location,
-                Context::ExpectedInit(ht),
-                init,
-            ));
-        }
-        Ok(())
+fn return_mismatch_help(v: &Expr, want: HType, found: HType, facts: BodySummary) -> Diagnostic {
+    if want == HType::Unit {
+        return type_mismatch_in_unit_return(v.location, found);
     }
+    if let Some(op) = outer_binary_operator(v) {
+        return mismatch_in_operator_position(v.location, want, found, op, Context::Return(want));
+    }
+    type_mismatch_in_return(v.location, want, found, facts)
+}
+
+fn tail_mismatch_help(v: &Expr, want: HType, found: HType, facts: BodySummary) -> Diagnostic {
+    if want == HType::Unit {
+        if facts.bare_return {
+            return type_mismatch_in_unit_tail_with_bare_return(v.location, found);
+        }
+        return type_mismatch(v.location, want, found);
+    }
+    if let Some(op) = outer_binary_operator(v) {
+        return mismatch_in_operator_position(v.location, want, found, op, Context::Tail(want));
+    }
+    type_mismatch_in_tail(
+        v.location,
+        want,
+        found,
+        facts.value_returns > 0,
+        facts.recursive,
+    )
 }
