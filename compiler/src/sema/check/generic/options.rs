@@ -7,8 +7,9 @@
 //! forcing the template's type parameter `T`.
 //!
 //! Positions whose expectation depends on the template's own `T` carry
-//! `Context::ConsumeResult` in the precheck and are left to instantiation
-//! (for example `fn f<T: Copy>() -> Option<T> { Option::None }`).
+//! `Context::SymbolicParam` in the precheck so their element type is checked
+//! after monomorphization (for example `fn f<T: Copy>() -> Option<T> { Option::None }`),
+//! while container shape rules (`Option::None(1)` -> `E1017`) still run.
 
 use super::super::operand_context::required_type;
 use super::super::sum_diagnostic::{case_payload_shape, unknown_case, unresolved_option_type};
@@ -68,12 +69,12 @@ impl<'a> Specializer<'a> {
         }
         // No concrete `Option` expectation in `ctx`.
         if case == "None" {
-            if ctx == Context::ConsumeResult {
-                // `Option<T>` expectation involving template `T` (e.g. a
-                // `-> Option<T>` function tail forwarded via ConsumeResult):
-                // keep checking the inner expression only if present.
-                if let Some(v) = value {
-                    self.check_expr_bound(v, env, return_ty, tp, loop_depth, Context::Value)?;
+            if matches!(ctx, Context::SymbolicParam(_)) {
+                if value.is_some() || *parenthesised {
+                    let ov = self.records.option(HType::Int);
+                    let decl_case = ov.case("None").expect("Option has None");
+                    let at = open_loc.unwrap_or(expr.location);
+                    return Err(case_payload_shape(&at, ov, decl_case, true));
                 }
                 return Ok(None);
             }
@@ -84,8 +85,10 @@ impl<'a> Specializer<'a> {
         }
         // `case == "Some"` without a known expected Option.
         let Some(v) = value.as_ref() else {
-            if ctx == Context::ConsumeResult {
-                return Ok(None);
+            if matches!(ctx, Context::SymbolicParam(_)) {
+                let ov = self.records.option(HType::Int);
+                let decl_case = ov.case("Some").expect("Option has Some");
+                return Err(case_payload_shape(&expr.location, ov, decl_case, false));
             }
             return Err(unresolved_option_type(&expr.location, "Some"));
         };

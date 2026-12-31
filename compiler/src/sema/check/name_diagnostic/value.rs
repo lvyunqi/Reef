@@ -393,7 +393,7 @@ pub(in super::super) fn function_used_as_value(
         Context::Value => function_value_value(name, function_type),
         Context::Init => function_value_init(name, function_type),
         Context::OperandCut { .. } => function_value_operand_cut(name, function_type, context),
-        Context::ConsumeResult | Context::PropagateResult => (
+        Context::ConsumeResult | Context::PropagateResult | Context::SymbolicParam(_) => (
             format!("call `{name}(...)` to obtain a `Result` value here."),
             false,
             false,

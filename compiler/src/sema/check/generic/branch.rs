@@ -216,6 +216,17 @@ impl<'a> Specializer<'a> {
         spec: PosSpec,
         site: BranchSite<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
+        if let Some(ht) = self.bridge_expr_rmode(
+            expr,
+            site.env,
+            site.return_ty,
+            site.tp,
+            site.loop_depth,
+            spec.ctx,
+            Some(spec.rmode),
+        )? {
+            return Ok(Some(ht));
+        }
         match &expr.kind {
             ExprKind::Paren(inner) => self.walk_branch(inner, spec, site),
             ExprKind::Block(b) => self.walk_block(expr.location, b, spec, site),

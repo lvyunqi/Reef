@@ -23,6 +23,8 @@ mod bindings;
 mod bound;
 #[path = "generic/branch.rs"]
 mod branch;
+#[path = "generic/bridge.rs"]
+mod bridge;
 #[path = "generic/concrete.rs"]
 mod concrete;
 #[path = "generic/expr.rs"]
@@ -85,6 +87,7 @@ struct Specializer<'a> {
     used_names: BTreeSet<String>,
     next_counter: usize,
     current_template_body: std::cell::RefCell<Option<super::BodySummary>>,
+    current_template_idx: std::cell::Cell<Option<usize>>,
     expr_parenthesised: std::cell::Cell<bool>,
     expr_rmode: std::cell::Cell<ResultUse>,
 }
@@ -334,6 +337,7 @@ impl<'a> Specializer<'a> {
             used_names,
             next_counter: 0,
             current_template_body: std::cell::RefCell::new(None),
+            current_template_idx: std::cell::Cell::new(None),
             expr_parenthesised: std::cell::Cell::new(false),
             expr_rmode: std::cell::Cell::new(ResultUse::Store),
         }
@@ -399,6 +403,7 @@ impl<'a> Specializer<'a> {
                 }
             }
             *self.current_template_body.borrow_mut() = Some(super::body_summary(&f.body, &f.name));
+            self.current_template_idx.set(Some(idx));
             let bound_result = self.check_body_bound(
                 &f.body,
                 &Self::param_env(&f.params),
@@ -408,6 +413,7 @@ impl<'a> Specializer<'a> {
                 0,
             );
             *self.current_template_body.borrow_mut() = None;
+            self.current_template_idx.set(None);
             bound_result?;
             self.check_template_return_completeness(f, &tp.name)?;
         }
