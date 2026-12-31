@@ -105,14 +105,14 @@ fn annotated_let_diverging_init_keeps_declared_type() {
         ),
     ] {
         let src = format!(
-            "fn f<T: Copy>(x: T) -> {ty_name} {{\n    let y: {ty_name} = {init_expr};\n}}\nfn main() {{\n    {inst_call}\n}}\n"
+            "fn f<T: Copy>(x: T) -> {ty_name} {{\n    let y: {ty_name} = {init_expr};\n    return y;\n}}\nfn main() {{\n    {inst_call}\n}}\n"
         );
         check_m2(&src).unwrap_or_else(|d| {
             panic!("annotated Never let must be accepted ({ty_name}, inst {inst_call}): {d:?}")
         });
     }
 
-    let concrete = "fn f(x: Bool) -> Bool {\n    let y: Bool = {\n        return x;\n    };\n}\nfn main() {{\n    print(f(true));\n}\n";
+    let concrete = "fn f(x: Bool) -> Bool {\n    let y: Bool = {\n        return x;\n    };\n    return y;\n}\nfn main() {\n    print(f(true));\n}\n";
     check_m2(concrete).expect("annotated concrete Bool diverging let must pass");
 }
 
