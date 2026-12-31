@@ -216,7 +216,7 @@ fn probe_result_exit_and_propagate_nested() {
         exprs.push(format!("!{i}"));
         exprs.push(format!("{i} == 1"));
         exprs.push(format!("{i} + 1"));
-        exprs.push(i.clone());
+        exprs.push(i.to_string());
     }
     let shells = [
         "let a = E;",
