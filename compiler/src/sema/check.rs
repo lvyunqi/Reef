@@ -753,22 +753,26 @@ fn outer_need_step(
                 "compare the result because the operator needs a `Bool` operand".to_string()
             }
         },
-        (HType::Int, HType::Bool) => match kind {
-            NeedKind::Expected => {
-                format!("write an `Int` expression instead of {source}, because {produces}")
+        (_, _) if needed != result && needed != HType::Unit => match kind {
+            NeedKind::Expected | NeedKind::Operand => {
+                format!(
+                    "write {} instead of {source}, because {produces}",
+                    operand_article(needed)
+                )
             }
             NeedKind::Return => {
-                format!("return a value of type `Int` instead of {source}, because {produces}")
+                format!(
+                    "return a value of type `{}` instead of {source}, because {produces}",
+                    needed.name()
+                )
             }
             NeedKind::Tail => {
                 format!(
-                    "give the function a tail value of type `Int` instead of {source}, because {produces}"
+                    "give the function a tail value of type `{}` instead of {source}, because {produces}",
+                    needed.name()
                 )
             }
             NeedKind::Condition => "write a `Bool` expression instead".to_string(),
-            NeedKind::Operand => {
-                format!("write an `Int` expression instead of {source}, because {produces}")
-            }
         },
         (HType::Unit, HType::Unit) if kind == NeedKind::Return => {
             "write `return;` without a value".to_string()

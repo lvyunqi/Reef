@@ -584,6 +584,30 @@ pub(super) fn binary_operand_help(
 /// surrounding position: the operand edit plus the position step, whether the
 /// help already names replacing the sibling operand, and whether it carries a
 /// statement alternative to rewrite.
+
+/// The position help when the surrounding position requires a record or
+/// closed variant, which no built-in operator result (`Int` or `Bool`) can
+/// ever satisfy: even comparing an arithmetic result to get `Bool` would
+/// still fail, so name the value type the position actually needs (REQ-072).
+fn nonscalar_result_position_help(
+    symbol: &str,
+    result: HType,
+    needed: HType,
+) -> Option<OperandHelp> {
+    if needed == HType::Unit || matches!(needed, HType::Int | HType::Bool) {
+        return None;
+    }
+    Some(OperandHelp::instead(
+        format!(
+            "`{symbol}` produces {}, but {} value is required here, so write {}",
+            type_article(result),
+            type_article(needed),
+            operand_article(needed)
+        ),
+        false,
+    ))
+}
+
 pub(super) fn result_operand_help(
     op: BinOp,
     lhs: HType,
@@ -609,6 +633,9 @@ pub(super) fn result_operand_help(
         let step = step.clause();
         let fix = operand_fix_phrase(op);
         return OperandHelp::plain(continue_step(fix, step), true);
+    }
+    if let Some(non_scalar) = nonscalar_result_position_help(symbol, result, needed) {
+        return non_scalar;
     }
     if result == HType::Bool {
         return OperandHelp::instead(

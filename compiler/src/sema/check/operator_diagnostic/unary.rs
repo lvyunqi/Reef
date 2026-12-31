@@ -150,17 +150,30 @@ fn unary_operand_position_help(
             "change the operand to `{wanted}` and print the result in a statement, because the block's value must be `()`."
         ));
     }
-    if required.is_some_and(|needed| needed != wanted_ty) {
-        if wanted_ty == HType::Bool {
+    if let Some(needed) = required
+        && needed != wanted_ty
+    {
+        if wanted_ty == HType::Bool && needed == HType::Int {
             return Some(
                 "`!` produces a `Bool`, but an `Int` value is required here, so write an `Int` expression instead."
                     .to_string(),
             );
         }
-        return Some(
-            "`-` produces an `Int`, but a `Bool` value is required here, so write a `Bool` expression instead, such as a comparison `0 < 1`."
-                .to_string(),
-        );
+        if wanted_ty == HType::Int && needed == HType::Bool {
+            return Some(
+                "`-` produces an `Int`, but a `Bool` value is required here, so write a `Bool` expression instead, such as a comparison `0 < 1`."
+                    .to_string(),
+            );
+        }
+        // Non-scalar (or otherwise non-special-cased) positions: name the
+        // type the position actually requires instead of claiming it needs
+        // `Int` or `Bool` (REQ-072).
+        return Some(format!(
+            "`{symbol}` produces {}, but {} value is required here, so write {} instead.",
+            type_article(wanted_ty),
+            type_article(needed),
+            operand_article(needed)
+        ));
     }
     None
 }

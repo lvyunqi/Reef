@@ -9680,3 +9680,86 @@ fn call_result_step_names_actual_needed_and_found_types_for_non_scalar_types() {
         d.help
     );
 }
+
+#[test]
+fn non_scalar_expected_positions_name_real_type_in_unary_and_binary_help() {
+    let prelude = "record Point { x: Int, y: Int }\nrecord Apple { a: Int }\nvariant Color { Red, Rgb(Int) }\n";
+    let cases = [
+        (
+            "fn main() { let p: Point = {{OP}}; }",
+            "-true",
+            "`-` produces an `Int`, but a `Point` value is required here, so write a `Point` expression instead.",
+        ),
+        (
+            "fn main() { let p: Point = {{OP}}; }",
+            "!1",
+            "`!` produces a `Bool`, but a `Point` value is required here, so write a `Point` expression instead.",
+        ),
+        (
+            "fn main() { let a: Apple = {{OP}}; }",
+            "-true",
+            "an `Apple` value is required here, so write an `Apple` expression instead.",
+        ),
+        (
+            "fn f() -> Point { {{OP}} }\nfn main() {}",
+            "-true",
+            "a `Point` value is required here, so write a `Point` expression instead.",
+        ),
+        (
+            "fn f() -> Point { return {{OP}}; }\nfn main() {}",
+            "!1",
+            "a `Point` value is required here, so write a `Point` expression instead.",
+        ),
+        (
+            "fn main() { let p: Point = {{OP}}; }",
+            "1 && 2",
+            "`&&` produces a `Bool`, but a `Point` value is required here, so write a `Point` expression instead.",
+        ),
+        (
+            "fn main() { let p: Point = {{OP}}; }",
+            "1 < true",
+            "`<` produces a `Bool`, but a `Point` value is required here, so write a `Point` expression instead.",
+        ),
+        (
+            "fn main() { let p: Point = {{OP}}; }",
+            "1 + true",
+            "`+` produces an `Int`, but a `Point` value is required here, so write a `Point` expression instead.",
+        ),
+        (
+            "fn f() -> Point { {{OP}} }\nfn main() {}",
+            "true < false",
+            "a `Point` value is required here, so write a `Point` expression instead.",
+        ),
+        (
+            "fn main() { let c: Color = {{OP}}; }",
+            "!1",
+            "a `Color` value is required here, so write a `Color` expression instead.",
+        ),
+    ];
+    for (template, bad, expected_help) in cases {
+        let source = format!("{prelude}{}", template.replace("{{OP}}", bad));
+        let d = err_m2(&source);
+        assert_eq!(d.code, codes::E1104, "{source} => {}", d.help);
+        assert_eq!(d.help, expected_help, "{source}");
+        assert!(d.repairs().is_empty(), "prose-only help: {:?}", d.repairs());
+
+        // Replacing the operator expression with a sample of the named type
+        // makes the surrounding program check cleanly (REQ-072).
+        let sample = if source.contains(": Apple") {
+            "Apple(a: 0)"
+        } else if source.contains(": Color") {
+            "Color::Red"
+        } else {
+            "Point(x: 0, y: 0)"
+        };
+        let repaired = format!("{prelude}{}", template.replace("{{OP}}", sample));
+        ok_m2(&repaired);
+    }
+
+    // Non-scalar outer steps inside `outer_need_step` also name the needed
+    // type rather than falling into a scalar-only phrasing.
+    let cut_source =
+        format!("{prelude}fn main() {{ let p: Point = -{{OP}}; }}".replace("{{OP}}", "!1"));
+    let d = err_m2(&cut_source);
+    assert_eq!(d.code, codes::E1104, "{}", d.help);
+}
