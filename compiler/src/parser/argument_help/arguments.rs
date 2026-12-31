@@ -293,13 +293,8 @@ impl Parser<'_> {
                 .unwrap_or_default()
         };
         let (sentence, accounted_parens, steps_empty) = self.outer_sentence(
-            suffix,
-            &local,
-            &tail,
-            &operator,
-            &condition,
-            named_parens,
-            operator_parens,
+            (suffix, &local, &tail, &operator, &condition),
+            (named_parens, operator_parens),
         );
         let (text, repair) = self.eof_help_for_accounted_repair(
             &self.open_closers,
@@ -314,14 +309,11 @@ impl Parser<'_> {
 
     fn outer_sentence(
         &self,
-        suffix: &str,
-        local: &str,
-        tail: &str,
-        operator: &str,
-        condition: &str,
-        named_parens: usize,
-        operator_parens: usize,
+        parts: (&str, &str, &str, &str, &str),
+        parens: (usize, usize),
     ) -> (String, usize, bool) {
+        let (suffix, local, tail, operator, condition) = parts;
+        let (named_parens, operator_parens) = parens;
         let discard =
             if local.is_empty() && tail.is_empty() && operator.is_empty() && condition.is_empty() {
                 self.m2_discarded_statement_step()
