@@ -9,6 +9,7 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 ## [Unreleased]
 
 ### Fixed
+- Check subexpressions of `if`/`while` conditions involving `T` for their own inner errors (`E1001`, `E1103`, etc.) before reporting the `Copy`-bound `E1137` condition error, matching `Checker::condition` and the operator walkers.
 - Reject implicit discard of `T` and `Option<T>` values (discarded block/`if`/`match` tails `{ t }` and unreachable tails after infinite loops `loop { continue; } t`) at definition-site precheck with `E1112` (naming the symbolic type label, never an `Int` placeholder, and offering `return` help only when it matches the symbolic return type), instead of letting uncalled templates pass until instantiation.
 - Place each `match` arm's pattern payload binding and top-level `let` statements in the same precheck scope frame (as in `Checker::match_arm_body`), so `Some(v) => { let v = ...; }` reports duplicate binding `E1009` instead of silently treating it as nested-block shadowing.
 - Preserve non-call uses of a generic template's name (`E1008` as value or assignment target, `E1120` as named-field constructor) in non-generic functions before monomorphization erases template declarations, instead of misreporting `E1001`/`E1002`, while respecting local shadowing and never faking an `Int` `0` sample for type-parameter parameters.

@@ -380,6 +380,13 @@ impl<'a> Specializer<'a> {
         {
             return Ok(());
         }
+        // Mirror `Checker::condition` and precheck's own unary/binary/`?`
+        // walkers: check the condition expression's own subexpressions first
+        // (`E1001`, `E1103`, operand errors), then apply the `Copy`-bound rule
+        // forbidding `T` in a condition. Previously `if id_g(t, missing)` or
+        // `if t && missing` reported `E1137` before noticing `missing` (`E1001`),
+        // hiding inner errors that a plain `t: Bool` function reports first.
+        self.check_expr_bound(cond, env, return_ty, tp, loop_depth, Context::Condition)?;
         if self.mentions(cond, env, return_ty, tp) {
             let label = if keyword == "if" {
                 "an `if` condition on `T`"
@@ -388,7 +395,6 @@ impl<'a> Specializer<'a> {
             };
             return Err(bound_body_op(&cond.location, label));
         }
-        self.check_expr_bound(cond, env, return_ty, tp, loop_depth, Context::Condition)?;
         self.check_concrete_cond_type(cond, env, return_ty, tp, keyword)
     }
 
