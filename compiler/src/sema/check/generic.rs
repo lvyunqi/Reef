@@ -53,7 +53,7 @@ use super::name_diagnostic::{
     WrongArgumentCall, undefined_variable, unknown_callee, wrong_argument_count,
 };
 use super::operand_context::{comparison_operand_context, operand_context, unary_operand_context};
-use super::{Context, RecordTable, ast_type, is_result_type, resolve_type_pos};
+use super::{Context, RecordTable, ResultUse, ast_type, is_result_type, resolve_type_pos};
 use rewrite::reject_internal_instance_calls;
 use subst::{htype_to_type, subst_let_types_in_block, subst_type, type_mentions_param};
 use unify::{
@@ -87,6 +87,7 @@ struct Specializer<'a> {
     next_counter: usize,
     current_template_body: std::cell::RefCell<Option<super::BodySummary>>,
     expr_parenthesised: std::cell::Cell<bool>,
+    expr_rmode: std::cell::Cell<ResultUse>,
 }
 
 #[derive(Clone, Copy)]
@@ -335,6 +336,7 @@ impl<'a> Specializer<'a> {
             next_counter: 0,
             current_template_body: std::cell::RefCell::new(None),
             expr_parenthesised: std::cell::Cell::new(false),
+            expr_rmode: std::cell::Cell::new(ResultUse::Store),
         }
     }
 

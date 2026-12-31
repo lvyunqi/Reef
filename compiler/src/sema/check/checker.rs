@@ -10,10 +10,11 @@ use super::*;
 mod case_match;
 #[path = "checker/let_init.rs"]
 mod let_init;
+use case_match::CaseSite;
 pub(super) use case_match::case_qualifier_matches;
 pub(in crate::sema) use case_match::plan_match_coverage;
-use case_match::{
-    CaseSite, forwarding_tail_context, result_mode_for_context, untyped_forward_context,
+pub(super) use case_match::{
+    forwarding_tail_context, result_mode_for_context, untyped_forward_context,
 };
 
 // Test-only counters for the name-resolution walk: how many scope entries a

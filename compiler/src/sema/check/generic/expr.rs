@@ -6,11 +6,11 @@
 //! `T`-bound rules to `bound.rs`. Split out of `bound.rs` so the definition
 //! site bound rules and the expression walker evolve separately.
 
+use super::super::checker::result_mode_for_context as result_mode_for_ctx;
 use super::super::diagnostic::is_parenthesised;
 use super::super::diagnostic::string_outside_print;
-use super::super::flow::block_completes;
-use super::super::operand_context::required_type;
-use super::bound::{bound_body_op, bound_concrete_mismatch, check_types_agree_on_param};
+use super::bound::{bound_body_op, bound_concrete_mismatch};
+use super::branch::PosSpec;
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -48,6 +48,40 @@ impl<'a> Specializer<'a> {
         // Mirrors `infer_with_use` resetting `parenthesised` at entry and
         // `infer_parenthesised` setting it only for the direct inner chain.
         let parenthesised = self.expr_parenthesised.replace(false);
+        self.check_expr_bound_rmode(expr, env, return_ty, tp, loop_depth, ctx, None)
+    }
+
+    pub(super) fn check_expr_bound_rmode(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+        ctx: Context,
+        rmode_override: Option<ResultUse>,
+    ) -> Result<(), Diagnostic> {
+        let prev_rmode = self.expr_rmode.get();
+        if let Some(rm) = rmode_override {
+            self.expr_rmode.set(rm);
+        } else if !matches!(expr.kind, ExprKind::Paren(_)) {
+            self.expr_rmode.set(result_mode_for_ctx(ctx));
+        }
+        let out = self.check_expr_inner(expr, env, return_ty, tp, loop_depth, ctx);
+        self.expr_rmode.set(prev_rmode);
+        out
+    }
+
+    fn check_expr_inner(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+        ctx: Context,
+    ) -> Result<(), Diagnostic> {
+        let parenthesised = self.expr_parenthesised.get();
         match &expr.kind {
             ExprKind::Var { name, name_loc } => {
                 self.check_var_reference_bound(name, name_loc, env)?;
@@ -58,7 +92,15 @@ impl<'a> Specializer<'a> {
             ExprKind::Int(_) | ExprKind::Bool(_) => {}
             ExprKind::Paren(inner) => {
                 self.expr_parenthesised.set(true);
-                self.check_expr_bound(inner, env, return_ty, tp, loop_depth, ctx)?
+                self.check_expr_bound_rmode(
+                    inner,
+                    env,
+                    return_ty,
+                    tp,
+                    loop_depth,
+                    ctx,
+                    Some(self.expr_rmode.get()),
+                )?
             }
             ExprKind::Unary { .. } => {
                 self.check_unary_bound(expr, env, return_ty, tp, ctx, loop_depth)?;
@@ -114,10 +156,19 @@ impl<'a> Specializer<'a> {
                 self.check_construct_or_call_bound(expr, env, return_ty, tp, loop_depth)?;
             }
             ExprKind::If { .. } | ExprKind::Block(_) | ExprKind::Match { .. } => {
-                self.check_branch_expr_bound(expr, env, return_ty, tp, loop_depth, ctx)?;
+                self.check_branch_pos(
+                    expr,
+                    PosSpec::from_context(ctx, expr.location),
+                    env,
+                    return_ty,
+                    tp,
+                    loop_depth,
+                )?;
+                return Ok(());
             }
         }
-        self.check_result_exit_bound(expr, ctx, env, return_ty, tp)
+        self.check_result_exit_bound(expr, ctx, env, return_ty, tp)?;
+        self.check_result_return_operand_bound(expr, ctx, env, return_ty, tp)
     }
 
     fn check_unary_bound(
@@ -328,200 +379,6 @@ impl<'a> Specializer<'a> {
             .map(|pty| htype_to_type(pty, Location::start()))
     }
 
-    fn check_branch_expr_bound(
-        &self,
-        expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        loop_depth: usize,
-        ctx: Context,
-    ) -> Result<(), Diagnostic> {
-        match &expr.kind {
-            ExprKind::If { .. } => {
-                self.check_if_expr_bound(expr, env, return_ty, tp, loop_depth, ctx)
-            }
-            ExprKind::Block(b) => {
-                let mode = if is_statement_like_ctx(ctx) {
-                    BlockTail::Discard
-                } else {
-                    BlockTail::Value(block_value_tail_context(ctx))
-                };
-                self.check_body_bound(b, env, return_ty, tp, mode, loop_depth)
-            }
-            ExprKind::Match { .. } => {
-                self.check_match_expr_bound(expr, env, return_ty, tp, loop_depth, ctx)
-            }
-            _ => Ok(()),
-        }
-    }
-
-    fn check_if_expr_bound(
-        &self,
-        expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        loop_depth: usize,
-        ctx: Context,
-    ) -> Result<(), Diagnostic> {
-        let ExprKind::If {
-            branches,
-            else_block,
-        } = &expr.kind
-        else {
-            return Ok(());
-        };
-        let statement_like = is_statement_like_ctx(ctx);
-        for (cond, _) in branches {
-            self.check_cond_bound(cond, env, return_ty, tp, "if", loop_depth)?;
-        }
-        let mut branch_ty = if statement_like {
-            None
-        } else {
-            initial_branch_ty(ctx)
-        };
-        for (_, body) in branches {
-            let pos = IfBodyPos {
-                branch_ty,
-                origin: ctx,
-                statement_like,
-            };
-            self.check_if_body_bound(body, pos, env, return_ty, tp, loop_depth)?;
-            if !statement_like && branch_ty.is_none() && block_completes(body) {
-                branch_ty = self.block_tail_htype(body, env, return_ty, tp);
-            }
-        }
-        if let Some(eb) = else_block {
-            let pos = IfBodyPos {
-                branch_ty,
-                origin: ctx,
-                statement_like,
-            };
-            self.check_if_body_bound(eb, pos, env, return_ty, tp, loop_depth)?;
-        }
-        let mut tys = Vec::new();
-        for (_, body) in branches {
-            self.push_completing_tail_type(body, env, return_ty, tp, &mut tys);
-        }
-        if let Some(eb) = else_block {
-            self.push_completing_tail_type(eb, env, return_ty, tp, &mut tys);
-        }
-        check_types_agree_on_param(&tys, tp)
-    }
-
-    fn check_if_body_bound(
-        &self,
-        body: &ast::Block,
-        pos: IfBodyPos,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        loop_depth: usize,
-    ) -> Result<(), Diagnostic> {
-        let mode = if pos.statement_like || !block_completes(body) {
-            BlockTail::Discard
-        } else {
-            let tail_ctx = match pos.branch_ty {
-                Some(ht) if is_result_type(ht) => {
-                    if matches!(pos.origin, Context::Return(_) | Context::Tail(_)) {
-                        Context::Tail(ht)
-                    } else {
-                        Context::Expected(ht)
-                    }
-                }
-                Some(ht) => tail_pos_from_origin(pos.origin, ht),
-                None => Context::Value,
-            };
-            BlockTail::Value(tail_ctx)
-        };
-        self.check_body_bound(body, env, return_ty, tp, mode, loop_depth)
-    }
-
-    fn block_tail_htype(
-        &self,
-        body: &ast::Block,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-    ) -> Option<HType> {
-        let ty = self.block_tail_type(body, env, return_ty, tp)?;
-        if type_mentions_param(ty, tp) {
-            return None;
-        }
-        resolve_type_pos(ty, self.records, self.functions, Edition::M2, true).ok()
-    }
-
-    fn push_completing_tail_type(
-        &self,
-        b: &ast::Block,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        out: &mut Vec<(Type, Location)>,
-    ) {
-        if block_completes(b)
-            && let (Some(t), Some(vt)) = (&b.tail, self.block_tail_type(b, env, return_ty, tp))
-        {
-            out.push((vt, t.location));
-        }
-    }
-
-    fn check_match_expr_bound(
-        &self,
-        expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        loop_depth: usize,
-        ctx: Context,
-    ) -> Result<(), Diagnostic> {
-        let ExprKind::Match {
-            scrutinee,
-            arms,
-            kw_loc,
-            ..
-        } = &expr.kind
-        else {
-            return Ok(());
-        };
-        let sty = self.expr_type(scrutinee, env, return_ty, tp);
-        if sty.is_some_and(|t| matches!(t, Type::Record(name, _) if name == tp)) {
-            return Err(bound_body_op(kw_loc, "a `match` scrutinee of type `T`"));
-        }
-        self.check_expr_bound(
-            scrutinee,
-            env,
-            return_ty,
-            tp,
-            loop_depth,
-            Context::ConsumeResult,
-        )?;
-        self.check_template_match_patterns(scrutinee, sty, arms, kw_loc, tp)?;
-        let statement_like = is_statement_like_ctx(ctx);
-        let mut arm_ty = if statement_like {
-            None
-        } else {
-            initial_branch_ty(ctx)
-        };
-        let mut arm_types = Vec::new();
-        for arm in arms {
-            let binding = arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
-            let arm_env = env_with_arm_binding(env, binding);
-            let pos = IfBodyPos {
-                branch_ty: arm_ty,
-                origin: ctx,
-                statement_like,
-            };
-            self.check_if_body_bound(&arm.body, pos, &arm_env, return_ty, tp, loop_depth)?;
-            if !statement_like && arm_ty.is_none() && block_completes(&arm.body) {
-                arm_ty = self.block_tail_htype(&arm.body, &arm_env, return_ty, tp);
-            }
-            self.push_completing_tail_type(&arm.body, &arm_env, return_ty, tp, &mut arm_types);
-        }
-        check_types_agree_on_param(&arm_types, tp)
-    }
-
     fn check_construct_or_call_bound(
         &self,
         expr: &Expr,
@@ -624,23 +481,5 @@ impl<'a> Specializer<'a> {
             return Context::ConsumeResult;
         }
         self.expected_pos_context(param.ty, outer_tp, false)
-    }
-}
-
-fn initial_branch_ty(ctx: Context) -> Option<HType> {
-    required_type(ctx)
-}
-
-fn tail_pos_from_origin(origin: Context, expected: HType) -> Context {
-    match origin {
-        Context::Return(_) | Context::Tail(_) => Context::Tail(expected),
-        _ => Context::Expected(expected),
-    }
-}
-
-fn block_value_tail_context(ctx: Context) -> Context {
-    match required_type(ctx) {
-        Some(ht) => tail_pos_from_origin(ctx, ht),
-        None => Context::Value,
     }
 }

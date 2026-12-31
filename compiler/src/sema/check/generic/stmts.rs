@@ -8,6 +8,7 @@ use super::super::diagnostic::{
     discarded_print_value, discarded_unit_value, discarded_value, is_parenthesised,
 };
 use super::super::result_diagnostic::result_discarded;
+use super::branch::is_branch_expr;
 use super::*;
 
 impl<'a> Specializer<'a> {
@@ -19,8 +20,16 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
-        self.check_expr_bound(expr, env, return_ty, tp, loop_depth, Context::Value)?;
-        self.check_discard_value_branches(expr, true, env, return_ty, tp, loop_depth)?;
+        if is_branch_expr(expr) {
+            let spec = super::branch::PosSpec {
+                ctx: Context::Value,
+                rmode: ResultUse::Discard,
+                outer_loc: expr.location,
+            };
+            self.check_branch_pos(expr, spec, env, return_ty, tp, loop_depth)?;
+        } else {
+            self.check_expr_bound(expr, env, return_ty, tp, loop_depth, Context::Value)?;
+        }
         let mut inner = expr;
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
@@ -54,11 +63,7 @@ impl<'a> Specializer<'a> {
             inner = next;
         }
         self.check_expr_bound(expr, env, return_ty, tp, loop_depth, Context::Discarded)?;
-        if matches!(
-            inner.kind,
-            ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_)
-        ) {
-            self.check_discard_value_branches(expr, false, env, return_ty, tp, loop_depth)?;
+        if is_branch_expr(expr) {
             return Ok(());
         }
         if matches!(inner.kind, ExprKind::Print { .. }) {

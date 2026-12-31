@@ -179,12 +179,7 @@ impl<'a> Specializer<'a> {
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
         }
-        if let ExprKind::Call { name, .. } = &inner.kind
-            && !self.templates.contains_key(name.as_str())
-            && self.program.functions.iter().any(|f| {
-                f.type_param.is_none() && f.name == name.as_str() && f.return_type.is_none()
-            })
-        {
+        if self.expr_mentions_unit_call(inner) {
             return Some(HType::Unit);
         }
         if self.expr_mentions_tp(operand, env, return_ty, tp) {
@@ -217,5 +212,43 @@ impl<'a> Specializer<'a> {
         self.expr_type(expr, env, return_ty, tp).and_then(|t| {
             resolve_type_pos(t, self.records, self.functions, Edition::M2, false).ok()
         }) == Some(HType::Unit)
+    }
+
+    pub(super) fn check_let_annot_unit_init(
+        &self,
+        init: &Expr,
+        want: Type,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        if type_mentions_param(want, tp) {
+            return Ok(());
+        }
+        let mut inner = init;
+        while let ExprKind::Paren(next) = &inner.kind {
+            inner = next;
+        }
+        if matches!(
+            inner.kind,
+            ExprKind::If { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::Block(_)
+                | ExprKind::Print { .. }
+        ) || !self.expr_mentions_unit_call(inner)
+        {
+            return Ok(());
+        }
+        if let Ok(ht) = resolve_type_pos(want, self.records, self.functions, Edition::M2, false)
+            && ht != HType::Unit
+            && !is_result_type(ht)
+        {
+            return Err(super::super::diagnostic::unit_where_value_parenthesised(
+                init.location,
+                Context::ExpectedInit(ht),
+                init,
+            ));
+        }
+        Ok(())
     }
 }

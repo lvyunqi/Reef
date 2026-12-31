@@ -314,7 +314,7 @@ fn check_result_exit(
 /// forwarders (parentheses, value-block tails and continuing `if`/`match`
 /// branch tails).
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum ResultUse {
+pub(super) enum ResultUse {
     /// Stored in a `let`, parameter, field, payload or operator operand.
     Store,
     /// Forwarded as the value of a `Result`-returning `return` or tail.

@@ -23,18 +23,12 @@ enum ExitMode {
     Discard,
 }
 
-fn exit_mode_for_context(ctx: Context) -> ExitMode {
-    match ctx {
-        Context::Return(ty) | Context::Tail(ty) => {
-            if is_result_type(ty) {
-                ExitMode::Forward
-            } else {
-                ExitMode::Discard
-            }
-        }
-        Context::Discarded => ExitMode::Discard,
-        Context::ConsumeResult | Context::PropagateResult => ExitMode::Consume,
-        _ => ExitMode::Store,
+fn exit_mode_for_rmode(rmode: ResultUse) -> ExitMode {
+    match rmode {
+        ResultUse::Forward => ExitMode::Forward,
+        ResultUse::Consume => ExitMode::Consume,
+        ResultUse::Discard => ExitMode::Discard,
+        ResultUse::Store => ExitMode::Store,
     }
 }
 
@@ -87,8 +81,8 @@ impl<'a> Specializer<'a> {
 
     /// Checks a non-branch expression whose concrete type is `Result<T, E>`
     /// against the surrounding position's `Result` consumption mode:
-    /// `Store` rejects with `E1130`, `Discard` with `E1131`. `Context::Value`
-    /// positions are left to the specific position helpers (`print` args,
+    /// `Store` rejects with `E1130`, `Discard` with `E1131` (following the outer
+    /// `ResultUse`). Untyped `Context::Value` positions are left to position helpers (`print` args,
     /// discard statements, branch tails) so each position's exact code is
     /// preserved.
     pub(super) fn check_result_exit_bound(
@@ -99,7 +93,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
-        if ctx == Context::Value {
+        if ctx == Context::Value && self.expr_rmode.get() == ResultUse::Store {
             return Ok(());
         }
         if matches!(
@@ -126,7 +120,7 @@ impl<'a> Specializer<'a> {
         if !is_result_type(ht) {
             return Ok(());
         }
-        match exit_mode_for_context(ctx) {
+        match exit_mode_for_rmode(self.expr_rmode.get()) {
             ExitMode::Store => Err(result_stored(&expr.location, ht.name())),
             ExitMode::Discard => Err(result_discarded(&expr.location, ht.name())),
             ExitMode::Forward | ExitMode::Consume => Ok(()),
@@ -135,6 +129,44 @@ impl<'a> Specializer<'a> {
 
     /// Checks `print` arguments for a `Result` value (`E1131`, matching the
     /// ordinary `print_arguments` check before its `Result` type check).
+    pub(super) fn check_result_return_operand_bound(
+        &self,
+        expr: &Expr,
+        ctx: Context,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Result<(), Diagnostic> {
+        let (Context::Return(exp) | Context::Tail(exp)) = ctx else {
+            return Ok(());
+        };
+        if !is_result_type(exp) {
+            return Ok(());
+        }
+        if matches!(
+            expr.kind,
+            ExprKind::If { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::Block(_)
+                | ExprKind::Paren(_)
+                | ExprKind::Propagate { .. }
+                | ExprKind::Case { .. }
+                | ExprKind::Print { .. }
+        ) {
+            return Ok(());
+        }
+        if self.mentions(expr, env, return_ty, tp) {
+            return Ok(());
+        }
+        if let Some(vht) = self.tail_concrete_htype(expr, env, return_ty, tp)
+            && !is_result_type(vht)
+            && vht != HType::Unit
+        {
+            return Err(type_mismatch(expr.location, exp, vht));
+        }
+        Ok(())
+    }
+
     pub(super) fn check_print_result_arg(
         &self,
         arg: &Expr,
