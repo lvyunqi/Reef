@@ -181,8 +181,14 @@ impl<'a> Specializer<'a> {
         }
         if matches!(
             inner.kind,
-            ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_)
+            ExprKind::If { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::Block(_)
+                | ExprKind::Case { .. }
         ) {
+            // Mirrors `probe_type`, which returns `None` for case constructors
+            // and branch expressions: `Result::Ok`/`Err` then report `E1135`
+            // (unresolved constructor context) before `Result` type rules.
             return Ok(());
         }
         if let Some(ty) = self.expr_type(inner, env, return_ty, tp)
