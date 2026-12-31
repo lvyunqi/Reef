@@ -7,9 +7,10 @@
 //! site bound rules and the expression walker evolve separately.
 
 use super::super::diagnostic::is_parenthesised;
+use super::super::diagnostic::string_outside_print;
 use super::super::flow::block_completes;
 use super::super::operand_context::required_type;
-use super::bound::bound_concrete_mismatch;
+use super::bound::{bound_body_op, bound_concrete_mismatch, check_types_agree_on_param};
 use super::*;
 
 #[derive(Clone, Copy)]

@@ -36,7 +36,7 @@ pub(super) fn bound_concrete_mismatch(
 
 impl<'a> Specializer<'a> {
     /// Definition-site validation of a call to another generic template.
-    fn check_template_call_bound(
+    pub(super) fn check_template_call_bound(
         &self,
         expr: &Expr,
         env: &Env,
@@ -269,7 +269,7 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    fn check_cond_bound(
+    pub(super) fn check_cond_bound(
         &self,
         cond: &Expr,
         env: &Env,
@@ -440,7 +440,7 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    fn expected_pos_context(&self, ty: Type, tp: &str, return_pos: bool) -> Context {
+    pub(super) fn expected_pos_context(&self, ty: Type, tp: &str, return_pos: bool) -> Context {
         if type_mentions_param(ty, tp) {
             return Context::ConsumeResult;
         }
