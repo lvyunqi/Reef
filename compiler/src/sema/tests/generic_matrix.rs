@@ -714,7 +714,7 @@ fn nested_return_in_symbolic_return_templates_accepts_valid_values() {
         "    return t;\n",
         "}\n",
         "fn main() {\n",
-        "    match ok_opt(1, true) { Option::Some(_) => { print(1); }, Option::None => { print(2); } }\n",
+        "    match ok_opt(1, true) { Option::Some(v) => { print(v); }, Option::None => { print(2); } }\n",
         "    match ok_opt(true, false) { Option::Some(v) => { print(v); }, Option::None => { print(0); } }\n",
         "    print(ok_t(42));\n",
         "    print(ok_bare_after_never(true, false));\n",
