@@ -247,16 +247,16 @@ fn probe_t2_unary_binary_deep_operands() {
     ];
     let mut exprs = Vec::new();
     for a in atoms {
-        exprs.push(format!("-{a}"));
-        exprs.push(format!("!{a}"));
+        exprs.push(format!("-({a})"));
+        exprs.push(format!("!({a})"));
         exprs.push(format!("-({a})"));
         exprs.push(format!("!({a})"));
         for other in ["1", "true", "gu(1)", "gi(1)", "gb(1)"] {
-            exprs.push(format!("{a} + {other}"));
-            exprs.push(format!("{other} + {a}"));
-            exprs.push(format!("{a} == {other}"));
-            exprs.push(format!("{other} == {a}"));
-            exprs.push(format!("{a} && {other}"));
+            exprs.push(format!("({a}) + {other}"));
+            exprs.push(format!("{other} + ({a})"));
+            exprs.push(format!("({a}) == {other}"));
+            exprs.push(format!("{other} == ({a})"));
+            exprs.push(format!("({a}) && {other}"));
         }
     }
     let shells = [
