@@ -314,7 +314,7 @@ pub(crate) fn check_interpreter_segment(
 /// that prevented the read (including a short file). Interrupted reads are
 /// retried.
 pub(crate) fn read_at(file: &mut fs::File, offset: u64, len: usize) -> std::io::Result<Vec<u8>> {
-    use std::io::{Seek, SeekFrom};
+    use std::io::{Read, Seek, SeekFrom};
     file.seek(SeekFrom::Start(offset))?;
     let mut buffer = vec![0u8; len];
     let mut filled = 0;
