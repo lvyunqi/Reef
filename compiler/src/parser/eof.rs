@@ -239,7 +239,8 @@ impl Parser<'_> {
             && !illegal_main
             && main_ok
             && !what.alternative
-            && named_is_innermost;
+            && named_is_innermost
+            && !self.unsafe_semicolon_after_value_block(open);
         let mut repair = AppendRepair::start(what, trusted);
         let parts = self.eof_closing_parts(owed, tail, illegal_main, &mut repair);
         let mut help = format!("{ordinary_suffix} at the end of the file");
@@ -253,6 +254,26 @@ impl Parser<'_> {
         }
         help.push('.');
         (help, repair.finish())
+    }
+
+    /// Under M2 a block-like `if`, `match` or `{ ... }` takes no trailing
+    /// semicolon (RFC 0007 REQ-001). When a statement's `;` is still open
+    /// below an open `{` block inside the expression (for example
+    /// `let x = if true {`), appending `};` closes the block into a value
+    /// position that requires an `else` and also appends an illegal `;`
+    /// after the block expression. Such completions stay prose-only.
+    fn unsafe_semicolon_after_value_block(&self, open: &[Closer]) -> bool {
+        if self.edition != Edition::M2 {
+            return false;
+        }
+        let Some(last_brace) = open.iter().rposition(|c| *c == Closer::Brace) else {
+            return false;
+        };
+        // A `;` owed below the innermost open `{` belongs to an outer
+        // `let`/assignment whose initializer is the block-like expression.
+        open[..last_brace]
+            .iter()
+            .any(|c| matches!(c, Closer::Semicolon | Closer::Stmt))
     }
 
     /// The closers still owed after the named closer and the accounted
