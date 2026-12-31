@@ -591,5 +591,5 @@ fn nested_loops_short_circuit_and_discard_compose_natively() {
     // adding (j+i) for j=1,2,3,5 gives 15 + 19 + 23 = 57 before i==3 breaks.
     // For outer(4, false): probe(j, false) skips even j (2,4) so j=4 continues
     // to j=5 which is odd and also added: j=1,3,5 gives 14 + 18 + 22 = 54.
-    assert_eq!(generic_run.out(), "57\n54\n");
+    assert_eq!(g_run.out(), "57\n54\n");
 }
