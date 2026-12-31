@@ -78,7 +78,13 @@ fn fmt_diag(src: &str, d: Option<&Diagnostic>) -> String {
 
 type Buckets = Vec<(String, usize, Vec<String>)>;
 
-fn run_multi(label: &str, exprs: &[String], shells: &[&str], rets: &[&str], buckets: &mut Buckets) {
+fn run_multi(
+    _label: &str,
+    exprs: &[String],
+    shells: &[&str],
+    rets: &[&str],
+    buckets: &mut Buckets,
+) {
     for ret in rets {
         let retsig = if ret.is_empty() {
             String::new()
