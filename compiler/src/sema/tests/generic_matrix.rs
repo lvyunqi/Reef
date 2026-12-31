@@ -797,15 +797,20 @@ fn bridge_discard_and_let_help_do_not_use_placeholder_int_return_type() {
     // `one();` is an implicit-discard call statement in a `-> T` template: the
     // PlainBridge checks it via `Checker::discarded`, where placeholder `Int`
     // used to equal `found == Int` and inject a bogus `return it` suggestion.
-    for body in ["one(); t"] {
+    for ret_ty in ["T", "Option<T>"] {
         let src = format!(
-            "fn one() -> Int {{ 1 }}\nfn bad<T: Copy>(t: T) -> T {{\n    {body}\n}}\nfn main() {{}}"
+            "fn one() -> Int {{ 1 }}\nfn bad<T: Copy>(t: T) -> {ret_ty} {{\n    one();\n    t\n}}\nfn main() {{}}"
         );
+        let src = if ret_ty == "T" {
+            src
+        } else {
+            src.replace("    t\n", "    Option::None\n")
+        };
         let d = err_m2(&src);
-        assert_eq!(d.code, codes::E1112, "body={body}: {d:?}");
+        assert_eq!(d.code, codes::E1112, "ret_ty={ret_ty}: {d:?}");
         assert!(
             !d.help.contains("return it"),
-            "-> T template discard of `1` must not suggest returning a concrete Int: {}",
+            "-> {ret_ty} template discard of `one()` must not suggest returning a concrete Int: {}",
             d.help
         );
         assert!(d.help.contains("discard expr;"), "{}", d.help);
