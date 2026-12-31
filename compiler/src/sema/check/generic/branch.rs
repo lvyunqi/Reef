@@ -53,8 +53,12 @@ impl PosSpec {
     }
 
     fn untyped_tail(self) -> Self {
+        let ctx = match self.ctx {
+            Context::SymbolicParam(rmode) => Context::SymbolicParam(rmode),
+            _ => untyped_forward_context(self.rmode),
+        };
         Self {
-            ctx: untyped_forward_context(self.rmode),
+            ctx,
             rmode: self.rmode,
             outer_loc: self.outer_loc,
         }

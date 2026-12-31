@@ -34,8 +34,8 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
             codes::E1106,
         ),
         (
-            "fn plain() { let x = 1; x = true; }",
-            "fn gen<T: Copy>(t: T) { let x = 1; x = true; }",
+            "fn plain() { let mut x = 1; x = true; }",
+            "fn gen<T: Copy>(t: T) { let mut x = 1; x = true; }",
             codes::E1101,
         ),
         (
