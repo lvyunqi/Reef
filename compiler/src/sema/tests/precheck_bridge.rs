@@ -361,3 +361,91 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
         mismatches.join("\n")
     );
 }
+
+#[test]
+fn symbolic_positions_reject_concrete_non_t_errors_matching_int_instantiation() {
+    let prelude = r#"record Point { x: Int, y: Int }
+variant ParseError { InvalidDigit }
+fn u() {}
+fn take_int(v: Int) -> Int { v }
+"#;
+    // Expressions that do not reference `t` and whose outer type is not an
+    // `Option` whose element type could absorb `T` (`Option::None` and
+    // `Option::Some` are tested separately below).
+    let exprs = [
+        "u()",
+        "(u())",
+        "print(1)",
+        "(print(1))",
+        "1 + true",
+        "take_int(true)",
+        "u() + 1",
+        "-true",
+        "1?",
+        "Option::Some(u())",
+        "Option::Some(print(1))",
+        "Point(x: u(), y: 0)",
+        "Point(u(), y: 0)",
+        "{ print(1) }",
+        "{ u() }",
+        "{ let a = 1; }",
+    ];
+    // Positions whose expected type mentions symbolic `T`:
+    // body templates, and whether `T` at that position instantiates to `Int`
+    // or `Option<Int>`.
+    let positions = [
+        ("tail_T", "T", "{E}", "1"),
+        ("ret_T", "T", "return {E}; t", "1"),
+        ("let_T_unannot", "Int", "let v: T = {E}; t", "1"),
+        ("let_optT_annot", "Int", "let v: Option<T> = {E}; t", "1"),
+        ("tail_OptT", "Option<T>", "{E}", "1"),
+        ("ret_OptT", "Option<T>", "return {E}; Option::Some(t)", "1"),
+        ("assign_T", "Int", "let mut v: T = t; v = {E}; t", "1"),
+    ];
+    let mut mismatches: Vec<String> = Vec::new();
+    let mut total = 0usize;
+    for (pos_name, ret_ty, body_tpl, arg) in positions {
+        for e in exprs {
+            let body = body_tpl.replace("{E}", e);
+            // Instantiated control: T substituted with Int (for positions where
+            // Option<T> expects Option<Int>, pass Option<Int> init via call arg t: Int
+            // still keeps let v: Option<T> = let v: Option<Int>!).
+            let plain_src =
+                format!("{prelude}fn inst(t: Int) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n");
+            let gen_src = format!(
+                "{prelude}fn gen<T: Copy>(t: T) -> {ret_ty} {{ {body} }}\nfn main() {{ print(gen({arg})); }}\n"
+            );
+            let gen_uncalled = format!(
+                "{prelude}fn gen<T: Copy>(t: T) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n"
+            );
+            total += 1;
+            let dp = checked(&plain_src).err();
+            let dg_inst = checked(&gen_src).err();
+            let dg_pre = checked(&gen_uncalled).err();
+
+            // Post-expansion ordinary checker result (dg_inst) must be Err
+            // whenever dp is Err: expansion replaces T with Int verbatim.
+            let inst_code = dg_inst.as_ref().map(|d| d.code);
+            let plain_code = dp.as_ref().map(|d| d.code);
+            if inst_code != plain_code {
+                mismatches.push(format!(
+                    "SANITY inst vs plain differs {pos_name} {e}: inst={inst_code:?} plain={plain_code:?}"
+                ));
+                continue;
+            }
+            let pre_code = dg_pre.as_ref().map(|d| d.code);
+            if pre_code != plain_code && mismatches.len() < 400 {
+                mismatches.push(format!(
+                    "PRE {pos_name} | {e}: inst(plain)={plain_code:?} {:?} vs pre={pre_code:?} {:?}",
+                    dp.as_ref().map(|d| &d.message),
+                    dg_pre.as_ref().map(|d| &d.message),
+                ));
+            }
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "SYMBOLIC MATRIX mismatches of {total}:\n{}",
+        mismatches.join("\n")
+    );
+}
