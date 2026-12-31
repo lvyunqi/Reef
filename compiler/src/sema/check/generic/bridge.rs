@@ -314,7 +314,7 @@ impl<'a> Specializer<'a> {
                     Self::expr_uses_return_or_propagate(c)
                         || Self::block_uses_return_or_propagate(b)
                 }) || else_block
-                    .as_deref()
+                    .as_ref()
                     .is_some_and(Self::block_uses_return_or_propagate)
             }
             Stmt::While { cond, body } => {

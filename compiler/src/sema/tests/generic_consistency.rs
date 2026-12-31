@@ -251,9 +251,7 @@ fn cached_plain_bridge_scopes_reset_between_statements() {
 
 #[test]
 fn large_generic_template_reuses_one_plain_bridge_without_rescanning() {
-    use crate::sema::check::checker::plain_bridge::{
-        plain_bridge_constructions, reset_plain_bridge_constructions,
-    };
+    use super::check::{plain_bridge_constructions, reset_plain_bridge_constructions};
     // 1,000 non-T `let` bindings in one template all delegate to `PlainBridge`.
     // With one cached bridge per template they must reuse a single `PlainBridge`
     // instance (constant construction count, no per-statement `body_summary`).
