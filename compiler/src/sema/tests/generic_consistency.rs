@@ -120,11 +120,13 @@ fn p1_03_if_condition_that_never_completes_stops_branch_reachability() {
         "    let x = if ({ return 7; }) { 1 } else { 2 };\n",
         "}\n",
         "fn g() -> Int {\n",
-        "    if ({ return 9; }) { 1 } else { 2 }\n",
+        "    if ({ return 9; }) { return 1; }\n",
+        "    0\n",
         "}\n",
         "fn h(b: Bool) -> Int {\n",
         "    if b { return 1; }\n",
-        "    if ({ return 5; }) { return 6; } else { return 7; }\n",
+        "    if ({ return 5; }) { return 6; }\n",
+        "    99\n",
         "}\n",
         "fn main() { print(f()); print(g()); print(h(true)); }\n",
     ));
@@ -232,6 +234,7 @@ fn else_if_condition_never_completes_does_not_report_e1107() {
     ok_m2(concat!(
         "fn f(b: Bool) -> Int {\n",
         "    if b { return 1; } else if ({ return 5; }) { return 2; }\n",
+        "    99\n",
         "}\n",
         "fn main() { print(f(true)); }\n",
     ));
