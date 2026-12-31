@@ -1,6 +1,14 @@
-//! Differential matrix for `match` expressions and `return`/tail positions
-//! when the expression is not delegated to `PlainBridge` (for example the
-//! scrutinee or an arm body calls a generic template or mixes symbolic `T`).
+//! Differential tests for `match` expressions and `return`/`tail` positions
+//! in template precheck when the surrounding expression cannot be delegated
+//! to `PlainBridge` (for example the scrutinee or an arm body calls a generic
+//! template or mixes symbolic `T` and concrete branches).
+//!
+//! Locks parity with `Checker::check_match`, `Checker::return_value` and
+//! `Checker::expected_tail`: notably `return expr;` in a unit-returning
+//! template checks `expr` in `Context::Return(())` (a value position, not a
+//! statement-like position), so a value-producing branch of type `Int` or
+//! `Bool` reports `E1101` (`type_mismatch_in_unit_return`) at the operand
+//! start just like the ordinary checker.
 
 use crate::diag::Diagnostic;
 use crate::edition::Edition;
@@ -138,7 +146,7 @@ fn summarize(label: &str, bad: Vec<String>) -> String {
 }
 
 #[test]
-fn probe_match_unbridged_matrix() {
+fn match_unbridged_matrix_matches_plain() {
     let scrutinees = [
         "go(1)",
         "opt_int(true)",
@@ -221,7 +229,7 @@ fn probe_match_unbridged_matrix() {
 }
 
 #[test]
-fn probe_return_tail_nonbridged_clean() {
+fn return_tail_unbridged_matrix_matches_plain() {
     let exprs = [
         "gi(1)",
         "gb(1)",
@@ -275,6 +283,15 @@ fn probe_return_tail_nonbridged_clean() {
                     &format!("fn probe(flag: Bool){ret_sig}"),
                     &format!("fn probe<T: Copy>(t: T, flag: Bool){ret_sig}"),
                     &body,
+                ));
+                pairs.push(mk_pair(
+                    &format!("fn probe(flag: Bool){ret_sig}"),
+                    &format!("fn probe<T: Copy>(t: T, flag: Bool){ret_sig}"),
+                    &(if is_ret {
+                        format!("return ({e});\n{tail_fallback}")
+                    } else {
+                        format!("({e})")
+                    }),
                 ));
             }
         }
