@@ -25,25 +25,15 @@ fn ok_m2(source: &str) {
 
 #[test]
 fn arity_error_precedes_argument_inner_errors_like_plain_checker() {
-    // Callee arity (`E1103`) is checked before argument subexpressions in
-    // `Checker::check_call`; precheck must follow the same order for plain
-    // functions and generic templates, including parenthesised calls.
-    let cases = [
-        ("fn id(v: Int) -> Int { v }", "id(true, missing)", true),
-        (
-            "fn id<T: Copy>(v: T) -> T { v }",
-            "id(true, missing)",
-            false,
-        ),
-        (
-            "fn id<T: Copy>(v: T) -> T { v }",
-            "(id(true, missing))",
-            false,
-        ),
-        ("fn id<T: Copy>(v: T) -> Int { 0 }", "id(missing)", true),
-        ("fn id(v: Int) -> Int { v }", "(id(true, missing))", true),
+    // Ordinary functions are checked by `Checker::check_call` (callee arity
+    // before argument subexpressions). Template precheck must apply the same
+    // callee-arity-first rule when a template calls a plain function.
+    let plain_cases = [
+        ("fn id(v: Int) -> Int { v }", "id(true, missing)"),
+        ("fn id(v: Int) -> Int { v }", "(id(true, missing))"),
+        ("fn id(a: Int, b: Bool) -> Int { a }", "id(missing)"),
     ];
-    for (callee_decl, call_bad, concrete_return) in cases {
+    for (callee_decl, call_bad) in plain_cases {
         let p_src = format!(
             "{callee_decl}\nfn plain() -> Int {{ let bad: Int = {call_bad}; bad }}\nfn main() {{}}"
         );
@@ -55,24 +45,40 @@ fn arity_error_precedes_argument_inner_errors_like_plain_checker() {
         assert_eq!(dp.code, codes::E1103, "p_src: {dp:?}");
         assert_eq!(dg.code, codes::E1103, "g_src ({call_bad}): {dg:?}");
         assert_eq!(dg.message, dp.message, "call_bad={call_bad}");
-        if concrete_return {
-            assert_eq!(
-                dg.help, dp.help,
-                "call_bad={call_bad}: concrete-return template E1103 help must match plain help"
-            );
-        } else {
+        assert_eq!(
+            dg.help, dp.help,
+            "call_bad={call_bad}: template calling plain fn E1103 help must match plain help"
+        );
+    }
+
+    // Generic template callees checked inside template definitions also report
+    // arity before argument subexpressions (`id(true, missing)` has 2 args
+    // for 1 param, and `missing` must never turn it into `E1138` or `E1001`).
+    let t_cases = [
+        ("fn id<T: Copy>(v: T) -> T { v }", "id(true, missing)"),
+        ("fn id<T: Copy>(v: T) -> T { v }", "(id(true, missing))"),
+        (
+            "fn id<T: Copy>(v: T) -> T { v }",
+            "id(missing_name_extra, 2)",
+        ),
+    ];
+    for (callee_decl, call_bad) in t_cases {
+        let g_src = format!(
+            "{callee_decl}\nfn gen<T: Copy>(t: T) -> T {{\n    let bad = {call_bad};\n    t\n}}\nfn main() {{}}"
+        );
+        let dg = err_m2(&g_src);
+        assert_eq!(dg.code, codes::E1103, "call_bad={call_bad}: {dg:?}");
+        assert!(
+            !dg.help.contains("returns no value") && !dg.help.contains("returns `Int`"),
+            "`-> T` template E1103 must not fake Int or Unit return: {}",
+            dg.help
+        );
+        if call_bad.starts_with('(') {
             assert!(
-                !dg.help.contains("returns no value") && !dg.help.contains("returns `Int`"),
-                "`-> T` template E1103 must not fake Int or Unit return: {}",
+                dg.help.contains("remove the parentheses around the call"),
+                "parenthesised call help must mention removing parentheses: {}",
                 dg.help
             );
-            if call_bad.starts_with('(') {
-                assert!(
-                    dg.help.contains("remove the parentheses around the call"),
-                    "parenthesised call help must mention removing parentheses: {}",
-                    dg.help
-                );
-            }
         }
     }
 }
@@ -255,4 +261,43 @@ fn valid_nested_generic_calls_still_check_and_monomorphize() {
         "    print(outer(true));\n",
         "}\n"
     ));
+}
+
+#[test]
+fn undefined_argument_in_template_call_reports_e1001_not_cannot_infer() {
+    // `id(missing)` where `id<T: Copy>(x: T) -> T` cannot infer `T` from a type
+    // but MUST report `E1001` for the undefined name, never `E1138`.
+    let d = err_m2("fn id<T: Copy>(x: T) -> T { x }\nfn main() { print(id(missing_name)); }\n");
+    assert_eq!(d.code, codes::E1001, "{d:?}");
+    assert!(d.message.contains("missing_name"), "{d:?}");
+
+    // Inside an uncalled template, undefined variable in a concrete parameter
+    // position (`n: Int`) still names `Int` in its `let` hint from the position,
+    // while inside a `T` parameter position (`id(missing)`) it never claims
+    // the variable must be `Int` or `Bool`.
+    let concrete = err_m2(concat!(
+        "fn need(n: Int) -> Int { n }\n",
+        "fn bad<T: Copy>(t: T) -> Int {\n",
+        "    need(missing_int);\n",
+        "    0\n",
+        "}\n",
+        "fn main() {}"
+    ));
+    assert_eq!(concrete.code, codes::E1001, "{concrete:?}");
+    assert!(concrete.help.contains("`Int`"), "{concrete:?}");
+
+    let symbolic = err_m2(concat!(
+        "fn id<U: Copy>(v: U) -> U { v }\n",
+        "fn bad<T: Copy>(t: T) -> T {\n",
+        "    let r = id(missing_sym);\n",
+        "    t\n",
+        "}\n",
+        "fn main() {}"
+    ));
+    assert_eq!(symbolic.code, codes::E1001, "{symbolic:?}");
+    assert!(
+        !symbolic.help.contains("`Int`") && !symbolic.help.contains("`Bool`"),
+        "undefined variable passed to `T` parameter must not invent Int/Bool type: {}",
+        symbolic.help
+    );
 }

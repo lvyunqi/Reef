@@ -522,9 +522,17 @@ impl<'a> Specializer<'a> {
             .as_ref()
             .map(|t| t.name.as_str())
             .unwrap_or("");
+        let scan = UnknownScan::new(self.records, self.functions, self.templates);
         for (i, a) in args.iter().enumerate() {
             let pty = declared.params[i].ty;
             let param_ctx = self.call_arg_context(name, i, tp);
+            if let Some((uname, uloc)) = scan.find(a, env) {
+                let undef_ctx = match param_ctx {
+                    Context::SymbolicParam(_) => Context::Value,
+                    other => other,
+                };
+                return Err(undefined_variable(&uloc, &uname, undef_ctx));
+            }
             self.check_expr_bound(a, env, return_ty, tp, loop_depth, param_ctx)?;
             if self.mentions(a, env, return_ty, tp) {
                 if !type_mentions_param(pty, callee_tp) {
