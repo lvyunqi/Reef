@@ -43,6 +43,8 @@ mod rewrite;
 mod stmts;
 #[path = "generic/subst.rs"]
 mod subst;
+#[path = "generic/type_state.rs"]
+mod type_state;
 #[path = "generic/unify.rs"]
 mod unify;
 
@@ -60,9 +62,7 @@ use super::operand_context::{comparison_operand_context, operand_context, unary_
 use super::{Context, RecordTable, ResultUse, ast_type, is_result_type, resolve_type_pos};
 use env::{Env, ScopeFrame};
 use rewrite::reject_internal_instance_calls;
-use subst::{
-    htype_to_type, subst_let_types_in_block, subst_type, type_mentions_param, value_htype_to_ast,
-};
+use subst::{subst_let_types_in_block, subst_type, type_mentions_param, value_htype_to_ast};
 use unify::{
     cannot_infer, instance_limit, is_copy_substitution, non_copy_label, non_copy_substitution,
     param_result_type_location, same_type, type_param_disagree,
@@ -142,7 +142,7 @@ fn find_unknown_var(
 ) -> Option<(String, Location)> {
     match &expr.kind {
         ExprKind::Var { name, name_loc } => {
-            if Specializer::env_get(env, name).is_none()
+            if !Specializer::env_has(env, name)
                 && !known_fns.contains_key(name.as_str())
                 && records.get(name).is_none()
                 && records.variant(name).is_none()
@@ -297,8 +297,9 @@ fn arm_pattern_binding(
         return None;
     }
     let decl = variant.case(case)?;
-    decl.payload
-        .map(|pty| (bname.clone(), htype_to_type(pty, loc)))
+    let pty = decl.payload?;
+    let ty = value_htype_to_ast(pty, loc)?;
+    Some((bname.clone(), ty))
 }
 
 fn env_with_arm_binding(env: &Env, binding: Option<(String, Type)>) -> Env {
@@ -463,99 +464,18 @@ impl<'a> Specializer<'a> {
         Ok(idx)
     }
 
-    /// Infers the AST type of a pure value expression from `env` and known
-    /// callee/record declarations. Used only for `T` inference and `Copy`
-    /// bound checks; the real checker validates every expression later.
+    /// AST type of a pure value expression when known (`Concrete`/`Symbolic`), or
+    /// used only for `T` inference and `Copy` bound checks.
+    /// `None` for unit, never-completing or context-pending expressions.
+    /// Delegates to `expr_state` so no `Int` placeholder is ever substituted.
     fn expr_type(&self, expr: &Expr, env: &Env, return_ty: Option<Type>, tp: &str) -> Option<Type> {
-        match &expr.kind {
-            ExprKind::Int(_) => Some(Type::Int),
-            ExprKind::Bool(_) => Some(Type::Bool),
-            ExprKind::Str(_) => None,
-            ExprKind::Var { name, .. } => Self::env_get(env, name),
-            ExprKind::Paren(inner) => self.expr_type(inner, env, return_ty, tp),
-            ExprKind::Call { name, args, .. } => {
-                if let Some(&idx) = self.templates.get(name.as_str()) {
-                    return self.infer_template_return_type(idx, args, env, return_ty, tp);
-                }
-                self.return_type_of(name)
-            }
-            ExprKind::Construct { name, .. } => self
-                .records
-                .get(name)
-                .map(|r| Type::Record(r.name, expr.location)),
-            ExprKind::Field { base, name, .. } => {
-                let bty = self.expr_type(base, env, return_ty, tp)?;
-                let Type::Record(rname, _) = bty else {
-                    return None;
-                };
-                let r = self.records.get(rname)?;
-                let field = r.fields.iter().find(|f| f.name == name.as_str())?;
-                value_htype_to_ast(field.ty, expr.location)
-            }
-            ExprKind::Case {
-                qualifier,
-                case,
-                value,
-                ..
-            } => {
-                let q = qualifier.as_deref().unwrap_or("Option");
-                if q == "Option" {
-                    if case == "None" {
-                        return None;
-                    }
-                    let v = value.as_ref()?;
-                    let inner = self.expr_type(v, env, return_ty, tp)?;
-                    return Some(Type::Option(intern::intern_ast_type(inner), expr.location));
-                }
-                if q == "Result" {
-                    return return_ty.filter(|rt| matches!(rt, Type::Result(..)));
-                }
-                Some(Type::Record(intern::intern(q), expr.location))
-            }
-            ExprKind::Unary { op, .. } => {
-                value_htype_to_ast(HType::unary_result(*op), expr.location)
-            }
-            ExprKind::Binary { op, .. } => {
-                value_htype_to_ast(HType::binary_result(*op), expr.location)
-            }
-            ExprKind::Print { .. } => None,
-            ExprKind::Propagate { operand, .. } => {
-                let oty = self.expr_type(operand, env, return_ty, tp)?;
-                if let Type::Result(ok, _, _) = oty {
-                    Some(*ok)
-                } else {
-                    None
-                }
-            }
-            ExprKind::Block(block) => self.block_tail_type(block, env, return_ty, tp),
-            ExprKind::If {
-                branches,
-                else_block,
-            } => {
-                for (_, b) in branches {
-                    if let Some(t) = self.block_tail_type(b, env, return_ty, tp) {
-                        return Some(t);
-                    }
-                }
-                else_block
-                    .as_deref()
-                    .and_then(|b| self.block_tail_type(b, env, return_ty, tp))
-            }
-            ExprKind::Match {
-                scrutinee, arms, ..
-            } => {
-                let sty = self.expr_type(scrutinee, env, return_ty, tp);
-                arms.iter().find_map(|a| {
-                    let binding =
-                        arm_pattern_binding(&a.pattern, sty, self.records, self.functions);
-                    let arm_env = env_with_arm_binding(env, binding);
-                    self.block_tail_type(&a.body, &arm_env, return_ty, tp)
-                })
-            }
-        }
+        self.expr_state(expr, env, return_ty, tp).ast_type()
     }
 
-    /// Whether `expr` evaluates to unit (a call returning no value).
+    /// Whether `expr` is a bare unit value (a call returning no value or a
+    /// normally completing block without a tail expression). Never-completing
+    /// blocks are `Never`, not `Unit`; `print` is handled by `Print` position
+    /// rules (`E1105`/`E1111`) rather than the `Copy` substitution label.
     fn expr_is_unit(&self, expr: &Expr, _env: &Env, _return_ty: Option<Type>, _tp: &str) -> bool {
         match &expr.kind {
             ExprKind::Paren(inner) => self.expr_is_unit(inner, _env, _return_ty, _tp),
@@ -570,20 +490,6 @@ impl<'a> Specializer<'a> {
             ExprKind::Block(b) if b.tail.is_none() => super::block_completes(b),
             _ => false,
         }
-    }
-
-    pub(super) fn block_tail_type(
-        &self,
-        block: &ast::Block,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-    ) -> Option<Type> {
-        let local = self.env_for_block_statements(block, env, return_ty, tp);
-        block
-            .tail
-            .as_ref()
-            .and_then(|t| self.expr_type(t, &local, return_ty, tp))
     }
 
     pub(super) fn env_for_block_statements(
@@ -613,6 +519,49 @@ impl<'a> Specializer<'a> {
             }
         }
     }
+}
+
+fn validate_template_signatures(
+    program: &ast::Program,
+    records: &RecordTable,
+    names: &HashMap<String, usize>,
+    edition: Edition,
+) -> Result<(), Diagnostic> {
+    // Parameter and return type resolution over every signature: inside a
+    // generic template `T` resolves as a placeholder `Int` so concrete types
+    // such as `Bool` or `Point` are still validated at declaration time.
+    for function in &program.functions {
+        let tname = function
+            .type_param
+            .as_ref()
+            .map(|tp| tp.name.as_str())
+            .unwrap_or("");
+        for param in &function.params {
+            if let Some(rloc) = param_result_type_location(param.ty, tname) {
+                return Err(non_copy_label(&rloc, "Result"));
+            }
+            resolve_type_pos(
+                subst_type(param.ty, tname, Type::Int),
+                records,
+                names,
+                edition,
+                false,
+            )?;
+        }
+        if let Some(returns) = function.return_type {
+            if let Some(rloc) = param_result_type_location(returns, tname) {
+                return Err(non_copy_label(&rloc, "Result"));
+            }
+            resolve_type_pos(
+                subst_type(returns, tname, Type::Int),
+                records,
+                names,
+                edition,
+                true,
+            )?;
+        }
+    }
+    Ok(())
 }
 
 /// Runs declaration-phase checks on the original program (where `T` is
@@ -679,40 +628,7 @@ pub(super) fn expand_and_precheck(
             ));
         }
     }
-    // Parameter and return type resolution over every signature: inside a
-    // generic template `T` resolves as a placeholder `Int` so concrete types
-    // such as `Bool` or `Point` are still validated at declaration time.
-    for function in &program.functions {
-        let tname = function
-            .type_param
-            .as_ref()
-            .map(|tp| tp.name.as_str())
-            .unwrap_or("");
-        for param in &function.params {
-            if let Some(rloc) = param_result_type_location(param.ty, tname) {
-                return Err(non_copy_label(&rloc, "Result"));
-            }
-            resolve_type_pos(
-                subst_type(param.ty, tname, Type::Int),
-                &records,
-                &names,
-                edition,
-                false,
-            )?;
-        }
-        if let Some(returns) = function.return_type {
-            if let Some(rloc) = param_result_type_location(returns, tname) {
-                return Err(non_copy_label(&rloc, "Result"));
-            }
-            resolve_type_pos(
-                subst_type(returns, tname, Type::Int),
-                &records,
-                &names,
-                edition,
-                true,
-            )?;
-        }
-    }
+    validate_template_signatures(program, &records, &names, edition)?;
     reject_internal_instance_calls(program, &names)?;
     let mut s = Specializer::new(program, &records, &names);
     s.run()

@@ -136,27 +136,6 @@ pub(super) fn subst_let_types_in_block(block: &mut ast::Block, param: &str, repl
     }
 }
 
-pub(super) fn htype_to_type(ht: HType, loc: Location) -> Type {
-    match ht {
-        HType::Int => Type::Int,
-        HType::Bool => Type::Bool,
-        HType::Unit => Type::Int,
-        HType::Record(r) => Type::Record(r.name, loc),
-        HType::Variant(v) => {
-            if v.builtin && v.builtin_name == Some("Option") {
-                let inner = v
-                    .case("Some")
-                    .and_then(|c| c.payload)
-                    .map(|t| htype_to_type(t, loc))
-                    .unwrap_or(Type::Int);
-                Type::Option(intern::intern_ast_type(inner), loc)
-            } else {
-                Type::Record(v.name, loc)
-            }
-        }
-    }
-}
-
 /// Converts a concrete non-unit value `HType` to an AST `Type` for value-type
 /// reasoning. `HType::Unit`, `Result` and other non-value positions return
 /// `None` rather than substituting `Int`.

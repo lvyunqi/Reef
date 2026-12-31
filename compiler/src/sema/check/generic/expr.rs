@@ -11,6 +11,7 @@ use super::super::diagnostic::is_parenthesised;
 use super::super::diagnostic::string_outside_print;
 use super::bound::{bound_body_op, bound_concrete_mismatch};
 use super::branch::PosSpec;
+use super::subst::value_htype_to_ast;
 use super::*;
 
 #[derive(Clone, Copy)]
@@ -248,7 +249,7 @@ impl<'a> Specializer<'a> {
         if self.mentions(operand, env, return_ty, tp) {
             return Err(bound_body_op(q_loc, "postfix `?` on `T`"));
         }
-        self.check_propagate_htype(operand_ht, *q_loc, return_ty)
+        self.check_propagate_htype(operand_ht, *q_loc, return_ty, tp)
     }
 
     fn check_print_bound(
@@ -408,7 +409,7 @@ impl<'a> Specializer<'a> {
         let variant = self.records.variant(q)?;
         let decl = variant.case(case)?;
         decl.payload
-            .map(|pty| htype_to_type(pty, Location::start()))
+            .and_then(|pty| value_htype_to_ast(pty, Location::start()))
     }
 
     fn check_construct_or_call_bound(
@@ -442,8 +443,9 @@ impl<'a> Specializer<'a> {
                     {
                         // Field types never contain T; any T value here violates concrete layout.
                         let fty = rt.fields.iter().find(|field| field.name == f.name.as_str());
-                        if let Some(field) = fty {
-                            let fty = htype_to_type(field.ty, *name_loc);
+                        if let Some(field) = fty
+                            && let Some(fty) = value_htype_to_ast(field.ty, *name_loc)
+                        {
                             return Err(bound_concrete_mismatch(name_loc, fty, tp));
                         }
                     }

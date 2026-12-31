@@ -1,0 +1,294 @@
+//! Explicit value-type state for generic template precheck.
+//!
+//! Replaces the conflated `Option<Type>` + `Int` fallback encodings that
+//! previously mixed five distinct states:
+//!
+//! - [`TypeState::Concrete`]: a known concrete AST type independent of `T`.
+//! - [`TypeState::Symbolic`]: a type mentioning the template parameter `T`.
+//! - [`TypeState::Unit`]: unit value (a unit-returning call, `print` or a
+//!   normally completing block without a tail expression). Never spelled `Int`.
+//! - [`TypeState::Never`]: a value position that never completes normally
+//!   because the block itself always exits, or an `if`/`match` has no
+//!   normally completing branch — the exact positions where the ordinary
+//!   checker's `infer_block`/`infer_if`/`check_match` take their value-type
+//!   fallback from the enclosing context.
+//! - [`TypeState::Pending`]: a type not yet determined without context
+//!   (currently `Option::None`, whose element type comes from context).
+//!
+//! Mirrors `Checker::infer`: an expression such as `{ return 1; } + 2` whose
+//! outer syntax fixes an operator result type keeps its operator type, and
+//! `if { return 1; } { true } else { false }` keeps its completing branch
+//! type (`Bool`), exactly like `Checker`.
+
+use crate::ast::{self, Expr, ExprKind, Type};
+use crate::diag::Location;
+use crate::hir::HType;
+use crate::intern;
+
+use super::super::flow::block_completes;
+use super::subst::{type_mentions_param, value_htype_to_ast};
+use super::{Env, Specializer, arm_pattern_binding, env_with_arm_binding};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TypeState {
+    Concrete(Type),
+    Symbolic(Type),
+    Unit,
+    Never,
+    Pending,
+}
+
+impl TypeState {
+    pub(super) fn from_ast(ty: Type, tp: &str) -> Self {
+        if !tp.is_empty() && type_mentions_param(ty, tp) {
+            TypeState::Symbolic(ty)
+        } else {
+            TypeState::Concrete(ty)
+        }
+    }
+
+    /// AST `Type` for concrete or symbolic states; `None` for unit, never and
+    /// pending states (which have no written AST `Type` independent of context).
+    pub(super) fn ast_type(self) -> Option<Type> {
+        match self {
+            TypeState::Concrete(t) | TypeState::Symbolic(t) => Some(t),
+            TypeState::Unit | TypeState::Never | TypeState::Pending => None,
+        }
+    }
+}
+
+impl<'a> Specializer<'a> {
+    /// Classifies the value type state of `expr` without emitting diagnostics.
+    pub(super) fn expr_state(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> TypeState {
+        match &expr.kind {
+            ExprKind::Int(_) => TypeState::Concrete(Type::Int),
+            ExprKind::Bool(_) => TypeState::Concrete(Type::Bool),
+            ExprKind::Str(_) => TypeState::Pending,
+            ExprKind::Var { name, .. } => self.var_type_state(env, name, tp),
+            ExprKind::Paren(inner) => self.expr_state(inner, env, return_ty, tp),
+            ExprKind::Call { name, args, .. } => {
+                self.call_type_state(name, args, env, return_ty, tp)
+            }
+            ExprKind::Print { .. } => TypeState::Unit,
+            ExprKind::Construct { name, .. } => self.construct_type_state(name, expr.location),
+            ExprKind::Field { base, name, .. } => {
+                self.field_type_state(base, name, expr.location, env, return_ty, tp)
+            }
+            ExprKind::Case { .. } => self.case_type_state(expr, env, return_ty, tp),
+            ExprKind::Unary { op, .. } => {
+                self.value_htype_state(HType::unary_result(*op), expr.location)
+            }
+            ExprKind::Binary { op, .. } => {
+                self.value_htype_state(HType::binary_result(*op), expr.location)
+            }
+            ExprKind::Propagate { operand, .. } => {
+                self.propagate_type_state(operand, env, return_ty, tp)
+            }
+            ExprKind::Block(block) => self.block_value_state(block, env, return_ty, tp),
+            ExprKind::If {
+                branches,
+                else_block,
+            } => self.if_type_state(branches, else_block.as_deref(), env, return_ty, tp),
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => self.match_type_state(scrutinee, arms, env, return_ty, tp),
+        }
+    }
+
+    fn var_type_state(&self, env: &Env, name: &str, tp: &str) -> TypeState {
+        env.get(name)
+            .and_then(|b| b.ty)
+            .map(|t| TypeState::from_ast(t, tp))
+            .unwrap_or(TypeState::Pending)
+    }
+
+    fn construct_type_state(&self, name: &str, loc: Location) -> TypeState {
+        self.records
+            .get(name)
+            .map(|r| TypeState::Concrete(Type::Record(r.name, loc)))
+            .unwrap_or(TypeState::Pending)
+    }
+
+    fn field_type_state(
+        &self,
+        base: &Expr,
+        name: &str,
+        loc: Location,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> TypeState {
+        let Some(Type::Record(rname, _)) = self.expr_state(base, env, return_ty, tp).ast_type()
+        else {
+            return TypeState::Pending;
+        };
+        let Some(r) = self.records.get(rname) else {
+            return TypeState::Pending;
+        };
+        let Some(field) = r.fields.iter().find(|f| f.name == name) else {
+            return TypeState::Pending;
+        };
+        self.value_htype_state(field.ty, loc)
+    }
+
+    fn case_type_state(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> TypeState {
+        let ExprKind::Case {
+            qualifier,
+            case,
+            value,
+            ..
+        } = &expr.kind
+        else {
+            return TypeState::Pending;
+        };
+        let q = qualifier.as_deref().unwrap_or("Option");
+        if q == "Option" {
+            if case == "None" {
+                return TypeState::Pending;
+            }
+            let Some(v) = value.as_ref() else {
+                return TypeState::Pending;
+            };
+            return match self.expr_state(v, env, return_ty, tp) {
+                TypeState::Concrete(inner) => {
+                    TypeState::Concrete(Type::Option(intern::intern_ast_type(inner), expr.location))
+                }
+                TypeState::Symbolic(inner) => {
+                    TypeState::Symbolic(Type::Option(intern::intern_ast_type(inner), expr.location))
+                }
+                _ => TypeState::Pending,
+            };
+        }
+        if q == "Result" {
+            return return_ty
+                .filter(|rt| matches!(rt, Type::Result(..)))
+                .map(|t| TypeState::from_ast(t, tp))
+                .unwrap_or(TypeState::Pending);
+        }
+        TypeState::Concrete(Type::Record(intern::intern(q), expr.location))
+    }
+
+    fn propagate_type_state(
+        &self,
+        operand: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> TypeState {
+        match self.expr_state(operand, env, return_ty, tp) {
+            TypeState::Concrete(Type::Result(ok, _, _))
+            | TypeState::Symbolic(Type::Result(ok, _, _)) => TypeState::from_ast(*ok, tp),
+            _ => TypeState::Pending,
+        }
+    }
+
+    fn if_type_state(
+        &self,
+        branches: &[(Expr, ast::Block)],
+        else_block: Option<&ast::Block>,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> TypeState {
+        // Mirrors `Checker::infer_if`: only branches whose bodies complete
+        // normally join; the first completing branch fixes the type.
+        for (_, b) in branches {
+            if block_completes(b) {
+                return self.block_value_state(b, env, return_ty, tp);
+            }
+        }
+        if let Some(eb) = else_block
+            && block_completes(eb)
+        {
+            return self.block_value_state(eb, env, return_ty, tp);
+        }
+        TypeState::Never
+    }
+
+    fn match_type_state(
+        &self,
+        scrutinee: &Expr,
+        arms: &[ast::MatchArm],
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> TypeState {
+        // Mirrors `Checker::check_match`: only completing arm bodies join.
+        let sty = self.expr_state(scrutinee, env, return_ty, tp).ast_type();
+        for a in arms {
+            if !block_completes(&a.body) {
+                continue;
+            }
+            let binding = arm_pattern_binding(&a.pattern, sty, self.records, self.functions);
+            let arm_env = env_with_arm_binding(env, binding);
+            return self.block_value_state(&a.body, &arm_env, return_ty, tp);
+        }
+        TypeState::Never
+    }
+
+    fn call_type_state(
+        &self,
+        name: &str,
+        args: &[Expr],
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> TypeState {
+        if let Some(&idx) = self.templates.get(name) {
+            if self.program.functions[idx].return_type.is_none() {
+                return TypeState::Unit;
+            }
+            return self
+                .infer_template_return_type(idx, args, env, return_ty, tp)
+                .map(|t| TypeState::from_ast(t, tp))
+                .unwrap_or(TypeState::Pending);
+        }
+        if let Some(rt) = self.return_type_of(name) {
+            return TypeState::from_ast(rt, tp);
+        }
+        if self
+            .functions
+            .get(name)
+            .is_some_and(|&i| self.program.functions[i].return_type.is_none())
+        {
+            return TypeState::Unit;
+        }
+        TypeState::Pending
+    }
+
+    fn block_value_state(
+        &self,
+        block: &ast::Block,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> TypeState {
+        if !block_completes(block) {
+            return TypeState::Never;
+        }
+        let Some(tail) = &block.tail else {
+            return TypeState::Unit;
+        };
+        let local = self.env_for_block_statements(block, env, return_ty, tp);
+        self.expr_state(tail, &local, return_ty, tp)
+    }
+
+    fn value_htype_state(&self, ht: HType, loc: Location) -> TypeState {
+        match value_htype_to_ast(ht, loc) {
+            Some(ty) => TypeState::from_ast(ty, ""),
+            None => TypeState::Unit,
+        }
+    }
+}

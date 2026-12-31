@@ -13,6 +13,7 @@
 
 use super::super::operand_context::required_type;
 use super::super::sum_diagnostic::{case_payload_shape, unknown_case, unresolved_option_type};
+use super::subst::value_htype_to_ast;
 use super::*;
 
 fn ov_shape(records: &RecordTable) -> &'static crate::hir::VariantType {
@@ -183,7 +184,7 @@ impl<'a> Specializer<'a> {
         };
         let pty = decl_case
             .payload
-            .map(|pht| htype_to_type(pht, expr.location));
+            .and_then(|pht| value_htype_to_ast(pht, expr.location));
         let vctx = pty
             .map(|pt| self.expected_pos_context(pt, tp, false))
             .unwrap_or(Context::Value);

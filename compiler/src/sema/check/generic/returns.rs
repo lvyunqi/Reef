@@ -6,9 +6,9 @@
 //! leaving `T`-dependent value types to instantiation.
 
 use super::super::diagnostic::{
-    bare_return_in_value_function, is_parenthesised, missing_value_at_name, type_mismatch,
-    type_mismatch_in_unit_return, unit_in_unit_return, unit_return_where_value,
-    unit_where_value_for_init, unit_where_value_parenthesised,
+    bare_return_in_value_function, bare_return_with_label, is_parenthesised, missing_value_at_name,
+    missing_value_with_label, type_mismatch, type_mismatch_in_unit_return, unit_in_unit_return,
+    unit_return_where_value, unit_where_value_for_init, unit_where_value_parenthesised,
 };
 use super::super::flow::BodySummary;
 use super::super::flow::body_summary;
@@ -18,7 +18,8 @@ use super::super::operator_diagnostic::{
 };
 use super::super::outer_binary_operator;
 use super::super::result_diagnostic::{
-    question_error_domain, question_in_non_result_fn, question_non_result,
+    question_error_domain, question_in_non_result_fn, question_in_non_result_fn_with_label,
+    question_non_result,
 };
 use super::branch::is_branch_expr;
 use super::*;
@@ -34,22 +35,30 @@ impl<'a> Specializer<'a> {
         let Some(rt) = f.return_type else {
             return Ok(());
         };
-        let rt_ht = match resolve_type_pos(rt, self.records, self.functions, Edition::M2, true) {
-            Ok(ht) => ht,
-            Err(_) if type_mentions_param(rt, tp) => HType::Int,
-            Err(_) => return Ok(()),
-        };
-        if rt_ht == HType::Unit {
-            return Ok(());
-        }
         let summary = self
             .current_template_body
             .borrow()
             .unwrap_or_else(|| body_summary(&f.body, &f.name));
-        if summary.completes && f.body.tail.is_none() {
-            return Err(missing_value_at_name(&f.name_loc, &f.name, rt_ht));
+        if !summary.completes || f.body.tail.is_some() {
+            return Ok(());
         }
-        Ok(())
+        if type_mentions_param(rt, tp) {
+            // A `T: Copy` return type is never unit; report the real written
+            // type name (`T`, `Option<T>`, ...) rather than an `Int` placeholder.
+            return Err(missing_value_with_label(
+                &f.name_loc,
+                &f.name,
+                &rt.display(),
+            ));
+        }
+        let Ok(rt_ht) = resolve_type_pos(rt, self.records, self.functions, Edition::M2, true)
+        else {
+            return Ok(());
+        };
+        if rt_ht == HType::Unit {
+            return Ok(());
+        }
+        Err(missing_value_at_name(&f.name_loc, &f.name, rt_ht))
     }
 
     pub(super) fn check_bare_return_bound(
@@ -61,15 +70,22 @@ impl<'a> Specializer<'a> {
         let Some(rt) = return_ty else {
             return Ok(());
         };
-        let rt_ht = match resolve_type_pos(rt, self.records, self.functions, Edition::M2, true) {
-            Ok(ht) => ht,
-            Err(_) if type_mentions_param(rt, tp) => HType::Int,
-            Err(_) => return Ok(()),
-        };
-        if rt_ht == HType::Unit {
-            return Ok(());
-        }
         if let Some(summary) = *self.current_template_body.borrow() {
+            if type_mentions_param(rt, tp) {
+                return Err(bare_return_with_label(
+                    kw_loc,
+                    &rt.display(),
+                    "value",
+                    summary,
+                ));
+            }
+            let Ok(rt_ht) = resolve_type_pos(rt, self.records, self.functions, Edition::M2, true)
+            else {
+                return Ok(());
+            };
+            if rt_ht == HType::Unit {
+                return Ok(());
+            }
             return Err(bare_return_in_value_function(kw_loc, rt_ht, summary));
         }
         Ok(())
@@ -184,12 +200,18 @@ impl<'a> Specializer<'a> {
         operand_ht: Option<HType>,
         q_loc: Location,
         return_ty: Option<Type>,
+        tp: &str,
     ) -> Result<(), Diagnostic> {
         if let Some(oht) = operand_ht {
             let is_result = matches!(oht, HType::Variant(v) if v.is_result());
             if !is_result {
                 return Err(question_non_result(&q_loc, oht));
             }
+        }
+        if let Some(rt) = return_ty
+            && type_mentions_param(rt, tp)
+        {
+            return Err(question_in_non_result_fn_with_label(&q_loc, &rt.display()));
         }
         let rt_ht = self.return_htype(return_ty);
         let HType::Variant(enclosing_variant) = rt_ht else {

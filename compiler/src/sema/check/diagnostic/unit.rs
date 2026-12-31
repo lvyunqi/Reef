@@ -455,17 +455,28 @@ pub(in crate::sema::check) fn missing_value_at_name(
     name: &str,
     return_type: HType,
 ) -> Diagnostic {
+    missing_value_with_label(location, name, return_type.name())
+}
+
+/// Same as `missing_value_at_name` for a non-`HType` return type label (such
+/// as a generic `T` or `Option<T>` during template precheck), never an `Int`
+/// placeholder.
+pub(in crate::sema::check) fn missing_value_with_label(
+    location: &Location,
+    name: &str,
+    return_type_name: &str,
+) -> Diagnostic {
     Diagnostic::new(
         codes::E1107,
         *location,
         format!("function `{name}` may complete without a value"),
         format!(
             "the body declares the return type `{}` but can reach its closing brace, where it produces no value.",
-            return_type.name()
+            return_type_name
         ),
         format!(
             "add a tail expression of type `{}`, or make every path return a value.",
-            return_type.name()
+            return_type_name
         ),
     )
 }
