@@ -6,7 +6,7 @@
 
 use super::super::diagnostic::{loop_control_outside_loop, non_bool_condition};
 use super::super::flow::body_summary;
-use super::super::operand_context::required_type;
+use super::branch::{PosSpec, is_branch_expr};
 use super::*;
 
 pub(super) fn bound_body_op(location: &Location, operation: &str) -> Diagnostic {
@@ -94,58 +94,68 @@ impl<'a> Specializer<'a> {
             self.check_stmt_bound(stmt, &mut local, return_ty, tp, loop_depth)?;
         }
         if let Some(tail) = &block.tail {
-            let tail_ctx = match tail_mode {
+            let ctx = match tail_mode {
+                BlockTail::Function if !body_summary(block, "").reaches_tail => Context::Discarded,
                 BlockTail::Function => {
                     template_tail_context(self.records, self.functions, return_ty, tp)
                 }
-                BlockTail::Value(ctx) => ctx,
                 BlockTail::Discard => Context::Discarded,
             };
-            let res = if matches!(tail_mode, BlockTail::Value(c) if required_type(c).is_none()) {
-                self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, tail_ctx)
-                    .map_err(Diagnostic::without_repairs)
-            } else {
-                self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, tail_ctx)
-            };
-            res?;
-            if matches!(tail_mode, BlockTail::Discard) {
-                self.check_block_tail_discard_rule(tail, &local, return_ty, tp, loop_depth)?;
+            let spec = PosSpec::from_context(ctx, tail.location);
+            if is_branch_expr(tail) {
+                self.check_branch_pos(tail, spec, &local, return_ty, tp, loop_depth)?;
+                return Ok(());
             }
-            if matches!(tail_mode, BlockTail::Function) && body_summary(block, "").reaches_tail {
+            if ctx == Context::Discarded {
+                return self
+                    .check_discarded_tail_nonbranch(tail, &local, return_ty, tp, loop_depth);
+            }
+            self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, ctx)?;
+            if matches!(tail_mode, BlockTail::Function) {
+                self.check_return_concrete_value(tail, &local, return_ty, tp, true)?;
+                self.check_result_return_operand_bound(tail, ctx, &local, return_ty, tp)?;
                 self.check_return_value_bound(tail, &local, return_ty, tp)?;
-                self.check_function_tail_branches(tail, &local, return_ty, tp, loop_depth)?;
             }
         }
         Ok(())
     }
-
-    /// Checks an implicitly discarded block tail (`BlockTail::Discard`) for
-    /// M2 value-discard rules (`E1131`/`E1112`). Multi-branch tails delegate
-    /// to `check_discard_value_branches` for per-branch checks; non-branch
-    /// tails are checked directly here.
-    fn check_block_tail_discard_rule(
+    pub(super) fn check_discarded_tail_nonbranch(
         &self,
         tail: &Expr,
-        env: &Env,
+        local: &Env,
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
-        if is_multi_branch_expr(tail) {
-            self.check_discard_value_branches(tail, false, env, return_ty, tp, loop_depth)?;
-            return Ok(());
-        }
         let mut inner = tail;
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
         }
-        if matches!(inner.kind, ExprKind::Print { .. })
-            || self.expr_is_unit(inner, env, return_ty, tp)
-        {
-            return Ok(());
+        if let ExprKind::Print { .. } = &inner.kind {
+            return self.check_expr_bound(
+                inner,
+                local,
+                return_ty,
+                tp,
+                loop_depth,
+                Context::Expected(HType::Unit),
+            );
         }
-        if let Some(d) = self.discard_result_diagnostic(inner, env, return_ty, tp) {
-            return Err(d);
+        self.check_expr_bound(tail, local, return_ty, tp, loop_depth, Context::Discarded)?;
+        if let Some(ht) = self.tail_concrete_htype(tail, local, return_ty, tp)
+            && ht != HType::Unit
+            && !is_result_type(ht)
+        {
+            let rt_ht = return_ty
+                .and_then(|rt| {
+                    resolve_type_pos(rt, self.records, self.functions, Edition::M2, true).ok()
+                })
+                .unwrap_or(HType::Unit);
+            return Err(super::super::diagnostic::discarded_value(
+                tail.location,
+                ht,
+                rt_ht,
+            ));
         }
         Ok(())
     }
@@ -161,7 +171,7 @@ impl<'a> Specializer<'a> {
             .is_some_and(|t| type_mentions_param(t, tp))
     }
 
-    fn check_stmt_bound(
+    pub(super) fn check_stmt_bound(
         &self,
         stmt: &Stmt,
         env: &mut Env,
@@ -244,9 +254,9 @@ impl<'a> Specializer<'a> {
         self.check_binding_shadowing(env, name, *name_loc)?;
         let init_ctx = self.let_init_context(*ty, tp);
         self.check_expr_bound(init, env, return_ty, tp, loop_depth, init_ctx)?;
-        self.check_let_init_branches(init, *ty, env, return_ty, tp, loop_depth)?;
-        if ty.is_none() {
-            self.check_let_unit_init(init, env, return_ty, tp)?;
+        self.check_let_unit_init(init, env, return_ty, tp)?;
+        if let Some(want) = ty {
+            self.check_let_annot_unit_init(init, *want, env, return_ty, tp)?;
         }
         let init_t = self.expr_type(init, env, return_ty, tp);
         if let Some(want) = ty
@@ -298,13 +308,13 @@ impl<'a> Specializer<'a> {
         tp: &str,
         keyword: &str,
     ) -> Result<(), Diagnostic> {
-        let Some(ct) = self.expr_type(cond, env, return_ty, tp) else {
-            return Ok(());
+        let ht_opt = match self.expr_type(cond, env, return_ty, tp) {
+            Some(ct) if !type_mentions_param(ct, tp) => {
+                resolve_type_pos(ct, self.records, self.functions, Edition::M2, true).ok()
+            }
+            _ => self.tail_concrete_htype(cond, env, return_ty, tp),
         };
-        if type_mentions_param(ct, tp) {
-            return Ok(());
-        }
-        let Ok(ht) = resolve_type_pos(ct, self.records, self.functions, Edition::M2, false) else {
+        let Some(ht) = ht_opt else {
             return Ok(());
         };
         if ht != HType::Bool {
@@ -333,8 +343,13 @@ impl<'a> Specializer<'a> {
             .map(|target| self.expected_pos_context(target, tp, false))
             .unwrap_or(Context::Value);
         self.check_expr_bound(value, env, return_ty, tp, loop_depth, value_ctx)?;
-        if let Some(target_ty) = Self::env_get(env, name) {
-            self.check_assign_value_branches(value, target_ty, env, return_ty, tp, loop_depth)?;
+        let unit_ctx = Self::env_get(env, name)
+            .and_then(|t| {
+                resolve_type_pos(t, self.records, self.functions, Edition::M2, false).ok()
+            })
+            .map_or(Context::Value, Context::Expected);
+        if let Some(d) = self.unit_in_value_pos(value, unit_ctx, env, return_ty, tp) {
+            return Err(d);
         }
         let Some(binding) = Self::env_binding(env, name) else {
             self.check_assign_non_binding_target(name, name_loc)?;
@@ -388,9 +403,10 @@ impl<'a> Specializer<'a> {
             Some(rt) => self.expected_pos_context(rt, tp, true),
         };
         self.check_expr_bound(v, env, return_ty, tp, loop_depth, ret_ctx)?;
-        self.check_return_concrete_value(v, env, return_ty, tp)?;
+        self.check_result_return_operand_bound(v, ret_ctx, env, return_ty, tp)?;
+        self.check_return_concrete_value(v, env, return_ty, tp, false)?;
         self.check_return_value_bound(v, env, return_ty, tp)?;
-        self.check_return_operand_branches(v, env, return_ty, tp, loop_depth)
+        Ok(())
     }
 
     fn check_return_value_bound(
@@ -499,19 +515,11 @@ impl<'a> Specializer<'a> {
             }
             return Ok(());
         }
-        let Ok(ht) = resolve_type_pos(sty, self.records, self.functions, Edition::M2, false) else {
+        let Ok(ht) = resolve_type_pos(sty, self.records, self.functions, Edition::M2, true) else {
             return Ok(());
         };
         super::super::checker::plan_match_coverage(ht, arms, scrutinee.location, kw_loc)?;
         Ok(())
-    }
-}
-
-fn is_multi_branch_expr(expr: &Expr) -> bool {
-    match &expr.kind {
-        ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => true,
-        ExprKind::Paren(inner) => is_multi_branch_expr(inner),
-        _ => false,
     }
 }
 

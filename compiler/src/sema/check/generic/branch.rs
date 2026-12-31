@@ -1,146 +1,148 @@
-//! Context-aware `if`/`match`/block checks for generic templates.
+//! Unified branch/block position checks for generic templates.
 //!
-//! Mirrors the ordinary checker's `Context` split: statement-like positions
-//! (`Discarded`, `Expected(Unit)`, `Tail(Unit)`) discard branch tails and
-//! allow a missing `else`, whereas value positions require one value type
-//! across completing branches (`E1113`, `E1114`/`E1129`, `E1105`). Symbolic
-//! `T` branches keep their `Copy`-bound (`E1137`) checks via `bound.rs`.
+//! Mirrors the ordinary checker's `infer_with_use`, `if_branch`, `infer_block`
+//! and `check_match` position model: each position carries its `Context`,
+//! `ResultUse` (`Store`/`Forward`/`Consume`/`Discard`) and `outer_loc` so
+//! branch tails forward `rmode` exactly as in `checker.rs` (for example a
+//! `Result` branch tail inside a `?` operand is `Consume`, never `E1130`).
+//! `expr.rs` delegates `if`/`match`/block expressions here once; `T`-dependent
+//! branch checks stay in `check_types_agree_on_param` and instantiation.
 
+use super::super::checker::{
+    forwarding_tail_context, result_mode_for_context, untyped_forward_context,
+};
 use super::super::diagnostic::{
-    block_unit_value, branch_type_mismatch, branch_unit_value, missing_if_value,
-    non_bool_condition, print_where_value_in, type_mismatch,
+    block_unit_value, branch_type_mismatch, branch_unit_value, missing_if_value, type_mismatch,
 };
 use super::super::flow::block_completes;
 use super::super::operand_context::required_type;
+use super::super::result_diagnostic::{result_discarded, result_stored};
 use super::super::sum_diagnostic::{invalid_match_target, match_branch_type_mismatch};
-use super::bound::bound_body_op;
+use super::bound::{bound_body_op, check_types_agree_on_param};
 use super::*;
 
 #[derive(Clone, Copy)]
-enum BranchPos {
-    Discard,
-    Value(Context),
+pub(super) struct PosSpec {
+    pub(super) ctx: Context,
+    pub(super) rmode: ResultUse,
+    pub(super) outer_loc: Location,
 }
 
-impl BranchPos {
-    fn is_statement_like(self) -> bool {
-        match self {
-            BranchPos::Discard => true,
-            BranchPos::Value(ctx) => matches!(
-                ctx,
-                Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
-            ),
+impl PosSpec {
+    pub(super) fn from_context(ctx: Context, outer_loc: Location) -> Self {
+        Self {
+            ctx,
+            rmode: result_mode_for_context(ctx),
+            outer_loc,
         }
     }
 
-    fn context(self) -> Context {
-        match self {
-            BranchPos::Discard => Context::Discarded,
-            BranchPos::Value(ctx) => ctx,
+    pub(super) fn statement_like(self) -> bool {
+        matches!(
+            self.ctx,
+            Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
+        )
+    }
+
+    fn forwarding_tail(self, expected: HType) -> Self {
+        Self {
+            ctx: forwarding_tail_context(self.ctx, expected),
+            rmode: self.rmode,
+            outer_loc: self.outer_loc,
         }
     }
 
-    fn wanted(self) -> Option<HType> {
-        if self.is_statement_like() {
-            None
-        } else {
-            required_type(self.context())
+    fn untyped_tail(self) -> Self {
+        Self {
+            ctx: untyped_forward_context(self.rmode),
+            rmode: self.rmode,
+            outer_loc: self.outer_loc,
         }
-    }
-
-    fn tail_pos(self, expected: HType) -> BranchPos {
-        let ctx = match self.context() {
-            Context::Return(_) | Context::Tail(_) => Context::Tail(expected),
-            _ => Context::Expected(expected),
-        };
-        BranchPos::Value(ctx)
-    }
-
-    fn untyped_tail_pos(self) -> BranchPos {
-        BranchPos::Value(Context::Value)
     }
 
     fn fallback_ht(self) -> HType {
-        if let Some(w) = self.wanted() {
-            return w;
-        }
-        match self.context() {
+        match self.ctx {
             Context::Return(ty) => ty,
-            Context::Condition => HType::Bool,
-            _ => HType::Int,
+            _ => match required_type(self.ctx) {
+                Some(ty) => ty,
+                None if self.ctx == Context::Condition => HType::Bool,
+                None => HType::Int,
+            },
         }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct BranchScope<'e> {
-    env: &'e Env,
-    return_ty: Option<Type>,
-    tp: &'e str,
-    loop_depth: usize,
-}
-
-fn bscope<'e>(
-    env: &'e Env,
-    return_ty: Option<Type>,
-    tp: &'e str,
-    loop_depth: usize,
-) -> BranchScope<'e> {
-    BranchScope {
-        env,
-        return_ty,
-        tp,
-        loop_depth,
     }
 }
 
 struct JoinState {
     change_others: bool,
     current: Option<HType>,
+    is_match: bool,
 }
 
 impl JoinState {
-    fn new(pos: BranchPos) -> Self {
-        let wanted = pos.wanted();
+    fn new(wanted: Option<HType>, is_match: bool) -> Self {
         Self {
             change_others: wanted.is_none(),
             current: wanted,
+            is_match,
         }
     }
 
-    fn expected(&self) -> Option<HType> {
-        self.current
-    }
-
-    fn accept(
-        &mut self,
-        tail_loc: Location,
-        ht: Option<HType>,
-    ) -> Result<Option<HType>, Diagnostic> {
+    fn accept(&mut self, loc: Location, ht: Option<HType>) -> Result<(), Diagnostic> {
         let Some(ht) = ht else {
-            return Ok(None);
+            return Ok(());
         };
         if ht == HType::Unit {
-            return Err(branch_unit_value(tail_loc, self.current));
-        }
-        if is_result_type(ht) {
-            return Ok(None);
+            return Err(branch_unit_value(loc, self.current));
         }
         if let Some(expected) = self.current
             && expected != ht
         {
-            return Err(branch_type_mismatch(
-                tail_loc,
-                expected,
-                ht,
-                self.change_others,
-            ));
+            if self.is_match {
+                return Err(match_branch_type_mismatch(
+                    &loc,
+                    expected,
+                    ht,
+                    self.change_others,
+                ));
+            }
+            return Err(branch_type_mismatch(loc, expected, ht, self.change_others));
         }
         if self.current.is_none() {
             self.current = Some(ht);
         }
-        Ok(Some(ht))
+        Ok(())
     }
+}
+
+pub(super) fn is_branch_expr(expr: &Expr) -> bool {
+    match &expr.kind {
+        ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) => true,
+        ExprKind::Paren(inner) => is_branch_expr(inner),
+        _ => false,
+    }
+}
+
+pub(super) fn check_value_exit(
+    rmode: ResultUse,
+    ht: HType,
+    loc: Location,
+) -> Result<(), Diagnostic> {
+    if !is_result_type(ht) {
+        return Ok(());
+    }
+    match rmode {
+        ResultUse::Store => Err(result_stored(&loc, ht.name())),
+        ResultUse::Discard => Err(result_discarded(&loc, ht.name())),
+        ResultUse::Forward | ResultUse::Consume => Ok(()),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct BranchSite<'e> {
+    env: &'e Env,
+    return_ty: Option<Type>,
+    tp: &'e str,
+    loop_depth: usize,
 }
 
 impl<'a> Specializer<'a> {
@@ -153,172 +155,438 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
-        let scope = bscope(env, return_ty, tp, loop_depth);
-        for (cond, _) in branches {
-            self.check_stmt_if_cond(cond, scope)?;
-        }
-        for (_, b) in branches {
-            self.check_discard_block_bound(b, scope)?;
+        let site = BranchSite {
+            env,
+            return_ty,
+            tp,
+            loop_depth,
+        };
+        for (cond, body) in branches {
+            self.check_cond_bound(cond, env, return_ty, tp, "if", loop_depth)?;
+            self.check_discard_block_pos(body, site)?;
         }
         if let Some(b) = else_block {
-            self.check_discard_block_bound(b, scope)?;
+            self.check_discard_block_pos(b, site)?;
         }
         Ok(())
     }
 
-    pub(super) fn check_function_tail_branches(
+    pub(super) fn check_discard_block(
         &self,
-        tail: &Expr,
+        block: &ast::Block,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
-        let scope = bscope(env, return_ty, tp, loop_depth);
-        let pos = match return_ty {
-            Some(rt) if type_mentions_param(rt, tp) => BranchPos::Value(Context::Value),
-            _ => BranchPos::Value(Context::Tail(self.return_ht(return_ty))),
-        };
-        self.check_branch_in_pos(tail, pos, scope)?;
-        Ok(())
+        self.check_discard_block_pos(
+            block,
+            BranchSite {
+                env,
+                return_ty,
+                tp,
+                loop_depth,
+            },
+        )
     }
 
-    pub(super) fn check_return_operand_branches(
-        &self,
-        value: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        loop_depth: usize,
-    ) -> Result<(), Diagnostic> {
-        let scope = bscope(env, return_ty, tp, loop_depth);
-        if let Some(rt) = return_ty
-            && type_mentions_param(rt, tp)
-        {
-            self.check_branch_in_pos(value, BranchPos::Value(Context::Value), scope)?;
-            return Ok(());
-        }
-        let rt_ht = self.return_ht(return_ty);
-        let pos = BranchPos::Value(Context::Return(rt_ht));
-        if let Some(found) = self.check_branch_in_pos(value, pos, scope)?
-            && found != rt_ht
-        {
-            return Err(type_mismatch(value.location, rt_ht, found));
-        }
-        Ok(())
-    }
-
-    pub(super) fn check_let_init_branches(
-        &self,
-        init: &Expr,
-        ty: Option<Type>,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        loop_depth: usize,
-    ) -> Result<(), Diagnostic> {
-        let scope = bscope(env, return_ty, tp, loop_depth);
-        let pos = match ty {
-            Some(want) if !type_mentions_param(want, tp) => {
-                let Some(ht) = self.scope_htype(want, false) else {
-                    return Ok(());
-                };
-                BranchPos::Value(Context::ExpectedInit(ht))
-            }
-            Some(_) => return Ok(()),
-            None => BranchPos::Value(Context::Init),
-        };
-        self.check_branch_in_pos(init, pos, scope)?;
-        Ok(())
-    }
-
-    pub(super) fn check_assign_value_branches(
-        &self,
-        value: &Expr,
-        target: Type,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-        loop_depth: usize,
-    ) -> Result<(), Diagnostic> {
-        if type_mentions_param(target, tp) {
-            return Ok(());
-        }
-        let Some(ht) = self.scope_htype(target, false) else {
-            return Ok(());
-        };
-        let scope = bscope(env, return_ty, tp, loop_depth);
-        self.check_branch_in_pos(value, BranchPos::Value(Context::Expected(ht)), scope)?;
-        Ok(())
-    }
-
-    /// Checks `if`/`match`/block in either a discarded position
-    /// (`value_context == false`) or an explicit `discard` value position
-    /// (`value_context == true`), returning its concrete type when known.
-    pub(super) fn check_discard_value_branches(
+    /// Walks `if`/`match`/block (through `Paren`) in a position `spec`.
+    /// Non-branch expressions return `Ok(None)`.
+    pub(super) fn check_branch_pos(
         &self,
         expr: &Expr,
-        value_context: bool,
+        spec: PosSpec,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
     ) -> Result<Option<HType>, Diagnostic> {
-        let scope = bscope(env, return_ty, tp, loop_depth);
-        let pos = if value_context {
-            BranchPos::Value(Context::Value)
-        } else {
-            BranchPos::Discard
+        let site = BranchSite {
+            env,
+            return_ty,
+            tp,
+            loop_depth,
         };
-        self.check_branch_in_pos(expr, pos, scope)
+        self.walk_branch(expr, spec, site)
     }
 
-    fn scope_htype(&self, ty: Type, allow_result: bool) -> Option<HType> {
-        let ht =
-            resolve_type_pos(ty, self.records, self.functions, Edition::M2, allow_result).ok()?;
-        if !allow_result && is_result_type(ht) {
-            return None;
+    fn walk_branch(
+        &self,
+        expr: &Expr,
+        spec: PosSpec,
+        site: BranchSite<'_>,
+    ) -> Result<Option<HType>, Diagnostic> {
+        match &expr.kind {
+            ExprKind::Paren(inner) => self.walk_branch(inner, spec, site),
+            ExprKind::Block(b) => self.walk_block(expr.location, b, spec, site),
+            ExprKind::If {
+                branches,
+                else_block,
+            } => self.walk_if(expr.location, branches, else_block.as_deref(), spec, site),
+            ExprKind::Match {
+                scrutinee,
+                arms,
+                kw_loc,
+                ..
+            } => self.walk_match(scrutinee, arms, *kw_loc, spec, site),
+            _ => Ok(None),
         }
-        Some(ht)
     }
 
-    fn return_ht(&self, return_ty: Option<Type>) -> HType {
-        return_ty
-            .and_then(|rt| self.scope_htype(rt, true))
-            .unwrap_or(HType::Unit)
+    fn check_discard_block_pos(
+        &self,
+        block: &ast::Block,
+        site: BranchSite<'_>,
+    ) -> Result<(), Diagnostic> {
+        self.check_body_bound(
+            block,
+            site.env,
+            site.return_ty,
+            site.tp,
+            BlockTail::Discard,
+            site.loop_depth,
+        )
     }
 
-    fn check_stmt_if_cond(&self, cond: &Expr, scope: BranchScope<'_>) -> Result<(), Diagnostic> {
-        self.check_expr_bound(
-            cond,
-            scope.env,
-            scope.return_ty,
-            scope.tp,
-            scope.loop_depth,
-            Context::Condition,
-        )?;
-        self.check_if_cond_shape(cond, scope)
-    }
-
-    fn check_if_cond_shape(&self, cond: &Expr, scope: BranchScope<'_>) -> Result<(), Diagnostic> {
-        if self.expr_mentions_param(cond, scope) {
-            return Err(bound_body_op(&cond.location, "an `if` condition on `T`"));
+    fn walk_block(
+        &self,
+        location: Location,
+        body: &ast::Block,
+        spec: PosSpec,
+        site: BranchSite<'_>,
+    ) -> Result<Option<HType>, Diagnostic> {
+        if spec.statement_like() || !block_completes(body) {
+            self.check_discard_block_pos(body, site)?;
+            let ty = if spec.statement_like() {
+                HType::Unit
+            } else {
+                spec.fallback_ht()
+            };
+            return Ok(Some(ty));
         }
-        if let Some(ht) = self.non_branch_htype(cond, scope)
-            && ht != HType::Bool
+        let wanted = match spec.ctx {
+            Context::Return(ty)
+            | Context::Expected(ty)
+            | Context::ExpectedInit(ty)
+            | Context::Tail(ty)
+                if ty != HType::Unit =>
+            {
+                Some(ty)
+            }
+            _ => None,
+        };
+        let local = self.branch_local_env(body, site)?;
+        let tail_env = local;
+        let Some(tail) = &body.tail else {
+            return Err(block_unit_value(location, wanted));
+        };
+        let (tail_spec, tail_expected) = match wanted {
+            Some(exp) => (spec.forwarding_tail(exp), Some(exp)),
+            None => (spec.untyped_tail(), None),
+        };
+        let tail_site = BranchSite {
+            env: &tail_env,
+            ..site
+        };
+        let ht = self.walk_tail(tail, tail_spec, tail_expected, tail_site)?;
+        if ht == Some(HType::Unit) {
+            return Err(block_unit_value(tail.location, tail_expected));
+        }
+        if let (Some(exp), Some(th)) = (tail_expected, ht)
+            && th != exp
         {
-            return Err(non_bool_condition(cond.location, "if", ht));
+            return Err(type_mismatch(tail.location, exp, th));
+        }
+        let result_ht = ht.unwrap_or_else(|| tail_expected.unwrap_or_else(|| spec.fallback_ht()));
+        check_value_exit(spec.rmode, result_ht, spec.outer_loc)?;
+        Ok(Some(result_ht))
+    }
+
+    fn walk_if(
+        &self,
+        location: Location,
+        branches: &[(Expr, ast::Block)],
+        else_block: Option<&ast::Block>,
+        spec: PosSpec,
+        site: BranchSite<'_>,
+    ) -> Result<Option<HType>, Diagnostic> {
+        if spec.statement_like() {
+            for (cond, body) in branches {
+                self.check_cond_bound(
+                    cond,
+                    site.env,
+                    site.return_ty,
+                    site.tp,
+                    "if",
+                    site.loop_depth,
+                )?;
+                self.check_discard_block_pos(body, site)?;
+            }
+            if let Some(eb) = else_block {
+                self.check_discard_block_pos(eb, site)?;
+            }
+            return Ok(Some(HType::Unit));
+        }
+        let wanted = required_type(spec.ctx);
+        let mut join = JoinState::new(wanted, false);
+        let mut param_tails = Vec::new();
+        for (cond, body) in branches {
+            self.check_cond_bound(
+                cond,
+                site.env,
+                site.return_ty,
+                site.tp,
+                "if",
+                site.loop_depth,
+            )?;
+            let completing = block_completes(body);
+            let tail_ht = self.walk_if_branch(body, &mut join, spec, site, false)?;
+            if completing && join.current.is_none() {
+                join.current = tail_ht;
+            }
+            self.push_param_tail(body, site, &mut param_tails);
+        }
+        let Some(eb) = else_block else {
+            return Err(missing_if_value(location, join.current));
+        };
+        let completing = block_completes(eb);
+        self.walk_if_branch(eb, &mut join, spec, site, false)?;
+        if completing && join.current.is_none() {
+            join.current = self.branch_tail_htype(eb, site.env, site.return_ty, site.tp);
+        }
+        self.push_param_tail(eb, site, &mut param_tails);
+        check_types_agree_on_param(&param_tails, site.tp)?;
+        let ty = join.current.unwrap_or_else(|| spec.fallback_ht());
+        check_value_exit(spec.rmode, ty, spec.outer_loc)?;
+        Ok(Some(ty))
+    }
+
+    fn walk_match(
+        &self,
+        scrutinee: &Expr,
+        arms: &[ast::MatchArm],
+        kw_loc: Location,
+        spec: PosSpec,
+        site: BranchSite<'_>,
+    ) -> Result<Option<HType>, Diagnostic> {
+        let sty = self.expr_type(scrutinee, site.env, site.return_ty, site.tp);
+        if sty.is_some_and(|t| matches!(t, Type::Record(n, _) if n == site.tp)) {
+            return Err(bound_body_op(&kw_loc, "a `match` scrutinee of type `T`"));
+        }
+        self.check_match_scrutinee_options(scrutinee, site)?;
+        self.check_expr_bound(
+            scrutinee,
+            site.env,
+            site.return_ty,
+            site.tp,
+            site.loop_depth,
+            Context::ConsumeResult,
+        )?;
+        self.check_template_match_patterns(scrutinee, sty, arms, &kw_loc, site.tp)?;
+        let sty_ht = match sty {
+            Some(t) if type_mentions_param(t, site.tp) => None,
+            Some(t) => resolve_type_pos(t, self.records, self.functions, Edition::M2, true).ok(),
+            None => self.tail_concrete_htype(scrutinee, site.env, site.return_ty, site.tp),
+        };
+        if let Some(ht) = sty_ht
+            && (ht == HType::Unit || matches!(ht, HType::Record(_)))
+        {
+            return Err(invalid_match_target(&scrutinee.location, ht));
+        }
+        if spec.statement_like() {
+            for arm in arms {
+                let arm_env = self.arm_env_for(sty, arm, site.env);
+                self.check_discard_block_pos(
+                    &arm.body,
+                    BranchSite {
+                        env: &arm_env,
+                        ..site
+                    },
+                )?;
+            }
+            return Ok(Some(HType::Unit));
+        }
+        let wanted = required_type(spec.ctx);
+        let mut join = JoinState::new(wanted, true);
+        let mut param_tails = Vec::new();
+        for arm in arms {
+            let arm_env = self.arm_env_for(sty, arm, site.env);
+            self.walk_if_branch(
+                &arm.body,
+                &mut join,
+                spec,
+                BranchSite {
+                    env: &arm_env,
+                    ..site
+                },
+                true,
+            )?;
+            if block_completes(&arm.body) && join.current.is_none() {
+                join.current = self.branch_tail_htype(&arm.body, &arm_env, site.return_ty, site.tp);
+            }
+            self.push_param_tail(
+                &arm.body,
+                BranchSite {
+                    env: &arm_env,
+                    ..site
+                },
+                &mut param_tails,
+            );
+        }
+        check_types_agree_on_param(&param_tails, site.tp)?;
+        let ty = join.current.unwrap_or_else(|| spec.fallback_ht());
+        check_value_exit(spec.rmode, ty, spec.outer_loc)?;
+        Ok(Some(ty))
+    }
+
+    fn check_match_scrutinee_options(
+        &self,
+        scrutinee: &Expr,
+        site: BranchSite<'_>,
+    ) -> Result<(), Diagnostic> {
+        let mut inner = scrutinee;
+        while let ExprKind::Paren(next) = &inner.kind {
+            inner = next;
+        }
+        if let ExprKind::Case { qualifier, .. } = &inner.kind
+            && qualifier.as_deref().unwrap_or("Option") == "Option"
+        {
+            self.check_option_case_bound(
+                inner,
+                site.env,
+                site.return_ty,
+                site.tp,
+                Context::PropagateResult,
+                site.loop_depth,
+            )?;
         }
         Ok(())
     }
 
-    fn expr_mentions_param(&self, expr: &Expr, scope: BranchScope<'_>) -> bool {
-        self.expr_type(expr, scope.env, scope.return_ty, scope.tp)
-            .is_some_and(|t| type_mentions_param(t, scope.tp))
+    fn arm_env_for(&self, sty: Option<Type>, arm: &ast::MatchArm, env: &Env) -> Env {
+        let binding = arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
+        env_with_arm_binding(env, binding)
     }
 
-    fn non_branch_htype(&self, expr: &Expr, scope: BranchScope<'_>) -> Option<HType> {
-        let mut inner = expr;
+    fn branch_local_env(&self, body: &ast::Block, site: BranchSite<'_>) -> Result<Env, Diagnostic> {
+        let mut local = site.env.clone();
+        local.push(HashMap::new());
+        for stmt in &body.statements {
+            self.check_stmt_bound(stmt, &mut local, site.return_ty, site.tp, site.loop_depth)?;
+        }
+        Ok(local)
+    }
+
+    fn walk_if_branch(
+        &self,
+        body: &ast::Block,
+        join: &mut JoinState,
+        spec: PosSpec,
+        site: BranchSite<'_>,
+        is_match: bool,
+    ) -> Result<Option<HType>, Diagnostic> {
+        if !block_completes(body) {
+            self.check_discard_block_pos(body, site)?;
+            return Ok(None);
+        }
+        let local = self.branch_local_env(body, site)?;
+        let branch_site = BranchSite {
+            env: &local,
+            ..site
+        };
+        let expected = join.current;
+        let Some(tail) = &body.tail else {
+            return Err(branch_unit_value(body.location, expected));
+        };
+        let (tail_spec, tail_expected) = match expected {
+            Some(exp) => (spec.forwarding_tail(exp), Some(exp)),
+            None => (spec.untyped_tail(), None),
+        };
+        let ht = self.walk_tail(tail, tail_spec, tail_expected, branch_site)?;
+        if is_match {
+            if let Some(ht_val) = ht {
+                self.check_match_arm_join(tail.location, ht_val, expected, join)?;
+                return Ok(Some(ht_val));
+            }
+            return Ok(None);
+        }
+        join.accept(tail.location, ht)?;
+        Ok(ht)
+    }
+
+    fn check_match_arm_join(
+        &self,
+        loc: Location,
+        ht: HType,
+        expected: Option<HType>,
+        join: &mut JoinState,
+    ) -> Result<(), Diagnostic> {
+        if ht == HType::Unit {
+            return Err(branch_unit_value(loc, expected));
+        }
+        if let Some(exp) = expected
+            && exp != ht
+        {
+            return Err(match_branch_type_mismatch(
+                &loc,
+                exp,
+                ht,
+                join.change_others,
+            ));
+        }
+        if join.current.is_none() {
+            join.current = Some(ht);
+        }
+        Ok(())
+    }
+
+    fn walk_tail(
+        &self,
+        tail: &Expr,
+        tail_spec: PosSpec,
+        expected: Option<HType>,
+        site: BranchSite<'_>,
+    ) -> Result<Option<HType>, Diagnostic> {
+        if is_branch_expr(tail) {
+            let nested = self.walk_branch(tail, tail_spec, site)?;
+            return Ok(nested.or(expected));
+        }
+        self.walk_expr_with_spec(tail, tail_spec, site)
+    }
+
+    /// Runs `check_expr_bound` once on a non-branch tail and computes its
+    /// concrete `HType` (if independent of `T`), applying the position's
+    /// `ResultUse` exit rule.
+    fn walk_expr_with_spec(
+        &self,
+        tail: &Expr,
+        spec: PosSpec,
+        site: BranchSite<'_>,
+    ) -> Result<Option<HType>, Diagnostic> {
+        let res = self.check_expr_bound_rmode(
+            tail,
+            site.env,
+            site.return_ty,
+            site.tp,
+            site.loop_depth,
+            (spec.ctx, Some(spec.rmode)),
+        );
+        if spec.rmode == ResultUse::Store && spec.ctx == Context::Value {
+            res.map_err(Diagnostic::without_repairs)?;
+        } else {
+            res?;
+        }
+        Ok(self.tail_concrete_htype(tail, site.env, site.return_ty, site.tp))
+    }
+
+    pub(super) fn tail_concrete_htype(
+        &self,
+        tail: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Option<HType> {
+        let mut inner = tail;
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
         }
@@ -331,242 +599,89 @@ impl<'a> Specializer<'a> {
         if matches!(inner.kind, ExprKind::Print { .. }) {
             return Some(HType::Unit);
         }
-        if self.expr_is_unit(inner, scope.env, scope.return_ty, scope.tp) {
+        if self.expr_mentions_unit_call(inner) {
             return Some(HType::Unit);
         }
-        let ty = self.expr_type(inner, scope.env, scope.return_ty, scope.tp)?;
-        if type_mentions_param(ty, scope.tp) {
+        let ty = self.expr_type(inner, env, return_ty, tp)?;
+        if type_mentions_param(ty, tp) {
             return None;
         }
-        self.scope_htype(ty, true)
+        resolve_type_pos(ty, self.records, self.functions, Edition::M2, true).ok()
     }
 
-    fn check_branch_in_pos(
-        &self,
-        expr: &Expr,
-        pos: BranchPos,
-        scope: BranchScope<'_>,
-    ) -> Result<Option<HType>, Diagnostic> {
-        match &expr.kind {
-            ExprKind::Paren(inner) => self.check_branch_in_pos(inner, pos, scope),
-            ExprKind::If {
-                branches,
-                else_block,
-            } => self.check_if_in_pos(expr.location, branches, else_block.as_deref(), pos, scope),
-            ExprKind::Match {
-                scrutinee,
-                arms,
-                kw_loc,
-                ..
-            } => self.check_match_in_pos(scrutinee, arms, *kw_loc, pos, scope),
-            ExprKind::Block(b) => self.check_block_in_pos(expr.location, b, pos, scope),
-            _ => Ok(None),
+    pub(super) fn expr_mentions_unit_call(&self, inner: &Expr) -> bool {
+        if let ExprKind::Call { name, .. } = &inner.kind {
+            if self.templates.contains_key(name.as_str()) {
+                return self.program.functions[self.templates[name.as_str()]]
+                    .return_type
+                    .is_none();
+            }
+            return self.program.functions.iter().any(|f| {
+                f.type_param.is_none() && f.name == name.as_str() && f.return_type.is_none()
+            });
         }
+        false
     }
 
-    /// Checks a block in a `discard_block` position (block statement, loop
-    /// body, or statement branch): statements via `check_body_bound`, and a
-    /// completing tail as an implicitly discarded value.
-    pub(super) fn check_discard_block(
+    fn branch_tail_htype(
         &self,
-        block: &ast::Block,
+        body: &ast::Block,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
-        loop_depth: usize,
-    ) -> Result<(), Diagnostic> {
-        self.check_discard_block_bound(block, bscope(env, return_ty, tp, loop_depth))
+    ) -> Option<HType> {
+        // Best-effort concrete tail type for join tracking after T-mentions.
+        self.expr_type(body.tail.as_ref()?, env, return_ty, tp)
+            .filter(|t| !type_mentions_param(*t, tp))
+            .and_then(|t| resolve_type_pos(t, self.records, self.functions, Edition::M2, true).ok())
     }
 
-    fn check_discard_block_bound(
+    fn push_param_tail(
         &self,
-        block: &ast::Block,
-        scope: BranchScope<'_>,
-    ) -> Result<(), Diagnostic> {
-        self.check_body_bound(
-            block,
-            scope.env,
-            scope.return_ty,
-            scope.tp,
-            BlockTail::Discard,
-            scope.loop_depth,
-        )?;
-        Ok(())
+        b: &ast::Block,
+        site: BranchSite<'_>,
+        out: &mut Vec<(Type, Location)>,
+    ) {
+        if block_completes(b)
+            && let Some(t) = &b.tail
+            && let Some(vt) = self.expr_type(t, site.env, site.return_ty, site.tp)
+        {
+            out.push((vt, t.location));
+        }
     }
 
-    fn check_if_in_pos(
+    pub(super) fn unit_in_value_pos(
         &self,
-        location: Location,
-        branches: &[(Expr, ast::Block)],
-        else_block: Option<&ast::Block>,
-        pos: BranchPos,
-        scope: BranchScope<'_>,
-    ) -> Result<Option<HType>, Diagnostic> {
-        if pos.is_statement_like() {
-            return Ok(Some(HType::Unit));
-        }
-        let mut join = JoinState::new(pos);
-        for (_, b) in branches {
-            self.check_if_value_branch(b, &mut join, pos, scope, false)?;
-        }
-        let Some(eb) = else_block else {
-            return Err(missing_if_value(location, join.expected()));
-        };
-        self.check_if_value_branch(eb, &mut join, pos, scope, false)?;
-        Ok(Some(join.current.unwrap_or_else(|| pos.fallback_ht())))
-    }
-
-    fn check_if_value_branch(
-        &self,
-        body: &ast::Block,
-        join: &mut JoinState,
-        pos: BranchPos,
-        scope: BranchScope<'_>,
-        is_match: bool,
-    ) -> Result<(), Diagnostic> {
-        if !block_completes(body) {
-            return Ok(());
-        }
-        let expected = join.expected();
-        let Some(tail) = &body.tail else {
-            return Err(branch_unit_value(body.location, expected));
-        };
-        let tail_pos = match expected {
-            Some(exp) => pos.tail_pos(exp),
-            None => pos.untyped_tail_pos(),
-        };
-        let ht = self.value_tail_htype(tail, tail_pos, scope)?;
-        if is_match {
-            let Some(ht) = ht else {
-                return Ok(());
-            };
-            if ht == HType::Unit {
-                return Err(branch_unit_value(tail.location, expected));
-            }
-            if is_result_type(ht) {
-                return Ok(());
-            }
-            if let Some(exp) = expected
-                && exp != ht
-            {
-                return Err(match_branch_type_mismatch(
-                    &tail.location,
-                    exp,
-                    ht,
-                    join.change_others,
-                ));
-            }
-            if join.current.is_none() {
-                join.current = Some(ht);
-            }
-            return Ok(());
-        }
-        join.accept(tail.location, ht)?;
-        Ok(())
-    }
-
-    fn value_tail_htype(
-        &self,
-        tail: &Expr,
-        tail_pos: BranchPos,
-        scope: BranchScope<'_>,
-    ) -> Result<Option<HType>, Diagnostic> {
-        if let ExprKind::Paren(inner) = &tail.kind {
-            return self.value_tail_htype(inner, tail_pos, scope);
+        expr: &Expr,
+        ctx: Context,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Option<Diagnostic> {
+        let mut inner = expr;
+        while let ExprKind::Paren(next) = &inner.kind {
+            inner = next;
         }
         if matches!(
-            tail.kind,
-            ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_)
+            inner.kind,
+            ExprKind::If { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::Block(_)
+                | ExprKind::Print { .. }
         ) {
-            return self.check_branch_in_pos(tail, tail_pos, scope);
+            return None;
         }
-        if let ExprKind::Print { kw_loc, .. } = &tail.kind {
-            return Err(print_where_value_in(*kw_loc, tail_pos.context(), false));
+        let want = required_type(ctx)?;
+        if want == HType::Unit || is_result_type(want) {
+            return None;
         }
-        Ok(self.non_branch_htype(tail, scope))
-    }
-
-    fn check_block_in_pos(
-        &self,
-        location: Location,
-        body: &ast::Block,
-        pos: BranchPos,
-        scope: BranchScope<'_>,
-    ) -> Result<Option<HType>, Diagnostic> {
-        if pos.is_statement_like() || !block_completes(body) {
-            let ht = if pos.is_statement_like() {
-                HType::Unit
-            } else {
-                pos.fallback_ht()
-            };
-            return Ok(Some(ht));
+        if self.tail_concrete_htype(inner, env, return_ty, tp) == Some(HType::Unit) {
+            return Some(super::super::diagnostic::unit_where_value_parenthesised(
+                expr.location,
+                ctx,
+                expr,
+            ));
         }
-        let wanted = pos.wanted();
-        match (&body.tail, wanted) {
-            (Some(tail), Some(expected)) => {
-                let th = self
-                    .value_tail_htype(tail, pos.tail_pos(expected), scope)?
-                    .unwrap_or(expected);
-                if th == HType::Unit {
-                    return Err(block_unit_value(tail.location, Some(expected)));
-                }
-                if th != expected {
-                    return Err(type_mismatch(tail.location, expected, th));
-                }
-                Ok(Some(th))
-            }
-            (Some(tail), None) => {
-                let th = self
-                    .value_tail_htype(tail, pos.untyped_tail_pos(), scope)?
-                    .unwrap_or_else(|| pos.fallback_ht());
-                if th == HType::Unit {
-                    return Err(block_unit_value(tail.location, None));
-                }
-                Ok(Some(th))
-            }
-            (None, wanted_ty) => Err(block_unit_value(location, wanted_ty)),
-        }
-    }
-
-    fn check_match_in_pos(
-        &self,
-        scrutinee: &Expr,
-        arms: &[ast::MatchArm],
-        kw_loc: Location,
-        pos: BranchPos,
-        scope: BranchScope<'_>,
-    ) -> Result<Option<HType>, Diagnostic> {
-        let sty = self.expr_type(scrutinee, scope.env, scope.return_ty, scope.tp);
-        if sty.is_some_and(|t| matches!(t, Type::Record(name, _) if name == scope.tp)) {
-            return Err(bound_body_op(&kw_loc, "a `match` scrutinee of type `T`"));
-        }
-        if let Some(ht) = sty.and_then(|t| self.scope_htype(t, true))
-            && (ht == HType::Unit || matches!(ht, HType::Record(_)))
-        {
-            return Err(invalid_match_target(&scrutinee.location, ht));
-        }
-        if pos.is_statement_like() {
-            return Ok(Some(HType::Unit));
-        }
-        let mut join = JoinState::new(pos);
-        for arm in arms {
-            let arm_env = self.arm_env_for(sty, arm, scope);
-            self.check_if_value_branch(
-                &arm.body,
-                &mut join,
-                pos,
-                BranchScope {
-                    env: &arm_env,
-                    ..scope
-                },
-                true,
-            )?;
-        }
-        Ok(Some(join.current.unwrap_or_else(|| pos.fallback_ht())))
-    }
-
-    fn arm_env_for(&self, sty: Option<Type>, arm: &ast::MatchArm, scope: BranchScope<'_>) -> Env {
-        let binding = arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
-        env_with_arm_binding(scope.env, binding)
+        None
     }
 }
