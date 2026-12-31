@@ -654,14 +654,7 @@ impl Checker<'_> {
     /// value: the type the surrounding position requires when it fixes one,
     /// otherwise `Int` (or `Bool` in a condition).
     pub(super) fn fallback_value_type(&self) -> HType {
-        match self.context {
-            Context::Return(ty) => ty,
-            _ => match required_type(self.context) {
-                Some(ty) => ty,
-                None if self.context == Context::Condition => HType::Bool,
-                None => HType::Int,
-            },
-        }
+        super::super::operand_context::fallback_value_type(self.context)
     }
     /// Checks one branch body of a value `if`: a branch that cannot complete
     /// normally is checked like a discarded block and takes no part in the

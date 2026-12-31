@@ -71,3 +71,7 @@ mod tests_unary_print_matrix;
 #[cfg(test)]
 #[path = "tests/field_projection_parity.rs"]
 mod tests_field_projection_parity;
+
+#[cfg(test)]
+#[path = "tests/diverging_operand_parity.rs"]
+mod tests_diverging_operand_parity;
