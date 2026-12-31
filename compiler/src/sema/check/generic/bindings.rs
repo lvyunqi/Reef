@@ -102,18 +102,27 @@ impl<'a> Specializer<'a> {
     /// Checks qualifier/case names and payload presence shape (E1128, E1019,
     /// E1017) that do not depend on the type parameter substitution.
     /// Payload element types mentioning `T` are left to `check_case_bound`.
-    pub(super) fn check_concrete_case_bound(
-        &self,
-        _expr: &Expr,
-        qualifier: Option<&str>,
-        case: &str,
-        value: Option<&Expr>,
-        parenthesised: bool,
-        open_loc: Option<Location>,
-        case_loc: Location,
-        qualifier_loc: Location,
-    ) -> Result<(), Diagnostic> {
-        let Some(q) = qualifier else {
+    pub(super) fn check_concrete_case_bound(&self, expr: &Expr) -> Result<(), Diagnostic> {
+        let ExprKind::Case {
+            qualifier,
+            qualifier_loc,
+            case,
+            case_loc,
+            value,
+            parenthesised,
+            open_loc,
+            ..
+        } = &expr.kind
+        else {
+            return Ok(());
+        };
+        let case = case.as_str();
+        let value = value.as_deref();
+        let parenthesised = *parenthesised;
+        let open_loc = *open_loc;
+        let case_loc = *case_loc;
+        let qualifier_loc = *qualifier_loc;
+        let Some(q) = qualifier.as_deref() else {
             return Ok(());
         };
         if q == "Option" {

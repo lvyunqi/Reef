@@ -470,12 +470,8 @@ impl<'a> Specializer<'a> {
     ) -> Result<(), Diagnostic> {
         let ExprKind::Case {
             qualifier,
-            qualifier_loc,
             case,
-            case_loc,
             value,
-            parenthesised,
-            open_loc,
             ..
         } = &expr.kind
         else {
@@ -484,16 +480,7 @@ impl<'a> Specializer<'a> {
         if let Some(v) = value {
             self.check_expr_bound(v, env, return_ty, tp, loop_depth)?;
         }
-        self.check_concrete_case_bound(
-            expr,
-            qualifier.as_deref(),
-            case,
-            value.as_deref(),
-            *parenthesised,
-            *open_loc,
-            *case_loc,
-            *qualifier_loc,
-        )?;
+        self.check_concrete_case_bound(expr)?;
         let Some(v) = value else {
             return Ok(());
         };
