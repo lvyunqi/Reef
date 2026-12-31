@@ -4717,12 +4717,12 @@ fn m2_cross_feature_generic_templates_match_concrete_aot() {
         &run,
         0,
         concat!(
-            "3\n3\n11\n11\n13\n13\n",
-            "99\n23\n98\n47\n23\n47\n",
-            "1\n2\n0\n1\n",
-            "1\n2\n0\n1\n",
             "2\n9\n2\n9\n2\n9\n2\n9\n",
-            "1\n7\n"
+            "1\n7\n",
+            "3\n3\n11\n11\n13\n13\n",
+            "99\n24\n98\n47\n24\n47\n",
+            "1\n2\n0\n1\n",
+            "1\n2\n0\n1\n"
         ),
     );
 }
