@@ -696,3 +696,90 @@ fn type_parameter_names_cannot_clash_with_type_names_or_underscore() {
         checked("fn f<T: Copy>(t: T) -> T { t }\nfn main() { let T = 1; print(f(T)); }\n").is_ok()
     );
 }
+
+#[test]
+fn probe_non_t_inside_symbolic_contexts_diff() {
+    let prelude = r#"record Point { x: Int, y: Int }
+variant E { Bad }
+fn u() {}
+fn id<T: Copy>(x: T) -> T { x }
+fn plain(v: Int) -> Int { v }
+"#;
+    let bad_exprs = [
+        "main(x: 1)",
+        "main()",
+        "Point(y: 1, x: 2)",
+        "Point(x: 1, x: 2)",
+        "Point(z: 1)",
+        "Point(1)",
+        "u()",
+        "print(1)",
+        "1 + true",
+        "true + 1",
+        "1 == true",
+        "-true",
+        "!1",
+        "1?",
+        "u()?",
+        "take_missing(1)",
+        "missing_var",
+        "Option::None()",
+        "Point::Red",
+        "E(1)",
+        "E::Missing",
+    ];
+    let contexts = [
+        ("opt_some_ret", "Option<T>", "Option::Some({E})"),
+        ("call_arg_2nd", "T", "id2(t, {E})"),
+        ("block_with_t", "T", "{ let a = t; {E} }"),
+        (
+            "if_branch_non_t_with_t_other",
+            "T",
+            "if b { {E} } else { t }",
+        ),
+        (
+            "match_arm_non_t_with_t_other",
+            "T",
+            "match o { Option::Some(x) => { x }, Option::None => { {E} } }",
+        ),
+        ("let_concrete_then_t", "T", "{ let k = {E}; t }"),
+        ("call_plain_arg_in_let", "T", "{ let k = plain({E}); t }"),
+        ("field_on_non_t", "T", "{ let k = ({E}).x; t }"),
+        ("print_arg_with_t_stmt", "T", "{ print({E}); t }"),
+        (
+            "assign_non_t_from_bad",
+            "T",
+            "{ let mut k = 1; k = {E}; t }",
+        ),
+    ];
+    let mut lines = Vec::new();
+    for (cname, rt, tpl) in contexts {
+        for be in bad_exprs {
+            let body = tpl.replace("{E}", be);
+            let rt2 = rt.replace("Option<T>", "Option<Int>");
+            let plain_body = body.replace("Option<T>", "Option<Int>");
+            let plain_src = format!(
+                "{prelude}fn id2(a: Int, b: Int) -> Int {{ b }}\nfn plain_fn(t: Int, o: Option<Int>, b: Bool) -> {rt2} {{ {plain_body} }}\nfn main() {{}}\n"
+            );
+            let gen_src = format!(
+                "{prelude}fn id2<T: Copy>(a: T, b: T) -> T {{ b }}\nfn gen<T: Copy>(t: T, o: Option<T>, b: Bool) -> {rt} {{ {body} }}\nfn main() {{}}\n"
+            );
+            let dp = checked(&plain_src).err();
+            let dg = checked(&gen_src).err();
+            let pc = dp.as_ref().map(|d| d.code);
+            let gc = dg.as_ref().map(|d| d.code);
+            if pc != gc {
+                lines.push(format!(
+                    "{cname} | {be}: plain={pc:?}({}) gen={gc:?}({})",
+                    dp.as_ref().map(|d| d.message.as_str()).unwrap_or("OK"),
+                    dg.as_ref().map(|d| d.message.as_str()).unwrap_or("OK"),
+                ));
+            }
+        }
+    }
+    panic!(
+        "NON_T IN SYMBOLIC PROBE ({} mismatches of 210):\n{}",
+        lines.len(),
+        lines.join("\n")
+    );
+}
