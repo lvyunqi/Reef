@@ -454,14 +454,20 @@ impl Parser<'_> {
             ExprKind::Int(_) | ExprKind::Bool(_) => true,
             ExprKind::Var { name, .. } => self.locals.get(name).is_some(),
             ExprKind::Construct { .. } | ExprKind::Field { .. } => true,
-            ExprKind::Str(_) | ExprKind::Print { .. } => false,
-            _ => match self.static_type(inner) {
+            ExprKind::If { else_block, .. } => else_block.is_some(),
+            ExprKind::Unary { .. } | ExprKind::Binary { .. } | ExprKind::Call { .. } => match self
+                .static_type(inner)
+            {
                 Some(ht) => ht != HType::Unit && !matches!(ht, HType::Variant(v) if v.is_result()),
-                None => !matches!(
-                    inner.kind,
-                    ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_)
-                ),
+                None => false,
             },
+            ExprKind::Str(_)
+            | ExprKind::Print { .. }
+            | ExprKind::Case { .. }
+            | ExprKind::Match { .. }
+            | ExprKind::Block(_)
+            | ExprKind::Propagate { .. }
+            | ExprKind::Paren(_) => false,
         }
     }
 
