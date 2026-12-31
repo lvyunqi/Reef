@@ -44,7 +44,7 @@ impl Alternative {
 /// clause are rendered from structure rather than matched and rewritten in
 /// the sentence text; the body keeps the comma or semicolon that precedes
 /// the clause.
-struct OperandHelp {
+pub(super) struct OperandHelp {
     text: String,
     names_sibling: bool,
     alternative: Option<Alternative>,
