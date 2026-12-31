@@ -138,14 +138,14 @@ impl BindingInfo {
 /// Namespace tables consulted when scanning a template argument for an
 /// undefined variable name before running type-parameter unification.
 #[derive(Clone, Copy)]
-pub(super) struct UnknownScan<'a> {
+struct UnknownScan<'a> {
     records: &'a RecordTable,
     functions: &'a HashMap<String, usize>,
     templates: &'a HashMap<String, usize>,
 }
 
 impl<'a> UnknownScan<'a> {
-    pub(super) fn new(
+    fn new(
         records: &'a RecordTable,
         functions: &'a HashMap<String, usize>,
         templates: &'a HashMap<String, usize>,
