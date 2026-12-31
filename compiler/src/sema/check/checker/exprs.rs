@@ -63,15 +63,14 @@ impl Checker<'_> {
         for (arg, param_type) in args.iter().zip(params.iter()) {
             match self.expected(arg, *param_type) {
                 Ok(value) => checked.push(value),
-                Err(mut diagnostic) => {
-                    if diagnostic.code == codes::E1008 && diagnostic.unit_function {
-                        diagnostic = diagnostic.append_then_help(&format!(
-                            "pass a value of type `{}` such as `{}` to `{name}`",
-                            param_type.name(),
-                            sample_value(*param_type)
-                        ));
-                    }
-                    return Err(self.with_enclosing_step(diagnostic, callee_return));
+                Err(diagnostic) => {
+                    return Err(super::super::operand_context::call_argument_error(
+                        diagnostic,
+                        name,
+                        Some(*param_type),
+                        self.context,
+                        callee_return,
+                    ));
                 }
             }
         }
