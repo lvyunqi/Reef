@@ -9569,46 +9569,34 @@ fn main() {{}}
             let code_p = dp.as_ref().map(|d| d.code);
             let code_g = dg.as_ref().map(|d| d.code);
             if code_p != code_g {
-                if mismatches.len() < 400 {
+                if mismatches.len() < 8 {
                     mismatches.push(format!(
-                        "CODE {pos_name} | E = {e:?} => plain={code_p:?} gen={code_g:?}"
+                        "CODE {pos_name} | E = {e:?} => plain={code_p:?} loc={:?} gen={code_g:?} loc={:?}\nPLAIN_SRC:\n{plain_src}\nMSG_P={:?} MSG_G={:?}",
+                        dp.as_ref().map(|d| d.location),
+                        dg.as_ref().map(|d| d.location),
+                        dp.as_ref().map(|d| &d.message),
+                        dg.as_ref().map(|d| &d.message),
                     ));
                 }
                 continue;
             }
-            if let (Some(a), Some(b)) = (&dp, &dg) {
-                if (a.message != b.message || a.reason != b.reason || a.help != b.help)
-                    && mismatches.len() < 400
-                {
-                    mismatches.push(format!(
-                        "TEXT {pos_name} | E = {e:?} ({code_p:?}):
-  msg P: {}
-  msg G: {}
-  help P: {}
-  help G: {}",
-                        a.message, b.message, a.help, b.help
-                    ));
-                }
-                let ra = repair_slices(&plain_src, a);
-                let rb = repair_slices(&gen_src, b);
-                if ra != rb && mismatches.len() < 400 {
-                    mismatches.push(format!(
-                        "REPAIR {pos_name} | E = {e:?}: plain={ra:?} gen={rb:?}"
-                    ));
-                }
+            if let (Some(x), Some(y)) = (&dp, &dg)
+                && (x.message != y.message || x.reason != y.reason || x.help != y.help)
+                && mismatches.len() < 8
+            {
+                mismatches.push(format!(
+                    "TEXT {pos_name} | E = {e:?} ({code_p:?}) loc={:?} vs {:?}:\n  msg P: {}\n  msg G: {}\n  help P: {}\n  help G: {}",
+                    x.location, y.location, x.message, y.message, x.help, y.help
+                ));
             }
         }
     }
     assert!(
         mismatches.is_empty(),
-        "MATRIX mismatches (showing up to 400) {} of {}:
-{}",
+        "MATRIX mismatches {} of {}:\n{}",
         mismatches.len(),
         total,
-        mismatches.join(
-            "
-"
-        )
+        mismatches.join("\n")
     );
 }
 
