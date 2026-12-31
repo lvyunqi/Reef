@@ -3,8 +3,6 @@
   "file_cap_min_lines": 1200,
   "file_caps": {
     "parser/mod.rs": 1796,
-    "parser/argument_help.rs": 1668,
-    "sema/check/name_diagnostic.rs": 1442,
     "link.rs": 1229
   },
   "large_files": {},
