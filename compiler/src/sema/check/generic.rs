@@ -426,6 +426,9 @@ impl<'a> Specializer<'a> {
         concrete: Type,
         call_loc: Location,
     ) -> Result<usize, Diagnostic> {
+        if !is_copy_substitution(concrete, self.records, self.functions) {
+            return Err(non_copy_substitution(&call_loc, concrete));
+        }
         // Resolve `T` to its semantic `HType` before touching the instance
         // cache: an unresolved type name must never fall back to `Int`'s
         // `TypeId` and reuse a real `Int` instance.
@@ -436,9 +439,6 @@ impl<'a> Specializer<'a> {
             Edition::M2,
             false,
         )?);
-        if !is_copy_substitution(concrete, self.records, self.functions) {
-            return Err(non_copy_substitution(&call_loc, concrete));
-        }
         let key = (template_idx, ht);
         if let Some(&existing) = self.keys.get(&key) {
             return Ok(existing);
