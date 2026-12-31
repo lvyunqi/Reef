@@ -406,12 +406,15 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    /// Syntactic peer type for sibling comparison/operand help. Always
-    /// delegates to `Checker::probe_type` via `PlainBridge` (`probe_type` is a
-    /// pure syntactic probe that never lowers or checks operand values,
-    /// returns `None` for `placeholder_ty` locals via `known_type()` and for
-    /// type-parameter return types via `type_hint`, and never substitutes a
-    /// placeholder `Int` layout). Branch expressions naturally yield `None`.
+    /// Syntactic peer type for sibling comparison/operand help. Delegates to
+    /// `Checker::probe_type` via `PlainBridge` (`probe_type` never lowers or
+    /// checks operand values, returns `None` for `placeholder_ty` locals via
+    /// `known_type()` and for type-parameter return types via `type_hint`,
+    /// and never substitutes a placeholder `Int` layout). A generic template
+    /// call or bare template name with a concrete (non-`T`) declared return
+    /// type is resolved from the template signature directly because template
+    /// names do not live in `PlainBridge`'s `names` table. Branch expressions
+    /// naturally yield `None`.
     fn sibling_probe_htype(
         &self,
         expr: &Expr,
@@ -420,8 +423,38 @@ impl<'a> Specializer<'a> {
         tp: &str,
         ctx: Context,
     ) -> Option<HType> {
+        if let Some(ht) = self.template_callable_probe_htype(expr, env) {
+            return Some(ht);
+        }
         let mut bridge = self.plain_bridge(env, return_ty, tp, 0)?;
         bridge.probe_type_in(expr, ctx)
+    }
+
+    /// Return `HType` of a bare template name or direct call to a generic
+    /// template when its declared return type does not mention that
+    /// template's own type parameter; `None` otherwise.
+    fn template_callable_probe_htype(&self, expr: &Expr, env: &Env) -> Option<HType> {
+        match &expr.kind {
+            ExprKind::Paren(inner) => self.template_callable_probe_htype(inner, env),
+            ExprKind::Call { name, .. } => self
+                .templates
+                .get(name.as_str())
+                .and_then(|&idx| self.template_declared_ret_htype(idx)),
+            ExprKind::Var { name, .. } if !Self::env_has(env, name) => self
+                .templates
+                .get(name.as_str())
+                .and_then(|&idx| self.template_declared_ret_htype(idx)),
+            _ => None,
+        }
+    }
+
+    fn template_declared_ret_htype(&self, idx: usize) -> Option<HType> {
+        let f = &self.program.functions[idx];
+        let ctp = f.type_param.as_ref().map(|t| t.name.as_str());
+        match f.return_type {
+            None => Some(HType::Unit),
+            Some(rt) => super::super::type_hint(rt, self.records, ctp),
+        }
     }
     /// Mirrors `Checker::check_construct` field-by-field order: constructor
     /// name resolution first, then for each field in written order its
