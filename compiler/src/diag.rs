@@ -794,11 +794,11 @@ mod tests {
         // the composed sentence never grows `..` or double spaces.
         assert_eq!(
             plain.clone().append_help("  pass a value.  ").help,
-            "change the expression, and pass a value."
+            "change the operand to `Int`, and pass a value."
         );
         assert_eq!(
             plain.clone().append_then_help(" call it first. ").help,
-            "change the expression, then call it first."
+            "change the operand to `Int`, then call it first."
         );
         assert_eq!(
             plain.clone().append_then_help("").help,
