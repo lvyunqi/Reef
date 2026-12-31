@@ -31,6 +31,13 @@ impl<'a> Specializer<'a> {
         if self.expr_is_unit(inner, env, return_ty, tp) {
             return Err(discarded_unit_value(expr.location, is_parenthesised(expr)));
         }
+        if let Some(ht) = self.expr_type(inner, env, return_ty, tp)
+            && matches!(ht, Type::Result(..))
+            && let Ok(rht) = resolve_type_pos(ht, self.records, self.functions, Edition::M2, true)
+            && is_result_type(rht)
+        {
+            return Err(result_discarded(&expr.location, rht.name()));
+        }
         Ok(())
     }
 

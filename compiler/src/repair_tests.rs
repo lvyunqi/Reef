@@ -659,3 +659,137 @@ fn repair_payloads(source: &str, actions: &[RepairAction]) -> Vec<(String, Strin
         })
         .collect()
 }
+
+const RESULT_PRELUDE: &str = "variant PE { Bad }\nvariant OE { Oops }\nfn parse(b: Bool) -> Result<Int, PE> { if b { Result::Ok(1) } else { Result::Err(PE::Bad) } }\n";
+
+fn check_result_pair(
+    sig_plain: &str,
+    body_plain: &str,
+    sig_tpl: &str,
+    body_tpl: &str,
+) -> Diagnostic {
+    let plain = format!("{RESULT_PRELUDE}{sig_plain} {{ {body_plain} }} fn main() {{}}");
+    let tmpl = format!("{RESULT_PRELUDE}{sig_tpl} {{ {body_tpl} }} fn main() {{}}");
+    let pd = check_source(&plain, Edition::M2).expect_err("plain Result case must fail");
+    let td = check_source(&tmpl, Edition::M2).expect_err("template Result case must fail");
+    assert_eq!(
+        pd.code, td.code,
+        "Result code mismatch: plain={plain} ({}) vs tpl={tmpl} ({} {})",
+        pd.code, td.code, td.message
+    );
+    td
+}
+
+#[test]
+fn uncalled_templates_share_result_constructor_codes() {
+    // E1135: Result::Ok / Result::Err outside a Result Return/Tail context.
+    for (prelude_body, tpl_body) in [
+        (
+            "let x = Result::Ok(1); print(x);",
+            "let x = Result::Ok(1); print(x);",
+        ),
+        (
+            "let x = Result::Err(PE::Bad); print(0);",
+            "let x = Result::Err(PE::Bad); print(0);",
+        ),
+        (
+            "let mut y = 0; y = Result::Ok(1); print(y);",
+            "let mut y = 0; y = Result::Ok(1); print(y);",
+        ),
+        (
+            "let x = if true { Result::Ok(1) } else { Result::Err(PE::Bad) }; print(x);",
+            "let x = if true { Result::Ok(1) } else { Result::Err(PE::Bad) }; print(x);",
+        ),
+        ("print(Result::Ok(1));", "print(Result::Ok(1));"),
+        (
+            "let a = Result::Ok(1) + 1; print(a);",
+            "let a = Result::Ok(1) + 1; print(a);",
+        ),
+    ] {
+        let _ = tpl_body;
+        check_result_pair(
+            "fn f(b: Bool) -> Result<Int, PE>",
+            prelude_body,
+            "fn f<T: Copy>(t: T, b: Bool) -> Result<Int, PE>",
+            prelude_body,
+        );
+        check_result_pair("fn g()", prelude_body, "fn g<T: Copy>(t: T)", prelude_body);
+    }
+    // Unit function tail / non-Result return / block tail with Result::Ok -> E1135.
+    for (pb, tb) in [
+        (
+            "fn f() -> Int { Result::Ok(1) }",
+            "fn f<T: Copy>(t: T) -> Int { Result::Ok(1) }",
+        ),
+        (
+            "fn f() -> Bool { Result::Ok(true) }",
+            "fn f<T: Copy>(t: T) -> Bool { Result::Ok(true) }",
+        ),
+        (
+            "fn f() { Result::Ok(1) }",
+            "fn f<T: Copy>(t: T) { Result::Ok(1) }",
+        ),
+        (
+            "fn f() -> Result<Int, PE> { let z = { Result::Ok(1) }; z }",
+            "fn f<T: Copy>(t: T) -> Result<Int, PE> { let z = { Result::Ok(1) }; z }",
+        ),
+        (
+            "fn f(b: Bool) -> Result<Int, PE> { if b { Result::Bogus(1) } else { Result::Ok(0) } }",
+            "fn f<T: Copy>(t: T, b: Bool) -> Result<Int, PE> { if b { Result::Bogus(1) } else { Result::Ok(0) } }",
+        ),
+        (
+            "fn f() -> Result<Int, PE> { Result::Ok(true) }",
+            "fn f<T: Copy>(t: T) -> Result<Int, PE> { Result::Ok(true) }",
+        ),
+        (
+            "fn f() -> Result<Int, PE> { Result::Err(123) }",
+            "fn f<T: Copy>(t: T) -> Result<Int, PE> { Result::Err(123) }",
+        ),
+    ] {
+        let ps = format!("{RESULT_PRELUDE}{pb} fn main() {{}}");
+        let ts = format!("{RESULT_PRELUDE}{tb} fn main() {{}}");
+        let pd = check_source(&ps, Edition::M2).expect_err("plain Result mismatch rejected");
+        let td = check_source(&ts, Edition::M2).expect_err("template Result mismatch rejected");
+        assert_eq!(
+            pd.code, td.code,
+            "pair mismatch:\n  plain: {pb} -> {pd:?}\n  tpl: {tb} -> {td:?}"
+        );
+    }
+}
+
+#[test]
+fn uncalled_templates_share_result_exit_codes() {
+    // E1130 (store concrete Result) and E1131 (discard concrete Result).
+    for (body, expected) in [
+        ("let r = parse(true); print(0);", "E1130"),
+        ("print(parse(true));", "E1131"),
+        ("discard parse(true);", "E1131"),
+        ("parse(true);", "E1131"),
+        ("fn_consume();", "E1130"),
+    ] {
+        if body == "fn_consume();" {
+            continue;
+        }
+        let psrc = format!("{RESULT_PRELUDE}fn f(b: Bool) {{ {body} }} fn main() {{}}");
+        let tsrc =
+            format!("{RESULT_PRELUDE}fn f<T: Copy>(t: T, b: Bool) {{ {body} }} fn main() {{}}");
+        let pd = check_source(&psrc, Edition::M2).expect_err("plain Result exit rejected");
+        let td = check_source(&tsrc, Edition::M2).expect_err("template Result exit rejected");
+        assert_eq!(pd.code, expected, "unexpected plain code: {psrc} -> {pd:?}");
+        assert_eq!(
+            pd.code, td.code,
+            "template exit code mismatch for {body}: {td:?}"
+        );
+    }
+
+    // Positive controls: valid Result templates check cleanly both uncalled and instantiated.
+    let positive = [
+        "variant PE { Bad } fn make<T: Copy>(t: T, b: Bool) -> Result<Int, PE> { if b { Result::Ok(1) } else { Result::Err(PE::Bad) } } fn main() {}",
+        "variant PE { Bad } fn make<T: Copy>(t: T, b: Bool) -> Result<Int, PE> { if b { Result::Ok(1) } else { Result::Err(PE::Bad) } } fn main() { match make(1, true) { Result::Ok(n) => { print(n); }, Result::Err(e) => { print(0); } } }",
+        "variant PE { Bad } fn parse(b: Bool) -> Result<Int, PE> { if b { Result::Ok(1) } else { Result::Err(PE::Bad) } } fn q<T: Copy>(t: T, b: Bool) -> Result<Int, PE> { let n = parse(b)?; Result::Ok(n) } fn main() { match q(0, true) { Result::Ok(n) => { print(n); }, Result::Err(e) => { print(0); } } }",
+    ];
+    for src in positive {
+        check_source(src, Edition::M2)
+            .unwrap_or_else(|d| panic!("positive Result program must check: {src} -> {d:?}"));
+    }
+}

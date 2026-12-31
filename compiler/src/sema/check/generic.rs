@@ -25,6 +25,8 @@ mod bound;
 mod branch;
 #[path = "generic/concrete.rs"]
 mod concrete;
+#[path = "generic/results.rs"]
+mod results;
 #[path = "generic/returns.rs"]
 mod returns;
 #[path = "generic/stmts.rs"]

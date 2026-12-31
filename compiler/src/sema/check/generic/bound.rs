@@ -13,7 +13,7 @@ use super::*;
 
 #[derive(Clone, Copy)]
 struct IfBodyPos {
-    branch_ty: Option<Type>,
+    branch_ty: Option<HType>,
     origin: Context,
     statement_like: bool,
 }
@@ -533,7 +533,9 @@ impl<'a> Specializer<'a> {
                 }
                 self.check_concrete_field(base, name, name_loc, env, return_ty, tp)?;
             }
-            ExprKind::Case { .. } => self.check_case_bound(expr, env, return_ty, tp, loop_depth)?,
+            ExprKind::Case { .. } => {
+                self.check_case_bound(expr, env, return_ty, tp, loop_depth, ctx)?;
+            }
             ExprKind::Construct { .. } | ExprKind::Call { .. } => {
                 self.check_construct_or_call_bound(expr, env, return_ty, tp, loop_depth)?;
             }
@@ -541,7 +543,7 @@ impl<'a> Specializer<'a> {
                 self.check_branch_expr_bound(expr, env, return_ty, tp, loop_depth, ctx)?;
             }
         }
-        Ok(())
+        self.check_result_exit_bound(expr, ctx, env, return_ty, tp)
     }
 
     fn expected_pos_context(&self, ty: Type, tp: &str, return_pos: bool) -> Context {
@@ -622,6 +624,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
+        ctx: Context,
     ) -> Result<(), Diagnostic> {
         let ExprKind::Case {
             qualifier,
@@ -640,6 +643,7 @@ impl<'a> Specializer<'a> {
             self.check_expr_bound(v, env, return_ty, tp, loop_depth, vctx)?;
         }
         self.check_concrete_case_bound(expr)?;
+        self.check_result_case_if_qualifier(expr, env, return_ty, tp, ctx)?;
         let Some(v) = value else {
             return Ok(());
         };
@@ -657,6 +661,23 @@ impl<'a> Specializer<'a> {
             && let Some(d) = self.ast_type_mismatch(v.location, pty, vt)
         {
             return Err(d);
+        }
+        Ok(())
+    }
+
+    fn check_result_case_if_qualifier(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        ctx: Context,
+    ) -> Result<(), Diagnostic> {
+        let ExprKind::Case { qualifier, .. } = &expr.kind else {
+            return Ok(());
+        };
+        if qualifier.as_deref() == Some("Result") {
+            return self.check_result_case_bound(expr, env, return_ty, tp, ctx);
         }
         Ok(())
     }
@@ -776,7 +797,7 @@ impl<'a> Specializer<'a> {
             };
             self.check_if_body_bound(body, pos, env, return_ty, tp, loop_depth)?;
             if !statement_like && branch_ty.is_none() && block_completes(body) {
-                branch_ty = self.block_tail_type(body, env, return_ty, tp);
+                branch_ty = self.block_tail_htype(body, env, return_ty, tp);
             }
         }
         if let Some(eb) = else_block {
@@ -810,18 +831,33 @@ impl<'a> Specializer<'a> {
             BlockTail::Discard
         } else {
             let tail_ctx = match pos.branch_ty {
-                Some(bt) if !type_mentions_param(bt, tp) => {
-                    match resolve_type_pos(bt, self.records, self.functions, Edition::M2, true) {
-                        Ok(ht) if !is_result_type(ht) => tail_pos_from_origin(pos.origin, ht),
-                        _ => Context::ConsumeResult,
+                Some(ht) if is_result_type(ht) => {
+                    if matches!(pos.origin, Context::Return(_) | Context::Tail(_)) {
+                        Context::Tail(ht)
+                    } else {
+                        Context::Expected(ht)
                     }
                 }
-                Some(_) => Context::ConsumeResult,
+                Some(ht) => tail_pos_from_origin(pos.origin, ht),
                 None => Context::Value,
             };
             BlockTail::Value(tail_ctx)
         };
         self.check_body_bound(body, env, return_ty, tp, mode, loop_depth)
+    }
+
+    fn block_tail_htype(
+        &self,
+        body: &ast::Block,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Option<HType> {
+        let ty = self.block_tail_type(body, env, return_ty, tp)?;
+        if type_mentions_param(ty, tp) {
+            return None;
+        }
+        resolve_type_pos(ty, self.records, self.functions, Edition::M2, true).ok()
     }
 
     fn push_completing_tail_type(
@@ -887,7 +923,7 @@ impl<'a> Specializer<'a> {
             };
             self.check_if_body_bound(&arm.body, pos, &arm_env, return_ty, tp, loop_depth)?;
             if !statement_like && arm_ty.is_none() && block_completes(&arm.body) {
-                arm_ty = self.block_tail_type(&arm.body, &arm_env, return_ty, tp);
+                arm_ty = self.block_tail_htype(&arm.body, &arm_env, return_ty, tp);
             }
             self.push_completing_tail_type(&arm.body, &arm_env, return_ty, tp, &mut arm_types);
         }
@@ -1025,8 +1061,8 @@ pub(super) fn template_tail_context(
     }
 }
 
-fn initial_branch_ty(ctx: Context) -> Option<Type> {
-    required_type(ctx).map(|ht| htype_to_type(ht, Location::start()))
+fn initial_branch_ty(ctx: Context) -> Option<HType> {
+    required_type(ctx)
 }
 
 fn tail_pos_from_origin(origin: Context, expected: HType) -> Context {
