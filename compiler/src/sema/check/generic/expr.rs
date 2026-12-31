@@ -10,6 +10,7 @@ use super::super::checker::result_mode_for_context as result_mode_for_ctx;
 use super::super::diagnostic::is_parenthesised;
 use super::super::diagnostic::string_outside_print;
 use super::super::name_diagnostic::function_return_type;
+use super::super::record_diagnostic::missing_fields;
 use super::bound::{bound_body_op, bound_concrete_mismatch};
 use super::branch::PosSpec;
 use super::subst::value_htype_to_ast;
@@ -334,6 +335,38 @@ impl<'a> Specializer<'a> {
         (child, child)
     }
 
+    /// Mirrors `Checker::check_construct` field-by-field order: constructor
+    /// name resolution first, then for each field in written order its
+    /// existence / duplication / declaration order, then that field's value,
+    /// and finally `missing_fields` at the closing `)`.
+    fn check_construct_bound(
+        &self,
+        name: &str,
+        fields: &[ast::FieldInit],
+        locs: (Location, Location, Context),
+        scope: (&Env, Option<Type>, &str, usize),
+    ) -> Result<(), Diagnostic> {
+        let (name_loc, close_loc, ctx) = locs;
+        let (env, return_ty, tp, loop_depth) = scope;
+        let record = self.check_construct_callee((name, fields, &name_loc, ctx), (env, tp))?;
+        let Some(rt) = record else {
+            return Ok(());
+        };
+        for (index, f) in fields.iter().enumerate() {
+            self.check_construct_field_shape(rt, fields, index)?;
+            let declared = rt
+                .fields
+                .iter()
+                .find(|declared| declared.name == f.name.as_str())
+                .expect("field shape verified above");
+            self.check_construct_field_value(f, declared.ty, (env, return_ty, tp, loop_depth))?;
+        }
+        if fields.len() < rt.fields.len() {
+            return Err(missing_fields(&close_loc, rt, &rt.fields[fields.len()..]));
+        }
+        Ok(())
+    }
+
     fn check_case_bound(
         &self,
         expr: &Expr,
@@ -356,6 +389,13 @@ impl<'a> Specializer<'a> {
             self.check_option_case_bound(expr, env, return_ty, tp, ctx, loop_depth)?;
             return Ok(());
         }
+        // Mirror `Checker::check_case`: qualifier path, case tag and payload
+        // presence/shape are checked before the payload expression itself.
+        self.check_concrete_case_bound(expr)?;
+        if qualifier.as_deref() == Some("Result") {
+            self.check_result_case_if_qualifier(expr, env, return_ty, tp, ctx)?;
+            self.check_result_payload_shape_bound(expr, ctx)?;
+        }
         let pty = self.case_payload_target(qualifier.as_deref(), case, tp);
         if let Some(v) = value {
             let vctx = pty.map_or(Context::Value, |pt| {
@@ -363,8 +403,6 @@ impl<'a> Specializer<'a> {
             });
             self.check_expr_bound(v, env, return_ty, tp, loop_depth, vctx)?;
         }
-        self.check_concrete_case_bound(expr)?;
-        self.check_result_case_if_qualifier(expr, env, return_ty, tp, ctx)?;
         let Some(v) = value else {
             return Ok(());
         };
@@ -433,32 +471,14 @@ impl<'a> Specializer<'a> {
                 fields,
                 name,
                 name_loc,
-                ..
+                close_loc,
             } => {
-                for f in fields {
-                    let fctx = self
-                        .records
-                        .get(name)
-                        .and_then(|rt| rt.fields.iter().find(|field| field.name == f.name.as_str()))
-                        .map(|field| Context::Expected(field.ty))
-                        .unwrap_or(Context::Value);
-                    self.check_expr_bound(&f.value, env, return_ty, tp, loop_depth, fctx)?;
-                    if let Some(d) = self.unit_in_value_pos(&f.value, fctx, env, return_ty, tp) {
-                        return Err(d);
-                    }
-                    if self.mentions(&f.value, env, return_ty, tp)
-                        && let Some(rt) = self.records.get(name)
-                    {
-                        // Field types never contain T; any T value here violates concrete layout.
-                        let fty = rt.fields.iter().find(|field| field.name == f.name.as_str());
-                        if let Some(field) = fty
-                            && let Some(fty) = value_htype_to_ast(field.ty, *name_loc)
-                        {
-                            return Err(bound_concrete_mismatch(name_loc, fty, tp));
-                        }
-                    }
-                }
-                self.check_concrete_construct((name, fields, name_loc, ctx), (env, return_ty, tp))?;
+                self.check_construct_bound(
+                    name,
+                    fields,
+                    (*name_loc, *close_loc, ctx),
+                    (env, return_ty, tp, loop_depth),
+                )?;
             }
             ExprKind::Call { .. } => {
                 self.check_call_bound(expr, (env, return_ty, tp, loop_depth, ctx), parenthesised)?;

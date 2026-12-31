@@ -398,8 +398,19 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        let binding = Self::env_binding(env, name);
-        let target_ty = binding.and_then(|b| b.ty);
+        // Mirror `Checker::assign_statement`: resolve the assignment target
+        // and check its mutability before looking at the right-hand side.
+        // An immutable parameter reports `E1106` even when `value` mentions
+        // `T` or contains its own error, and suggests a collision-free local.
+        let Some(binding) = Self::env_binding(env, name) else {
+            self.check_assign_non_binding_target(name, name_loc)?;
+            return Ok(());
+        };
+        if !binding.mutable {
+            let fresh_local = self.fresh_param_local_name(name, env, return_ty, tp, loop_depth);
+            self.check_immutable_assign(name, *name_loc, binding.parameter, &fresh_local)?;
+        }
+        let target_ty = binding.ty;
         let value_ctx = target_ty
             .map(|target| self.expected_pos_context(target, tp, false))
             .unwrap_or(Context::Value);
@@ -412,7 +423,7 @@ impl<'a> Specializer<'a> {
             loop_depth,
             (value_ctx, opt_inner),
         )?;
-        let unit_ctx = Self::env_get(env, name)
+        let unit_ctx = target_ty
             .and_then(|t| {
                 resolve_type_pos(t, self.records, self.functions, Edition::M2, false).ok()
             })
@@ -426,13 +437,6 @@ impl<'a> Specializer<'a> {
                 Context::Value,
                 value,
             ));
-        }
-        let Some(binding) = binding else {
-            self.check_assign_non_binding_target(name, name_loc)?;
-            return Ok(());
-        };
-        if !binding.mutable {
-            self.check_immutable_assign(name, *name_loc, binding.parameter)?;
         }
         let Some(target) = target_ty else {
             return Ok(());

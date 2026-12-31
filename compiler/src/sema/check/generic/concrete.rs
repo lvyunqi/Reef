@@ -17,6 +17,7 @@ use super::super::record_diagnostic::{
     duplicate_initializer, field_access_non_record, field_order, missing_fields, positional_record,
     unknown_field,
 };
+use super::bound::bound_concrete_mismatch;
 use super::check_binary_operand_types;
 use super::*;
 
@@ -144,62 +145,123 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    pub(super) fn check_concrete_construct(
+    /// Validates one field slot's name, non-duplication and declaration
+    /// position (the field-shape half of `Checker::check_construct`'s loop
+    /// body, before the field's value is checked).
+    pub(super) fn check_construct_field_shape(
+        &self,
+        rt: &'static crate::hir::RecordType,
+        fields: &[ast::FieldInit],
+        index: usize,
+    ) -> Result<(), Diagnostic> {
+        let f = &fields[index];
+        let Some(declared) = rt
+            .fields
+            .iter()
+            .find(|declared| declared.name == f.name.as_str())
+        else {
+            return Err(unknown_field(&f.name_loc, rt, &f.name, true));
+        };
+        if fields[..index].iter().any(|e| e.name == f.name) {
+            return Err(duplicate_initializer(&f.name_loc, rt, &f.name));
+        }
+        let Some(expected) = rt.fields.get(index) else {
+            return Err(duplicate_initializer(&f.name_loc, rt, &f.name));
+        };
+        if declared.name != expected.name {
+            return Err(field_order(&f.name_loc, rt, expected.name, &f.name));
+        }
+        Ok(())
+    }
+
+    /// Validates the constructor head of a record construction (the callee
+    /// part of `Checker::check_construct`, before any field is checked).
+    pub(super) fn check_construct_callee(
         &self,
         site: (&str, &[ast::FieldInit], &Location, Context),
-        scope: (&Env, Option<Type>, &str),
-    ) -> Result<(), Diagnostic> {
+        scope: (&Env, &str),
+    ) -> Result<Option<&'static crate::hir::RecordType>, Diagnostic> {
         let (name, fields, name_loc, ctx) = site;
-        let (env, return_ty, tp) = scope;
+        let (env, tp) = scope;
+        if let Some(&idx) = self.functions.get(name) {
+            let declared = &self.program.functions[idx];
+            let samples: Vec<String> = declared
+                .params
+                .iter()
+                .map(|param| Self::param_sample_text(param.ty, self.records, tp))
+                .collect();
+            let call = format!("{name}({})", samples.join(", "));
+            let loc = fields.first().map_or(*name_loc, |f| f.name_loc);
+            return Err(super::super::record_diagnostic::named_function(
+                &loc, name, &call,
+            ));
+        }
         let Some(rt) = self.records.get(name) else {
-            if !self.functions.contains_key(name)
-                && !self.templates.contains_key(name)
-                && Self::env_has(env, name)
-            {
+            if Self::env_has(env, name) {
                 return Err(self.local_callee_error(name, name_loc, env, tp, ctx));
-            }
-            if let Some(&idx) = self.functions.get(name) {
-                let declared = &self.program.functions[idx];
-                let samples: Vec<&str> = declared
-                    .params
-                    .iter()
-                    .map(|param| {
-                        super::super::sample_value(super::super::ast_type(param.ty, self.records))
-                    })
-                    .collect();
-                let call = format!("{name}({})", samples.join(", "));
-                let loc = fields.first().map_or(*name_loc, |f| f.name_loc);
-                return Err(super::super::record_diagnostic::named_function(
-                    &loc, name, &call,
-                ));
             }
             return Err(unknown_callee(name_loc, name, ctx));
         };
-        for (index, f) in fields.iter().enumerate() {
-            let Some(declared) = rt
-                .fields
-                .iter()
-                .find(|declared| declared.name == f.name.as_str())
-            else {
-                return Err(unknown_field(&f.name_loc, rt, &f.name, true));
-            };
-            if fields[..index].iter().any(|e| e.name == f.name) {
-                return Err(duplicate_initializer(&f.name_loc, rt, &f.name));
-            }
-            let expected = rt.fields.get(index).unwrap_or(declared);
-            if declared.name != expected.name {
-                return Err(field_order(&f.name_loc, rt, expected.name, &f.name));
-            }
-            if let Some(vht) = self.concrete_htype(&f.value, env, return_ty, tp)
-                && vht != declared.ty
-            {
-                return Err(type_mismatch(f.value.location, declared.ty, vht));
-            }
+        Ok(Some(rt))
+    }
+
+    /// Checks one record field's value against its declared field type,
+    /// matching `Checker::check_construct`'s `self.expected(value, declared.ty)`.
+    pub(super) fn check_construct_field_value(
+        &self,
+        field: &ast::FieldInit,
+        declared_ty: HType,
+        scope: (&Env, Option<Type>, &str, usize),
+    ) -> Result<(), Diagnostic> {
+        let (env, return_ty, tp, loop_depth) = scope;
+        let fctx = Context::Expected(declared_ty);
+        self.check_expr_bound(&field.value, env, return_ty, tp, loop_depth, fctx)?;
+        if let Some(d) = self.unit_in_value_pos(&field.value, fctx, env, return_ty, tp) {
+            return Err(d);
         }
-        if fields.len() < rt.fields.len() {
-            return Err(missing_fields(name_loc, rt, &rt.fields[fields.len()..]));
+        if self.tail_concrete_htype(&field.value, env, return_ty, tp) == Some(HType::Unit)
+            && declared_ty != HType::Unit
+        {
+            return Err(unit_where_value_parenthesised(
+                field.value.location,
+                fctx,
+                &field.value,
+            ));
+        }
+        let Some(f_ast) = super::subst::value_htype_to_ast(declared_ty, field.name_loc) else {
+            return Ok(());
+        };
+        if self.mentions(&field.value, env, return_ty, tp) {
+            return Err(bound_concrete_mismatch(&field.name_loc, f_ast, tp));
+        }
+        if let Some(vt) = self.expr_type(&field.value, env, return_ty, tp)
+            && !type_mentions_param(vt, tp)
+            && let Some(d) = self.ast_type_mismatch(field.value.location, f_ast, vt)
+        {
+            return Err(d);
         }
         Ok(())
+    }
+
+    fn is_type_param_ref(ty: Type, records: &RecordTable) -> bool {
+        match ty {
+            Type::Record(name, _) => records.get(name).is_none() && records.variant(name).is_none(),
+            Type::Option(inner, _) => Self::is_type_param_ref(*inner, records),
+            Type::Result(ok, err, _) => {
+                Self::is_type_param_ref(*ok, records) || Self::is_type_param_ref(*err, records)
+            }
+            Type::Int | Type::Bool => false,
+        }
+    }
+
+    /// Sample argument text for `named_function` help (`E1120`): a parameter
+    /// whose type is (or contains) a type parameter must never fall back to
+    /// `ast_type`'s `Int` placeholder (`0`).
+    pub(super) fn param_sample_text(param_ty: Type, records: &RecordTable, tp: &str) -> String {
+        if type_mentions_param(param_ty, tp) || Self::is_type_param_ref(param_ty, records) {
+            return "value".to_string();
+        }
+        super::super::sample_value(super::super::ast_type(param_ty, records)).to_string()
     }
 
     pub(super) fn check_concrete_let_init(
@@ -269,17 +331,19 @@ impl<'a> Specializer<'a> {
         if self.templates.contains_key(name.as_str()) {
             return Ok(());
         }
+        if let Some(record) = self.records.get(name) {
+            let ExprKind::Call { close_loc, .. } = &expr.kind else {
+                unreachable!()
+            };
+            if args.is_empty() {
+                return Err(missing_fields(close_loc, record, record.fields));
+            }
+            return Err(positional_record(&args[0].location, record));
+        }
         if let Some(variant) = self.records.variant(name) {
             return Err(super::super::sum_diagnostic::variant_as_value(
                 callee_loc, variant,
             ));
-        }
-        if let Some(record) = self.records.get(name) {
-            let loc = args.first().map_or(*callee_loc, |a| a.location);
-            if args.is_empty() {
-                return Err(missing_fields(&loc, record, record.fields));
-            }
-            return Err(positional_record(&loc, record));
         }
         if self.functions.contains_key(name.as_str()) {
             return Ok(());

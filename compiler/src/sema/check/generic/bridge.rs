@@ -154,6 +154,9 @@ impl<'a> Specializer<'a> {
                 .as_ref()
                 .is_none_or(|v| self.expr_plain_safe(v, env, return_ty, tp)),
             ExprKind::Construct { name, fields, .. } => {
+                if self.templates.contains_key(name.as_str()) {
+                    return false;
+                }
                 if self.records.get(name).is_none()
                     && Self::local_wins_over_name(name, env, self.functions, self.records)
                 {
@@ -461,6 +464,43 @@ impl<'a> Specializer<'a> {
 
     /// Delegates a statement whose right-hand side / condition / operand and
     /// binding target do not depend on `T` to the ordinary `statement` method.
+    /// Suggests a collision-free mutable local name for `E1106` help using
+    /// the ordinary `Checker::fresh_local_name` implementation.
+    pub(super) fn fresh_param_local_name(
+        &self,
+        name: &str,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> String {
+        if let Some(bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) {
+            return bridge.fresh_local_name(name);
+        }
+        let mut names: HashSet<String> = self.functions.keys().cloned().collect();
+        if let Some(idx) = self.current_template_idx.get()
+            && let Some(function) = self.program.functions.get(idx)
+        {
+            super::super::flow::collect_names(&function.body, &mut names);
+        }
+        for frame in env.frames() {
+            for (n, _) in frame.log().iter() {
+                names.insert(n.clone());
+            }
+        }
+        let base = format!("{name}_mut");
+        if !names.contains(&base) {
+            return base;
+        }
+        for number in 2u32.. {
+            let candidate = format!("{base}{number}");
+            if !names.contains(&candidate) {
+                return candidate;
+            }
+        }
+        unreachable!("a fresh local name always exists")
+    }
+
     pub(super) fn bridge_stmt(
         &self,
         stmt: &Stmt,
@@ -486,7 +526,9 @@ impl<'a> Specializer<'a> {
                     && self.plain_expr_ok(init, env, return_ty, tp)
             }
             Stmt::Assign { name, value, .. } => {
-                Self::env_get(env, name).is_some_and(|t| !type_mentions_param(t, tp))
+                !self.templates.contains_key(name.as_str())
+                    && (!Self::env_has(env, name)
+                        || Self::env_get(env, name).is_some_and(|t| !type_mentions_param(t, tp)))
                     && self.plain_expr_ok(value, env, return_ty, tp)
             }
             Stmt::If {

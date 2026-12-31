@@ -79,6 +79,63 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
+    /// Verifies `Ok`/`Err` payload presence after `check_result_case_bound`
+    /// has resolved the enclosing `Result` type (`E1135` takes precedence),
+    /// matching `Checker::check_result_case` -> `check_case_payload_shape`.
+    pub(super) fn check_result_payload_shape_bound(
+        &self,
+        expr: &Expr,
+        ctx: Context,
+    ) -> Result<(), Diagnostic> {
+        let ExprKind::Case {
+            case,
+            value,
+            parenthesised,
+            open_loc,
+            ..
+        } = &expr.kind
+        else {
+            return Ok(());
+        };
+        let ht = match ctx {
+            Context::Return(ht) | Context::Tail(ht) => ht,
+            _ => return Ok(()),
+        };
+        let HType::Variant(rv) = ht else {
+            return Ok(());
+        };
+        if !rv.is_result() {
+            return Ok(());
+        }
+        let Some(decl) = rv.case(case.as_str()) else {
+            return Ok(());
+        };
+        let open_loc = *open_loc;
+        match (decl.payload, value.as_deref()) {
+            (None, Some(inner)) => Err(super::super::sum_diagnostic::case_payload_shape(
+                &open_loc.unwrap_or(inner.location),
+                rv,
+                decl,
+                true,
+            )),
+            (None, None) if *parenthesised => {
+                Err(super::super::sum_diagnostic::case_payload_shape(
+                    &open_loc.unwrap_or(expr.location),
+                    rv,
+                    decl,
+                    true,
+                ))
+            }
+            (Some(_), None) => Err(super::super::sum_diagnostic::case_payload_shape(
+                &open_loc.unwrap_or(expr.location),
+                rv,
+                decl,
+                false,
+            )),
+            _ => Ok(()),
+        }
+    }
+
     /// Checks a non-branch expression whose concrete type is `Result<T, E>`
     /// against the surrounding position's `Result` consumption mode:
     /// `Store` rejects with `E1130`, `Discard` with `E1131` (following the outer

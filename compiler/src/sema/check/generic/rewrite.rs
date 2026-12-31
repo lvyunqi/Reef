@@ -10,6 +10,12 @@ impl<'a> Specializer<'a> {
     /// Builds the concrete AST for `program` with generic calls rewritten.
     pub(super) fn run(&mut self) -> Result<ast::Program, Diagnostic> {
         self.check_templates()?;
+        reject_non_call_template_names(
+            self.program,
+            &self.templates,
+            self.records,
+            self.functions,
+        )?;
 
         // Rewrite non-generic functions first (their discovery order determines
         // initial instance creation order deterministically).
@@ -243,6 +249,283 @@ impl<'a> Specializer<'a> {
         }
         Ok(())
     }
+}
+
+/// Rejects non-call uses of a generic template's name inside non-generic
+/// function bodies before `Specializer::run` erases template declarations
+/// from the expanded program (`E1008` for value/assignment, `E1120` for named
+/// construction). Local bindings shadow the template name (REQ-024).
+pub(super) fn reject_non_call_template_names(
+    program: &ast::Program,
+    templates: &HashMap<String, usize>,
+    records: &RecordTable,
+    functions: &HashMap<String, usize>,
+) -> Result<(), Diagnostic> {
+    let mut scopes: Vec<HashSet<String>> = vec![HashSet::new()];
+    for f in &program.functions {
+        if f.type_param.is_some() && f.name != "main" {
+            continue;
+        }
+        scopes[0].clear();
+        for p in &f.params {
+            scopes[0].insert(p.name.clone());
+        }
+        let ctx = NcCtx {
+            program,
+            templates,
+            records,
+            functions,
+        };
+        scan_nc_block(&f.body, ctx, &mut scopes)?;
+    }
+    Ok(())
+}
+
+fn nc_shadowed(scopes: &[HashSet<String>], name: &str) -> bool {
+    scopes.iter().rev().any(|s| s.contains(name))
+}
+
+fn nc_template_return_htype(
+    f: &ast::Function,
+    records: &RecordTable,
+    functions: &HashMap<String, usize>,
+) -> Result<HType, Diagnostic> {
+    match f.return_type {
+        None => Ok(HType::Unit),
+        Some(rt) => resolve_type_pos(rt, records, functions, Edition::M2, true),
+    }
+}
+
+#[derive(Clone, Copy)]
+struct NcCtx<'a> {
+    program: &'a ast::Program,
+    templates: &'a HashMap<String, usize>,
+    records: &'a RecordTable,
+    functions: &'a HashMap<String, usize>,
+}
+
+fn scan_nc_block(
+    block: &ast::Block,
+    ctx: NcCtx<'_>,
+    scopes: &mut Vec<HashSet<String>>,
+) -> Result<(), Diagnostic> {
+    scopes.push(HashSet::new());
+    for stmt in &block.statements {
+        scan_nc_stmt(stmt, ctx, scopes)?;
+    }
+    if let Some(t) = &block.tail {
+        scan_nc_expr(t, ctx, scopes)?;
+    }
+    scopes.pop();
+    Ok(())
+}
+
+fn scan_nc_stmt(
+    stmt: &Stmt,
+    ctx: NcCtx<'_>,
+    scopes: &mut Vec<HashSet<String>>,
+) -> Result<(), Diagnostic> {
+    match stmt {
+        Stmt::Let { name, init, .. } => {
+            scan_nc_expr(init, ctx, scopes)?;
+            if let Some(last) = scopes.last_mut() {
+                last.insert(name.clone());
+            }
+        }
+        Stmt::Assign {
+            name,
+            name_loc,
+            value,
+        } => {
+            if !nc_shadowed(scopes, name) && ctx.templates.contains_key(name.as_str()) {
+                return Err(
+                    super::super::name_diagnostic::function_as_assignment_target(name_loc, name),
+                );
+            }
+            scan_nc_expr(value, ctx, scopes)?;
+        }
+        Stmt::If {
+            branches,
+            else_block,
+        } => {
+            for (c, b) in branches {
+                scan_nc_expr(c, ctx, scopes)?;
+                scan_nc_block(b, ctx, scopes)?;
+            }
+            if let Some(b) = else_block {
+                scan_nc_block(b, ctx, scopes)?;
+            }
+        }
+        Stmt::While { cond, body } => {
+            scan_nc_expr(cond, ctx, scopes)?;
+            scan_nc_block(body, ctx, scopes)?;
+        }
+        Stmt::Loop { body } | Stmt::Block(body) => {
+            scan_nc_block(body, ctx, scopes)?;
+        }
+        Stmt::Return { value, .. } => {
+            if let Some(v) = value {
+                scan_nc_expr(v, ctx, scopes)?;
+            }
+        }
+        Stmt::Discard { expr, .. } | Stmt::Expr { expr } => {
+            scan_nc_expr(expr, ctx, scopes)?;
+        }
+        Stmt::Break { .. } | Stmt::Continue { .. } => {}
+    }
+    Ok(())
+}
+
+fn scan_nc_construct(
+    site: (&str, &Location, &[ast::FieldInit]),
+    ctx: NcCtx<'_>,
+    scopes: &mut Vec<HashSet<String>>,
+) -> Result<(), Diagnostic> {
+    let (name, name_loc, fields) = site;
+    if !nc_shadowed(scopes, name)
+        && let Some(&idx) = ctx.templates.get(name)
+    {
+        let f = &ctx.program.functions[idx];
+        let ct = f.type_param.as_ref().map(|p| p.name.as_str()).unwrap_or("");
+        let samples: Vec<String> = f
+            .params
+            .iter()
+            .map(|param| Specializer::param_sample_text(param.ty, ctx.records, ct))
+            .collect();
+        let call = format!("{name}({})", samples.join(", "));
+        let loc = fields.first().map_or(*name_loc, |fl| fl.name_loc);
+        return Err(super::super::record_diagnostic::named_function(
+            &loc, name, &call,
+        ));
+    }
+    for fl in fields {
+        scan_nc_expr(&fl.value, ctx, scopes)?;
+    }
+    Ok(())
+}
+
+fn scan_nc_branch(
+    branches: &[(Expr, ast::Block)],
+    else_block: Option<&ast::Block>,
+    ctx: NcCtx<'_>,
+    scopes: &mut Vec<HashSet<String>>,
+) -> Result<(), Diagnostic> {
+    for (c, b) in branches {
+        scan_nc_expr(c, ctx, scopes)?;
+        scan_nc_block(b, ctx, scopes)?;
+    }
+    if let Some(b) = else_block {
+        scan_nc_block(b, ctx, scopes)?;
+    }
+    Ok(())
+}
+
+fn scan_nc_match_arms(
+    arms: &[ast::MatchArm],
+    ctx: NcCtx<'_>,
+    scopes: &mut Vec<HashSet<String>>,
+) -> Result<(), Diagnostic> {
+    for arm in arms {
+        scopes.push(HashSet::new());
+        if let PatternKind::Case {
+            binding: Some((bname, _)),
+            ..
+        } = &arm.pattern.kind
+            && let Some(last) = scopes.last_mut()
+        {
+            last.insert(bname.clone());
+        }
+        scan_nc_block(&arm.body, ctx, scopes)?;
+        scopes.pop();
+    }
+    Ok(())
+}
+
+fn scan_nc_var(
+    name: &str,
+    name_loc: &Location,
+    ctx: NcCtx<'_>,
+    scopes: &[HashSet<String>],
+) -> Result<(), Diagnostic> {
+    if !nc_shadowed(scopes, name)
+        && let Some(&idx) = ctx.templates.get(name)
+    {
+        let f = &ctx.program.functions[idx];
+        let tname = f.type_param.as_ref().map(|p| p.name.as_str()).unwrap_or("");
+        if let Some(rt) = f.return_type
+            && type_mentions_param(rt, tname)
+        {
+            return Err(
+                super::super::name_diagnostic::function_used_as_symbolic_return(
+                    name_loc,
+                    name,
+                    Context::Value,
+                    false,
+                ),
+            );
+        }
+        let rt = nc_template_return_htype(f, ctx.records, ctx.functions)?;
+        return Err(super::super::name_diagnostic::function_used_as_value(
+            name_loc,
+            name,
+            rt,
+            Context::Value,
+        ));
+    }
+    Ok(())
+}
+
+fn scan_nc_expr(
+    expr: &Expr,
+    ctx: NcCtx<'_>,
+    scopes: &mut Vec<HashSet<String>>,
+) -> Result<(), Diagnostic> {
+    match &expr.kind {
+        ExprKind::Var { name, name_loc } => scan_nc_var(name, name_loc, ctx, scopes)?,
+        ExprKind::Construct {
+            name,
+            name_loc,
+            fields,
+            ..
+        } => {
+            scan_nc_construct((name, name_loc, fields), ctx, scopes)?;
+        }
+        ExprKind::Call { args, .. } | ExprKind::Print { args, .. } => {
+            for a in args {
+                scan_nc_expr(a, ctx, scopes)?;
+            }
+        }
+        ExprKind::Paren(inner)
+        | ExprKind::Unary { operand: inner, .. }
+        | ExprKind::Propagate { operand: inner, .. }
+        | ExprKind::Field { base: inner, .. } => {
+            scan_nc_expr(inner, ctx, scopes)?;
+        }
+        ExprKind::Binary { lhs, rhs, .. } => {
+            scan_nc_expr(lhs, ctx, scopes)?;
+            scan_nc_expr(rhs, ctx, scopes)?;
+        }
+        ExprKind::Case { value, .. } => {
+            if let Some(v) = value {
+                scan_nc_expr(v, ctx, scopes)?;
+            }
+        }
+        ExprKind::If {
+            branches,
+            else_block,
+        } => {
+            scan_nc_branch(branches, else_block.as_deref(), ctx, scopes)?;
+        }
+        ExprKind::Block(b) => scan_nc_block(b, ctx, scopes)?,
+        ExprKind::Match {
+            scrutinee, arms, ..
+        } => {
+            scan_nc_expr(scrutinee, ctx, scopes)?;
+            scan_nc_match_arms(arms, ctx, scopes)?;
+        }
+        ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) => {}
+    }
+    Ok(())
 }
 
 pub(super) fn reject_internal_instance_calls(
