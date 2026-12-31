@@ -27,6 +27,8 @@ mod branch;
 mod concrete;
 #[path = "generic/expr.rs"]
 mod expr;
+#[path = "generic/options.rs"]
+mod options;
 #[path = "generic/results.rs"]
 mod results;
 #[path = "generic/returns.rs"]

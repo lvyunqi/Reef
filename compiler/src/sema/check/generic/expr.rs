@@ -189,6 +189,10 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
+        if qualifier.as_deref() == Some("Option") {
+            self.check_option_case_bound(expr, env, return_ty, tp, ctx, loop_depth)?;
+            return Ok(());
+        }
         let pty = self.case_payload_target(qualifier.as_deref(), case, tp);
         if let Some(v) = value {
             let vctx = pty.map_or(Context::Value, |pt| {

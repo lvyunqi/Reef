@@ -793,3 +793,73 @@ fn uncalled_templates_share_result_exit_codes() {
             .unwrap_or_else(|d| panic!("positive Result program must check: {src} -> {d:?}"));
     }
 }
+
+#[test]
+fn uncalled_templates_share_option_case_context_rules() {
+    let negative: Vec<(&str, &str)> = vec![
+        (
+            "fn f() -> Int { let x = Option::None; 1 }",
+            "fn f<T: Copy>(t: T) -> Int { let x = Option::None; 1 }",
+        ),
+        (
+            "fn f() { let x = Option::None; }",
+            "fn f<T: Copy>(t: T) { let x = Option::None; }",
+        ),
+        (
+            "fn f() { let x = if true { Option::None } else { Option::Some(1) }; }",
+            "fn f<T: Copy>(t: T) { let x = if true { Option::None } else { Option::Some(1) }; }",
+        ),
+        (
+            "fn f() -> Int { let x: Option<Int> = Option::Some(true); 1 }",
+            "fn f<T: Copy>(t: T) -> Int { let x: Option<Int> = Option::Some(true); 1 }",
+        ),
+        (
+            "fn f() -> Option<Int> { Option::Some(true) }",
+            "fn f<T: Copy>(t: T) -> Option<Int> { Option::Some(true) }",
+        ),
+        (
+            "fn f() -> Int { let x: Option<Bool> = Option::Some(3); 1 }",
+            "fn f<T: Copy>(t: T) -> Int { let x: Option<Bool> = Option::Some(3); 1 }",
+        ),
+        (
+            "fn f() -> Int { let x: Option<Int> = Option::None(1); 1 }",
+            "fn f<T: Copy>(t: T) -> Int { let x: Option<Int> = Option::None(1); 1 }",
+        ),
+        (
+            "fn f() -> Int { let x: Option<Int> = Option::None(); 1 }",
+            "fn f<T: Copy>(t: T) -> Int { let x: Option<Int> = Option::None(); 1 }",
+        ),
+        (
+            "fn f() -> Int { let x: Option<Int> = Option::Some; 1 }",
+            "fn f<T: Copy>(t: T) -> Int { let x: Option<Int> = Option::Some; 1 }",
+        ),
+        (
+            "fn f() -> Int { let x = Option::Bogus(1); 1 }",
+            "fn f<T: Copy>(t: T) -> Int { let x = Option::Bogus(1); 1 }",
+        ),
+    ];
+    for (plain_fn, tmpl_fn) in negative {
+        let ps = format!("{plain_fn} fn main() {{}}");
+        let ts = format!("{tmpl_fn} fn main() {{}}");
+        let pd = check_source(&ps, Edition::M2).expect_err("plain Option case rejected");
+        let td = check_source(&ts, Edition::M2).expect_err("template Option case rejected");
+        assert_eq!(
+            pd.code, td.code,
+            "Option case code mismatch:
+  plain: {plain_fn} -> {pd:?}
+  tmpl: {tmpl_fn} -> {td:?}"
+        );
+    }
+
+    let positive = [
+        "fn f<T: Copy>(t: T) -> Option<T> { Option::None } fn main() {}",
+        "fn f<T: Copy>(t: T) -> Option<T> { Option::None } fn main() { match f(1) { Option::Some(v) => { print(v); }, Option::None => { print(0); } } }",
+        "fn f<T: Copy>(t: T, x: Int) -> Option<Int> { let o = Option::Some(x); o } fn main() {}",
+        "fn f<T: Copy>(t: T, b: Bool) -> Option<Int> { if b { Option::None } else { Option::Some(2) } } fn main() {}",
+        "fn f<T: Copy>(t: T, o: Option<T>) -> Option<T> { o } fn main() { match f(true, Option::Some(3)) { Option::Some(v) => { print(v); }, Option::None => { print(0); } } }",
+    ];
+    for src in positive {
+        check_source(src, Edition::M2)
+            .unwrap_or_else(|d| panic!("positive Option template must check: {src} -> {d:?}"));
+    }
+}
