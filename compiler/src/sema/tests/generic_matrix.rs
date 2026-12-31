@@ -603,10 +603,10 @@ fn never_argument_differential_plain_vs_generic_and_unit_controls() {
     let dg = err_m2(&bad_q_gen);
     assert_eq!(dp.code, codes::E1133);
     assert_eq!(dg.code, codes::E1133);
-    assert_eq!(
-        (dg.location.line, dg.location.column),
-        (dp.location.line, dp.location.column)
-    );
+    let line3 = "fn plain_f() -> Bool { get()? }";
+    let want_col = line3.find('?').unwrap() as u64 + 1;
+    assert_eq!((dp.location.line, dp.location.column), (3, want_col));
+    assert_eq!((dg.location.line, dg.location.column), (3, want_col));
     assert!(dg.message.contains("`T`"), "{}", dg.message);
     assert!(!dg.message.contains("`()`"), "{}", dg.message);
 
