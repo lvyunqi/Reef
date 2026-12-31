@@ -230,7 +230,8 @@ fn unbridged_unit_field_base_reports_e1119_at_field_name() {
     let d2 = check_m2(&ret_source).expect_err("unit base field in return must fail");
     assert_eq!(d2.code, "E1119");
     assert_eq!(d2.location.line, expected_line);
-    assert_eq!(d2.location.column, expected_col);
+    let ret_col = ("    return gu(1).".len()) as u64 + 1;
+    assert_eq!(d2.location.column, ret_col);
 }
 
 #[test]

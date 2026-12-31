@@ -17,7 +17,7 @@ use super::super::record_diagnostic::{
     duplicate_initializer, field_access_non_record, field_order, missing_fields, positional_record,
     unknown_field,
 };
-use super::bound::bound_concrete_mismatch;
+use super::bound::{bound_body_op, bound_concrete_mismatch};
 use super::check_binary_operand_types;
 use super::*;
 
@@ -136,7 +136,11 @@ impl<'a> Specializer<'a> {
         scope: (&Env, Option<Type>, &str, usize),
     ) -> Result<(), Diagnostic> {
         let (env, return_ty, tp, loop_depth) = scope;
-        let Some(ht) = self.check_base_htype(base, env, return_ty, tp, loop_depth)? else {
+        let ht_opt = self.check_base_htype(base, env, return_ty, tp, loop_depth)?;
+        if self.mentions(base, env, return_ty, tp) {
+            return Err(bound_body_op(name_loc, "field access on `T`"));
+        }
+        let Some(ht) = ht_opt else {
             return Ok(());
         };
         match ht {
