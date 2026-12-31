@@ -410,10 +410,10 @@ impl<'a> Specializer<'a> {
         {
             return Some(ht);
         }
-        if is_branch_expr(expr) {
+        if super::branch::is_branch_expr(expr) {
             return None;
         }
-        self.concrete_htype(expr, env, return_ty, tp)
+        self.non_param_htype(expr, env, return_ty, tp)
     }
 
     /// Mirrors `Checker::check_construct` field-by-field order: constructor
