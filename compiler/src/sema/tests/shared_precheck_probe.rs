@@ -110,8 +110,8 @@ fn run_bodies(label: &str, bodies: &[String], ret: &str) -> Vec<String> {
         if !matched {
             let key = format!(
                 "{} vs {}",
-                dp.as_ref().map_or("OK", |d| d.code.as_str()),
-                dg.as_ref().map_or("OK", |d| d.code.as_str())
+                dp.as_ref().map_or("OK", |d| d.code),
+                dg.as_ref().map_or("OK", |d| d.code)
             );
             let entry = format!(
                 "{label} | {body}\n  P: {}\n  G: {}",
