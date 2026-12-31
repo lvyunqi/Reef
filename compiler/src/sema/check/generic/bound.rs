@@ -6,7 +6,6 @@
 
 use super::super::diagnostic::{loop_control_outside_loop, non_bool_condition};
 use super::super::flow::body_summary;
-use super::super::operand_context::required_type;
 use super::branch::{PosSpec, is_branch_expr};
 use super::*;
 
