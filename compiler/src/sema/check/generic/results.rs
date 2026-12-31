@@ -126,46 +126,6 @@ impl<'a> Specializer<'a> {
 
     /// Checks a `return`/function-tail operand against a `Result` expected
     /// type: concrete non-`Result` values report `E1101` like `return_value`.
-    pub(super) fn check_result_return_operand_bound(
-        &self,
-        expr: &Expr,
-        ctx: Context,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-    ) -> Result<(), Diagnostic> {
-        let (Context::Return(exp) | Context::Tail(exp)) = ctx else {
-            return Ok(());
-        };
-        if !is_result_type(exp) {
-            return Ok(());
-        }
-        if matches!(
-            expr.kind,
-            ExprKind::If { .. }
-                | ExprKind::Match { .. }
-                | ExprKind::Block(_)
-                | ExprKind::Print { .. }
-        ) {
-            return Ok(());
-        }
-        if let ExprKind::Case { qualifier, .. } = &expr.kind
-            && qualifier.as_deref() == Some("Result")
-        {
-            return Ok(());
-        }
-        if self.mentions(expr, env, return_ty, tp) {
-            return Ok(());
-        }
-        if let Some(vht) = self.tail_concrete_htype(expr, env, return_ty, tp)
-            && !is_result_type(vht)
-            && vht != HType::Unit
-        {
-            return Err(type_mismatch(expr.location, exp, vht));
-        }
-        Ok(())
-    }
-
     /// Checks `print` arguments for a `Result` value (`E1131`, matching the
     /// ordinary `print_arguments` check before its `Result` type check).
     pub(super) fn check_print_result_arg(

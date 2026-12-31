@@ -9392,6 +9392,7 @@ fn operand_rules_express_exact_and_same_comparable_without_unit_sentinel() {
 #[test]
 fn matrix_concrete_expr_positions_match_plain_and_template_precheck() {
     let prelude = r#"record Point { x: Int, y: Int }
+record Wrap { inner: Point, ok: Bool }
 variant Color { Red, Green(Int) }
 variant ParseError { InvalidDigit, OutOfRange }
 fn u() {}
@@ -9399,6 +9400,7 @@ fn one() -> Int { 1 }
 fn take_int(x: Int) -> Int { x }
 fn take_bool(b: Bool) -> Bool { b }
 fn take_pt(p: Point) -> Int { p.x }
+fn take_wrap(w: Wrap) -> Bool { w.ok }
 fn parse_res(b: Bool) -> Result<Int, ParseError> {
     if b { Result::Ok(5) } else { Result::Err(ParseError::InvalidDigit) }
 }
@@ -9411,36 +9413,68 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
         "print(2)",
         "(print(2))",
         "u()",
+        "(u())",
         "one()",
+        "take_int(1)",
         "parse_res(true)",
         "Option::Some(1)",
         "Option::None",
         "Option::Some",
         "Option::Some()",
         "Option::Bad(1)",
+        "Option::Some(Option::None)",
+        "Option::Some(print(1))",
+        "Option::None()",
         "Result::Ok(1)",
         "Result::Err(ParseError::InvalidDigit)",
         "Result::Bad(1)",
+        "Result::Ok(true)",
+        "Color::Green(1)",
+        "Color::Green(true)",
+        "Color::Red",
+        "Color::Red(1)",
+        "Point(x: 1, y: 2)",
+        "Point(x: true, y: 2)",
+        "Point(y: 2, x: 1)",
+        "Point(x: 1)",
+        "Wrap(inner: Point(x: 1, y: 2), ok: true)",
+        "Wrap(inner: 1, ok: true)",
+        "p.x + 1",
+        "p.x + true",
         "1 + true",
         "true == 1",
+        "true && 1",
+        "1 && true",
         "-true",
         "!1",
         "1 < true",
-        "1?",
+        "1? ",
         "u()?",
         "Option::None?",
+        "Option::Some(1)?",
         "parse_res(flag)?",
+        "parse_res(flag)??",
         "if flag { 1 }",
         "if flag { 1 } else { true }",
         "if flag { 1 } else { 2 }",
         "if flag { parse_res(true) } else { parse_res(false) }",
+        "if flag { if n > 0 { 1 } else { 2 } } else { 3 }",
+        "if flag { print(1) } else { 2 }",
+        "if flag { 1 } else { print(1) }",
         "match n { 0 => { 1 }, _ => { 2 } }",
         "match n { 0 => { true }, _ => { 2 } }",
+        "match n { 0 => { 1 } }",
+        "match true { true => { 1 }, false => { 2 } }",
+        "match p { _ => { 1 } }",
+        "match parse_res(flag) { Result::Ok(v) => { v }, Result::Err(e) => { 0 } }",
         "{ 1 }",
+        "{ true }",
         "{ print(1) }",
         "{ print(1); }",
+        "{ let z = 1; z }",
         "{ return 3; }",
         "(1)",
+        "if 1 > 0 { 1 } else { 2 } == 3",
     ];
     let positions = [
         ("let_unannot", "Int", "let v = ({E}); 1"),
@@ -9449,11 +9483,16 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
         ("let_annot_point", "Int", "let v: Point = ({E}); 1"),
         ("let_annot_optint", "Int", "let v: Option<Int> = ({E}); 1"),
         ("assign_int", "Int", "let mut v = 0; v = ({E}); 1"),
+        ("assign_bool", "Int", "let mut v = false; v = ({E}); 1"),
         ("return_stmt", "Int", "return {E}; 1"),
+        ("return_bool", "Bool", "return {E}; true"),
         ("expr_stmt", "Int", "({E}); 1"),
+        ("expr_stmt_bare", "Int", "{E}; 1"),
         ("explicit_discard", "Int", "discard {E}; 1"),
         ("discard_block_tail", "Int", "{ {E} } 1"),
         ("fn_tail_int", "Int", "{E}"),
+        ("fn_tail_bool", "Bool", "{E}"),
+        ("fn_tail_unit", "", "{E}"),
         ("if_cond", "Int", "if {E} { print(1); } 1"),
         ("while_cond", "Int", "while {E} { break; } 1"),
         (
@@ -9461,21 +9500,42 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
             "Int",
             "match {E} { 0 => { print(1); }, _ => { print(2); } } 1",
         ),
+        (
+            "match_scrut_bool",
+            "Int",
+            "match {E} { true => { print(1); }, false => { print(2); } } 1",
+        ),
         ("val_block_unannot", "Int", "let v = { {E} }; 1"),
         ("val_block_annot_int", "Int", "let v: Int = { {E} }; 1"),
+        ("val_block_discard", "Int", "if flag { 1 } else { {E} }"),
         ("val_if_tail_int", "Int", "if flag { {E} } else { 1 }"),
         ("val_if_let", "Int", "let v = if flag { {E} } else { 1 }; 1"),
         ("stmt_if_branch_tail", "Int", "if flag { {E} } 1"),
         ("stmt_if_else_tail", "Int", "if flag { 1 } else { {E} } 1"),
+        ("loop_body_stmt", "Int", "loop { {E} break; } 1"),
+        ("while_body_tail", "Int", "while flag { {E} } 1"),
+        ("binary_lhs", "Int", "let v = ({E}) + 1; 1"),
+        ("binary_rhs", "Int", "let v = 1 + ({E}); 1"),
+        ("and_lhs", "Int", "let v = ({E}) && true; 1"),
+        ("eq_lhs", "Int", "let v = ({E}) == 1; 1"),
+        ("neg_operand", "Int", "let v = -({E}); 1"),
+        ("not_operand", "Int", "let v = !({E}); 1"),
         ("some_payload", "Int", "let v = Option::Some({E}); 1"),
         (
             "some_payload_optint",
             "Int",
             "let v: Option<Int> = Option::Some({E}); 1",
         ),
-        ("field_init_int", "Int", "let v = Point(x: {E}, y: 0); 1"),
+        ("point_x_init", "Int", "let v = Point(x: {E}, y: 0); 1"),
+        (
+            "point_inner_init",
+            "Int",
+            "let v = Wrap(inner: {E}, ok: true); 1",
+        ),
         ("call_int_arg", "Int", "let v = take_int({E}); 1"),
         ("call_bool_arg", "Int", "let v = take_bool({E}); 1"),
+        ("print_arg_2nd", "Int", r#"print("a", {E}); 1"#),
+        ("question_operand_int", "Int", "let q = ({E})?; q"),
         ("result_ret_tail", "Result<Int, ParseError>", "{E}"),
         (
             "result_ret_stmt",
@@ -9492,22 +9552,48 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
     let mut total = 0usize;
     for (pos_name, ret_ty, body_tpl) in positions {
         for e in exprs {
-            let body = body_tpl.replace("{E}", e);
+            let body = body_tpl.replace("{E}", e.trim());
             let plain_src = format!(
-                "{prelude}fn plain(flag: Bool, n: Int, p: Point) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n"
+                "{prelude}fn plain(flag: Bool, n: Int, p: Point) -> {ret_ty} {{ {body} }}
+fn main() {{}}
+"
             );
             let gen_src = format!(
-                "{prelude}fn gen<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n"
+                "{prelude}fn gen<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> {ret_ty} {{ {body} }}
+fn main() {{}}
+"
             );
             total += 1;
-            let dp = checked_m2(&plain_src).err().map(|d| d.code);
-            let dg = checked_m2(&gen_src).err().map(|d| d.code);
-            if dp != dg {
-                let dpd = checked_m2(&plain_src).err().map(|d| d.message);
-                let dgd = checked_m2(&gen_src).err().map(|d| d.message);
-                mismatches.push(format!(
-                    "{pos_name} | E = {e:?} => plain={dp:?} ({dpd:?}) gen={dg:?} ({dgd:?})"
-                ));
+            let dp = checked_m2(&plain_src).err();
+            let dg = checked_m2(&gen_src).err();
+            let code_p = dp.as_ref().map(|d| d.code);
+            let code_g = dg.as_ref().map(|d| d.code);
+            if code_p != code_g {
+                if mismatches.len() < 5000 {
+                    mismatches.push(format!(
+                        "CODE {pos_name} | E = {e:?} => plain={code_p:?} ({:?}) gen={code_g:?} ({:?})",
+                        dp.as_ref().map(|d| &d.message),
+                        dg.as_ref().map(|d| &d.message),
+                    ));
+                }
+                continue;
+            }
+            if let (Some(x), Some(y)) = (&dp, &dg) {
+                if (x.message != y.message || x.reason != y.reason || x.help != y.help)
+                    && mismatches.len() < 5000
+                {
+                    mismatches.push(format!(
+                        "TEXT {pos_name} | E = {e:?} ({code_p:?}):\n  msg P: {} | G: {}\n  help P: {}\n  help G: {}",
+                        x.message, y.message, x.help, y.help
+                    ));
+                }
+                let ra = repair_slices(&plain_src, x);
+                let rb = repair_slices(&gen_src, y);
+                if ra != rb && mismatches.len() < 5000 {
+                    mismatches.push(format!(
+                        "REPAIR {pos_name} | E = {e:?}: plain={ra:?} gen={rb:?}"
+                    ));
+                }
             }
         }
     }
@@ -9518,4 +9604,16 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
         total,
         mismatches.join("\n")
     );
+}
+
+fn repair_slices(source: &str, d: &Diagnostic) -> Vec<(String, String)> {
+    d.repairs()
+        .iter()
+        .map(|r| match r {
+            crate::diag::RepairAction::Replace { start, end, text } => {
+                (source[*start..*end].to_string(), text.clone())
+            }
+            crate::diag::RepairAction::Append { text } => (String::new(), text.clone()),
+        })
+        .collect()
 }

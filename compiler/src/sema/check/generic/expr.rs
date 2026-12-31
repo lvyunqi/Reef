@@ -99,14 +99,16 @@ impl<'a> Specializer<'a> {
                 op,
             } => {
                 let (lctx, rctx) = self.binary_child_contexts(expr, ctx, env, return_ty, tp);
-                self.check_expr_bound(lhs, env, return_ty, tp, loop_depth, lctx)?;
-                self.check_expr_bound(rhs, env, return_ty, tp, loop_depth, rctx)?;
+                let lht = self.check_operand_htype(lhs, env, return_ty, tp, (loop_depth, lctx))?;
+                let rht = self.check_operand_htype(rhs, env, return_ty, tp, (loop_depth, rctx))?;
                 if self.mentions(lhs, env, return_ty, tp) || self.mentions(rhs, env, return_ty, tp)
                 {
                     let label = format!("operator `{}` on `T`", op.symbol());
                     return Err(bound_body_op(op_loc, &label));
                 }
-                self.check_concrete_binary(expr, env, return_ty, tp, ctx)?;
+                if let (Some(lht), Some(rht)) = (lht, rht) {
+                    self.check_concrete_binary_htype(expr, lht, rht, ctx)?;
+                }
             }
             ExprKind::Print { args, kw_loc } => {
                 self.check_print_bound(
@@ -177,11 +179,14 @@ impl<'a> Specializer<'a> {
         let wanted = HType::unary_operand(*op);
         let result = HType::unary_result(*op);
         let child_ctx = unary_operand_context(ctx, *op, wanted, result);
-        self.check_expr_bound(operand, env, return_ty, tp, loop_depth, child_ctx)?;
+        let oht = self.check_operand_htype(operand, env, return_ty, tp, (loop_depth, child_ctx))?;
         if self.mentions(operand, env, return_ty, tp) {
             return Err(bound_body_op(op_loc, "a unary operator on `T`"));
         }
-        self.check_concrete_unary(expr, env, return_ty, tp, ctx)
+        if let Some(oht) = oht {
+            self.check_concrete_unary_htype(expr, oht, ctx)?;
+        }
+        Ok(())
     }
 
     fn check_propagate_expr_bound(
@@ -195,18 +200,17 @@ impl<'a> Specializer<'a> {
         let ExprKind::Propagate { operand, q_loc } = &expr.kind else {
             return Ok(());
         };
-        self.check_expr_bound_rmode(
+        let operand_ht = self.check_operand_htype(
             operand,
             env,
             return_ty,
             tp,
-            loop_depth,
-            (Context::PropagateResult, Some(ResultUse::Consume)),
+            (loop_depth, Context::PropagateResult),
         )?;
         if self.mentions(operand, env, return_ty, tp) {
             return Err(bound_body_op(q_loc, "postfix `?` on `T`"));
         }
-        self.check_propagate_bound(operand, q_loc, env, return_ty, tp)
+        self.check_propagate_htype(operand_ht, *q_loc, return_ty)
     }
 
     fn check_print_bound(
@@ -222,11 +226,14 @@ impl<'a> Specializer<'a> {
                 continue;
             }
             self.check_print_result_arg(a, env, return_ty, tp)?;
-            self.check_expr_bound(a, env, return_ty, tp, loop_depth, Context::Value)?;
+            let aht =
+                self.check_operand_htype(a, env, return_ty, tp, (loop_depth, Context::Value))?;
             if self.mentions(a, env, return_ty, tp) {
                 return Err(bound_body_op(&site.kw_loc, "`print` of a `T` value"));
             }
-            self.check_concrete_print_arg(a, env, return_ty, tp)?;
+            if let Some(aht) = aht {
+                self.check_concrete_print_arg_htype(a, aht)?;
+            }
         }
         if !is_statement_like_ctx(site.ctx) {
             return Err(super::super::diagnostic::print_where_value_in(

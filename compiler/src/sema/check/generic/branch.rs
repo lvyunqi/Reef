@@ -361,6 +361,53 @@ impl<'a> Specializer<'a> {
         Ok(Some(ty))
     }
 
+    fn check_scrutinee(
+        &self,
+        scrutinee: &Expr,
+        site: BranchSite<'_>,
+    ) -> Result<Option<HType>, Diagnostic> {
+        self.check_operand_htype(
+            scrutinee,
+            site.env,
+            site.return_ty,
+            site.tp,
+            (site.loop_depth, Context::ConsumeResult),
+        )
+    }
+
+    /// Checks `expr` in position `ctx` and returns its concrete `HType`
+    /// (or `None` when its type depends on the template parameter `T`).
+    /// Branch expressions go through the shared `PosSpec` walker so value
+    /// blocks, diverging blocks and `if`/`match` tails report the same type
+    /// as the ordinary checker's `infer_block`/`infer_if`.
+    pub(super) fn check_operand_htype(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_and_ctx: (usize, Context),
+    ) -> Result<Option<HType>, Diagnostic> {
+        let (loop_depth, ctx) = loop_and_ctx;
+        let mentions_t = self
+            .expr_type(expr, env, return_ty, tp)
+            .is_some_and(|t| type_mentions_param(t, tp));
+        let ht = if is_branch_expr(expr) {
+            self.check_branch_pos(
+                expr,
+                PosSpec::from_context(ctx, expr.location),
+                env,
+                return_ty,
+                tp,
+                loop_depth,
+            )?
+        } else {
+            self.check_expr_bound_rmode(expr, env, return_ty, tp, loop_depth, (ctx, None))?;
+            self.tail_concrete_htype(expr, env, return_ty, tp)
+        };
+        Ok(if mentions_t { None } else { ht })
+    }
+
     fn walk_match(
         &self,
         scrutinee: &Expr,
@@ -374,24 +421,15 @@ impl<'a> Specializer<'a> {
             return Err(bound_body_op(&kw_loc, "a `match` scrutinee of type `T`"));
         }
         self.check_match_scrutinee_options(scrutinee, site)?;
-        self.check_expr_bound(
-            scrutinee,
-            site.env,
-            site.return_ty,
-            site.tp,
-            site.loop_depth,
-            Context::ConsumeResult,
-        )?;
-        self.check_template_match_patterns(scrutinee, sty, arms, &kw_loc, site.tp)?;
-        let sty_ht = match sty {
-            Some(t) if type_mentions_param(t, site.tp) => None,
-            Some(t) => resolve_type_pos(t, self.records, self.functions, Edition::M2, true).ok(),
-            None => self.tail_concrete_htype(scrutinee, site.env, site.return_ty, site.tp),
-        };
-        if let Some(ht) = sty_ht
-            && (ht == HType::Unit || matches!(ht, HType::Record(_)))
-        {
-            return Err(invalid_match_target(&scrutinee.location, ht));
+        let scrut_ht = self.check_scrutinee(scrutinee, site)?;
+        match scrut_ht {
+            Some(ht) => {
+                if ht == HType::Unit || matches!(ht, HType::Record(_)) {
+                    return Err(invalid_match_target(&scrutinee.location, ht));
+                }
+                super::super::checker::plan_match_coverage(ht, arms, scrutinee.location, &kw_loc)?;
+            }
+            None => self.check_template_match_patterns(scrutinee, sty, arms, &kw_loc, site.tp)?,
         }
         if spec.statement_like() {
             for arm in arms {

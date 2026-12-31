@@ -6,13 +6,16 @@
 //! Multi-branch expressions (`if`/`match`) are left to the ordinary checker
 //! on expanded instances to avoid join-order false positives.
 
-use super::super::diagnostic::{is_parenthesised, print_argument_type, type_mismatch};
+use super::super::diagnostic::{
+    is_parenthesised, print_argument_type, type_mismatch, unit_where_value_parenthesised,
+};
 use super::super::name_diagnostic::{function_return_type, variable_called_as_function};
 use super::super::operator_diagnostic::bad_unary_operand;
 use super::super::record_diagnostic::{
     duplicate_initializer, field_access_non_record, field_order, missing_fields, positional_record,
     unknown_field,
 };
+use super::check_binary_operand_types;
 use super::*;
 
 impl<'a> Specializer<'a> {
@@ -24,12 +27,10 @@ impl<'a> Specializer<'a> {
         }
     }
 
-    pub(super) fn check_concrete_unary(
+    pub(super) fn check_concrete_unary_htype(
         &self,
         expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
+        ht: HType,
         ctx: Context,
     ) -> Result<(), Diagnostic> {
         let ExprKind::Unary {
@@ -40,14 +41,13 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        let op_loc = *op_loc;
-        let Some(ht) = self.concrete_htype(operand, env, return_ty, tp) else {
-            return Ok(());
-        };
         let wanted = HType::unary_operand(*op);
+        if is_result_type(ht) {
+            return Ok(());
+        }
         if ht != wanted {
             return Err(bad_unary_operand(
-                op_loc,
+                *op_loc,
                 *op,
                 ht,
                 ctx,
@@ -58,12 +58,11 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
-    pub(super) fn check_concrete_binary(
+    pub(super) fn check_concrete_binary_htype(
         &self,
         expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
+        lht: HType,
+        rht: HType,
         ctx: Context,
     ) -> Result<(), Diagnostic> {
         let ExprKind::Binary {
@@ -75,13 +74,10 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        let (Some(lht), Some(rht)) = (
-            self.concrete_htype(lhs, env, return_ty, tp),
-            self.concrete_htype(rhs, env, return_ty, tp),
-        ) else {
+        if is_result_type(lht) || is_result_type(rht) {
             return Ok(());
-        };
-        super::check_binary_operand_types(
+        }
+        check_binary_operand_types(
             *op_loc,
             *op,
             lht,
@@ -93,6 +89,24 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
+    pub(super) fn check_concrete_print_arg_htype(
+        &self,
+        arg: &Expr,
+        ht: HType,
+    ) -> Result<(), Diagnostic> {
+        if ht == HType::Unit {
+            return Err(unit_where_value_parenthesised(
+                arg.location,
+                Context::Value,
+                arg,
+            ));
+        }
+        if !is_result_type(ht) && !matches!(ht, HType::Int | HType::Bool) {
+            return Err(print_argument_type(arg.location, ht));
+        }
+        Ok(())
+    }
+
     pub(super) fn non_param_htype(
         &self,
         expr: &Expr,
@@ -101,22 +115,6 @@ impl<'a> Specializer<'a> {
         tp: &str,
     ) -> Option<HType> {
         self.concrete_htype(expr, env, return_ty, tp)
-    }
-
-    pub(super) fn check_concrete_print_arg(
-        &self,
-        arg: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-    ) -> Result<(), Diagnostic> {
-        self.check_print_result_arg(arg, env, return_ty, tp)?;
-        if let Some(ht) = self.concrete_htype(arg, env, return_ty, tp)
-            && !matches!(ht, HType::Unit | HType::Int | HType::Bool)
-        {
-            return Err(print_argument_type(arg.location, ht));
-        }
-        Ok(())
     }
 
     pub(super) fn check_concrete_field(
