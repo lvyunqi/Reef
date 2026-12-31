@@ -584,7 +584,6 @@ pub(super) fn binary_operand_help(
 /// surrounding position: the operand edit plus the position step, whether the
 /// help already names replacing the sibling operand, and whether it carries a
 /// statement alternative to rewrite.
-
 pub(super) fn result_operand_help(
     op: BinOp,
     lhs: HType,
