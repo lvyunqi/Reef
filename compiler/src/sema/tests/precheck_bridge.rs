@@ -655,3 +655,31 @@ fn first_of<A: Copy>(a: A, b: Int) -> A { a }
         soundness_bugs.join("\n")
     );
 }
+
+#[test]
+fn probe_type_param_name_collisions() {
+    let cases = [
+        "fn f<Int: Copy>(x: Int) -> Int { x }\nfn main() { print(f(1)); }\n",
+        "fn f<Bool: Copy>(x: Bool) -> Bool { x }\nfn main() { print(f(true)); }\n",
+        "fn f<Option: Copy>(x: Option) -> Option { x }\nfn main() { print(f(1)); }\n",
+        "record Point { x: Int }\nfn f<Point: Copy>(x: Point) -> Point { x }\nfn main() { let p = f(Point(x: 1)); print(p.x); }\n",
+        "record T { x: Int }\nfn f<T: Copy>(x: T) -> T { x }\nfn main() { let v = f(T(x: 1)); print(v.x); }\n",
+        "fn f<Copy: Copy>(x: Copy) -> Copy { x }\nfn main() { print(f(1)); }\n",
+        "fn f<T: Copy>(t: T) -> T { t }\nfn main() { let T = 1; print(f(T)); }\n",
+    ];
+    let mut results = Vec::new();
+    for src in cases {
+        match checked(src) {
+            Ok(()) => results.push(format!("ACCEPTED: {}", src.lines().next().unwrap())),
+            Err(d) => results.push(format!(
+                "REJECTED {} at {}: {} ({}): {}",
+                d.code,
+                src.lines().next().unwrap(),
+                d.location.line,
+                d.location.column,
+                d.message
+            )),
+        }
+    }
+    panic!("TP NAME PROBE RESULTS:\\n{}", results.join("\\n"));
+}
