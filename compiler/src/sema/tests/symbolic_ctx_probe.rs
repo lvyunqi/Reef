@@ -85,7 +85,7 @@ fn probe_a_legal_concrete_in_symbolic_positions_never_rejected() {
                     "ret_T",
                     format!("fn probe(flag: Bool) -> {val_name}"),
                     format!("return {e};"),
-                    format!("fn probe<T: Copy>(flag: Bool) -> T"),
+                    "fn probe<T: Copy>(flag: Bool) -> T".to_string(),
                     format!("return {e};"),
                 ),
                 (
