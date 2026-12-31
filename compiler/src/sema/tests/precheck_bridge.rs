@@ -172,6 +172,9 @@ fn loc_rel(source: &str, loc: Location, anchor: &str) -> (u64, u64) {
         }
     }
     let base = source.find(anchor).expect("anchor in source");
+    if byte_pos <= base {
+        return (u64::MAX, u64::MAX);
+    }
     let prefix = &source[base..byte_pos];
     let line_off = prefix.bytes().filter(|b| *b == b'\n').count() as u64;
     let col_off = if line_off == 0 {
@@ -299,11 +302,16 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
     for (pos_name, ret_ty, body_tpl) in positions {
         for e in exprs {
             let body = body_tpl.replace("{E}", e);
+            let ret_p = if ret_ty.is_empty() {
+                String::new()
+            } else {
+                format!(" -> {ret_ty}")
+            };
             let plain_src = format!(
-                "{prelude}fn plain(n: Int) -> {ret_ty} {{\n{anchor_p}{body}\n}}\nfn main() {{}}\n"
+                "{prelude}fn plain(n: Int){ret_p} {{\n{anchor_p}{body}\n}}\nfn main() {{}}\n"
             );
             let gen_src = format!(
-                "{prelude}fn gen<T: Copy>(t: T, n: Int) -> {ret_ty} {{\n{anchor_p}{body}\n}}\nfn main() {{}}\n"
+                "{prelude}fn gen<T: Copy>(t: T, n: Int){ret_p} {{\n{anchor_p}{body}\n}}\nfn main() {{}}\n"
             );
             total += 1;
             let dp = checked(&plain_src).err();
