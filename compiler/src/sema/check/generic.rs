@@ -45,6 +45,8 @@ mod stmts;
 mod subst;
 #[path = "generic/type_state.rs"]
 mod type_state;
+#[cfg(test)]
+pub(crate) use type_state::{reset_type_state_visits, type_state_visits};
 #[path = "generic/unify.rs"]
 mod unify;
 
