@@ -17,7 +17,10 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
-        if let Some(b) = self.bridge_explicit_discard(expr, env, return_ty, tp, loop_depth)? {
+        if self
+            .bridge_explicit_discard(expr, env, return_ty, tp, loop_depth)?
+            .is_some()
+        {
             return Ok(());
         }
         let spec = PosSpec {

@@ -283,9 +283,8 @@ impl<'a> Specializer<'a> {
         if let Some(want) = ty
             && self.bridge_let_init(name, init, *want, env, return_ty, tp, loop_depth)?
         {
-            let bound_ty = want;
             if let Some(top) = env.last_mut() {
-                top.insert(name.clone(), BindingInfo::local(bound_ty, *mutable));
+                top.insert(name.clone(), BindingInfo::local(*want, *mutable));
             }
             return Ok(());
         }
@@ -322,7 +321,10 @@ impl<'a> Specializer<'a> {
         keyword: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
-        if let Some(b) = self.bridge_condition(cond, env, return_ty, tp, loop_depth, keyword)? {
+        if self
+            .bridge_condition(cond, env, return_ty, tp, loop_depth, keyword)?
+            .is_some()
+        {
             return Ok(());
         }
         if self.mentions(cond, env, return_ty, tp) {

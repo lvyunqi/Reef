@@ -262,7 +262,7 @@ impl<'a> Specializer<'a> {
                 Context::Tail(ht) if ht != HType::Unit => {
                     return bridge.expected_tail(expr, ht).map(Some);
                 }
-                Context::Return(ht) => {
+                Context::Return(_) => {
                     return bridge.return_value(expr).map(Some);
                 }
                 _ => {}
@@ -415,7 +415,7 @@ impl<'a> Specializer<'a> {
             return Ok(false);
         };
         if is_tail {
-            let ret_ht = bridge_return_ht(self, return_ty);
+            let ret_ht = self.bridge_return_ht(return_ty);
             bridge.expected_tail(expr, ret_ht)?;
         } else {
             bridge.return_value(expr)?;
@@ -492,9 +492,11 @@ impl<'a> Specializer<'a> {
         Ok(true)
     }
 
-    fn bridge_return_ht(s: &Specializer<'_>, return_ty: Option<Type>) -> HType {
+    fn bridge_return_ht(&self, return_ty: Option<Type>) -> HType {
         return_ty
-            .and_then(|rt| resolve_type_pos(rt, s.records, s.functions, Edition::M2, true).ok())
+            .and_then(|rt| {
+                resolve_type_pos(rt, self.records, self.functions, Edition::M2, true).ok()
+            })
             .unwrap_or(HType::Unit)
     }
 }
