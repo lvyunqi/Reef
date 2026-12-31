@@ -45,6 +45,8 @@ mod stmts;
 mod subst;
 #[path = "generic/type_state.rs"]
 mod type_state;
+#[cfg(test)]
+pub(crate) use type_state::{reset_type_state_visits, type_state_visits};
 #[path = "generic/unify.rs"]
 mod unify;
 
@@ -465,27 +467,21 @@ impl<'a> Specializer<'a> {
         self.expr_state(expr, env, return_ty, tp).ast_type()
     }
 
-    /// Type bound by an unannotated `let name = init;`. Mirrors
-    /// `Checker::let_statement` (`value_in(init, Context::Init)`), where a
-    /// never-completing initializer takes `fallback_value_type(Context::Init)`
-    /// (`Int`) rather than remaining untyped, while `T`-dependent and
-    /// genuinely unknown initializers still yield `None`.
-    pub(super) fn init_binding_type(
+    /// Binding type for an *unannotated* `let name = init;` from the already
+    /// computed `state` of `init`. Mirrors `Checker::let_statement`
+    /// (`value_in(init, Context::Init)`), where a never-completing initializer
+    /// takes `fallback_value_type(Context::Init)` (`Int`) rather than remaining
+    /// untyped, while `T`-dependent, unit and genuinely unknown initializers
+    /// still yield `None`. Taking `TypeState` by value guarantees each
+    /// initializer's `expr_state` is computed once per visit instead of twice.
+    pub(super) fn unannotated_init_type_from_state(
         &self,
-        init: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
+        state: type_state::TypeState,
     ) -> Option<Type> {
-        if matches!(
-            self.expr_state(init, env, return_ty, tp),
-            type_state::TypeState::Never
-        ) {
-            // `Checker` takes `fallback_value_type(Context::Init)`, which is
-            // `HType::Int` for an untyped initializer position.
-            return Some(Type::Int);
+        match state {
+            type_state::TypeState::Never => Some(Type::Int),
+            _ => state.ast_type(),
         }
-        self.expr_type(init, env, return_ty, tp)
     }
 
     /// Whether `expr` is a bare unit value (a call returning no value or a
@@ -524,7 +520,12 @@ impl<'a> Specializer<'a> {
         for s in stmts {
             match s {
                 Stmt::Let { name, ty, init, .. } => {
-                    let t = ty.or_else(|| self.init_binding_type(init, env, return_ty, tp));
+                    let t = match ty {
+                        Some(t) => Some(*t),
+                        None => self.unannotated_init_type_from_state(
+                            self.expr_state(init, env, return_ty, tp),
+                        ),
+                    };
                     env.insert_last(name.clone(), BindingInfo::typed(t, false));
                 }
                 Stmt::Block(b) => {

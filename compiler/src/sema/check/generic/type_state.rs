@@ -57,6 +57,21 @@ impl TypeState {
     }
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static TYPE_STATE_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_type_state_visits() {
+    TYPE_STATE_VISITS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn type_state_visits() -> usize {
+    TYPE_STATE_VISITS.with(|c| c.get())
+}
+
 impl<'a> Specializer<'a> {
     /// Classifies the value type state of `expr` without emitting diagnostics.
     pub(super) fn expr_state(
@@ -66,6 +81,8 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> TypeState {
+        #[cfg(test)]
+        TYPE_STATE_VISITS.with(|c| c.set(c.get() + 1));
         match &expr.kind {
             ExprKind::Int(_) => TypeState::Concrete(Type::Int),
             ExprKind::Bool(_) => TypeState::Concrete(Type::Bool),

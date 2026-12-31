@@ -99,3 +99,7 @@ mod tests_let_diverging_option_parity;
 #[cfg(test)]
 #[path = "tests/context_operand_parity.rs"]
 mod tests_context_operand_parity;
+
+#[cfg(test)]
+#[path = "tests/let_init_typestate.rs"]
+mod tests_let_init_typestate;
