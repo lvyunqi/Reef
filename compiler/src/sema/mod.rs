@@ -83,3 +83,7 @@ mod tests_case_payload_parity;
 #[cfg(test)]
 #[path = "tests/value_fit_parity.rs"]
 mod tests_value_fit_parity;
+
+#[cfg(test)]
+#[path = "tests/ret_sym_probe.rs"]
+mod tests_ret_sym_probe;
