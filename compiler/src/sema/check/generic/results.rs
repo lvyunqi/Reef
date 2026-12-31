@@ -88,14 +88,11 @@ impl<'a> Specializer<'a> {
     pub(super) fn check_result_exit_bound(
         &self,
         expr: &Expr,
-        ctx: Context,
+        _ctx: Context,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
-        if ctx == Context::Value && self.expr_rmode.get() == ResultUse::Store {
-            return Ok(());
-        }
         if matches!(
             expr.kind,
             ExprKind::If { .. }
@@ -149,9 +146,13 @@ impl<'a> Specializer<'a> {
                 | ExprKind::Match { .. }
                 | ExprKind::Block(_)
                 | ExprKind::Paren(_)
-                | ExprKind::Case { .. }
                 | ExprKind::Print { .. }
         ) {
+            return Ok(());
+        }
+        if let ExprKind::Case { qualifier, .. } = &expr.kind
+            && qualifier.as_deref() == Some("Result")
+        {
             return Ok(());
         }
         if self.mentions(expr, env, return_ty, tp) {

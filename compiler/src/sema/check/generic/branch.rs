@@ -295,8 +295,6 @@ impl<'a> Specializer<'a> {
         }
         if let (Some(exp), Some(th)) = (tail_expected, ht)
             && th != exp
-            && !is_result_type(th)
-            && !is_result_type(exp)
         {
             return Err(type_mismatch(tail.location, exp, th));
         }
@@ -554,35 +552,7 @@ impl<'a> Specializer<'a> {
             let nested = self.walk_branch(tail, tail_spec, site)?;
             return Ok(nested.or(expected));
         }
-        if tail_spec.statement_like() || tail_spec.ctx == Context::Discarded {
-            self.check_discard_tail_expr(tail, tail_spec, expected, site)?;
-            return Ok(Some(HType::Unit));
-        }
-        let ht = self.walk_expr_with_spec(tail, tail_spec, site)?;
-        if ht == Some(HType::Unit) {
-            return Ok(Some(HType::Unit));
-        }
-        Ok(ht)
-    }
-
-    fn check_discard_tail_expr(
-        &self,
-        tail: &Expr,
-        tail_spec: PosSpec,
-        expected: Option<HType>,
-        site: BranchSite<'_>,
-    ) -> Result<(), Diagnostic> {
-        // Discarded branch/block tail: check inner errors in Discarded context
-        // (so Result values report E1131, non-unit values report E1112).
-        let inner_ht = self.walk_expr_with_spec(tail, tail_spec, site)?;
-        if let Some(ht) = inner_ht
-            && ht != HType::Unit
-        {
-            let rt_ht = tail_spec.fallback_ht();
-            let _ = expected;
-            return Err(discarded_value(tail.location, ht, rt_ht));
-        }
-        Ok(())
+        self.walk_expr_with_spec(tail, tail_spec, site)
     }
 
     /// Runs `check_expr_bound` once on a non-branch tail and computes its

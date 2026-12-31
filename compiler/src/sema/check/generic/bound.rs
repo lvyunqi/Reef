@@ -113,6 +113,7 @@ impl<'a> Specializer<'a> {
             self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, ctx)?;
             if matches!(tail_mode, BlockTail::Function) {
                 self.check_return_concrete_value(tail, &local, return_ty, tp)?;
+                self.check_result_return_operand_bound(tail, ctx, &local, return_ty, tp)?;
                 self.check_return_value_bound(tail, &local, return_ty, tp)?;
             }
         }
@@ -127,6 +128,20 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
+        let mut inner = tail;
+        while let ExprKind::Paren(next) = &inner.kind {
+            inner = next;
+        }
+        if let ExprKind::Print { .. } = &inner.kind {
+            return self.check_expr_bound(
+                inner,
+                local,
+                return_ty,
+                tp,
+                loop_depth,
+                Context::Expected(HType::Unit),
+            );
+        }
         self.check_expr_bound(tail, local, return_ty, tp, loop_depth, Context::Discarded)?;
         if let Some(ht) = self.tail_concrete_htype(tail, local, return_ty, tp)
             && ht != HType::Unit
@@ -389,6 +404,7 @@ impl<'a> Specializer<'a> {
             Some(rt) => self.expected_pos_context(rt, tp, true),
         };
         self.check_expr_bound(v, env, return_ty, tp, loop_depth, ret_ctx)?;
+        self.check_result_return_operand_bound(v, ret_ctx, env, return_ty, tp)?;
         self.check_return_concrete_value(v, env, return_ty, tp)?;
         self.check_return_value_bound(v, env, return_ty, tp)?;
         Ok(())

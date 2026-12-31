@@ -24,7 +24,7 @@ struct PrintSite<'e> {
 fn is_statement_like_ctx(ctx: Context) -> bool {
     matches!(
         ctx,
-        Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
+        Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
     )
 }
 

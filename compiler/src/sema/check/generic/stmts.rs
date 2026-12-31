@@ -8,7 +8,7 @@ use super::super::diagnostic::{
     discarded_print_value, discarded_unit_value, discarded_value, is_parenthesised,
 };
 use super::super::result_diagnostic::result_discarded;
-use super::branch::is_branch_expr;
+use super::branch::{PosSpec, is_branch_expr};
 use super::*;
 
 impl<'a> Specializer<'a> {
@@ -20,32 +20,40 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
+        let spec = PosSpec {
+            ctx: Context::Value,
+            rmode: ResultUse::Discard,
+            outer_loc: expr.location,
+        };
         if is_branch_expr(expr) {
-            let spec = super::branch::PosSpec {
-                ctx: Context::Value,
-                rmode: ResultUse::Discard,
-                outer_loc: expr.location,
-            };
             self.check_branch_pos(expr, spec, env, return_ty, tp, loop_depth)?;
-        } else {
-            self.check_expr_bound(expr, env, return_ty, tp, loop_depth, Context::Value)?;
+            return Ok(());
         }
         let mut inner = expr;
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
         }
         if let ExprKind::Print { kw_loc, .. } = &inner.kind {
+            self.check_expr_bound(
+                inner,
+                env,
+                return_ty,
+                tp,
+                loop_depth,
+                Context::Expected(HType::Unit),
+            )?;
             return Err(discarded_print_value(*kw_loc, is_parenthesised(expr)));
         }
-        if self.expr_is_unit(inner, env, return_ty, tp) {
+        self.check_expr_bound_rmode(
+            expr,
+            env,
+            return_ty,
+            tp,
+            loop_depth,
+            (Context::Value, Some(ResultUse::Discard)),
+        )?;
+        if self.tail_concrete_htype(inner, env, return_ty, tp) == Some(HType::Unit) {
             return Err(discarded_unit_value(expr.location, is_parenthesised(expr)));
-        }
-        if let Some(ht) = self.expr_type(inner, env, return_ty, tp)
-            && matches!(ht, Type::Result(..))
-            && let Ok(rht) = resolve_type_pos(ht, self.records, self.functions, Edition::M2, true)
-            && is_result_type(rht)
-        {
-            return Err(result_discarded(&expr.location, rht.name()));
         }
         Ok(())
     }
@@ -58,21 +66,32 @@ impl<'a> Specializer<'a> {
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
+        if is_branch_expr(expr) {
+            self.check_branch_pos(
+                expr,
+                PosSpec::from_context(Context::Discarded, expr.location),
+                env,
+                return_ty,
+                tp,
+                loop_depth,
+            )?;
+            return Ok(());
+        }
         let mut inner = expr;
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
         }
-        self.check_expr_bound(expr, env, return_ty, tp, loop_depth, Context::Discarded)?;
-        if is_branch_expr(expr) {
-            return Ok(());
-        }
         if matches!(inner.kind, ExprKind::Print { .. }) {
-            return Ok(());
+            return self.check_expr_bound(
+                inner,
+                env,
+                return_ty,
+                tp,
+                loop_depth,
+                Context::Expected(HType::Unit),
+            );
         }
-        if let Some(d) = self.discard_result_diagnostic(inner, env, return_ty, tp) {
-            return Err(d);
-        }
-        Ok(())
+        self.check_discarded_tail_nonbranch(expr, env, return_ty, tp, loop_depth)
     }
 
     pub(super) fn discard_result_diagnostic(

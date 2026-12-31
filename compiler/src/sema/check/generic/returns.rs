@@ -13,6 +13,7 @@ use super::super::flow::body_summary;
 use super::super::result_diagnostic::{
     question_error_domain, question_in_non_result_fn, question_non_result,
 };
+use super::branch::is_branch_expr;
 use super::*;
 
 impl<'a> Specializer<'a> {
@@ -205,6 +206,9 @@ impl<'a> Specializer<'a> {
     fn value_is_unit(&self, expr: &Expr, env: &Env, return_ty: Option<Type>, tp: &str) -> bool {
         if matches!(expr.kind, ExprKind::Print { .. }) {
             return true;
+        }
+        if is_branch_expr(expr) {
+            return false;
         }
         if self.expr_is_unit(expr, env, return_ty, tp) {
             return true;
