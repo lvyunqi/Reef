@@ -144,8 +144,8 @@ impl<'a> Specializer<'a> {
             Stmt::Block(body) => {
                 self.check_discard_block(body, env, return_ty, tp, loop_depth)?;
             }
-            Stmt::Return { value, .. } => {
-                self.check_return_bound(value.as_ref(), env, return_ty, tp, loop_depth)?;
+            Stmt::Return { value, kw_loc } => {
+                self.check_return_bound(value.as_ref(), kw_loc, env, return_ty, tp, loop_depth)?;
             }
             Stmt::Discard { expr, .. } => {
                 self.check_discard_stmt(expr, env, return_ty, tp, loop_depth)?;
@@ -187,6 +187,9 @@ impl<'a> Specializer<'a> {
         };
         self.check_expr_bound(init, env, return_ty, tp, loop_depth)?;
         self.check_let_init_branches(init, *ty, env, return_ty, tp, loop_depth)?;
+        if ty.is_none() {
+            self.check_let_unit_init(init, env, return_ty, tp)?;
+        }
         let init_t = self.expr_type(init, env, return_ty, tp);
         if let Some(want) = ty
             && let Some(it) = init_t
@@ -308,15 +311,17 @@ impl<'a> Specializer<'a> {
     fn check_return_bound(
         &self,
         value: Option<&Expr>,
+        kw_loc: &Location,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         let Some(v) = value else {
-            return Ok(());
+            return self.check_bare_return_bound(kw_loc, return_ty, tp);
         };
         self.check_expr_bound(v, env, return_ty, tp, loop_depth)?;
+        self.check_return_concrete_value(v, env, return_ty, tp)?;
         self.check_return_value_bound(v, env, return_ty, tp)?;
         self.check_return_operand_branches(v, env, return_ty, tp, loop_depth)
     }
@@ -434,6 +439,7 @@ impl<'a> Specializer<'a> {
                 if self.mentions(operand, env, return_ty, tp) {
                     return Err(bound_body_op(q_loc, "postfix `?` on `T`"));
                 }
+                self.check_propagate_bound(operand, q_loc, env, return_ty, tp)?;
             }
             ExprKind::Field {
                 base,
