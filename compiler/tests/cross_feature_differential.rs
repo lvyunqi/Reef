@@ -550,8 +550,7 @@ fn differential_composed_short_circuit_diverging_match_and_nested_loops() {
 #[test]
 fn nested_loops_short_circuit_and_discard_compose_natively() {
     require_linux!();
-    let src = concat!(
-        "fn keep<T: Copy>(v: T) -> T { v }\n",
+    let body = concat!(
         "fn probe(n: Int, stop: Bool) -> Bool {\n",
         "    if stop && n == 2 { return false; }\n",
         "    n % 2 == 0\n",
@@ -572,21 +571,25 @@ fn nested_loops_short_circuit_and_discard_compose_natively() {
         "    }\n",
         "    sum\n",
         "}\n",
-        "fn main() {\n",
-        "    print(outer(4, true));\n",
-        "}\n",
     );
-    let generic_run = build_and_run_timed("nest_loop_g", src);
+    let generic_src = format!(
+        "fn keep<T: Copy>(v: T) -> T {{ v }}\n{body}fn main() {{\n    print(outer(4, true));\n    print(outer(4, false));\n}}\n"
+    );
+    let manual_src = format!(
+        "fn keep(v: Int) -> Int {{ v }}\n{body}fn main() {{\n    print(outer(4, true));\n    print(outer(4, false));\n}}\n"
+    );
+    let g_run = build_and_run_timed("nest_loop_g", &generic_src);
+    let m_run = build_and_run_timed("nest_loop_m", &manual_src);
+    assert_eq!(g_run.status, 0, "generic failed: {}", g_run.err());
     assert_eq!(
-        generic_run.status,
-        0,
-        "nested loop generic failed: {}",
-        generic_run.err()
+        (g_run.status, g_run.out(), g_run.err()),
+        (m_run.status, m_run.out(), m_run.err()),
+        "nested loop generic and handwritten monomorphic diverged"
     );
 
-    // For outer(4, true): probe(j, true) is false for j=1,2,3 and true for j=4
-    // (so j=4 continues and inner loop ends normally). Each of i=1,2,3 adds
-    // (1+i)+(2+i)+(3+i) before i==3 breaks: 10 + 12 + 15 = 37.
-    assert_eq!(generic_run.out(), "37\n");
-    assert_eq!(generic_run.err(), "");
+    // For outer(4, true): j=4 continues (j remains 4 so `j < 5` runs j=5 once),
+    // adding (j+i) for j=1,2,3,5 gives 15 + 19 + 23 = 57 before i==3 breaks.
+    // For outer(4, false): probe(j, false) skips even j (2,4) so j=4 continues
+    // to j=5 which is odd and also added: j=1,3,5 gives 14 + 18 + 22 = 54.
+    assert_eq!(generic_run.out(), "57\n54\n");
 }
