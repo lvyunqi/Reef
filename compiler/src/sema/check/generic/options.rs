@@ -95,9 +95,9 @@ impl<'a> Specializer<'a> {
                 }
                 return Ok(None);
             }
-            if let Some(inner) = value {
-                self.check_expr_bound(inner, env, return_ty, tp, loop_depth, Context::Value)?;
-            }
+            // Matches `Checker::option_none_layout`: without an expected
+            // `Option<T>`, `None` cannot be resolved and reports `E1021` at
+            // `expr.location` before any surplus payload expression is checked.
             return Err(unresolved_option_type(&expr.location, "None"));
         }
         // `case == "Some"` without a known expected Option.

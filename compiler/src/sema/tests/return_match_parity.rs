@@ -16,8 +16,10 @@ use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let tokens = lex_with_edition(source, Edition::M2)?;
-    let program = parse_with_edition(&tokens, Edition::M2)?;
+    let tokens = lex_with_edition(source, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to lex ({}): {source}", d.code));
+    let program = parse_with_edition(&tokens, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to parse ({}): {source}", d.code));
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -167,33 +169,30 @@ fn match_unbridged_matrix_matches_plain() {
         "if flag { gi(1) } else { 2 }",
     ];
     let arms_sets = [
-        "{ Option::None => 1, Option::Some(v) => v }",
-        "{ Option::None => gi(1), Option::Some(v) => v + 1 }",
-        "{ Option::None => gb(1), Option::Some(v) => v }",
-        "{ None => 1, Some(v) => v }",
-        "{ Option::None => 1, Option::Some(_) => 2 }",
-        "{ Option::None => 1, Some(x) => x }",
-        "{ Option::None => 1 }",
-        "{ Option::Some(v) => v }",
-        "{ None => 1, Some(1) => 2 }",
-        "{ Ok(v) => v, Err(_) => 0 }",
-        "{ Result::Ok(v) => v + 1, Result::Err(e) => 0 }",
-        "{ Result::Ok(v) => gb(1), Result::Err(e) => gi(1) }",
-        "{ Result::Ok(v) => v, Result::Err(e) => v }",
-        "{ Wrap::W(v) => v + gi(1), Wrap::U => gi(1), Wrap::B(b) => gi(1) }",
-        "{ Wrap::W(v) => v, Wrap::U => gb(1), Wrap::B(b) => gi(1) }",
-        "{ Wrap::W(v) => gu(1), Wrap::U => u(), Wrap::B(b) => print(1) }",
-        "{ Color::Red => 1, Color::Green(v) => v }",
-        "{ Red => 1, Green(v) => v }",
-        "{ true => gi(1), false => 2 }",
-        "{ true => gi(1), false => gb(1) }",
-        "{ 0 => gi(1), _ => 2 }",
-        "{ 0 => gi(1), _ => gb(1) }",
-        "{ _ => gu(1) }",
-        "{ _ => return gi(1) }",
+        "{ Option::None => { 1 }, Option::Some(v) => { v } }",
+        "{ Option::None => { gi(1) }, Option::Some(v) => { v + 1 } }",
+        "{ Option::None => { gb(1) }, Option::Some(v) => { v } }",
+        "{ Option::None => { 1 }, Option::Some(_) => { 2 } }",
+        "{ Option::None => { 1 } }",
+        "{ Option::Some(v) => { v } }",
+        "{ Option::None => { 1 }, Option::Some(1) => { 2 } }",
+        "{ Result::Ok(v) => { v }, Result::Err(_) => { 0 } }",
+        "{ Result::Ok(v) => { v + 1 }, Result::Err(e) => { 0 } }",
+        "{ Result::Ok(v) => { gb(1) }, Result::Err(e) => { gi(1) } }",
+        "{ Result::Ok(v) => { v }, Result::Err(e) => { v } }",
+        "{ Wrap::W(v) => { v + gi(1) }, Wrap::U => { gi(1) }, Wrap::B(b) => { gi(1) } }",
+        "{ Wrap::W(v) => { v }, Wrap::U => { gb(1) }, Wrap::B(b) => { gi(1) } }",
+        "{ Wrap::W(v) => { gu(1) }, Wrap::U => { u() }, Wrap::B(b) => { print(1) } }",
+        "{ Color::Red => { 1 }, Color::Green(v) => { v } }",
+        "{ true => { gi(1) }, false => { 2 } }",
+        "{ true => { gi(1) }, false => { gb(1) } }",
+        "{ 0 => { gi(1) }, _ => { 2 } }",
+        "{ 0 => { gi(1) }, _ => { gb(1) } }",
+        "{ _ => { gu(1) } }",
+        "{ _ => { return gi(1); } }",
         "{ _ => { let v = gi(1); v } }",
-        "{ 0 => { let k = gi(1); missing_in_arm }, _ => 2 }",
-        "{ 0 => { let x = gi(1); let x = 2; x }, _ => x }",
+        "{ 0 => { let k = gi(1); missing_in_arm }, _ => { 2 } }",
+        "{ 0 => { let x = gi(1); let x = 2; x }, _ => { 1 } }",
     ];
     let mut inner_bodies = Vec::new();
     for s in scrutinees {

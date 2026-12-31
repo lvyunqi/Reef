@@ -228,7 +228,8 @@ impl<'a> Specializer<'a> {
                     if ty.is_some_and(|t| type_mentions_param(t, tp)) {
                         return false;
                     }
-                    let bound_ty = ty.or_else(|| self.expr_type(init, &local, return_ty, tp));
+                    let bound_ty =
+                        ty.or_else(|| self.init_binding_type(init, &local, return_ty, tp));
                     if bound_ty.is_some_and(|t| type_mentions_param(t, tp)) {
                         return false;
                     }

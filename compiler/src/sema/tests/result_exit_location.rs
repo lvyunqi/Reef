@@ -11,8 +11,10 @@ use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let tokens = lex_with_edition(source, Edition::M2)?;
-    let program = parse_with_edition(&tokens, Edition::M2)?;
+    let tokens = lex_with_edition(source, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to lex ({}): {source}", d.code));
+    let program = parse_with_edition(&tokens, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to parse ({}): {source}", d.code));
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -128,8 +130,8 @@ fn unbridged_result_exit_locations_match_outermost_forwarder() {
         "if flag { rget_g(1) } else { rget_g(2) }",
         "(if flag { rget_g(1) } else { rget_g(2) })",
         "if flag { (rget_g(1)) } else { { rget_g(2) } }",
-        "match Option::Some(1) { Option::Some(v) => rget_g(v), Option::None => rget_g(2) }",
-        "match Option::Some(1) { Option::Some(v) => { (rget_g(v)) }, Option::None => rget_g(2) }",
+        "match Option::Some(1) { Option::Some(v) => { rget_g(v) }, Option::None => { rget_g(2) } }",
+        "match Option::Some(1) { Option::Some(v) => { (rget_g(v)) }, Option::None => { rget_g(2) } }",
     ];
     let shells = [
         "let a = E;",
@@ -140,7 +142,7 @@ fn unbridged_result_exit_locations_match_outermost_forwarder() {
         "let a = if flag { E } else { 1 };",
         "let a = if flag { 1 } else { E };",
         "let a = if flag { return 1; E } else { 2 };",
-        "let a = match Option::Some(1) { Option::Some(v) => E, Option::None => 2 };",
+        "let a = match Option::Some(1) { Option::Some(v) => { E }, Option::None => { 2 } };",
         "t = E;",
         "if E { return 1; }",
         "while E { break; }",
@@ -206,7 +208,7 @@ fn partially_bridged_branch_tails_report_outer_position() {
         "let a: Int = if flag { parse_res(true) } else { rget_g(1) };",
         "let a: Int = (if flag { parse_res(true) } else { rget_g(1) });",
         "let a: Int = ((if flag { (parse_res(true)) } else { rget_g(1) }));",
-        "let a: Int = match Option::Some(1) { Option::Some(v) => parse_res(true), Option::None => rget_g(v) };",
+        "let a: Int = match Option::Some(1) { Option::Some(v) => { parse_res(true) }, Option::None => { rget_g(v) } };",
         "return if flag { parse_res(true) } else { rget_g(1) };",
         "discard if flag { parse_res(true) } else { rget_g(1) };",
         "if flag { parse_res(true) } else { rget_g(1) };",

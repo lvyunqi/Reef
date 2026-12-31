@@ -14,8 +14,10 @@ use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let tokens = lex_with_edition(source, Edition::M2)?;
-    let program = parse_with_edition(&tokens, Edition::M2)?;
+    let tokens = lex_with_edition(source, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to lex ({}): {source}", d.code));
+    let program = parse_with_edition(&tokens, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to parse ({}): {source}", d.code));
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -213,10 +215,10 @@ fn probe_non_t_param_positions_in_mixed_templates() {
         "if flag { 1 } else { missing_else }",
         "if flag { true } else { 1 }",
         "if flag { 1 }",
-        "match Option::Some(1) { Option::Some(v) => v, Option::None => 0 }",
-        "match Option::Some(1) { Option::Some(v) => v }",
-        "match 1 { 1 => 2 }",
-        "match missing_scrut { Option::Some(v) => v, Option::None => 0 }",
+        "match Option::Some(1) { Option::Some(v) => { v }, Option::None => { 0 } }",
+        "match Option::Some(1) { Option::Some(v) => { v } }",
+        "match 1 { 1 => { 2 } }",
+        "match missing_scrut { Option::Some(v) => { v }, Option::None => { 0 } }",
         "rfn_g(1, 1)",
     ];
     let exprs_owned: Vec<&str> = exprs.to_vec();
@@ -295,7 +297,7 @@ fn probe_concrete_returning_template_calls_in_outer_positions() {
         "let a = (E)?;",
         "match E { Option::Some(v) => { print(v); }, Option::None => { print(0); } }",
         "match E { Result::Ok(v) => { print(v); }, Result::Err(e) => { print(0); } }",
-        "match E { Point { x, y } => { print(x); } }",
+        "match E { _ => { print(0); } }",
         "E",
         "{ E }",
         "(E)",

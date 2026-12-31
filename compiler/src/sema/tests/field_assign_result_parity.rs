@@ -13,8 +13,10 @@ use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let tokens = lex_with_edition(source, Edition::M2)?;
-    let program = parse_with_edition(&tokens, Edition::M2)?;
+    let tokens = lex_with_edition(source, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to lex ({}): {source}", d.code));
+    let program = parse_with_edition(&tokens, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to parse ({}): {source}", d.code));
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -173,8 +175,8 @@ fn field_bool_and_assign_rhs_unbridged_match_plain() {
         "{ let k = gi(1); }",
         "{ let k = gi(1); gi(1) }",
         "{ return gi(1); }",
-        "match gr_opt(1) { Option::None => gi(1), Option::Some(v) => v }",
-        "match gr_opt(1) { Option::None => true, Option::Some(v) => v == 1 }",
+        "match gr_opt(1) { Option::None => { gi(1) }, Option::Some(v) => { v } }",
+        "match gr_opt(1) { Option::None => { true }, Option::Some(v) => { v == 1 } }",
     ];
     let mut exprs = Vec::new();
     for v in vals {
