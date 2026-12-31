@@ -484,7 +484,7 @@ fn probe_s4_real_match_matrix() {
             let full_body = if body.ends_with(';') {
                 format!("{body}\nreturn 0;")
             } else {
-                body
+                body.clone()
             };
             run_one(
                 &mut b,
