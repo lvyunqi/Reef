@@ -113,7 +113,12 @@ impl<'a> Specializer<'a> {
                 }
                 BlockTail::Discard => Context::Discarded,
             };
-            let spec = PosSpec::from_context(ctx, tail.location);
+            let opt_inner = if matches!(tail_mode, BlockTail::Function) {
+                return_ty.and_then(|rt| self.option_inner_ast(rt, tp))
+            } else {
+                None
+            };
+            let spec = PosSpec::from_context(ctx, tail.location).with_opt_inner(opt_inner);
             if is_branch_expr(tail) {
                 self.check_branch_pos(tail, spec, &local, return_ty, tp, loop_depth)?;
                 if matches!(tail_mode, BlockTail::Function) {
@@ -125,7 +130,7 @@ impl<'a> Specializer<'a> {
                 return self
                     .check_discarded_tail_nonbranch(tail, &local, return_ty, tp, loop_depth);
             }
-            self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, ctx)?;
+            self.check_expr_bound_opt(tail, &local, return_ty, tp, loop_depth, (ctx, opt_inner))?;
             if matches!(tail_mode, BlockTail::Function) {
                 self.check_return_concrete_value(tail, &local, return_ty, tp, true)?;
                 self.check_return_value_bound(tail, &local, return_ty, tp)?;
@@ -478,7 +483,8 @@ impl<'a> Specializer<'a> {
             None => Context::Return(HType::Unit),
             Some(rt) => self.expected_pos_context(rt, tp, true),
         };
-        self.check_expr_bound(v, env, return_ty, tp, loop_depth, ret_ctx)?;
+        let opt_inner = return_ty.and_then(|rt| self.option_inner_ast(rt, tp));
+        self.check_expr_bound_opt(v, env, return_ty, tp, loop_depth, (ret_ctx, opt_inner))?;
         self.check_return_concrete_value(v, env, return_ty, tp, false)?;
         self.check_return_value_bound(v, env, return_ty, tp)?;
         Ok(())

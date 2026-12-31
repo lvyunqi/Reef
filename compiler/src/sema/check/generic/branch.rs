@@ -26,6 +26,7 @@ pub(super) struct PosSpec {
     pub(super) ctx: Context,
     pub(super) rmode: ResultUse,
     pub(super) outer_loc: Location,
+    pub(super) opt_inner: Option<Type>,
 }
 
 impl PosSpec {
@@ -34,7 +35,13 @@ impl PosSpec {
             ctx,
             rmode: result_mode_for_context(ctx),
             outer_loc,
+            opt_inner: None,
         }
+    }
+
+    pub(super) fn with_opt_inner(mut self, opt_inner: Option<Type>) -> Self {
+        self.opt_inner = opt_inner;
+        self
     }
 
     pub(super) fn statement_like(self) -> bool {
@@ -49,6 +56,7 @@ impl PosSpec {
             ctx: forwarding_tail_context(self.ctx, expected),
             rmode: self.rmode,
             outer_loc: self.outer_loc,
+            opt_inner: self.opt_inner,
         }
     }
 
@@ -61,6 +69,7 @@ impl PosSpec {
             ctx,
             rmode: self.rmode,
             outer_loc: self.outer_loc,
+            opt_inner: self.opt_inner,
         }
     }
 }
@@ -695,10 +704,7 @@ impl<'a> Specializer<'a> {
             site.return_ty,
             site.tp,
             site.loop_depth,
-            (
-                (spec.ctx, Some(spec.rmode)),
-                self.expected_option_inner.get(),
-            ),
+            ((spec.ctx, Some(spec.rmode)), spec.opt_inner),
         );
         if spec.rmode == ResultUse::Store && spec.ctx == Context::Value {
             res.map_err(Diagnostic::without_repairs)?;

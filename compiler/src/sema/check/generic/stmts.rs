@@ -27,6 +27,7 @@ impl<'a> Specializer<'a> {
             ctx: Context::Value,
             rmode: ResultUse::Discard,
             outer_loc: expr.location,
+            opt_inner: None,
         };
         if is_branch_expr(expr) {
             self.check_branch_pos(expr, spec, env, return_ty, tp, loop_depth)?;

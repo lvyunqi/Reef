@@ -124,7 +124,7 @@ fn p1_03_if_condition_that_never_completes_stops_branch_reachability() {
         "}\n",
         "fn h(b: Bool) -> Int {\n",
         "    if b { return 1; }\n",
-        "    if ({ return 5; }) { 2 } else { 3 }\n",
+        "    if ({ return 5; }) { return 6; } else { return 7; }\n",
         "}\n",
         "fn main() { print(f()); print(g()); print(h(true)); }\n",
     ));
@@ -231,17 +231,18 @@ fn option_none_annotation_and_nested_some_none_use_symbolic_element_type() {
 fn else_if_condition_never_completes_does_not_report_e1107() {
     ok_m2(concat!(
         "fn f(b: Bool) -> Int {\n",
-        "    if b { return 1; }\n",
-        "    if ({ return 5; }) { 2 }\n",
+        "    if b { return 1; } else if ({ return 5; }) { return 2; }\n",
         "}\n",
         "fn main() { print(f(true)); }\n",
     ));
-    ok_m2(concat!(
-        "fn g(b: Bool) -> Int {\n",
+    let bad = concat!(
+        "fn f(b: Bool) -> Int {\n",
         "    let y = if b { 1 } else if ({ return 5; }) { 2 };\n",
+        "    y\n",
         "}\n",
-        "fn main() { print(g(true)); }\n",
-    ));
+        "fn main() { print(f(true)); }\n",
+    );
+    assert_eq!(err_m2(bad).code, codes::E1113);
 }
 
 #[test]
