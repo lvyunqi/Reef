@@ -559,3 +559,99 @@ fn eat_int(v: Int) -> Int { v }
         soundness_bugs.join("\n")
     );
 }
+
+#[test]
+fn nested_option_and_cross_template_t_arguments_do_not_escape_precheck() {
+    let prelude = r#"record Point { x: Int, y: Int }
+variant ParseError { InvalidDigit }
+fn id<A: Copy>(x: A) -> A { x }
+fn wrap<B: Copy>(x: B) -> Option<B> { Option::Some(x) }
+fn unopt<C: Copy>(o: Option<C>, d: C) -> C {
+    match o { Option::Some(v) => { v }, Option::None => { d } }
+}
+fn first_of<A: Copy>(a: A, b: Int) -> A { a }
+"#;
+    // Each (sig_suffix, body) forms `fn gen<T: Copy>(t: T, o: Option<T>, b: Bool)<sig_suffix> { <body> }`.
+    // When precheck accepts an uncalled `gen`, EVERY Copy substitution must check.
+    let bodies = [
+        (" -> T", "unopt(wrap(t), t)"),
+        (" -> T", "unopt(o, t)"),
+        (" -> T", "unopt(Option::None, t)"),
+        (" -> T", "unopt(id(o), t)"),
+        (" -> T", "unopt(Option::Some(t), { t })"),
+        (" -> T", "unopt(if b { o } else { wrap(t) }, t)"),
+        (" -> Option<T>", "wrap(t)"),
+        (" -> Option<T>", "id(Option::Some(t))"),
+        (" -> Option<Option<T>>", "wrap(o)"),
+        (" -> T", "first_of(t, { t; 1 })"),
+        (" -> T", "first_of(t, if b { 1 } else { 2 })"),
+        (" -> T", "first_of(t, eat_int_inner())"),
+        (" -> T", "first_of(o, 1)"),
+        (" -> T", "id(if b { t } else { return t; })"),
+        (" -> T", "let z: T = { let y: T = t; y }; id(z)"),
+        (
+            " -> Option<T>",
+            "match o { Option::Some(v) => { Option::Some(v) }, Option::None => { wrap(t) } }",
+        ),
+        (
+            " -> T",
+            "match wrap(t) { Option::Some(v) => { v }, Option::None => { t } }",
+        ),
+        (
+            " -> T",
+            "unopt(match b { true => { o }, false => { wrap(t) } }, t)",
+        ),
+        (" -> Option<T>", "Option::Some(id(t))"),
+        (" -> Option<T>", "Option::Some(Option::None)"),
+    ];
+    let subs = [
+        ("Int", "7", "Option::Some(8)"),
+        ("Bool", "true", "Option::Some(false)"),
+        (
+            "Point",
+            "Point(x: 1, y: 2)",
+            "Option::Some(Point(x: 3, y: 4))",
+        ),
+        (
+            "Option<Int>",
+            "Option::Some(5)",
+            "Option::Some(Option::Some(6))",
+        ),
+        (
+            "Option<Option<Int>>",
+            "Option::Some(Option::Some(5))",
+            "Option::Some(Option::Some(Option::Some(6)))",
+        ),
+    ];
+    let mut soundness_bugs: Vec<String> = Vec::new();
+    let mut rejected_count = 0usize;
+    let mut accepted_count = 0usize;
+    for (ret_ty, body) in bodies {
+        let body_fixed = body.replace("eat_int_inner()", "first_of(1, 2)");
+        let gen_src = format!(
+            "{prelude}\nfn gen<T: Copy>(t: T, o: Option<T>, b: Bool){ret_ty} {{ {body_fixed} }}\nfn main() {{}}\n"
+        );
+        if checked(&gen_src).is_err() {
+            rejected_count += 1;
+            continue;
+        }
+        accepted_count += 1;
+        for (ty_name, t_lit, o_lit) in subs {
+            let inst_src = format!(
+                "{prelude}\nfn gen<T: Copy>(t: T, o: Option<T>, b: Bool){ret_ty} {{ {body_fixed} }}\nfn main() {{ let r = gen({t_lit}, {o_lit}, true); discard r; }}\n"
+            );
+            if let Err(d) = checked(&inst_src) {
+                soundness_bugs.push(format!(
+                    "SOUNDNESS2 rt={ret_ty} body={body_fixed:?} T={ty_name}: precheck ACCEPTED but instance failed {}: {} | help={}",
+                    d.code, d.message, d.help
+                ));
+            }
+        }
+    }
+    assert!(
+        soundness_bugs.is_empty(),
+        "Found {} nested-T soundness bugs (rejected {rejected_count}, accepted {accepted_count}):\n{}",
+        soundness_bugs.len(),
+        soundness_bugs.join("\n")
+    );
+}
