@@ -7,13 +7,14 @@
 
 use super::super::diagnostic::{
     bare_return_in_value_function, is_parenthesised, missing_value_at_name, type_mismatch,
-    type_mismatch_in_unit_return, type_mismatch_in_unit_tail_with_bare_return, unit_in_unit_return,
-    unit_return_where_value, unit_where_value_for_init, unit_where_value_parenthesised,
+    type_mismatch_in_unit_return, unit_in_unit_return, unit_return_where_value,
+    unit_where_value_for_init, unit_where_value_parenthesised,
 };
 use super::super::flow::BodySummary;
 use super::super::flow::body_summary;
 use super::super::operator_diagnostic::{
     mismatch_in_operator_position, type_mismatch_in_return, type_mismatch_in_tail,
+    type_mismatch_in_unit_tail_with_bare_return,
 };
 use super::super::outer_binary_operator;
 use super::super::result_diagnostic::{
