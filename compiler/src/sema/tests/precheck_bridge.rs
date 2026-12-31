@@ -444,3 +444,118 @@ fn take_int(v: Int) -> Int { v }
         mismatches.join("\n")
     );
 }
+
+#[test]
+fn accepted_uncalled_templates_check_under_every_copy_substitution() {
+    let prelude = r#"record Point { x: Int, y: Int }
+variant Color { Red, Green(Int) }
+variant Tag { Alpha(Int), Beta(Bool) }
+fn id<T: Copy>(x: T) -> T { x }
+fn pick<U: Copy>(a: U, b: U, first: Bool) -> U { if first { a } else { b } }
+fn wrap<U: Copy>(x: U) -> Option<U> { Option::Some(x) }
+fn take_t<T: Copy>(v: T) -> T { v }
+fn opt_first<U: Copy>(o: Option<U>, fallback: U) -> U {
+    match o { Option::Some(v) => { v }, Option::None => { fallback } }
+}
+fn eat_int(v: Int) -> Int { v }
+"#;
+    // Candidate template bodies parameterized by parameters:
+    //   t: T, o: Option<T>, b: Bool
+    // Every case lists its declared return type and body.
+    // Each body is checked UNCATALOGUED (fn main() {}) first. Whenever the
+    // template precheck accepts it, instantiating with Int, Bool, Point, Color
+    // and Option<Int> (passing arguments of matching types) must all pass.
+    let cases = [
+        ("T", "t"),
+        ("T", "id(t)"),
+        ("T", "take_t(t)"),
+        ("T", "if b { t } else { id(t) }"),
+        (
+            "T",
+            "match o { Option::Some(v) => { v }, Option::None => { t } }",
+        ),
+        ("T", "opt_first(o, t)"),
+        ("T", "opt_first(Option::Some(t), t)"),
+        ("T", "{ let x: T = t; let y = id(x); y }"),
+        ("Option<T>", "o"),
+        ("Option<T>", "Option::Some(t)"),
+        ("Option<T>", "wrap(t)"),
+        ("Option<T>", "id(o)"),
+        ("Option<T>", "Option::None"),
+        ("Option<T>", "if b { o } else { Option::None }"),
+        (
+            "Option<T>",
+            "if b { Option::None } else { Option::Some(t) }",
+        ),
+        ("Option<Option<T>>", "Option::Some(o)"),
+        ("Option<Option<T>>", "wrap(o)"),
+        ("T", "opt_first(o, opt_first(Option::Some(t), t))"),
+        ("T", "pick(t, t, b)"),
+    ];
+    let mut cases_clean: Vec<(&str, &str)> = Vec::new();
+    for (rt, body) in cases {
+        if body == "let_x" || body.starts_with("let_") {
+            continue;
+        }
+        cases_clean.push((rt, body));
+    }
+    cases_clean.push(("T", "{ let y = t; y }"));
+    cases_clean.push(("Int", "{ let y: Int = 1; y }"));
+
+    // Substitutions: (T type, t literal expression, Option<T> literal, Bool literal)
+    let subs = [
+        ("Int", "7", "Option::Some(8)"),
+        ("Bool", "true", "Option::Some(false)"),
+        (
+            "Point",
+            "Point(x: 1, y: 2)",
+            "Option::Some(Point(x: 3, y: 4))",
+        ),
+        ("Color", "Color::Red", "Option::Some(Color::Green(1))"),
+        (
+            "Option<Int>",
+            "Option::Some(5)",
+            "Option::Some(Option::Some(6))",
+        ),
+    ];
+
+    let mut soundness_bugs: Vec<String> = Vec::new();
+    let mut accepted = 0usize;
+    for (ret_ty, body) in &cases_clean {
+        // Return-type T has `-> T` etc.; construct function.
+        let gen_src = format!(
+            "{prelude}\nfn gen<T: Copy>(t: T, o: Option<T>, b: Bool) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n"
+        );
+        let Ok(_) = checked(&gen_src) else {
+            // Rejected at definition site: fine for a bounded template slice.
+            continue;
+        };
+        accepted += 1;
+        for (ty_name, t_lit, o_lit) in subs {
+            // Instantiate by calling gen and matching result if Option-like, or consuming in a match / discarding safely.
+            // To avoid caller-side Result/discard rules: pass result to `eat_opt`? Simpler: use `match` on a value call?
+            // Result is either T, Option<T> or Option<Option<T>> — all Copy! Use `let r = gen(...);` then consume
+            // via match on Option cases or just call a polymorphic sink `fn sink<T: Copy>(x: T) {}`? sink is generic too.
+            // Simplest sound sink that never fails on Copy: pass to `id(r)` and discard with `discard id(r);`!
+            // `discard` consumes non-Result Copy values (and unit? id of non-unit is non-unit; Option is non-unit).
+            let main_body = format!("let r = gen({t_lit}, {o_lit}, true); discard r;");
+            let inst_src = format!(
+                "{prelude}\nfn gen<T: Copy>(t: T, o: Option<T>, b: Bool) -> {ret_ty} {{ {body} }}\nfn main() {{ {main_body} }}\n"
+            );
+            if let Err(d) = checked(&inst_src) {
+                soundness_bugs.push(format!(
+                    "SOUNDNESS rt={ret_ty} body={body:?} T={ty_name}: precheck ACCEPTED but instance failed {}: {} | help={}",
+                    d.code, d.message, d.help
+                ));
+            }
+        }
+    }
+    assert!(
+        soundness_bugs.is_empty(),
+        "Found {} precheck soundness bugs (out of {} accepted templates x 5 T types = {} instantiations):\n{}",
+        soundness_bugs.len(),
+        accepted,
+        accepted * 5,
+        soundness_bugs.join("\n")
+    );
+}
