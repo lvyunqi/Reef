@@ -9665,21 +9665,8 @@ fn call_result_step_names_actual_needed_and_found_types_for_non_scalar_types() {
         d.help
     );
 
-    // An `Int`-returning call inside a nested argument where a `Bool` is required must not recommend
-    // comparing its result as if it were non-unit or `Int`-only beyond what is valid: `Int` compares with `0`.
-    // `needed == Bool && result == Bool` (inner argument error with a Bool-returning call): replacing the
-    // whole call is a valid fix that never forces another type error.
-    let d = err(
-        "fn flag() -> Bool { true }\nfn take_int(v: Int) {}\nfn main() { take_int(flag()); }\n",
-    );
-    assert_eq!(d.code, codes::E1101);
-    assert!(
-        d.help.contains(
-            "use a `Int` expression"
-                .replace("a `Int`", "an `Int`")
-                .as_str()
-        ),
-        "{}",
-        d.help
-    );
+    // `Bool`-needed position (`if b(missing) {}`) with `result == Bool` needs no outer position step.
+    let d = err("fn b(x: Int) -> Bool { x == 0 }\nfn main() { if b(missing) {} }\n");
+    assert_eq!(d.code, codes::E1001);
+    assert!(!d.help.contains("because the call returns"), "{}", d.help);
 }
