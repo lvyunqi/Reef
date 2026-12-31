@@ -19,8 +19,8 @@ use scope::VisibleScope;
 mod operand_context;
 mod operator_diagnostic;
 use operand_context::{
-    binary_source, comparison_operand_context, enclosing_operand_step, enclosing_position_step,
-    operand_context, outer_value_need, required_type, unary_operand_context,
+    binary_source, comparison_operand_context, operand_context, outer_value_need, required_type,
+    unary_operand_context,
 };
 use operator_diagnostic::{
     BinaryOperands, bad_binary_operands, bad_unary_operand, lower_first,

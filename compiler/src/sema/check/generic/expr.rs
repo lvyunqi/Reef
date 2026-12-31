@@ -564,6 +564,7 @@ impl<'a> Specializer<'a> {
     ) -> Result<(), Diagnostic> {
         let (env, return_ty, tp, loop_depth) = scope;
         let (callee_tp, ctx) = ctxs;
+        let scan = UnknownScan::new(self.records, self.functions, &self.templates);
         let param_htypes = |idx_param: usize| -> Option<HType> {
             let pty = declared.params[idx_param].ty;
             if type_mentions_param(pty, callee_tp) || type_mentions_param(pty, tp) {
