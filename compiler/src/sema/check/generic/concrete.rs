@@ -9,7 +9,9 @@
 use super::super::diagnostic::{
     is_parenthesised, print_argument_type, type_mismatch, unit_where_value_parenthesised,
 };
-use super::super::name_diagnostic::{function_return_type, variable_called_as_function};
+use super::super::name_diagnostic::{
+    function_return_type, variable_called_as_function, variable_called_as_function_symbolic,
+};
 use super::super::operator_diagnostic::bad_unary_operand;
 use super::super::record_diagnostic::{
     duplicate_initializer, field_access_non_record, field_order, missing_fields, positional_record,
@@ -144,14 +146,18 @@ impl<'a> Specializer<'a> {
 
     pub(super) fn check_concrete_construct(
         &self,
-        name: &str,
-        fields: &[ast::FieldInit],
-        name_loc: &Location,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
+        site: (&str, &[ast::FieldInit], &Location, Context),
+        scope: (&Env, Option<Type>, &str),
     ) -> Result<(), Diagnostic> {
+        let (name, fields, name_loc, ctx) = site;
+        let (env, return_ty, tp) = scope;
         let Some(rt) = self.records.get(name) else {
+            if !self.functions.contains_key(name)
+                && !self.templates.contains_key(name)
+                && Self::env_has(env, name)
+            {
+                return Err(self.local_callee_error(name, name_loc, env, tp, ctx));
+            }
             if let Some(&idx) = self.functions.get(name) {
                 let declared = &self.program.functions[idx];
                 let samples: Vec<&str> = declared
@@ -167,7 +173,7 @@ impl<'a> Specializer<'a> {
                     &loc, name, &call,
                 ));
             }
-            return Err(unknown_callee(name_loc, name, Context::Value));
+            return Err(unknown_callee(name_loc, name, ctx));
         };
         for (index, f) in fields.iter().enumerate() {
             let Some(declared) = rt
@@ -222,6 +228,7 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
+        ctx: Context,
     ) -> Result<(), Diagnostic> {
         let ExprKind::Call {
             name,
@@ -256,7 +263,7 @@ impl<'a> Specializer<'a> {
                     name,
                     expected: declared.params.len(),
                     found: args.len(),
-                    context: Context::Value,
+                    context: ctx,
                     callee_return,
                     parenthesised: false,
                     edition: Edition::M2,
@@ -279,19 +286,30 @@ impl<'a> Specializer<'a> {
             }
             return Ok(());
         }
-        if let Some(vht) = Self::env_get(env, name).and_then(|vty| {
-            resolve_type_pos(vty, self.records, self.functions, Edition::M2, false).ok()
-        }) && vht != HType::Unit
-            && !is_result_type(vht)
-        {
-            return Err(variable_called_as_function(
-                callee_loc,
-                name,
-                vht,
-                Context::Value,
-            ));
+        if Self::env_has(env, name) {
+            return Err(self.local_callee_error(name, callee_loc, env, tp, ctx));
         }
-        Err(unknown_callee(callee_loc, name, Context::Value))
+        Err(unknown_callee(callee_loc, name, ctx))
+    }
+
+    fn local_callee_error(
+        &self,
+        name: &str,
+        callee_loc: &Location,
+        env: &Env,
+        tp: &str,
+        ctx: Context,
+    ) -> Diagnostic {
+        let concrete_ht = Self::env_get(env, name)
+            .filter(|t| !type_mentions_param(*t, tp))
+            .and_then(|t| {
+                resolve_type_pos(t, self.records, self.functions, Edition::M2, false).ok()
+            })
+            .filter(|ht| *ht != HType::Unit && !is_result_type(*ht));
+        match concrete_ht {
+            Some(vht) => variable_called_as_function(callee_loc, name, vht, ctx),
+            None => variable_called_as_function_symbolic(callee_loc, name, ctx),
+        }
     }
 
     fn concrete_htype(

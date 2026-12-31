@@ -727,3 +727,128 @@ fn nested_return_in_symbolic_return_templates_accepts_valid_values() {
     assert_eq!(d.code, codes::E1101, "{d:?}");
     assert_eq!((d.location.line, d.location.column), (2, 14), "{d:?}");
 }
+
+// ---------------------------------------------------------------------------
+// Placeholder return-type and local-binding leaks through PlainBridge (PR D)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn symbolic_local_variable_called_reports_e1007_without_fake_int_type() {
+    // `x` has symbolic type `T` (or unknown type from unannotated `let`), so
+    // calling `x()` must report `E1007` (variable cannot be called), never
+    // `E1002` (unknown function), and never claim `x` has type `Int`.
+    for decl in ["let x: T = t;", "let x = t;"] {
+        for tail in [
+            "let y = x(); y",
+            "return x();",
+            "x(); t",
+            "let y: Int = x(); t",
+        ] {
+            let src = format!(
+                "fn bad<T: Copy>(t: T) -> Int {{\n    {decl}\n    {tail}\n}}\nfn main() {{}}"
+            );
+            let d = err_m2(&src);
+            assert_eq!(d.code, codes::E1007, "decl={decl} tail={tail}: {d:?}");
+            assert_eq!(d.message, "variable `x` cannot be called", "{d:?}");
+            assert!(
+                !d.help.contains("`x` has type `Int`") && !d.help.contains("`x` has type `Bool`"),
+                "symbolic local `x` must not be assigned a concrete type in help: {}",
+                d.help
+            );
+            assert!(
+                d.help.contains("`x`")
+                    || d.help
+                        == "remove this expression, or call a declared function instead; a variable cannot be called.",
+                "help should tell how to fix the call on x, got: {}",
+                d.help
+            );
+        }
+    }
+
+    // Plain vs template E1007 parity for a concrete `Int` local in several positions.
+    let bodies = [
+        "v()",
+        "let r = v(); r",
+        "return v();",
+        "v() + 1",
+        "{ v() }",
+        "if v() { print(1); } 1",
+    ];
+    for b in bodies {
+        let p_src = format!("fn plain(n: Int) -> Int {{ let v = 3; {b} }}\nfn main() {{}}");
+        let g_src =
+            format!("fn gen<T: Copy>(t: T, n: Int) -> Int {{ let v = 3; {b} }}\nfn main() {{}}");
+        let dp = err_m2(&p_src);
+        let dg = err_m2(&g_src);
+        assert_eq!(dg.code, codes::E1007, "body={b} dg={dg:?}");
+        assert_eq!(dg.code, dp.code, "body={b}");
+        assert_eq!(dg.message, dp.message, "body={b}");
+        assert_eq!(
+            dg.help, dp.help,
+            "body={b} (help must use real position context)"
+        );
+    }
+}
+
+#[test]
+fn bridge_discard_and_let_help_do_not_use_placeholder_int_return_type() {
+    // 1. `E1112` in a `-> T` template must NOT suggest `return it` from a
+    // concrete literal `1;` (because `return 1;` fails with E1137 in `-> T`).
+    // `one();` is an implicit-discard call statement in a `-> T` template: the
+    // PlainBridge checks it via `Checker::discarded`, where placeholder `Int`
+    // used to equal `found == Int` and inject a bogus `return it` suggestion.
+    for ret_ty in ["T", "Option<T>"] {
+        let src = format!(
+            "fn one() -> Int {{ 1 }}\nfn bad<T: Copy>(t: T) -> {ret_ty} {{\n    one();\n    t\n}}\nfn main() {{}}"
+        );
+        let src = if ret_ty == "T" {
+            src
+        } else {
+            src.replace("    t\n", "    Option::None\n")
+        };
+        let d = err_m2(&src);
+        assert_eq!(d.code, codes::E1112, "ret_ty={ret_ty}: {d:?}");
+        assert!(
+            !d.help.contains("return it"),
+            "-> {ret_ty} template discard of `one()` must not suggest returning a concrete Int: {}",
+            d.help
+        );
+        assert!(d.help.contains("discard expr;"), "{}", d.help);
+    }
+
+    // 2. Annotated `let` initializer mismatch in a `-> T` template: `a` is
+    // read by `if a` (a `Bool` read) and by `return a;` (symbolic return `T`,
+    // which does NOT force `a` to be `Int`). If `PlainBridge` treats its
+    // placeholder `Int` return type as concrete, `name_use_in` counts
+    // `return a;` as an `Int` read too and emits the contradictory help
+    // claiming the binding is used where BOTH `Int` and `Bool` are required.
+    for decl_body in [
+        "let a: Int = true; if a { print(1); } return a;",
+        "let a: Int = true; if a { print(1); } a",
+    ] {
+        let src = format!("fn bad<T: Copy>(t: T) -> T {{\n    {decl_body}\n}}\nfn main() {{}}");
+        let d = err_m2(&src);
+        assert_eq!(d.code, codes::E1101, "decl_body={decl_body}: {d:?}");
+        assert!(
+            !d.help.contains("both `Int` and `Bool`"),
+            "return a in `-> T` must not count as an Int read (decl_body={decl_body}): {}",
+            d.help
+        );
+        assert!(
+            d.help.contains("Bool"),
+            "help should still name the Bool requirement from `if a`: {}",
+            d.help
+        );
+    }
+
+    // 3. When the template return type IS concrete `Bool` and `a` is returned
+    // from it, the bridge DOES know the return type and gives the full
+    // position-matching help identical to a plain function.
+    let p = "fn plain(n: Int) -> Bool { let a: Int = true; a }";
+    let g = "fn gen<T: Copy>(t: T, n: Int) -> Bool { let a: Int = true; a }";
+    let dp = err_m2(&format!("{p}\nfn main() {{}}"));
+    let dg = err_m2(&format!("{g}\nfn main() {{}}"));
+    assert_eq!(dg.code, codes::E1101);
+    assert_eq!(dg.message, dp.message);
+    assert_eq!(dg.help, dp.help);
+}

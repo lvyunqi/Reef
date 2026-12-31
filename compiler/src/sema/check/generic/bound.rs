@@ -164,15 +164,15 @@ impl<'a> Specializer<'a> {
             && ht != HType::Unit
             && !is_result_type(ht)
         {
-            let rt_ht = return_ty
+            let rt_hint = return_ty
+                .filter(|rt| !type_mentions_param(*rt, tp))
                 .and_then(|rt| {
                     resolve_type_pos(rt, self.records, self.functions, Edition::M2, true).ok()
-                })
-                .unwrap_or(HType::Unit);
-            return Err(super::super::diagnostic::discarded_value(
+                });
+            return Err(super::super::diagnostic::discarded_value_with_return_hint(
                 tail.location,
                 ht,
-                rt_ht,
+                rt_hint,
             ));
         }
         Ok(())

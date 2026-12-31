@@ -24,11 +24,16 @@ impl Checker<'_> {
                 .iter()
                 .map(|(name, binding)| (name.clone(), Some(binding.ty)))
         }));
+        let return_hint = if self.symbolic_return_type {
+            None
+        } else {
+            Some(self.return_type)
+        };
         let uses = name_use_in(
             self.function_body,
             name,
             expr,
-            self.return_type,
+            return_hint,
             true,
             &scope,
             UseLookup {

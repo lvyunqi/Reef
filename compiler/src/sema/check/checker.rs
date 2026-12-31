@@ -237,7 +237,16 @@ impl Checker<'_> {
         let checked =
             self.infer_with_use(expr, Context::Discarded, ResultUse::Discard, expr.location)?;
         if self.edition == Edition::M2 && checked.ty != HType::Unit {
-            return Err(discarded_value(expr.location, checked.ty, self.return_type));
+            let return_hint = if self.symbolic_return_type {
+                None
+            } else {
+                Some(self.return_type)
+            };
+            return Err(discarded_value_with_return_hint(
+                expr.location,
+                checked.ty,
+                return_hint,
+            ));
         }
         Ok(checked)
     }

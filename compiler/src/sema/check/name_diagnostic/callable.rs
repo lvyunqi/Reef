@@ -324,6 +324,33 @@ pub(super) fn variable_called_as_function_init(
     )
 }
 
+/// E1007 for a visible local variable whose type is symbolic (`T`) or not
+/// independently known during generic precheck: reports the variable call
+/// without inventing an `Int`/`Bool` type in its help sentence.
+pub(in crate::sema::check) fn variable_called_as_function_symbolic(
+    location: &Location,
+    name: &str,
+    context: Context,
+) -> Diagnostic {
+    let reason = "a variable cannot be called, and only declared functions can be called.";
+    let help = match context {
+        Context::Discarded => {
+            "remove this expression, or call a declared function instead; a variable cannot be called."
+                .to_string()
+        }
+        _ => format!(
+            "remove the argument list after `{name}`, or rename the call to the function you meant."
+        ),
+    };
+    Diagnostic::new(
+        codes::E1007,
+        *location,
+        format!("variable `{name}` cannot be called"),
+        reason,
+        help,
+    )
+}
+
 /// E1002: a call whose callee name is not a declared function, with the help
 /// for the surrounding position and whether it already names replacing the
 /// other operand of an enclosing comparison.

@@ -28,12 +28,13 @@ impl<'a> Specializer<'a> {
         // not execute `return` when `return_type` is a placeholder (guarded
         // by `plain_expr_ok`), so an `HType::Int` placeholder never leaks
         // into a return verdict.
-        let return_type = match return_ty {
-            None => HType::Unit,
-            Some(rt) if !type_mentions_param(rt, tp) => {
-                resolve_type_pos(rt, self.records, self.functions, Edition::M2, true).ok()?
-            }
-            Some(_) => HType::Int,
+        let (return_type, symbolic_return_type) = match return_ty {
+            None => (HType::Unit, false),
+            Some(rt) if !type_mentions_param(rt, tp) => (
+                resolve_type_pos(rt, self.records, self.functions, Edition::M2, true).ok()?,
+                false,
+            ),
+            Some(_) => (HType::Int, true),
         };
         let mut slot = self.cached_plain_bridge.borrow_mut();
         let needs_new = match slot.as_ref() {
@@ -50,6 +51,7 @@ impl<'a> Specializer<'a> {
                 records: self.records,
                 function,
                 return_type,
+                symbolic_return_type,
                 body_summary: summary,
             };
             *slot = Some(super::CachedPlainBridge {
@@ -125,9 +127,12 @@ impl<'a> Specializer<'a> {
                 self.expr_plain_safe(lhs, env, return_ty, tp)
                     && self.expr_plain_safe(rhs, env, return_ty, tp)
             }
-            ExprKind::Print { args, .. } | ExprKind::Call { args, .. } => {
-                if let ExprKind::Call { name, .. } = &expr.kind
-                    && self.templates.contains_key(name.as_str())
+            ExprKind::Print { args, .. } => args
+                .iter()
+                .all(|a| self.expr_plain_safe(a, env, return_ty, tp)),
+            ExprKind::Call { name, args, .. } => {
+                if self.templates.contains_key(name.as_str())
+                    || Self::local_wins_over_name(name, env, self.functions, self.records)
                 {
                     return false;
                 }
@@ -138,9 +143,16 @@ impl<'a> Specializer<'a> {
             ExprKind::Case { value, .. } => value
                 .as_ref()
                 .is_none_or(|v| self.expr_plain_safe(v, env, return_ty, tp)),
-            ExprKind::Construct { fields, .. } => fields
-                .iter()
-                .all(|f| self.expr_plain_safe(&f.value, env, return_ty, tp)),
+            ExprKind::Construct { name, fields, .. } => {
+                if self.records.get(name).is_none()
+                    && Self::local_wins_over_name(name, env, self.functions, self.records)
+                {
+                    return false;
+                }
+                fields
+                    .iter()
+                    .all(|f| self.expr_plain_safe(&f.value, env, return_ty, tp))
+            }
             ExprKind::If {
                 branches,
                 else_block,
@@ -162,6 +174,19 @@ impl<'a> Specializer<'a> {
                         .all(|a| self.block_plain_safe(&a.body, env, return_ty, tp))
             }
         }
+    }
+
+    /// Whether a visible local variable named `name` changes the resolution
+    /// of `name(...)` away from a plain non-generic function call: true when
+    /// `name` is bound in `env` and is neither a declared function nor a
+    /// record constructor (both win over locals per REQ-024 and `check_construct`).
+    fn local_wins_over_name(
+        name: &str,
+        env: &Env,
+        functions: &HashMap<String, usize>,
+        records: &RecordTable,
+    ) -> bool {
+        Self::env_has(env, name) && !functions.contains_key(name) && records.get(name).is_none()
     }
 
     fn block_plain_safe(

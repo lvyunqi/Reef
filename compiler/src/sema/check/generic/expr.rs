@@ -181,7 +181,7 @@ impl<'a> Specializer<'a> {
                 self.check_case_bound(expr, env, return_ty, tp, loop_depth, ctx)?;
             }
             ExprKind::Construct { .. } | ExprKind::Call { .. } => {
-                self.check_construct_or_call_bound(expr, env, return_ty, tp, loop_depth)?;
+                self.check_construct_or_call_bound(expr, env, return_ty, tp, loop_depth, ctx)?;
             }
             ExprKind::If { .. } | ExprKind::Block(_) | ExprKind::Match { .. } => {
                 self.check_branch_pos(
@@ -419,6 +419,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
+        ctx: Context,
     ) -> Result<(), Diagnostic> {
         match &expr.kind {
             ExprKind::Construct {
@@ -450,7 +451,7 @@ impl<'a> Specializer<'a> {
                         }
                     }
                 }
-                self.check_concrete_construct(name, fields, name_loc, env, return_ty, tp)?;
+                self.check_concrete_construct((name, fields, name_loc, ctx), (env, return_ty, tp))?;
             }
             ExprKind::Call { name, args, .. } => {
                 for (i, a) in args.iter().enumerate() {
@@ -464,7 +465,7 @@ impl<'a> Specializer<'a> {
                     )?;
                 }
                 self.check_template_call_bound(expr, env, return_ty, tp)?;
-                self.check_plain_call_concrete(expr, env, return_ty, tp)?;
+                self.check_plain_call_concrete(expr, env, return_ty, tp, ctx)?;
                 let callee = self
                     .templates
                     .get(name.as_str())
