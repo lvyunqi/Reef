@@ -294,13 +294,13 @@ impl<'a> Specializer<'a> {
         tp: &str,
         keyword: &str,
     ) -> Result<(), Diagnostic> {
-        let Some(ct) = self.expr_type(cond, env, return_ty, tp) else {
-            return Ok(());
+        let ht_opt = match self.expr_type(cond, env, return_ty, tp) {
+            Some(ct) if !type_mentions_param(ct, tp) => {
+                resolve_type_pos(ct, self.records, self.functions, Edition::M2, true).ok()
+            }
+            _ => self.tail_concrete_htype(cond, env, return_ty, tp),
         };
-        if type_mentions_param(ct, tp) {
-            return Ok(());
-        }
-        let Ok(ht) = resolve_type_pos(ct, self.records, self.functions, Edition::M2, false) else {
+        let Some(ht) = ht_opt else {
             return Ok(());
         };
         if ht != HType::Bool {
@@ -329,6 +329,14 @@ impl<'a> Specializer<'a> {
             .map(|target| self.expected_pos_context(target, tp, false))
             .unwrap_or(Context::Value);
         self.check_expr_bound(value, env, return_ty, tp, loop_depth, value_ctx)?;
+        let unit_ctx = Self::env_get(env, name)
+            .and_then(|t| {
+                resolve_type_pos(t, self.records, self.functions, Edition::M2, false).ok()
+            })
+            .map_or(Context::Value, Context::Expected);
+        if let Some(d) = self.unit_in_value_pos(value, unit_ctx, env, return_ty, tp) {
+            return Err(d);
+        }
         let Some(binding) = Self::env_binding(env, name) else {
             self.check_assign_non_binding_target(name, name_loc)?;
             return Ok(());
@@ -492,7 +500,7 @@ impl<'a> Specializer<'a> {
             }
             return Ok(());
         }
-        let Ok(ht) = resolve_type_pos(sty, self.records, self.functions, Edition::M2, false) else {
+        let Ok(ht) = resolve_type_pos(sty, self.records, self.functions, Edition::M2, true) else {
             return Ok(());
         };
         super::super::checker::plan_match_coverage(ht, arms, scrutinee.location, kw_loc)?;

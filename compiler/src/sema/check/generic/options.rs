@@ -149,6 +149,13 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
+        if let Ok(pht) = resolve_type_pos(pty, self.records, self.functions, Edition::M2, false)
+            && pht != HType::Unit
+            && !is_result_type(pht)
+            && let Some(d) = self.unit_in_value_pos(v, Context::Expected(pht), env, return_ty, tp)
+        {
+            return Err(d);
+        }
         let mentions = self
             .expr_type(v, env, return_ty, tp)
             .is_some_and(|t| type_mentions_param(t, tp));

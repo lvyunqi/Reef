@@ -95,9 +95,6 @@ impl JoinState {
         if ht == HType::Unit {
             return Err(branch_unit_value(loc, self.current));
         }
-        if is_result_type(ht) {
-            return Ok(());
-        }
         if let Some(expected) = self.current
             && expected != ht
         {
@@ -268,7 +265,17 @@ impl<'a> Specializer<'a> {
             };
             return Ok(Some(ty));
         }
-        let wanted = required_type(spec.ctx);
+        let wanted = match spec.ctx {
+            Context::Return(ty)
+            | Context::Expected(ty)
+            | Context::ExpectedInit(ty)
+            | Context::Tail(ty)
+                if ty != HType::Unit =>
+            {
+                Some(ty)
+            }
+            _ => None,
+        };
         let local = self.branch_local_env(body, site)?;
         let tail_env = local;
         let Some(tail) = &body.tail else {
@@ -343,9 +350,6 @@ impl<'a> Specializer<'a> {
             self.push_param_tail(body, site, &mut param_tails);
         }
         let Some(eb) = else_block else {
-            if !param_tails.is_empty() {
-                return Ok(None);
-            }
             return Err(missing_if_value(location, join.current));
         };
         let completing = block_completes(eb);
@@ -382,12 +386,11 @@ impl<'a> Specializer<'a> {
             Context::ConsumeResult,
         )?;
         self.check_template_match_patterns(scrutinee, sty, arms, &kw_loc, site.tp)?;
-        let sty_ht = sty.and_then(|t| {
-            if type_mentions_param(t, site.tp) {
-                return None;
-            }
-            resolve_type_pos(t, self.records, self.functions, Edition::M2, true).ok()
-        });
+        let sty_ht = match sty {
+            Some(t) if type_mentions_param(t, site.tp) => None,
+            Some(t) => resolve_type_pos(t, self.records, self.functions, Edition::M2, true).ok(),
+            None => self.tail_concrete_htype(scrutinee, site.env, site.return_ty, site.tp),
+        };
         if let Some(ht) = sty_ht
             && (ht == HType::Unit || matches!(ht, HType::Record(_)))
         {
@@ -524,9 +527,6 @@ impl<'a> Specializer<'a> {
         if ht == HType::Unit {
             return Err(branch_unit_value(loc, expected));
         }
-        if is_result_type(ht) {
-            return Ok(());
-        }
         if let Some(exp) = expected
             && exp != ht
         {
@@ -594,14 +594,19 @@ impl<'a> Specializer<'a> {
         spec: PosSpec,
         site: BranchSite<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
-        self.check_expr_bound_rmode(
+        let res = self.check_expr_bound_rmode(
             tail,
             site.env,
             site.return_ty,
             site.tp,
             site.loop_depth,
             (spec.ctx, Some(spec.rmode)),
-        )?;
+        );
+        if spec.rmode == ResultUse::Store && spec.ctx == Context::Value {
+            res.map_err(Diagnostic::without_repairs)?;
+        } else {
+            res?;
+        }
         Ok(self.tail_concrete_htype(tail, site.env, site.return_ty, site.tp))
     }
 
@@ -669,18 +674,45 @@ impl<'a> Specializer<'a> {
         out: &mut Vec<(Type, Location)>,
     ) {
         if block_completes(b)
-            && let (Some(t), Some(vt)) = (
-                &b.tail,
-                self.expr_type(
-                    b.tail.as_ref().expect("checked"),
-                    site.env,
-                    site.return_ty,
-                    site.tp,
-                ),
-            )
-            && type_mentions_param(vt, site.tp)
+            && let Some(t) = &b.tail
+            && let Some(vt) = self.expr_type(t, site.env, site.return_ty, site.tp)
         {
             out.push((vt, t.location));
         }
+    }
+
+    pub(super) fn unit_in_value_pos(
+        &self,
+        expr: &Expr,
+        ctx: Context,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Option<Diagnostic> {
+        let mut inner = expr;
+        while let ExprKind::Paren(next) = &inner.kind {
+            inner = next;
+        }
+        if matches!(
+            inner.kind,
+            ExprKind::If { .. }
+                | ExprKind::Match { .. }
+                | ExprKind::Block(_)
+                | ExprKind::Print { .. }
+        ) {
+            return None;
+        }
+        let want = required_type(ctx)?;
+        if want == HType::Unit || is_result_type(want) {
+            return None;
+        }
+        if self.tail_concrete_htype(inner, env, return_ty, tp) == Some(HType::Unit) {
+            return Some(super::super::diagnostic::unit_where_value_parenthesised(
+                expr.location,
+                ctx,
+                expr,
+            ));
+        }
+        None
     }
 }

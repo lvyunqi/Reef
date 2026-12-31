@@ -196,13 +196,13 @@ impl<'a> Specializer<'a> {
         let ExprKind::Propagate { operand, q_loc } = &expr.kind else {
             return Ok(());
         };
-        self.check_expr_bound(
+        self.check_expr_bound_rmode(
             operand,
             env,
             return_ty,
             tp,
             loop_depth,
-            Context::PropagateResult,
+            (Context::PropagateResult, Some(ResultUse::Consume)),
         )?;
         if self.mentions(operand, env, return_ty, tp) {
             return Err(bound_body_op(q_loc, "postfix `?` on `T`"));
@@ -389,6 +389,9 @@ impl<'a> Specializer<'a> {
                         .map(|field| Context::Expected(field.ty))
                         .unwrap_or(Context::Value);
                     self.check_expr_bound(&f.value, env, return_ty, tp, loop_depth, fctx)?;
+                    if let Some(d) = self.unit_in_value_pos(&f.value, fctx, env, return_ty, tp) {
+                        return Err(d);
+                    }
                     if self.mentions(&f.value, env, return_ty, tp)
                         && let Some(rt) = self.records.get(name)
                     {

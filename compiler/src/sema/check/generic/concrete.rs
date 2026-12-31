@@ -248,6 +248,10 @@ impl<'a> Specializer<'a> {
                 }));
             }
             for (arg, param) in args.iter().zip(&declared.params) {
+                let pctx = self.expected_pos_context(param.ty, tp, false);
+                if let Some(d) = self.unit_in_value_pos(arg, pctx, env, return_ty, tp) {
+                    return Err(d);
+                }
                 if let Some(vht) = self.concrete_htype(arg, env, return_ty, tp)
                     && let Ok(pht) =
                         resolve_type_pos(param.ty, self.records, self.functions, Edition::M2, false)

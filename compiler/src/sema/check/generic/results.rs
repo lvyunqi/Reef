@@ -127,8 +127,8 @@ impl<'a> Specializer<'a> {
         }
     }
 
-    /// Checks `print` arguments for a `Result` value (`E1131`, matching the
-    /// ordinary `print_arguments` check before its `Result` type check).
+    /// Checks a `return`/function-tail operand against a `Result` expected
+    /// type: concrete non-`Result` values report `E1101` like `return_value`.
     pub(super) fn check_result_return_operand_bound(
         &self,
         expr: &Expr,
@@ -149,7 +149,6 @@ impl<'a> Specializer<'a> {
                 | ExprKind::Match { .. }
                 | ExprKind::Block(_)
                 | ExprKind::Paren(_)
-                | ExprKind::Propagate { .. }
                 | ExprKind::Case { .. }
                 | ExprKind::Print { .. }
         ) {
@@ -167,6 +166,8 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
+    /// Checks `print` arguments for a `Result` value (`E1131`, matching the
+    /// ordinary `print_arguments` check before its `Result` type check).
     pub(super) fn check_print_result_arg(
         &self,
         arg: &Expr,
