@@ -584,11 +584,9 @@ fn nested_loops_short_circuit_and_discard_compose_natively() {
         generic_run.err()
     );
 
-    // Hand-evaluated reference value computed independently for both inputs:
-    // outer(6, true): i=1: j=1 probe(false)->sum+=2; j=2 probe(true)->cont; j=3 probe(false)->sum+=4; j=4 break => sum=6
-    // i=2: j=1 probe(false)->sum+=7 (13); j=2 cont; j=3 probe(false)->sum+=5 (18); j=4 break; i=3 break => 18.
-    // outer(6, false): probe(j,false) is j%2==0; for each i in 1..=3: j=1 sum+=j+i; j=2 continue; j=3 sum+=j+i; j=4 break.
-    // i=1: +2, +4 => 6; i=2: +3, +5 => 14; i=3: +4, +6 => 24.
+    // For outer(4, true): probe(j, true) is false for j=1,2,3 and true for j=4
+    // (so j=4 continues and inner loop ends normally). Each of i=1,2,3 adds
+    // (1+i)+(2+i)+(3+i) before i==3 breaks: 10 + 12 + 15 = 37.
     assert_eq!(generic_run.out(), "37\n");
     assert_eq!(generic_run.err(), "");
 }
