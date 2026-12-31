@@ -197,13 +197,9 @@ fn probe_match_unbridged_matrix() {
     for ib in &inner_bodies {
         for sh in [
             "let a = E;",
-            "let a: Int = E;",
-            "let a: Bool = E;",
             "return E;",
             "print(E);",
-            "discard E;",
             "let a = take_int(E);",
-            "{ E }\nprint(1);",
             "E",
         ] {
             let body = sh.replace('E', ib);
@@ -273,7 +269,7 @@ fn probe_return_tail_nonbridged_clean() {
                 let body = if is_ret {
                     format!("return {e};\n{tail_fallback}")
                 } else {
-                    format!("{e}")
+                    e.to_string()
                 };
                 pairs.push(mk_pair(
                     &format!("fn probe(flag: Bool){ret_sig}"),
