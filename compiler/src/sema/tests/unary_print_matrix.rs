@@ -253,20 +253,6 @@ fn unary_and_print_unbridged_matrix() {
         print_exprs.push(format!("print({a}, true)"));
         print_exprs.push(format!("print({a}, 1 + true)"));
     }
-    let print_shells = [
-        "{E};",
-        "discard E;",
-        "let a = E;",
-        "let a: Int = E;",
-        "let a = (E);",
-        "let a = ({ E });",
-        "E",
-        "if flag {{ E }}",
-        "if flag {{ E return 1; }}",
-        "if E {{ return 1; }}",
-        "return E;",
-        "let a = [0];",
-    ];
     let mut print_cases = Vec::new();
     for pe in &print_exprs {
         for sh in [
