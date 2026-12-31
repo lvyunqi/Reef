@@ -417,6 +417,54 @@ impl Parser<'_> {
         parts
     }
 
+    /// Expects the `;` terminating a `let` or assignment statement after its
+    /// value expression `value` has parsed. Offers the mechanical `;` append
+    /// only when `value` is already a self-contained value at EOF; a bare type
+    /// name (`Point`), a string literal, or an `if` missing `else` needs a
+    /// value edit that an append cannot express (REQ-902).
+    pub(super) fn expect_statement_semicolon(
+        &mut self,
+        value: &Expr,
+        what: Expected,
+    ) -> Result<Token, Diagnostic> {
+        if self.peek().kind == TokenKind::Eof
+            && self.edition == Edition::M2
+            && !self.statement_value_complete_at_eof(value)
+        {
+            return Err(Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected a value before `;` at the end of file",
+                "the preceding expression does not produce a value that this statement can store or return.",
+                "give the statement a complete value expression (for example a constructor with its arguments or a complete `if` with `else`), then write `;` and close the block with `}`.".to_string(),
+            ));
+        }
+        self.expect(&TokenKind::Semicolon, what)
+    }
+
+    fn statement_value_complete_at_eof(&self, expr: &Expr) -> bool {
+        if missing_else_in_value_if(expr) {
+            return false;
+        }
+        let mut inner = expr;
+        while let ExprKind::Paren(next) = &inner.kind {
+            inner = next;
+        }
+        match &inner.kind {
+            ExprKind::Int(_) | ExprKind::Bool(_) => true,
+            ExprKind::Var { name, .. } => self.locals.get(name).is_some(),
+            ExprKind::Construct { .. } | ExprKind::Field { .. } => true,
+            ExprKind::Str(_) | ExprKind::Print { .. } => false,
+            _ => match self.static_type(inner) {
+                Some(ht) => ht != HType::Unit && !matches!(ht, HType::Variant(v) if v.is_result()),
+                None => !matches!(
+                    inner.kind,
+                    ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_)
+                ),
+            },
+        }
+    }
+
     /// The declared return type's name and a sample value of that type, for
     /// a completion that has to write a tail value.
     pub(super) fn declared_tail_names(&self) -> (&'static str, &'static str) {

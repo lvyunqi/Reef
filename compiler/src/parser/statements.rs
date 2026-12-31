@@ -252,8 +252,8 @@ impl Parser<'_> {
         {
             return Err(diagnostic);
         }
-        self.expect(
-            &TokenKind::Semicolon,
+        self.expect_statement_semicolon(
+            &init,
             Expected::naming("`;` after the `let` initializer", NamedCloser::Semicolon),
         )?;
         // The initializer is parsed before the new name exists (REQ-023), so
@@ -351,8 +351,8 @@ impl Parser<'_> {
                 "add an `else` branch that produces a value, then write `;` and close the block with `}` at the end of the file.".to_string(),
             ));
         }
-        self.expect(
-            &TokenKind::Semicolon,
+        self.expect_statement_semicolon(
+            &value,
             Expected::naming("`;` after the assignment", NamedCloser::Semicolon),
         )?;
         Ok(Stmt::Assign {
