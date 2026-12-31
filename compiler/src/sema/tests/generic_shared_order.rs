@@ -217,13 +217,16 @@ fn record_construct_precedence_and_location_match_plain_checker() {
     // field `x` succeeds so field 2 shape (`bogus`) wins. In a template, field
     // 1 value `t` fails concrete `Int` field layout with `E1137` — preserve
     // per-field interleaving (field 1 value before field 2 shape).
-    assert_cases(
-        RET_INT_WITH_T,
-        &[
-            "let p = Point(x: t, bogus: 1);",
-            "let p = Point(x: true, bogus: 1);",
-        ],
+    assert_cases(RET_INT_WITH_T, &["let p = Point(x: true, bogus: 1);"]);
+
+    // Per-field interleaving also governs template-only `Copy`-bound rules
+    // (RFC 0006 step 10): field 1's value `t` placed in a concrete `Int` field
+    // reports `E1137` before field 2's unknown name `bogus` is even reached.
+    let gen_src = format!(
+        "{PRELUDE}\nfn probe<T: Copy>(n: Int, t: T) -> Int {{\n    let p = Point(x: t, bogus: 1);\n    n\n}}\nfn main() {{}}\n"
     );
+    let dg = check_m2(&gen_src).expect_err("T into concrete field must report E1137");
+    assert_eq!(dg.code, codes::E1137, "{dg:?}");
 }
 
 #[test]
