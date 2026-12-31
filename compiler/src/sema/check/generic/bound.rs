@@ -141,6 +141,9 @@ impl<'a> Specializer<'a> {
             } else {
                 None
             };
+            if ctx == Context::Discarded {
+                return self.check_discarded_expr_bound(tail, local, return_ty, tp, loop_depth);
+            }
             let spec = PosSpec::from_context(ctx, tail.location).with_opt_inner(opt_inner);
             if is_branch_expr(tail) {
                 self.check_branch_pos(tail, spec, local, return_ty, tp, loop_depth)?;
@@ -148,9 +151,6 @@ impl<'a> Specializer<'a> {
                     self.check_return_value_bound(tail, local, return_ty, tp)?;
                 }
                 return Ok(());
-            }
-            if ctx == Context::Discarded {
-                return self.check_discarded_tail_nonbranch(tail, local, return_ty, tp, loop_depth);
             }
             self.check_expr_bound_opt(tail, local, return_ty, tp, loop_depth, (ctx, opt_inner))?;
             if matches!(tail_mode, BlockTail::Function) {
@@ -160,6 +160,38 @@ impl<'a> Specializer<'a> {
         }
         Ok(())
     }
+    /// Mirrors `Checker::discarded`: transparent to parentheses while moving
+    /// implicit-discard (`E1112`) and `Result` discard (`E1131`) diagnostics to
+    /// the outermost opening parenthesis, and delegating branches in
+    /// `Context::Discarded` (statement-like) to the branch walker.
+    pub(super) fn check_discarded_expr_bound(
+        &self,
+        expr: &Expr,
+        local: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<(), Diagnostic> {
+        if let ExprKind::Paren(inner) = &expr.kind {
+            return match self.check_discarded_expr_bound(inner, local, return_ty, tp, loop_depth) {
+                Ok(()) => Ok(()),
+                Err(mut diagnostic) => {
+                    if diagnostic.code == codes::E1112 || diagnostic.code == codes::E1131 {
+                        diagnostic.location = expr.location;
+                    }
+                    Err(diagnostic)
+                }
+            };
+        }
+        if is_branch_expr(expr) {
+            let spec = PosSpec::from_context(Context::Discarded, expr.location);
+            return self
+                .check_branch_pos(expr, spec, local, return_ty, tp, loop_depth)
+                .map(|_| ());
+        }
+        self.check_discarded_tail_nonbranch(expr, local, return_ty, tp, loop_depth)
+    }
+
     pub(super) fn check_discarded_tail_nonbranch(
         &self,
         tail: &Expr,

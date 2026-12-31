@@ -73,31 +73,6 @@ impl<'a> Specializer<'a> {
         if self.bridge_discarded_expr(expr, env, return_ty, tp, loop_depth)? {
             return Ok(());
         }
-        if is_branch_expr(expr) {
-            self.check_branch_pos(
-                expr,
-                PosSpec::from_context(Context::Discarded, expr.location),
-                env,
-                return_ty,
-                tp,
-                loop_depth,
-            )?;
-            return Ok(());
-        }
-        let mut inner = expr;
-        while let ExprKind::Paren(next) = &inner.kind {
-            inner = next;
-        }
-        if matches!(inner.kind, ExprKind::Print { .. }) {
-            return self.check_expr_bound(
-                inner,
-                env,
-                return_ty,
-                tp,
-                loop_depth,
-                Context::Expected(HType::Unit),
-            );
-        }
-        self.check_discarded_tail_nonbranch(expr, env, return_ty, tp, loop_depth)
+        self.check_discarded_expr_bound(expr, env, return_ty, tp, loop_depth)
     }
 }

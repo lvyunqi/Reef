@@ -411,6 +411,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         pos: (usize, Context, Option<ResultUse>),
+        outer_loc: Location,
     ) -> Result<Option<HType>, Diagnostic> {
         let (loop_depth, ctx, rmode) = pos;
         if !self.plain_expr_ok(expr, env, return_ty, tp) {
@@ -438,9 +439,7 @@ impl<'a> Specializer<'a> {
             }
         }
         let rm = rmode.unwrap_or_else(|| super::super::checker::result_mode_for_context(ctx));
-        bridge
-            .infer_with_use(expr, ctx, rm, expr.location)
-            .map(Some)
+        bridge.infer_with_use(expr, ctx, rm, outer_loc).map(Some)
     }
 
     pub(super) fn bridge_let_init(

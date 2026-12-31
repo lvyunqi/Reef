@@ -24,6 +24,8 @@ struct PrintSite<'e> {
     parenthesised: bool,
 }
 
+type BoundPos = ((Context, Option<ResultUse>), Option<Type>);
+
 fn is_statement_like_ctx(ctx: Context) -> bool {
     matches!(
         ctx,
@@ -83,17 +85,42 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
-        pos: ((Context, Option<ResultUse>), Option<Type>),
+        pos: BoundPos,
     ) -> Result<(), Diagnostic> {
-        let ((ctx, rmode_override), opt_inner) = pos;
-        if let Some(ht) =
-            self.bridge_expr_rmode(expr, env, return_ty, tp, (loop_depth, ctx, rmode_override))?
-        {
+        self.check_expr_bound_at_outer(expr, env, return_ty, tp, loop_depth, (pos, expr.location))
+    }
+
+    /// Walks `expr` with an explicit `outer_loc` (the outermost result-producing
+    /// position's start location) for `Result` exit diagnostics (`E1130`/`E1131`).
+    /// Mirrors `Checker::infer_with_use`: position boundaries pass `expr.location`,
+    /// while transparent forwarders (parentheses and continuing branch tails)
+    /// pass the enclosing `outer_loc` down unchanged.
+    pub(super) fn check_expr_bound_at_outer(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+        pos: (BoundPos, Location),
+    ) -> Result<(), Diagnostic> {
+        let ((ctx, rmode_override), opt_inner) = pos.0;
+        let outer_loc = pos.1;
+        if let Some(ht) = self.bridge_expr_rmode(
+            expr,
+            env,
+            return_ty,
+            tp,
+            (loop_depth, ctx, rmode_override),
+            outer_loc,
+        )? {
             let _ = ht;
             return Ok(());
         }
+
         let prev_rmode = self.expr_rmode.get();
         let prev_opt = self.expected_option_inner.get();
+        let prev_outer = self.expr_outer_loc.replace(Some(outer_loc));
         self.expr_parenthesised.set(false);
         self.expected_option_inner.set(opt_inner);
         if let Some(rm) = rmode_override {
@@ -104,6 +131,7 @@ impl<'a> Specializer<'a> {
         let out = self.check_expr_inner(expr, env, return_ty, tp, loop_depth, ctx);
         self.expr_rmode.set(prev_rmode);
         self.expected_option_inner.set(prev_opt);
+        self.expr_outer_loc.set(prev_outer);
         out
     }
 
@@ -194,7 +222,7 @@ impl<'a> Specializer<'a> {
             ExprKind::If { .. } | ExprKind::Block(_) | ExprKind::Match { .. } => {
                 self.check_branch_pos(
                     expr,
-                    PosSpec::from_context(ctx, expr.location),
+                    PosSpec::from_context(ctx, self.expr_outer_loc.get().unwrap_or(expr.location)),
                     env,
                     return_ty,
                     tp,
