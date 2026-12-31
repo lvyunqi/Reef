@@ -10,10 +10,10 @@ use main_signature::{
     assignment_target_type, bad_main_signature, binding_type_hint, syntactic_type, type_hint,
 };
 
-mod binding_use;
+pub(in crate::sema::check) mod binding_use;
 use binding_use::{NameUses, UseLookup, name_use_in};
 
-mod scope;
+pub(in crate::sema::check) mod scope;
 use scope::VisibleScope;
 
 mod operand_context;

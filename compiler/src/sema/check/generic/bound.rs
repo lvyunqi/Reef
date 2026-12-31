@@ -389,8 +389,28 @@ impl<'a> Specializer<'a> {
             }
             return Err(bound_concrete_mismatch(name_loc, *want, &it.display()));
         }
-        if let Some(want) = ty {
-            self.check_concrete_let_init(init, *want, env, return_ty, tp)?;
+        if let Some(want) = ty
+            && !type_mentions_param(*want, tp)
+            && !super::branch::is_branch_expr(init)
+            && let Ok(want_ht) =
+                resolve_type_pos(*want, self.records, self.functions, Edition::M2, false)
+        {
+            let found_ht = self
+                .tail_concrete_htype(init, env, return_ty, tp)
+                .or_else(|| {
+                    self.expr_type(init, env, return_ty, tp).and_then(|t| {
+                        resolve_type_pos(t, self.records, self.functions, Edition::M2, false).ok()
+                    })
+                });
+            if let Some(found_ht) = found_ht
+                && found_ht != HType::Unit
+                && !is_result_type(found_ht)
+                && found_ht != want_ht
+            {
+                return Err(self.let_init_mismatch_diagnostic(
+                    name, init, want_ht, found_ht, env, return_ty, tp,
+                ));
+            }
         }
         let bound_ty = ty.or(init_t);
         env.insert_last(name.clone(), BindingInfo::typed(bound_ty, *mutable));
@@ -662,6 +682,70 @@ impl<'a> Specializer<'a> {
             Ok(ht) => Context::Expected(ht),
             Err(_) => Context::SymbolicParam(ResultUse::Store),
         }
+    }
+
+    /// Builds the `E1101` diagnostic for an annotated `let` initializer whose
+    /// concrete type differs from its non-`T` annotation, sharing
+    /// `Checker::let_init_use_mismatch` use analysis. `T`-typed or
+    /// unknown bindings in `VisibleScope` carry `None` (never a placeholder
+    /// `Int`), and a `T`-dependent return type omits `return_hint`.
+    #[allow(clippy::too_many_arguments)]
+    fn let_init_mismatch_diagnostic(
+        &self,
+        name: &str,
+        init: &Expr,
+        want: HType,
+        found: HType,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Diagnostic {
+        use super::super::binding_use::UseLookup;
+        use super::super::checker::let_init::{LetInitMismatchSite, let_init_use_mismatch_for};
+        use super::super::diagnostic::type_mismatch;
+        use super::super::scope::VisibleScope;
+        let mut pairs = Vec::new();
+        for frame in env.frames() {
+            for (bname, binfo) in frame.log().iter() {
+                let ht = binfo
+                    .ty
+                    .filter(|t| !type_mentions_param(*t, tp))
+                    .and_then(|t| {
+                        resolve_type_pos(t, self.records, self.functions, Edition::M2, false).ok()
+                    })
+                    .filter(|h| *h != HType::Unit);
+                pairs.push((bname.clone(), ht));
+            }
+        }
+        let scope = VisibleScope::from_bindings(pairs);
+        let return_hint = return_ty
+            .filter(|rt| !type_mentions_param(*rt, tp))
+            .and_then(|rt| {
+                resolve_type_pos(rt, self.records, self.functions, Edition::M2, true).ok()
+            });
+        if let Some(idx) = self.current_template_idx.get()
+            && let Some(d) = let_init_use_mismatch_for(
+                UseLookup {
+                    functions: self.functions,
+                    program: self.program,
+                    records: self.records,
+                    type_param: Some(tp),
+                },
+                &LetInitMismatchSite {
+                    body: &self.program.functions[idx].body,
+                    scope: &scope,
+                    return_hint,
+                    name,
+                    init,
+                    expected: want,
+                    found,
+                    location: init.location,
+                },
+            )
+        {
+            return d;
+        }
+        type_mismatch(init.location, want, found)
     }
 
     fn let_init_context(&self, ty: Option<Type>, tp: &str) -> Context {

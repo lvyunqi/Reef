@@ -29,22 +29,54 @@ impl Checker<'_> {
         } else {
             Some(self.return_type)
         };
-        let uses = name_use_in(
-            self.function_body,
-            name,
-            expr,
-            return_hint,
-            true,
-            &scope,
+        let_init_use_mismatch_for(
             UseLookup {
                 functions: self.names,
                 program: self.program,
                 records: self.records,
                 type_param: self.type_param,
             },
-        );
-        let_init_value_use(expected, found, location, &uses)
+            &LetInitMismatchSite {
+                body: self.function_body,
+                scope: &scope,
+                return_hint,
+                name,
+                init: expr,
+                expected,
+                found,
+                location,
+            },
+        )
     }
+}
+
+/// Shared binding-use driven initializer mismatch diagnostic. Used by
+/// `Checker::let_init_use_mismatch` and non-bridged template `let` precheck.
+pub(in crate::sema::check) struct LetInitMismatchSite<'a> {
+    pub(in crate::sema::check) body: &'a ast::Block,
+    pub(in crate::sema::check) scope: &'a VisibleScope,
+    pub(in crate::sema::check) return_hint: Option<HType>,
+    pub(in crate::sema::check) name: &'a str,
+    pub(in crate::sema::check) init: &'a ast::Expr,
+    pub(in crate::sema::check) expected: HType,
+    pub(in crate::sema::check) found: HType,
+    pub(in crate::sema::check) location: Location,
+}
+
+pub(in crate::sema::check) fn let_init_use_mismatch_for(
+    lookup: UseLookup<'_>,
+    site: &LetInitMismatchSite<'_>,
+) -> Option<Diagnostic> {
+    let uses = name_use_in(
+        site.body,
+        site.name,
+        site.init,
+        site.return_hint,
+        true,
+        site.scope,
+        lookup,
+    );
+    let_init_value_use(site.expected, site.found, site.location, &uses)
 }
 
 /// The diagnostic for a value-typed initializer whose type differs from

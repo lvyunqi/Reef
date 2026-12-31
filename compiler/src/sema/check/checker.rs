@@ -11,7 +11,7 @@ mod case_match;
 #[path = "checker/exprs.rs"]
 mod exprs;
 #[path = "checker/let_init.rs"]
-mod let_init;
+pub(in crate::sema::check) mod let_init;
 #[path = "checker/plain_bridge.rs"]
 pub(in crate::sema::check) mod plain_bridge;
 #[path = "checker/stmts.rs"]

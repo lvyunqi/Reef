@@ -311,26 +311,6 @@ impl<'a> Specializer<'a> {
         super::super::sample_value(super::super::ast_type(param_ty, records)).to_string()
     }
 
-    pub(super) fn check_concrete_let_init(
-        &self,
-        init: &Expr,
-        want: Type,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-    ) -> Result<(), Diagnostic> {
-        if type_mentions_param(want, tp) {
-            return Ok(());
-        }
-        let Some(it) = self.expr_type(init, env, return_ty, tp) else {
-            return Ok(());
-        };
-        if let Some(d) = self.ast_type_mismatch(init.location, want, it) {
-            return Err(d);
-        }
-        Ok(())
-    }
-
     /// Checks one argument's value fit against one parameter type
     /// (unit-in-value and concrete `HType` mismatch), matching the
     /// per-argument body of `Checker::check_call`'s `self.expected` call.
