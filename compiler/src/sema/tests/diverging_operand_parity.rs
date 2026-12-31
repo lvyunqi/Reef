@@ -1,5 +1,12 @@
-//! Temporary probe for diverging branch operand fallback types in non-bridged
-//! template precheck.
+//! Differential tests for diverging branch expressions (`{ return ...; }`,
+//! `if ... { return ...; } else { return ...; }`, diverging `match`) used as
+//! operands of `?`, unary/binary operators, field access, `match` scrutinees
+//! and value positions when the surrounding expression cannot use `PlainBridge`.
+//!
+//! Mirrors `Checker::fallback_value_type` for non-completing value expressions:
+//! a diverging block in `Context::PropagateResult` has fallback type `Int`
+//! (so `?` reports `E1132` before the enclosing return-type `E1133`), while a
+//! diverging operand of `-` keeps the unary `-` type mismatch and position help.
 
 use crate::diag::Diagnostic;
 use crate::edition::Edition;
@@ -59,7 +66,7 @@ fn fmt_diag(src: &str, d: Option<&Diagnostic>) -> String {
 }
 
 #[test]
-fn probe_diverging_branch_operands() {
+fn diverging_branch_operands_match_plain_checker() {
     let divs = [
         "{ let k = gi(1); return 1; }",
         "{ let k = gi(1); return parse_res(true); }",
@@ -95,7 +102,7 @@ fn probe_diverging_branch_operands() {
         "match E { 0 => 1, _ => 2 }",
         "match E { true => 1, false => 2 }",
         "{ E }\nprint(1);",
-        "E",
+        "let a = E;",
     ];
     let mut bodies = Vec::new();
     for e in &exprs {

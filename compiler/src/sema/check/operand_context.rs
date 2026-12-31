@@ -650,6 +650,22 @@ pub(super) fn required_type(context: Context) -> Option<HType> {
     }
 }
 
+/// The type a diverging value expression takes when no branch produces a
+/// value: the type the surrounding position requires when it fixes one,
+/// otherwise `Int` (or `Bool` in a condition). Shared by `Checker` and
+/// template branch precheck so diverging operands report the same outer
+/// diagnostics in non-bridged positions.
+pub(super) fn fallback_value_type(context: Context) -> HType {
+    match context {
+        Context::Return(ty) => ty,
+        _ => match required_type(context) {
+            Some(ty) => ty,
+            None if context == Context::Condition => HType::Bool,
+            None => HType::Int,
+        },
+    }
+}
+
 /// Appends the enclosing position's edit to a diagnostic raised inside a call
 /// whose result type is `result`. Shared by `Checker::with_enclosing_step` and
 /// template call precheck so inner argument errors receive identical outer

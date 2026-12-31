@@ -210,7 +210,20 @@ impl<'a> Specializer<'a> {
             tp,
             loop_depth,
         };
-        self.walk_branch(expr, spec, site)
+        let out = self.walk_branch(expr, spec, site)?;
+        if out.is_none()
+            && !spec.statement_like()
+            && !matches!(spec.ctx, Context::SymbolicParam(_))
+            && matches!(
+                self.expr_state(expr, env, return_ty, tp),
+                super::type_state::TypeState::Never
+            )
+        {
+            return Ok(Some(super::super::operand_context::fallback_value_type(
+                spec.ctx,
+            )));
+        }
+        Ok(out)
     }
 
     fn walk_branch(
