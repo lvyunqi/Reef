@@ -75,3 +75,7 @@ mod tests_field_projection_parity;
 #[cfg(test)]
 #[path = "tests/diverging_operand_parity.rs"]
 mod tests_diverging_operand_parity;
+
+#[cfg(test)]
+#[path = "tests/case_payload_parity.rs"]
+mod tests_case_payload_parity;

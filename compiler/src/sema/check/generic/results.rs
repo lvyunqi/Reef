@@ -8,7 +8,6 @@
 //! expressions follow the ordinary `Store`/`Forward`/`Discard`/`Consume`
 //! exit rule (`check_result_exit`).
 
-use super::super::diagnostic::type_mismatch;
 use super::super::result_diagnostic::{
     result_constructor_unresolved, result_discarded, result_stored,
 };
@@ -33,26 +32,18 @@ fn exit_mode_for_rmode(rmode: ResultUse) -> ExitMode {
 }
 
 impl<'a> Specializer<'a> {
-    /// Checks a `Result::Case` constructor in a template: unknown case names
-    /// report `E1019`, and the constructor requires a concrete `Result`
-    /// `Context::Return`/`Context::Tail` (`E1135` otherwise). Concrete
-    /// payload mismatches report `E1101` through `type_mismatch`.
-    pub(super) fn check_result_case_bound(
+    /// Checks a `Result::Case` constructor header in a template: unknown case
+    /// names report `E1019`, and the constructor requires an enclosing concrete
+    /// `Result` `Context::Return`/`Context::Tail` (`E1135` otherwise). Returns
+    /// the resolved `Result` variant so the caller can run payload shape (`E1017`)
+    /// before checking the payload expression, matching `Checker::check_result_case`.
+    pub(super) fn check_result_case_header_bound(
         &self,
         expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
         ctx: Context,
-    ) -> Result<(), Diagnostic> {
-        let ExprKind::Case {
-            case,
-            case_loc,
-            value,
-            ..
-        } = &expr.kind
-        else {
-            return Ok(());
+    ) -> Result<Option<HType>, Diagnostic> {
+        let ExprKind::Case { case, case_loc, .. } = &expr.kind else {
+            return Ok(None);
         };
         if !matches!(case.as_str(), "Ok" | "Err") {
             return Err(unknown_case(case_loc, "Result", case, true));
@@ -63,20 +54,7 @@ impl<'a> Specializer<'a> {
             }
             _ => return Err(result_constructor_unresolved(&expr.location, case)),
         };
-        let HType::Variant(rv) = enclosing else {
-            return Ok(());
-        };
-        let Some(payload_case) = rv.case(case) else {
-            return Ok(());
-        };
-        if let (Some(v), Some(expected_ht)) = (value, payload_case.payload)
-            && !is_result_type(expected_ht)
-            && let Some(vht) = self.non_param_htype(v, env, return_ty, tp)
-            && vht != expected_ht
-        {
-            return Err(type_mismatch(v.location, expected_ht, vht));
-        }
-        Ok(())
+        Ok(Some(enclosing))
     }
 
     /// Verifies `Ok`/`Err` payload presence after `check_result_case_bound`
