@@ -9757,9 +9757,13 @@ fn non_scalar_expected_positions_name_real_type_in_unary_and_binary_help() {
     }
 
     // Non-scalar outer steps inside `outer_need_step` also name the needed
-    // type rather than falling into a scalar-only phrasing.
-    let cut_source =
-        format!("{prelude}fn main() {{ let p: Point = -{{OP}}; }}".replace("{{OP}}", "!1"));
+    // type (record operand in a non-scalar position reaches this helper).
+    let cut_source = format!("{prelude}fn main() {{ let p: Point = Point(x: 0, y: 0) + 1; }}");
     let d = err_m2(&cut_source);
     assert_eq!(d.code, codes::E1104, "{}", d.help);
+    assert!(
+        d.help.contains("a `Point` expression"),
+        "non-scalar outer_need_step names the Point position: {}",
+        d.help
+    );
 }
