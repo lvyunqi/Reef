@@ -176,11 +176,7 @@ fn probe_call_and_field_value_fit() {
         }
     }
     let g1 = run_group("fit", &bodies, "Int");
-    finish(
-        "fit",
-        vec![("fit".to_string(), g1, bodies.len())],
-        bodies.len(),
-    );
+    finish("fit", vec![("fit".to_string(), g1, bodies.len())]);
 }
 
 #[test]
@@ -216,11 +212,7 @@ fn probe_assign_and_discard() {
         }
     }
     let g = run_group("assign_discard", &bodies, "Int");
-    finish(
-        "assign_discard",
-        vec![("ad".to_string(), g, bodies.len())],
-        bodies.len(),
-    );
+    finish("assign_discard", vec![("ad".to_string(), g, bodies.len())]);
 }
 
 #[test]
@@ -295,6 +287,5 @@ fn probe_option_payload_and_callee() {
             ("opt".to_string(), g1, bodies.len()),
             ("callee".to_string(), g2, cbodies.len()),
         ],
-        bodies.len() + cbodies.len(),
     );
 }
