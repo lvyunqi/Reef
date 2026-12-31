@@ -389,6 +389,13 @@ impl<'a> Specializer<'a> {
         if let Some(d) = self.unit_in_value_pos(value, unit_ctx, env, return_ty, tp) {
             return Err(d);
         }
+        if self.tail_concrete_htype(value, env, return_ty, tp) == Some(HType::Unit) {
+            return Err(super::super::diagnostic::unit_where_value_parenthesised(
+                value.location,
+                Context::Value,
+                value,
+            ));
+        }
         let Some(binding) = Self::env_binding(env, name) else {
             self.check_assign_non_binding_target(name, name_loc)?;
             return Ok(());
