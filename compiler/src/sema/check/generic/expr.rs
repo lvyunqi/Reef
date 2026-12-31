@@ -522,7 +522,7 @@ impl<'a> Specializer<'a> {
             .as_ref()
             .map(|t| t.name.as_str())
             .unwrap_or("");
-        let scan = UnknownScan::new(self.records, self.functions, self.templates);
+        let scan = UnknownScan::new(self.records, self.functions, &self.templates);
         for (i, a) in args.iter().enumerate() {
             let pty = declared.params[i].ty;
             let param_ctx = self.call_arg_context(name, i, tp);
