@@ -187,9 +187,7 @@ impl<'a> Specializer<'a> {
                     env,
                     return_ty,
                     tp,
-                    loop_depth,
-                    ctx,
-                    parenthesised,
+                    (loop_depth, ctx, parenthesised),
                 )?;
             }
             ExprKind::If { .. } | ExprKind::Block(_) | ExprKind::Match { .. } => {
@@ -427,10 +425,9 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
-        loop_depth: usize,
-        ctx: Context,
-        parenthesised: bool,
+        pos: (usize, Context, bool),
     ) -> Result<(), Diagnostic> {
+        let (loop_depth, ctx, parenthesised) = pos;
         match &expr.kind {
             ExprKind::Construct {
                 fields,
@@ -466,6 +463,7 @@ impl<'a> Specializer<'a> {
             ExprKind::Call { .. } => {
                 self.check_call_bound(expr, (env, return_ty, tp, loop_depth, ctx), parenthesised)?;
             }
+            _ => {}
         }
         Ok(())
     }
