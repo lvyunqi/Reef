@@ -588,7 +588,7 @@ impl<'a> Specializer<'a> {
     /// Runs `check_expr_bound` once on a non-branch tail and computes its
     /// concrete `HType` (if independent of `T`), applying the position's
     /// `ResultUse` exit rule.
-    pub(super) fn walk_expr_with_spec(
+    fn walk_expr_with_spec(
         &self,
         tail: &Expr,
         spec: PosSpec,
@@ -600,8 +600,7 @@ impl<'a> Specializer<'a> {
             site.return_ty,
             site.tp,
             site.loop_depth,
-            spec.ctx,
-            Some(spec.rmode),
+            (spec.ctx, Some(spec.rmode)),
         )?;
         Ok(self.tail_concrete_htype(tail, site.env, site.return_ty, site.tp))
     }

@@ -100,7 +100,6 @@ impl<'a> Specializer<'a> {
                 BlockTail::Function => {
                     template_tail_context(self.records, self.functions, return_ty, tp)
                 }
-                BlockTail::Value(ctx) => ctx,
                 BlockTail::Discard => Context::Discarded,
             };
             let spec = PosSpec::from_context(ctx, tail.location);
@@ -112,14 +111,7 @@ impl<'a> Specializer<'a> {
                 return self
                     .check_discarded_tail_nonbranch(tail, &local, return_ty, tp, loop_depth);
             }
-            let res = self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, ctx);
-            if matches!(tail_mode, BlockTail::Value(c) if required_type(c).is_none())
-                && ctx == Context::Value
-            {
-                res.map_err(Diagnostic::without_repairs)?;
-            } else {
-                res?;
-            }
+            self.check_expr_bound(tail, &local, return_ty, tp, loop_depth, ctx)?;
             if matches!(tail_mode, BlockTail::Function) {
                 self.check_return_concrete_value(tail, &local, return_ty, tp)?;
                 self.check_return_value_bound(tail, &local, return_ty, tp)?;

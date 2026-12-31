@@ -14,13 +14,6 @@ use super::branch::PosSpec;
 use super::*;
 
 #[derive(Clone, Copy)]
-struct IfBodyPos {
-    branch_ty: Option<HType>,
-    origin: Context,
-    statement_like: bool,
-}
-
-#[derive(Clone, Copy)]
 struct PrintSite<'e> {
     args: &'e [Expr],
     kw_loc: Location,
@@ -48,7 +41,7 @@ impl<'a> Specializer<'a> {
         // Mirrors `infer_with_use` resetting `parenthesised` at entry and
         // `infer_parenthesised` setting it only for the direct inner chain.
         self.expr_parenthesised.replace(false);
-        self.check_expr_bound_rmode(expr, env, return_ty, tp, loop_depth, ctx, None)
+        self.check_expr_bound_rmode(expr, env, return_ty, tp, loop_depth, (ctx, None))
     }
 
     pub(super) fn check_expr_bound_rmode(
@@ -58,9 +51,9 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
-        ctx: Context,
-        rmode_override: Option<ResultUse>,
+        pos: (Context, Option<ResultUse>),
     ) -> Result<(), Diagnostic> {
+        let (ctx, rmode_override) = pos;
         let prev_rmode = self.expr_rmode.get();
         self.expr_parenthesised.set(false);
         if let Some(rm) = rmode_override {

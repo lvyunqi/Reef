@@ -62,13 +62,12 @@ use unify::{
 };
 
 /// How a block's tail is checked during template precheck: `Function`
-/// marks the template body itself (whose tail is also checked against
-/// `return_ty`), `Value` marks an inner value block whose tail is checked in
-/// `ctx`, and `Discard` marks a discarded block whose tail is dropped.
+/// marks a template or function body tail (checked in its return context when
+/// reachable, discarded when unreachable), and `Discard` marks a discarded
+/// block whose tail is dropped.
 #[derive(Clone, Copy)]
 enum BlockTail {
     Function,
-    Value(Context),
     Discard,
 }
 
