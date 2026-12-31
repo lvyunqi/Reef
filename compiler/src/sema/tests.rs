@@ -9581,7 +9581,10 @@ fn main() {{}}
                 continue;
             }
             if let (Some(x), Some(y)) = (&dp, &dg)
-                && (x.message != y.message || x.reason != y.reason || x.help != y.help)
+                && (x.message != y.message
+                    || x.reason != y.reason
+                    || x.help != y.help
+                    || repair_slices(&plain_src, x) != repair_slices(&gen_src, y))
                 && mismatches.len() < 8
             {
                 mismatches.push(format!(
