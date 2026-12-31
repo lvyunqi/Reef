@@ -87,10 +87,9 @@ impl<'a> Specializer<'a> {
         tail_mode: BlockTail,
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
-        let mut local = env.clone();
-        local.push(HashMap::new());
+        let local = env.pushed();
         for stmt in &block.statements {
-            self.check_stmt_bound(stmt, &mut local, return_ty, tp, loop_depth)?;
+            self.check_stmt_bound(stmt, &local, return_ty, tp, loop_depth)?;
         }
         if let Some(tail) = &block.tail {
             let tail_reaches = super::super::flow::body_summary(block, "").reaches_tail;
@@ -193,7 +192,7 @@ impl<'a> Specializer<'a> {
     pub(super) fn check_stmt_bound(
         &self,
         stmt: &Stmt,
-        env: &mut Env,
+        env: &Env,
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
@@ -205,17 +204,8 @@ impl<'a> Specializer<'a> {
             self.check_binding_shadowing(env, name, *name_loc)?;
         }
         if let Some(let_ty) = self.bridge_stmt(stmt, env, return_ty, tp, loop_depth)? {
-            if let Stmt::Let { name, mutable, .. } = stmt
-                && let Some(top) = env.last_mut()
-            {
-                top.insert(
-                    name.clone(),
-                    BindingInfo {
-                        ty: let_ty,
-                        mutable: *mutable,
-                        parameter: false,
-                    },
-                );
+            if let Stmt::Let { name, mutable, .. } = stmt {
+                env.insert_last(name.clone(), BindingInfo::typed(let_ty, *mutable));
             }
             return Ok(());
         }
@@ -275,7 +265,7 @@ impl<'a> Specializer<'a> {
     fn check_let_bound(
         &self,
         stmt: &Stmt,
-        env: &mut Env,
+        env: &Env,
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
@@ -294,9 +284,7 @@ impl<'a> Specializer<'a> {
         if let Some(want) = ty
             && self.bridge_let_init(name, init, *want, (env, return_ty, tp, loop_depth))?
         {
-            if let Some(top) = env.last_mut() {
-                top.insert(name.clone(), BindingInfo::local(*want, *mutable));
-            }
+            env.insert_last(name.clone(), BindingInfo::local(*want, *mutable));
             return Ok(());
         }
         let init_ctx = self.let_init_context(*ty, tp);
@@ -317,10 +305,8 @@ impl<'a> Specializer<'a> {
         if let Some(want) = ty {
             self.check_concrete_let_init(init, *want, env, return_ty, tp)?;
         }
-        let bound_ty = *ty.as_ref().or(init_t.as_ref()).unwrap_or(&Type::Int);
-        if let Some(top) = env.last_mut() {
-            top.insert(name.clone(), BindingInfo::local(bound_ty, *mutable));
-        }
+        let bound_ty = ty.or(init_t);
+        env.insert_last(name.clone(), BindingInfo::typed(bound_ty, *mutable));
         Ok(())
     }
 
@@ -390,7 +376,8 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        let target_ty = Self::env_get(env, name);
+        let binding = Self::env_binding(env, name);
+        let target_ty = binding.and_then(|b| b.ty);
         let value_ctx = target_ty
             .map(|target| self.expected_pos_context(target, tp, false))
             .unwrap_or(Context::Value);
@@ -418,14 +405,16 @@ impl<'a> Specializer<'a> {
                 value,
             ));
         }
-        let Some(binding) = Self::env_binding(env, name) else {
+        let Some(binding) = binding else {
             self.check_assign_non_binding_target(name, name_loc)?;
             return Ok(());
         };
-        let target = binding.ty;
         if !binding.mutable {
             self.check_immutable_assign(name, *name_loc, binding.parameter)?;
         }
+        let Some(target) = target_ty else {
+            return Ok(());
+        };
         if !type_mentions_param(target, tp)
             && expr_has_single_type(value)
             && let Some(vt) = self.expr_type(value, env, return_ty, tp)
@@ -445,9 +434,9 @@ impl<'a> Specializer<'a> {
             {
                 return Ok(());
             }
-            let vt = self
-                .expr_type(value, env, return_ty, tp)
-                .unwrap_or(Type::Int);
+            let Some(vt) = self.expr_type(value, env, return_ty, tp) else {
+                return Ok(());
+            };
             return Err(bound_concrete_mismatch(name_loc, target, &vt.display()));
         }
         if !type_mentions_param(target, tp) && self.mentions(value, env, return_ty, tp) {

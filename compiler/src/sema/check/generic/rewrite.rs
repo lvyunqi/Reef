@@ -18,9 +18,9 @@ impl<'a> Specializer<'a> {
             if f.type_param.is_none() || f.name == "main" {
                 let mut cloned = f.clone();
                 cloned.type_param = None;
-                let mut env = Self::param_env(&cloned.params);
+                let env = Self::param_env(&cloned.params);
                 let rt = cloned.return_type;
-                self.rewrite_block(&mut cloned.body, &mut env, rt, "")?;
+                self.rewrite_block(&mut cloned.body, &env, rt, "")?;
                 plain.push(cloned);
             }
         }
@@ -44,9 +44,9 @@ impl<'a> Specializer<'a> {
                 f.return_type = Some(subst_type(rt, tp_name, concrete_ast));
             }
             subst_let_types_in_block(&mut f.body, tp_name, concrete_ast);
-            let mut env = Self::param_env(&f.params);
+            let env = Self::param_env(&f.params);
             let rt = f.return_type;
-            self.rewrite_block(&mut f.body, &mut env, rt, "")?;
+            self.rewrite_block(&mut f.body, &env, rt, "")?;
             expanded.push(f);
         }
 
@@ -62,17 +62,16 @@ impl<'a> Specializer<'a> {
     fn rewrite_block(
         &mut self,
         block: &mut ast::Block,
-        env: &mut Env,
+        env: &Env,
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
-        let mut local = env.clone();
-        local.push(HashMap::new());
+        let local = env.pushed();
         for stmt in &mut block.statements {
-            self.rewrite_stmt(stmt, &mut local, return_ty, tp)?;
+            self.rewrite_stmt(stmt, &local, return_ty, tp)?;
         }
         if let Some(tail) = &mut block.tail {
-            self.rewrite_expr(tail, &mut local, return_ty, tp)?;
+            self.rewrite_expr(tail, &local, return_ty, tp)?;
         }
         Ok(())
     }
@@ -80,19 +79,21 @@ impl<'a> Specializer<'a> {
     fn rewrite_stmt(
         &mut self,
         stmt: &mut Stmt,
-        env: &mut Env,
+        env: &Env,
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
         match stmt {
-            Stmt::Let { name, ty, init, .. } => {
+            Stmt::Let {
+                name,
+                ty,
+                init,
+                mutable,
+                ..
+            } => {
                 self.rewrite_expr(init, env, return_ty, tp)?;
                 let inferred = ty.or_else(|| self.expr_type(init, env, return_ty, tp));
-                if let Some(t) = inferred
-                    && let Some(top) = env.last_mut()
-                {
-                    top.insert(name.clone(), BindingInfo::local(t, false));
-                }
+                env.insert_last(name.clone(), BindingInfo::typed(inferred, *mutable));
             }
             Stmt::Assign { value, .. } => self.rewrite_expr(value, env, return_ty, tp)?,
             Stmt::If {
@@ -130,7 +131,7 @@ impl<'a> Specializer<'a> {
     fn rewrite_expr(
         &mut self,
         expr: &mut Expr,
-        env: &mut Env,
+        env: &Env,
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
@@ -186,7 +187,7 @@ impl<'a> Specializer<'a> {
                     let binding =
                         arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
                     let mut arm_env = env_with_arm_binding(env, binding);
-                    self.rewrite_block(&mut arm.body, &mut arm_env, return_ty, tp)?;
+                    self.rewrite_block(&mut arm.body, &arm_env, return_ty, tp)?;
                 }
             }
         }
@@ -196,7 +197,7 @@ impl<'a> Specializer<'a> {
     fn rewrite_call(
         &mut self,
         expr: &mut Expr,
-        env: &mut Env,
+        env: &Env,
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {

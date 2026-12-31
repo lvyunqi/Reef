@@ -11,6 +11,7 @@
 //! monomorphization.
 
 use super::super::checker::plain_bridge::{BridgeContext, BridgeLocal, PlainBridge};
+use super::subst::value_htype_to_ast;
 use super::*;
 
 impl<'a> Specializer<'a> {
@@ -58,22 +59,29 @@ impl<'a> Specializer<'a> {
             });
         }
         let cached = slot.as_mut().expect("cached plain bridge set");
+        let scope_ids: Vec<u64> = env.frames().iter().map(|f| f.id()).collect();
         cached
             .bridge
-            .begin_scope_sync(env.len(), loop_depth, return_type);
-        for (scope_idx, scope) in env.iter().enumerate() {
-            for (name, b) in scope {
-                let ty = if type_mentions_param(b.ty, tp) {
-                    // Keep symbolic bindings in scope with their real
-                    // `parameter`/`mutable` flags so `let` shadowing (`E1009`)
-                    // and binding existence rules see them; plain-safe
-                    // expressions never read their values.
-                    HType::Int
-                } else {
-                    match resolve_type_pos(b.ty, self.records, self.functions, Edition::M2, false) {
-                        Ok(ht) if ht != HType::Unit && !is_result_type(ht) => ht,
-                        _ => HType::Int,
+            .begin_scope_sync(&scope_ids, loop_depth, return_type);
+        for (scope_idx, frame) in env.frames().iter().enumerate() {
+            let start = cached.bridge.synced_cursor(scope_idx);
+            let log = frame.log();
+            let total = log.len();
+            for (name, b) in log.iter().skip(start) {
+                // Symbolic `T` bindings keep their real flags in scope so
+                // shadowing (`E1009`), duplicate (`E1009`) and lookup rules
+                // see them; their `Int` layout is never read as a value
+                // because `expr_plain_safe` refuses both `T`-typed and
+                // unknown-type locals.
+                let ty = match b.ty {
+                    Some(t) if !type_mentions_param(t, tp) => {
+                        match resolve_type_pos(t, self.records, self.functions, Edition::M2, false)
+                        {
+                            Ok(ht) if ht != HType::Unit && !is_result_type(ht) => ht,
+                            _ => HType::Int,
+                        }
                     }
+                    _ => HType::Int,
                 };
                 cached.bridge.push_synced_local(
                     scope_idx,
@@ -85,6 +93,8 @@ impl<'a> Specializer<'a> {
                     },
                 );
             }
+            drop(log);
+            cached.bridge.advance_cursor(scope_idx, total);
         }
         Some(std::cell::RefMut::map(slot, |c| {
             &mut c.as_mut().expect("cached plain bridge").bridge
@@ -101,7 +111,10 @@ impl<'a> Specializer<'a> {
                 if self.templates.contains_key(name.as_str()) {
                     return false;
                 }
-                !Self::env_get(env, name).is_some_and(|t| type_mentions_param(t, tp))
+                // Only read variables whose concrete non-`T` type is known:
+                // symbolic `T` and unknown-type locals sit in the bridge with
+                // a placeholder layout that must never be read as a value.
+                Self::env_get(env, name).is_some_and(|t| !type_mentions_param(t, tp))
             }
             ExprKind::Paren(inner)
             | ExprKind::Unary { operand: inner, .. }
@@ -158,7 +171,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> bool {
-        let mut local = env.clone();
+        let local = env.pushed();
         for stmt in &block.statements {
             match stmt {
                 Stmt::Let {
@@ -168,30 +181,27 @@ impl<'a> Specializer<'a> {
                     mutable,
                     ..
                 } => {
-                    if !self.expr_plain_safe(init, &local, return_ty, tp) {
+                    if !self.plain_expr_ok(init, &local, return_ty, tp) {
                         return false;
                     }
                     if ty.is_some_and(|t| type_mentions_param(t, tp)) {
                         return false;
                     }
-                    let it = ty.or_else(|| self.expr_type(init, &local, return_ty, tp));
-                    let bound_ty = it.unwrap_or(Type::Int);
-                    local.last_mut().unwrap().insert(
-                        name.clone(),
-                        BindingInfo {
-                            ty: bound_ty,
-                            mutable: *mutable,
-                            parameter: false,
-                        },
-                    );
-                    if type_mentions_param(bound_ty, tp) {
+                    let bound_ty = ty.or_else(|| self.expr_type(init, &local, return_ty, tp));
+                    if bound_ty.is_some_and(|t| type_mentions_param(t, tp)) {
+                        return false;
+                    }
+                    local.insert_last(name.clone(), BindingInfo::typed(bound_ty, *mutable));
+                }
+                Stmt::Assign { name, value, .. } => {
+                    if !Self::env_get(&local, name).is_some_and(|t| !type_mentions_param(t, tp))
+                        || !self.plain_expr_ok(value, &local, return_ty, tp)
+                    {
                         return false;
                     }
                 }
-                Stmt::Assign { value, .. }
-                | Stmt::Discard { expr: value, .. }
-                | Stmt::Expr { expr: value } => {
-                    if !self.expr_plain_safe(value, &local, return_ty, tp) {
+                Stmt::Discard { expr: value, .. } | Stmt::Expr { expr: value } => {
+                    if !self.plain_expr_ok(value, &local, return_ty, tp) {
                         return false;
                     }
                 }
@@ -200,7 +210,7 @@ impl<'a> Specializer<'a> {
                     else_block,
                 } => {
                     for (cond, b) in branches {
-                        if !self.expr_plain_safe(cond, &local, return_ty, tp)
+                        if !self.plain_expr_ok(cond, &local, return_ty, tp)
                             || !self.block_plain_safe(b, &local, return_ty, tp)
                         {
                             return false;
@@ -213,7 +223,7 @@ impl<'a> Specializer<'a> {
                     }
                 }
                 Stmt::While { cond, body } => {
-                    if !self.expr_plain_safe(cond, &local, return_ty, tp)
+                    if !self.plain_expr_ok(cond, &local, return_ty, tp)
                         || !self.block_plain_safe(body, &local, return_ty, tp)
                     {
                         return false;
@@ -226,7 +236,7 @@ impl<'a> Specializer<'a> {
                 }
                 Stmt::Return { value, .. } => {
                     if let Some(v) = value
-                        && !self.expr_plain_safe(v, &local, return_ty, tp)
+                        && !self.plain_expr_ok(v, &local, return_ty, tp)
                     {
                         return false;
                     }
@@ -237,7 +247,7 @@ impl<'a> Specializer<'a> {
         block
             .tail
             .as_ref()
-            .is_none_or(|t| self.expr_plain_safe(t, &local, return_ty, tp))
+            .is_none_or(|t| self.plain_expr_ok(t, &local, return_ty, tp))
     }
 
     fn plain_expr_ok(&self, expr: &Expr, env: &Env, return_ty: Option<Type>, tp: &str) -> bool {
@@ -398,7 +408,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
-    ) -> Result<Option<Type>, Diagnostic> {
+    ) -> Result<Option<Option<Type>>, Diagnostic> {
         if tp.is_empty() {
             return Ok(None);
         }
@@ -408,7 +418,7 @@ impl<'a> Specializer<'a> {
                     && self.plain_expr_ok(init, env, return_ty, tp)
             }
             Stmt::Assign { name, value, .. } => {
-                Self::env_get(env, name).is_none_or(|t| !type_mentions_param(t, tp))
+                Self::env_get(env, name).is_some_and(|t| !type_mentions_param(t, tp))
                     && self.plain_expr_ok(value, env, return_ty, tp)
             }
             Stmt::If {
@@ -449,12 +459,16 @@ impl<'a> Specializer<'a> {
         let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
             return Ok(None);
         };
-        bridge.statement(stmt)?;
+        let inferred = bridge.statement(stmt)?;
         if let Stmt::Let { ty, init, .. } = stmt {
-            let t = ty.or_else(|| self.expr_type(init, env, return_ty, tp));
-            return Ok(Some(t.unwrap_or(Type::Int)));
+            if let Some(w) = ty {
+                return Ok(Some(Some(*w)));
+            }
+            return Ok(Some(
+                inferred.and_then(|ht| value_htype_to_ast(ht, init.location)),
+            ));
         }
-        Ok(Some(Type::Int))
+        Ok(Some(None))
     }
 
     /// Delegates a non-symbolic function `return` value or function tail to

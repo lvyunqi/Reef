@@ -279,9 +279,11 @@ impl<'a> Specializer<'a> {
             }
             return Ok(());
         }
-        if let Some(vty) = Self::env_get(env, name) {
-            let vht = resolve_type_pos(vty, self.records, self.functions, Edition::M2, false)
-                .unwrap_or(HType::Int);
+        if let Some(vht) = Self::env_get(env, name).and_then(|vty| {
+            resolve_type_pos(vty, self.records, self.functions, Edition::M2, false).ok()
+        }) && vht != HType::Unit
+            && !is_result_type(vht)
+        {
             return Err(variable_called_as_function(
                 callee_loc,
                 name,

@@ -519,10 +519,9 @@ impl<'a> Specializer<'a> {
     }
 
     fn branch_local_env(&self, body: &ast::Block, site: BranchSite<'_>) -> Result<Env, Diagnostic> {
-        let mut local = site.env.clone();
-        local.push(HashMap::new());
+        let local = site.env.pushed();
         for stmt in &body.statements {
-            self.check_stmt_bound(stmt, &mut local, site.return_ty, site.tp, site.loop_depth)?;
+            self.check_stmt_bound(stmt, &local, site.return_ty, site.tp, site.loop_depth)?;
         }
         Ok(local)
     }
@@ -614,8 +613,8 @@ impl<'a> Specializer<'a> {
         }
         if let Some(vt) = self.tail_symbolic_type(tail, tail_env, site, 0)
             && let Some(exp) = tail_expected
+            && let Some(expected_ty) = self.value_htype_to_ast(exp, tail.location)
         {
-            let expected_ty = htype_to_type(exp, tail.location);
             return Err(bound_concrete_mismatch(
                 &tail.location,
                 expected_ty,
@@ -646,23 +645,7 @@ impl<'a> Specializer<'a> {
             if !block_completes(b) {
                 return None;
             }
-            let mut local = env.clone();
-            local.push(HashMap::new());
-            for stmt in &b.statements {
-                if let Stmt::Let {
-                    name,
-                    ty,
-                    init,
-                    mutable,
-                    ..
-                } = stmt
-                    && let Some(t) =
-                        ty.or_else(|| self.expr_type(init, &local, site.return_ty, site.tp))
-                    && let Some(top) = local.last_mut()
-                {
-                    top.insert(name.clone(), BindingInfo::local(t, *mutable));
-                }
-            }
+            let local = self.env_for_block_statements(b, env, site.return_ty, site.tp);
             return b.tail.as_ref().and_then(|t| {
                 self.tail_symbolic_type(t, &local, site, depth + 1)
                     .or_else(|| {
@@ -781,9 +764,7 @@ impl<'a> Specializer<'a> {
         if !block_completes(b) {
             return;
         }
-        let mut local = base_env.clone();
-        local.push(HashMap::new());
-        self.walk_stmt_types(&b.statements, &mut local, site.return_ty, site.tp);
+        let local = self.env_for_block_statements(b, base_env, site.return_ty, site.tp);
         if let Some(t) = &b.tail
             && let Some(vt) = self.expr_type(t, &local, site.return_ty, site.tp)
         {
