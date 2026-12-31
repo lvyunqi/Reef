@@ -9072,7 +9072,7 @@ fn uncalled_templates_share_return_let_and_propagation_rules() {
         "fn main() {\n",
         "    f_unit(1);\n",
         "    print(f_t(2));\n",
-        "    match f_q(3, true) { Result::Ok(v) => { print(v); }, Result::Err(_) => { print(0); } }\n",
+        "    match f_q(3, true) { Result::Ok(v) => { print(v); }, Result::Err(err_val) => { print(0); } }\n",
         "}\n",
     );
     ok_m2(ok);
