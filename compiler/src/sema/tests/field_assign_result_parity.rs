@@ -1,5 +1,11 @@
-//! Temporary probe for typed record field values, mutable assignment RHS,
-//! discard forms and nested Result exit positions on non-PlainBridge paths.
+//! Differential regression tests for typed record field values (including
+//! `Bool` fields), mutable assignment right-hand sides, discard forms and
+//! nested `Result` exit positions on non-`PlainBridge` template paths.
+//!
+//! Locks verbatim parity with `Checker` for field-value `Context::Expected`,
+//! assignment `Context::Expected`, unit/discard diagnostics, postfix `?`
+//! consumption (`E1132`/`E1133`/`E1134`) and `Result` exit modes across
+//! parentheses, blocks and branch tails.
 
 use crate::diag::Diagnostic;
 use crate::edition::Edition;
@@ -150,7 +156,7 @@ fn report(label: &str, b: Buckets) -> String {
 }
 
 #[test]
-fn probe_field_bool_and_assign_rhs() {
+fn field_bool_and_assign_rhs_unbridged_match_plain() {
     let vals = [
         "gu(1)",
         "(gu(1))",
@@ -197,7 +203,7 @@ fn probe_field_bool_and_assign_rhs() {
 }
 
 #[test]
-fn probe_result_exit_and_propagate_nested() {
+fn result_exit_and_propagate_nested_unbridged_match_plain() {
     let inners = [
         "gr(1)",
         "(gr(1))",

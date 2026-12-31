@@ -89,5 +89,5 @@ mod tests_value_fit_parity;
 mod tests_return_match_parity;
 
 #[cfg(test)]
-#[path = "tests/far_probe.rs"]
-mod tests_far_probe;
+#[path = "tests/field_assign_result_parity.rs"]
+mod tests_field_assign_result_parity;
