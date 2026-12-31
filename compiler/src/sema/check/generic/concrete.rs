@@ -45,9 +45,6 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         let wanted = HType::unary_operand(*op);
-        if is_result_type(ht) {
-            return Ok(());
-        }
         if ht != wanted {
             return Err(bad_unary_operand(
                 *op_loc,
@@ -77,9 +74,6 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        if is_result_type(lht) || is_result_type(rht) {
-            return Ok(());
-        }
         check_binary_operand_types(
             *op_loc,
             *op,
