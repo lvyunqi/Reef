@@ -28,7 +28,8 @@ macro_rules! require_linux {
 
 fn build_and_run(tag: &str, source: &str) -> Run {
     let dir = TempDir::new(tag);
-    let input = dir.join(format!("{tag}.rf"));
+    let file_name = format!("{tag}.rf");
+    let input = dir.join(&file_name);
     fs::write(&input, source).expect("write source");
     let exe_name = tag.to_string();
     let built = reef(
