@@ -289,17 +289,6 @@ impl<'a> Specializer<'a> {
             .unwrap_or(HType::Unit)
     }
 
-    fn check_if_conditions(
-        &self,
-        branches: &[(Expr, ast::Block)],
-        scope: BranchScope<'_>,
-    ) -> Result<(), Diagnostic> {
-        for (cond, _) in branches {
-            self.check_stmt_if_cond(cond, scope)?;
-        }
-        Ok(())
-    }
-
     fn check_stmt_if_cond(&self, cond: &Expr, scope: BranchScope<'_>) -> Result<(), Diagnostic> {
         self.check_expr_bound(
             cond,
