@@ -198,6 +198,21 @@ impl<'a> Specializer<'a> {
                 rt_hint,
             ));
         }
+        // Symbolic `T` or `Option<T>` values can never substitute for `()`
+        // under `T: Copy`, so discarding them implicitly is always `E1112`.
+        // `tail_concrete_htype` returns `None` for them; handle them via the
+        // real symbolic type label instead of skipping until instantiation.
+        if let Some(itt) = self.expr_type(tail, local, return_ty, tp)
+            && type_mentions_param(itt, tp)
+        {
+            let can_return =
+                return_ty.is_some_and(|rt| type_mentions_param(rt, tp) && same_type(rt, itt));
+            return Err(super::super::diagnostic::discarded_symbolic_value(
+                tail.location,
+                &itt.display(),
+                can_return,
+            ));
+        }
         Ok(())
     }
 

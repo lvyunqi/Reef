@@ -9,6 +9,7 @@ for releases. Before 1.0.0, breaking changes are expected and are listed here.
 ## [Unreleased]
 
 ### Fixed
+- Reject implicit discard of `T` and `Option<T>` values (`t;`, `(t);`, discarded block/`if`/`match` tails `{ t }`, unreachable tails after infinite loops) at definition-site precheck with `E1112` (naming the symbolic type label, never an `Int` placeholder, and offering `return` help only when it matches the symbolic return type), instead of letting uncalled templates pass until instantiation.
 - Place each `match` arm's pattern payload binding and top-level `let` statements in the same precheck scope frame (as in `Checker::match_arm_body`), so `Some(v) => { let v = ...; }` reports duplicate binding `E1009` instead of silently treating it as nested-block shadowing.
 - Preserve non-call uses of a generic template's name (`E1008` as value or assignment target, `E1120` as named-field constructor) in non-generic functions before monomorphization erases template declarations, instead of misreporting `E1001`/`E1002`, while respecting local shadowing and never faking an `Int` `0` sample for type-parameter parameters.
 - Align template definition precheck order with the ordinary checker for assignment targets and mutability (`E1106`/`E1001` before right-hand side, collision-free local suggestions), record constructor names and per-field shape before values, `missing_fields` at the closing parenthesis, case payload shape before payload expressions, and positional record calls, without faking `Int` samples or types in `E1120`/`E1007` help.

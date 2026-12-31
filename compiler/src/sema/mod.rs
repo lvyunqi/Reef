@@ -37,8 +37,8 @@ mod tests_generic_sym_inner;
 mod tests_match_arm_scope;
 
 #[cfg(test)]
-#[path = "tests/probe_matrix_620.rs"]
-mod tests_probe_matrix_620;
+#[path = "tests/generic_symbolic_discard.rs"]
+mod tests_generic_symbolic_discard;
 
 #[cfg(test)]
 #[path = "tests/precheck_bridge.rs"]
