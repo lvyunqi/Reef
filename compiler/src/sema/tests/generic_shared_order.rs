@@ -32,6 +32,7 @@ fn repair_texts(source: &str, d: &Diagnostic) -> Vec<String> {
         .collect()
 }
 
+#[derive(Clone, Copy)]
 struct ProbeSig {
     plain_params: &'static str,
     plain_ret: &'static str,
