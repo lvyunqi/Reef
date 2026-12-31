@@ -174,8 +174,10 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         let scope = bscope(env, return_ty, tp, loop_depth);
-        let rt_ht = self.return_ht(return_ty);
-        let pos = BranchPos::Value(Context::Tail(rt_ht));
+        let pos = match return_ty {
+            Some(rt) if type_mentions_param(rt, tp) => BranchPos::Value(Context::Value),
+            _ => BranchPos::Value(Context::Tail(self.return_ht(return_ty))),
+        };
         self.check_branch_in_pos(tail, pos, scope)?;
         Ok(())
     }
@@ -189,6 +191,12 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
     ) -> Result<(), Diagnostic> {
         let scope = bscope(env, return_ty, tp, loop_depth);
+        if let Some(rt) = return_ty
+            && type_mentions_param(rt, tp)
+        {
+            self.check_branch_in_pos(value, BranchPos::Value(Context::Value), scope)?;
+            return Ok(());
+        }
         let rt_ht = self.return_ht(return_ty);
         let pos = BranchPos::Value(Context::Return(rt_ht));
         if let Some(found) = self.check_branch_in_pos(value, pos, scope)?

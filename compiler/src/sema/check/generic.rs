@@ -23,6 +23,8 @@ mod bound;
 mod branch;
 #[path = "generic/concrete.rs"]
 mod concrete;
+#[path = "generic/returns.rs"]
+mod returns;
 #[path = "generic/stmts.rs"]
 mod stmts;
 
@@ -404,6 +406,7 @@ struct Specializer<'a> {
     queue: VecDeque<usize>,
     used_names: BTreeSet<String>,
     next_counter: usize,
+    current_template_body: std::cell::RefCell<Option<super::BodySummary>>,
 }
 
 type Env = Vec<HashMap<String, Type>>;
@@ -642,6 +645,7 @@ impl<'a> Specializer<'a> {
             queue: VecDeque::new(),
             used_names,
             next_counter: 0,
+            current_template_body: std::cell::RefCell::new(None),
         }
     }
 
@@ -754,14 +758,18 @@ impl<'a> Specializer<'a> {
                     ));
                 }
             }
-            self.check_body_bound(
+            *self.current_template_body.borrow_mut() = Some(super::body_summary(&f.body, &f.name));
+            let bound_result = self.check_body_bound(
                 &f.body,
                 &Self::param_env(&f.params),
                 f.return_type,
                 &tp.name,
                 true,
                 0,
-            )?;
+            );
+            *self.current_template_body.borrow_mut() = None;
+            bound_result?;
+            self.check_template_return_completeness(f, &tp.name)?;
         }
         Ok(())
     }
