@@ -54,7 +54,10 @@ impl<'a> Specializer<'a> {
             }
             _ => return Err(result_constructor_unresolved(&expr.location, case)),
         };
-        Ok(Some(enclosing))
+        let HType::Variant(rv) = enclosing else {
+            return Ok(None);
+        };
+        Ok(rv.case(case).and_then(|c| c.payload))
     }
 
     /// Verifies `Ok`/`Err` payload presence after `check_result_case_bound`
