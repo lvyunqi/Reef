@@ -20,6 +20,14 @@ struct IfBodyPos {
     statement_like: bool,
 }
 
+#[derive(Clone, Copy)]
+struct PrintSite<'e> {
+    args: &'e [Expr],
+    kw_loc: Location,
+    ctx: Context,
+    parenthesised: bool,
+}
+
 fn is_statement_like_ctx(ctx: Context) -> bool {
     matches!(
         ctx,
@@ -37,6 +45,9 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
         ctx: Context,
     ) -> Result<(), Diagnostic> {
+        // Mirrors `infer_with_use` resetting `parenthesised` at entry and
+        // `infer_parenthesised` setting it only for the direct inner chain.
+        let parenthesised = self.expr_parenthesised.replace(false);
         match &expr.kind {
             ExprKind::Var { name, name_loc } => {
                 self.check_var_reference_bound(name, name_loc, env)?;
@@ -46,21 +57,11 @@ impl<'a> Specializer<'a> {
             }
             ExprKind::Int(_) | ExprKind::Bool(_) => {}
             ExprKind::Paren(inner) => {
+                self.expr_parenthesised.set(true);
                 self.check_expr_bound(inner, env, return_ty, tp, loop_depth, ctx)?
             }
-            ExprKind::Unary {
-                operand,
-                op_loc,
-                op,
-            } => {
-                let wanted = HType::unary_operand(*op);
-                let result = HType::unary_result(*op);
-                let child_ctx = unary_operand_context(ctx, *op, wanted, result);
-                self.check_expr_bound(operand, env, return_ty, tp, loop_depth, child_ctx)?;
-                if self.mentions(operand, env, return_ty, tp) {
-                    return Err(bound_body_op(op_loc, "a unary operator on `T`"));
-                }
-                self.check_concrete_unary(expr, env, return_ty, tp, ctx)?;
+            ExprKind::Unary { .. } => {
+                self.check_unary_bound(expr, env, return_ty, tp, ctx, loop_depth)?;
             }
             ExprKind::Binary {
                 lhs,
@@ -79,30 +80,21 @@ impl<'a> Specializer<'a> {
                 self.check_concrete_binary(expr, env, return_ty, tp, ctx)?;
             }
             ExprKind::Print { args, kw_loc } => {
-                for a in args {
-                    if self.is_direct_str(a) {
-                        continue;
-                    }
-                    self.check_expr_bound(a, env, return_ty, tp, loop_depth, Context::Value)?;
-                    if self.mentions(a, env, return_ty, tp) {
-                        return Err(bound_body_op(kw_loc, "`print` of a `T` value"));
-                    }
-                    self.check_concrete_print_arg(a, env, return_ty, tp)?;
-                }
-            }
-            ExprKind::Propagate { operand, q_loc } => {
-                self.check_expr_bound(
-                    operand,
+                self.check_print_bound(
+                    PrintSite {
+                        args,
+                        kw_loc: *kw_loc,
+                        ctx,
+                        parenthesised,
+                    },
                     env,
                     return_ty,
                     tp,
                     loop_depth,
-                    Context::PropagateResult,
                 )?;
-                if self.mentions(operand, env, return_ty, tp) {
-                    return Err(bound_body_op(q_loc, "postfix `?` on `T`"));
-                }
-                self.check_propagate_bound(operand, q_loc, env, return_ty, tp)?;
+            }
+            ExprKind::Propagate { .. } => {
+                self.check_propagate_expr_bound(expr, env, return_ty, tp, loop_depth)?;
             }
             ExprKind::Field {
                 base,
@@ -126,6 +118,86 @@ impl<'a> Specializer<'a> {
             }
         }
         self.check_result_exit_bound(expr, ctx, env, return_ty, tp)
+    }
+
+    fn check_unary_bound(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        ctx: Context,
+        loop_depth: usize,
+    ) -> Result<(), Diagnostic> {
+        let ExprKind::Unary {
+            operand,
+            op_loc,
+            op,
+        } = &expr.kind
+        else {
+            return Ok(());
+        };
+        let wanted = HType::unary_operand(*op);
+        let result = HType::unary_result(*op);
+        let child_ctx = unary_operand_context(ctx, *op, wanted, result);
+        self.check_expr_bound(operand, env, return_ty, tp, loop_depth, child_ctx)?;
+        if self.mentions(operand, env, return_ty, tp) {
+            return Err(bound_body_op(op_loc, "a unary operator on `T`"));
+        }
+        self.check_concrete_unary(expr, env, return_ty, tp, ctx)
+    }
+
+    fn check_propagate_expr_bound(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<(), Diagnostic> {
+        let ExprKind::Propagate { operand, q_loc } = &expr.kind else {
+            return Ok(());
+        };
+        self.check_expr_bound(
+            operand,
+            env,
+            return_ty,
+            tp,
+            loop_depth,
+            Context::PropagateResult,
+        )?;
+        if self.mentions(operand, env, return_ty, tp) {
+            return Err(bound_body_op(q_loc, "postfix `?` on `T`"));
+        }
+        self.check_propagate_bound(operand, q_loc, env, return_ty, tp)
+    }
+
+    fn check_print_bound(
+        &self,
+        site: PrintSite<'_>,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        loop_depth: usize,
+    ) -> Result<(), Diagnostic> {
+        for a in site.args {
+            if self.is_direct_str(a) {
+                continue;
+            }
+            self.check_expr_bound(a, env, return_ty, tp, loop_depth, Context::Value)?;
+            if self.mentions(a, env, return_ty, tp) {
+                return Err(bound_body_op(&site.kw_loc, "`print` of a `T` value"));
+            }
+            self.check_concrete_print_arg(a, env, return_ty, tp)?;
+        }
+        if !is_statement_like_ctx(site.ctx) {
+            return Err(super::super::diagnostic::print_where_value_in(
+                &site.kw_loc,
+                site.ctx,
+                site.parenthesised,
+            ));
+        }
+        Ok(())
     }
 
     fn concrete_expr_htype(

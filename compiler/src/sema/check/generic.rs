@@ -86,6 +86,7 @@ struct Specializer<'a> {
     used_names: BTreeSet<String>,
     next_counter: usize,
     current_template_body: std::cell::RefCell<Option<super::BodySummary>>,
+    expr_parenthesised: std::cell::Cell<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -333,6 +334,7 @@ impl<'a> Specializer<'a> {
             used_names,
             next_counter: 0,
             current_template_body: std::cell::RefCell::new(None),
+            expr_parenthesised: std::cell::Cell::new(false),
         }
     }
 
