@@ -263,9 +263,9 @@ fn unary_binary_deep_operands_and_unit_siblings_match_plain() {
             (a.to_string(), "gu(1)".to_string()),
             ("gu(1)".to_string(), a.to_string()),
         ] {
-            exprs.push(format!("({l}) == {rr}"));
+            exprs.push(format!("({l}) == ({rr})"));
             exprs.push(format!("{l} == ({rr})"));
-            exprs.push(format!("({l}) + {rr}"));
+            exprs.push(format!("({l}) + ({rr})"));
             exprs.push(format!("{l} + ({rr})"));
         }
         for other in ["1", "true", "gu(1)", "u()", "gi(1)", "gb(1)"] {
