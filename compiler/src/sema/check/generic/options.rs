@@ -152,13 +152,27 @@ impl<'a> Specializer<'a> {
             let decl_case = ov.case("Some").expect("Option has Some");
             return Err(case_payload_shape(&loc, ov, decl_case, false));
         };
-        let next_opt_inner = match inner_ty {
-            Type::Option(nested, _) => Some(*nested),
-            _ => None,
-        };
-        let vctx = self.expected_pos_context(inner_ty, tp, false);
-        self.check_expr_bound_opt(v, env, return_ty, tp, loop_depth, (vctx, next_opt_inner))?;
-        self.check_option_payload_type(v, inner_ty, env, return_ty, tp)?;
+        if type_mentions_param(inner_ty, tp) {
+            let next_opt_inner = match inner_ty {
+                Type::Option(nested, _) => Some(*nested),
+                _ => None,
+            };
+            let vctx = self.expected_pos_context(inner_ty, tp, false);
+            self.check_expr_bound_opt(v, env, return_ty, tp, loop_depth, (vctx, next_opt_inner))?;
+            self.check_option_payload_type(v, inner_ty, env, return_ty, tp)?;
+        } else {
+            // `inner_ty` belongs to a *callee* template's parameter (e.g. `U` in
+            // `f(Option::Some(x))` with `f` taking `Option<U>`), not the enclosing
+            // template's `T`. Unifying `U` with the payload's type is handled by
+            // `infer_template_call` right after argument checks; here we only
+            // check the payload's own inner errors and non-unit shape.
+            self.check_expr_bound(v, env, return_ty, tp, loop_depth, Context::Value)?;
+            if self.tail_concrete_htype(v, env, return_ty, tp) == Some(HType::Unit) {
+                return Err(super::super::diagnostic::unit_where_value_for_init(
+                    v.location, v,
+                ));
+            }
+        }
         Ok(None)
     }
 

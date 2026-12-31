@@ -42,6 +42,11 @@ fn parenthesised_option_none_in_option_t_positions_is_accepted() {
     // Match / `if` branch forwarding with parentheses also keeps Option<T> context.
     let branched = "fn f<T: Copy>(x: T, b: Bool) -> Option<T> {\n    if b { (Option::None) } else { ((Option::Some(x))) }\n}\nfn main() { discard f(1, true); discard f(true, false); }\n";
     check_m2(branched).expect("parenthesised branch Option constructors must pass");
+
+    // Recursive shape distinction: a bare `T` payload position rejects `Option::None`,
+    // whereas an `Option<T>` payload position in `Option<Option<T>>` accepts it.
+    let nested = "fn f<T: Copy>(x: T) -> Option<Option<T>> {\n    Option::Some(Option::None)\n}\nfn g<T: Copy>(x: T) -> Option<Option<T>> {\n    (Option::Some((Option::None)))\n}\nfn main() { discard f(true); discard g(1); }\n";
+    check_m2(nested).expect("Option<Option<T>> accepts Option::Some(Option::None)");
 }
 
 #[test]
@@ -103,9 +108,9 @@ fn symbolic_payload_requires_recursive_type_structure_match() {
     let opt_t_in_t = "fn f<T: Copy>(o: Option<T>) -> T {\n    let v: Option<T> = Option::Some(o);\n    o\n}\nfn main() {}\n";
     assert_eq!(err_m2(opt_t_in_t).code, codes::E1137);
 
-    // `Option` value into concrete non-Option field/annotation.
-    let opt_in_int = "fn f<T: Copy>(x: T) -> T {\n    let v: Int = 1;\n    let o: Option<T> = Option::Some(x);\n    v\n}\nfn main() {}\n";
-    // Positive check that unrelated concrete types still work and never get `Int` placeholders.
+    // Positive control: independent concrete `Int` locals and `Option<T>` bindings
+    // in the same template are not mislabelled or rejected.
+    let opt_in_int = "fn f<T: Copy>(x: T) -> T {\n    let v: Int = 1;\n    let o: Option<T> = Option::Some(x);\n    let w: Int = v + 1;\n    x\n}\nfn main() { print(f(true)); }\n";
     check_m2(opt_in_int).expect("independent Int local must pass");
 }
 
