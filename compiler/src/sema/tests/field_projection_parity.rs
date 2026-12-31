@@ -17,8 +17,10 @@ use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let tokens = lex_with_edition(source, Edition::M2)?;
-    let program = parse_with_edition(&tokens, Edition::M2)?;
+    let tokens = lex_with_edition(source, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to lex ({}): {source}", d.code));
+    let program = parse_with_edition(&tokens, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to parse ({}): {source}", d.code));
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -172,9 +174,9 @@ fn field_projection_unbridged_matrix_matches_plain() {
         "{ let k = gi(1); }",
         "(if flag { gp(1) } else { p }).x",
         "(if flag { gp(1) } else { p }).inner",
-        "match n { 0 => p, _ => gp(1) }",
-        "match n { 0 => 1, _ => gi(1) }",
-        "match n { 0 => gp(1), _ => gu(1) }",
+        "match n { 0 => { p }, _ => { gp(1) } }",
+        "match n { 0 => { 1 }, _ => { gi(1) } }",
+        "match n { 0 => { gp(1) }, _ => { gu(1) } }",
         "if flag { return 1; } else { gi(1) }",
         "if flag { p } else { gp(1) }.missing_f",
         "p",

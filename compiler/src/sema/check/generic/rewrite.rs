@@ -98,7 +98,7 @@ impl<'a> Specializer<'a> {
                 ..
             } => {
                 self.rewrite_expr(init, env, return_ty, tp)?;
-                let inferred = ty.or_else(|| self.expr_type(init, env, return_ty, tp));
+                let inferred = ty.or_else(|| self.init_binding_type(init, env, return_ty, tp));
                 env.insert_last(name.clone(), BindingInfo::typed(inferred, *mutable));
             }
             Stmt::Assign { value, .. } => self.rewrite_expr(value, env, return_ty, tp)?,

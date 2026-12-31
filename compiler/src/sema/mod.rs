@@ -91,3 +91,7 @@ mod tests_return_match_parity;
 #[cfg(test)]
 #[path = "tests/field_assign_result_parity.rs"]
 mod tests_field_assign_result_parity;
+
+#[cfg(test)]
+#[path = "tests/let_diverging_option_parity.rs"]
+mod tests_let_diverging_option_parity;

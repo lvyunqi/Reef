@@ -14,8 +14,10 @@ use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let tokens = lex_with_edition(source, Edition::M2)?;
-    let program = parse_with_edition(&tokens, Edition::M2)?;
+    let tokens = lex_with_edition(source, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to lex ({}): {source}", d.code));
+    let program = parse_with_edition(&tokens, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to parse ({}): {source}", d.code));
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -73,8 +75,8 @@ fn diverging_branch_operands_match_plain_checker() {
         "{ let k = gi(1); loop { return gi(1); } }",
         "if flag { return 1; } else { let k = gi(1); return 2; }",
         "if flag { let k = gi(1); return 1; } else { return 2; }",
-        "match gi(1) { 0 => { let k = gi(1); return 1; }, _ => return 2 }",
-        "match gi(1) { 0 => return 1, _ => { let k = gi(1); return 2; } }",
+        "match gi(1) { 0 => { let k = gi(1); return 1; }, _ => { return 2; } }",
+        "match gi(1) { 0 => { return 1; }, _ => { let k = gi(1); return 2; } }",
     ];
     let mut exprs = Vec::new();
     for d in divs {
@@ -99,8 +101,8 @@ fn diverging_branch_operands_match_plain_checker() {
         "if E { return 1; }",
         "while E { break; }",
         "let a = tint_g(1, E);",
-        "match E { 0 => 1, _ => 2 }",
-        "match E { true => 1, false => 2 }",
+        "match E { 0 => { 1 }, _ => { 2 } }",
+        "match E { true => { 1 }, false => { 2 } }",
         "{ E }\nprint(1);",
         "let a = E;",
     ];

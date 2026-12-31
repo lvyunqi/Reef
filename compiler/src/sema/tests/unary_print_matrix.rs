@@ -8,8 +8,10 @@ use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let tokens = lex_with_edition(source, Edition::M2)?;
-    let program = parse_with_edition(&tokens, Edition::M2)?;
+    let tokens = lex_with_edition(source, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to lex ({}): {source}", d.code));
+    let program = parse_with_edition(&tokens, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to parse ({}): {source}", d.code));
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -113,12 +115,14 @@ fn fmt_diag(src: &str, d: Option<&Diagnostic>) -> String {
 
 fn run_matrix(label: &str, cases: &[String]) -> Vec<String> {
     let mut bad = Vec::new();
-    for body in cases {
+    for raw_body in cases {
+        let body_owned = complete_int_body(raw_body);
+        let body = body_owned.as_str();
         let plain_src = format!(
-            "{COMMON}{PLAIN_DECLS}fn probe(flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n0\n}}\nfn main() {{}}\n"
+            "{COMMON}{PLAIN_DECLS}fn probe(flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n}}\nfn main() {{}}\n"
         );
         let gen_src = format!(
-            "{COMMON}{GEN_DECLS}fn probe<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n0\n}}\nfn main() {{}}\n"
+            "{COMMON}{GEN_DECLS}fn probe<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n}}\nfn main() {{}}\n"
         );
         let dp = check_m2(&plain_src).err();
         let dg = check_m2(&gen_src).err();
@@ -145,6 +149,21 @@ fn run_matrix(label: &str, cases: &[String]) -> Vec<String> {
         }
     }
     bad
+}
+
+fn complete_int_body(raw: &str) -> String {
+    let t = raw.trim();
+    let block_like = (t.ends_with('}')
+        && !t.starts_with("let ")
+        && !t.starts_with("return ")
+        && !t.starts_with("discard "))
+        || t.starts_with("loop ")
+        || t.starts_with("while ");
+    if t.ends_with(';') || block_like {
+        format!("{raw}\nreturn 0;")
+    } else {
+        raw.to_string()
+    }
 }
 
 #[test]
@@ -178,33 +197,33 @@ fn unary_and_print_unbridged_matrix() {
         "!(false)",
     ];
     let unary_shells = [
-        "let a = E;",
-        "let a: Int = E;",
-        "let a: Bool = E;",
-        "if E { return 1; }",
-        "while E { break; }",
-        "return E;",
-        "discard E;",
-        "print(E);",
-        "let a = (E);",
-        "let a = -E;",
-        "let a = !E;",
-        "let a = E + 1;",
-        "let a = E == 1;",
-        "let a = E == true;",
-        "let a = E && true;",
-        "let a = { E };",
-        "let a = if flag { E } else { gi(1) };",
-        "let a = if flag { gi(1) } else { E };",
-        "{ E }",
-        "if flag { E }",
-        "if flag { return 1; E }",
-        "E",
+        "let a = __VAL__;",
+        "let a: Int = __VAL__;",
+        "let a: Bool = __VAL__;",
+        "if __VAL__ { return 1; }",
+        "while __VAL__ { break; }",
+        "return __VAL__;",
+        "discard __VAL__;",
+        "print(__VAL__);",
+        "let a = (__VAL__);",
+        "let a = -__VAL__;",
+        "let a = !__VAL__;",
+        "let a = __VAL__ + 1;",
+        "let a = __VAL__ == 1;",
+        "let a = __VAL__ == true;",
+        "let a = __VAL__ && true;",
+        "let a = { __VAL__ };",
+        "let a = if flag { __VAL__ } else { gi(1) };",
+        "let a = if flag { gi(1) } else { __VAL__ };",
+        "{ __VAL__ }",
+        "if flag { __VAL__ }",
+        "if flag { return 1; __VAL__ }",
+        "__VAL__",
     ];
     let mut unary_cases = Vec::new();
     for inner in unary_cases_inner {
         for sh in unary_shells {
-            unary_cases.push(sh.replace("E", inner));
+            unary_cases.push(sh.replace("__VAL__", inner));
         }
     }
     let bad_unary = run_matrix("unary", &unary_cases);
@@ -256,28 +275,28 @@ fn unary_and_print_unbridged_matrix() {
     let mut print_cases = Vec::new();
     for pe in &print_exprs {
         for sh in [
-            "E;",
-            "{ E; }",
-            "{ E }",
-            "if flag { E; }",
-            "if flag { E }",
-            "while flag { E; }",
-            "loop { E; break; }",
-            "loop { E break; }",
-            "discard E;",
-            "let a = E;",
-            "let a: Int = E;",
-            "let a = (E);",
-            "let a = (E);",
-            "if E { return 1; }",
-            "while E { break; }",
-            "return E;",
-            "let a = take(E);",
+            "let _u = __VAL__;",
+            "{ let _u = __VAL__; }",
+            "{ __VAL__ }",
+            "if flag { let _u = __VAL__; }",
+            "if flag { __VAL__ }",
+            "while flag { let _u = __VAL__; }",
+            "loop { let _lp = __VAL__; break; }",
+            "loop { let _lp = __VAL__; break; }",
+            "discard __VAL__;",
+            "let a = __VAL__;",
+            "let a: Int = __VAL__;",
+            "let a = (__VAL__);",
+            "let a = (__VAL__);",
+            "if __VAL__ { return 1; }",
+            "while __VAL__ { break; }",
+            "return __VAL__;",
+            "let a = take_int(__VAL__);",
         ] {
-            if sh.contains("[0]") || sh.contains("take(") {
+            if sh.is_empty() {
                 continue;
             }
-            print_cases.push(sh.replace("E", pe));
+            print_cases.push(sh.replace("__VAL__", pe));
         }
     }
     let bad_print = run_matrix("print", &print_cases);

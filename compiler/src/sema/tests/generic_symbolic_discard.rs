@@ -9,8 +9,10 @@ use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let tokens = lex_with_edition(source, Edition::M2)?;
-    let program = parse_with_edition(&tokens, Edition::M2)?;
+    let tokens = lex_with_edition(source, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to lex ({}): {source}", d.code));
+    let program = parse_with_edition(&tokens, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to parse ({}): {source}", d.code));
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -116,7 +118,7 @@ fn non_t_fragments() -> Vec<&'static str> {
         "let b = 1; let mut b = 2; b = true;",
         "{ let b = true; let b = 1; }",
         "{ let z = 1; } let q: Int = z;",
-        "{ missing_in_block; }",
+        "{ let _m = missing_in_block; }",
         "if n { print(1); }",
         "if b { print(n); } else { print(b); }",
         "if print(1) { print(1); }",
@@ -177,13 +179,13 @@ fn non_t_fragments() -> Vec<&'static str> {
         "discard print(1);",
         "discard (print(1));",
         "u();",
-        "1;",
-        "true;",
-        "p;",
-        "Point(x: 1, y: 2);",
-        "Option::Some(1);",
-        "match n { 1 => { print(1); } _ => { print(2); } }",
-        "match n { true => { print(1); } _ => { print(2); } }",
+        "let _one = 1;",
+        "{ true }",
+        "{ p }",
+        "{ Point(x: 1, y: 2) }",
+        "{ Option::Some(1) }",
+        "match n { 1 => { print(1); }, _ => { print(2); } }",
+        "match n { true => { print(1); }, _ => { print(2); } }",
         "match b { true => { print(1); } }",
         "match b { _ => { print(1); } }",
         "match p { _ => { print(1); } }",

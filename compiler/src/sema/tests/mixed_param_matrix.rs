@@ -14,8 +14,10 @@ use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let tokens = lex_with_edition(source, Edition::M2)?;
-    let program = parse_with_edition(&tokens, Edition::M2)?;
+    let tokens = lex_with_edition(source, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to lex ({}): {source}", d.code));
+    let program = parse_with_edition(&tokens, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to parse ({}): {source}", d.code));
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -123,12 +125,13 @@ fn fmt_diag(src: &str, d: Option<&Diagnostic>) -> String {
 
 fn check_cases(label: &str, cases: &[String]) -> Vec<String> {
     let mut bad = Vec::new();
-    for body in cases {
+    for raw_body in cases {
+        let body = complete_int_body(raw_body);
         let plain_src = format!(
-            "{COMMON}{PLAIN_DECLS}fn probe(t: Int, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n0\n}}\nfn main() {{}}\n"
+            "{COMMON}{PLAIN_DECLS}fn probe(t: Int, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n}}\nfn main() {{}}\n"
         );
         let gen_src = format!(
-            "{COMMON}{GEN_DECLS}fn probe<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n0\n}}\nfn main() {{}}\n"
+            "{COMMON}{GEN_DECLS}fn probe<T: Copy>(t: T, flag: Bool, n: Int, p: Point) -> Int {{\n{body}\n}}\nfn main() {{}}\n"
         );
         let dp = check_m2(&plain_src).err();
         let dg = check_m2(&gen_src).err();
@@ -154,6 +157,21 @@ fn check_cases(label: &str, cases: &[String]) -> Vec<String> {
         }
     }
     bad
+}
+
+fn complete_int_body(raw: &str) -> String {
+    let t = raw.trim();
+    let block_like = (t.ends_with('}')
+        && !t.starts_with("let ")
+        && !t.starts_with("return ")
+        && !t.starts_with("discard "))
+        || t.starts_with("loop ")
+        || t.starts_with("while ");
+    if t.ends_with(';') || block_like {
+        format!("{raw}\nreturn 0;")
+    } else {
+        raw.to_string()
+    }
 }
 
 #[test]
@@ -213,34 +231,34 @@ fn probe_non_t_param_positions_in_mixed_templates() {
         "if flag { 1 } else { missing_else }",
         "if flag { true } else { 1 }",
         "if flag { 1 }",
-        "match Option::Some(1) { Option::Some(v) => v, Option::None => 0 }",
-        "match Option::Some(1) { Option::Some(v) => v }",
-        "match 1 { 1 => 2 }",
-        "match missing_scrut { Option::Some(v) => v, Option::None => 0 }",
+        "match Option::Some(1) { Option::Some(v) => { v }, Option::None => { 0 } }",
+        "match Option::Some(1) { Option::Some(v) => { v } }",
+        "match 1 { 1 => { 2 } }",
+        "match missing_scrut { Option::Some(v) => { v }, Option::None => { 0 } }",
         "rfn_g(1, 1)",
     ];
     let exprs_owned: Vec<&str> = exprs.to_vec();
 
     let slots = [
-        "let a = mix_g(1, E, true);",
-        "let a = mix_g(1, 1, E);",
-        "let a = gp_g(1, E, Option::Some(1));",
-        "let a = gp_g(1, Point(x: 1, y: 2), E);",
-        "let a: Int = mix_g(1, E, true);",
-        "let a: Bool = mix_g(1, 1, E);",
-        "let a = (mix_g(1, E, true));",
-        "if mix_g(1, E, true) > 0 { return 1; }",
-        "if bfn_g(1, E) { return 1; }",
-        "return mix_g(1, E, true);",
-        "return bfn_g(1, E);",
-        "print(mix_g(1, E, true));",
-        "let a = bfn_g(1, E) && true;",
-        "let a = bfn_g(1, E) == false;",
+        "let a = mix_g(1, __VAL__, true);",
+        "let a = mix_g(1, 1, __VAL__);",
+        "let a = gp_g(1, __VAL__, Option::Some(1));",
+        "let a = gp_g(1, Point(x: 1, y: 2), __VAL__);",
+        "let a: Int = mix_g(1, __VAL__, true);",
+        "let a: Bool = mix_g(1, 1, __VAL__);",
+        "let a = (mix_g(1, __VAL__, true));",
+        "if mix_g(1, __VAL__, true) > 0 { return 1; }",
+        "if bfn_g(1, __VAL__) { return 1; }",
+        "return mix_g(1, __VAL__, true);",
+        "return bfn_g(1, __VAL__);",
+        "print(mix_g(1, __VAL__, true));",
+        "let a = bfn_g(1, __VAL__) && true;",
+        "let a = bfn_g(1, __VAL__) == false;",
     ];
     let mut cases = Vec::new();
     for e in &exprs_owned {
         for sh in slots {
-            cases.push(sh.replace("E", e));
+            cases.push(sh.replace("__VAL__", e));
         }
     }
     let bad = check_cases("non_t_slot", &cases);
@@ -263,50 +281,50 @@ fn probe_concrete_returning_template_calls_in_outer_positions() {
         "gp_g(1, Point(x: 1, y: 2), Option::Some(3))",
     ];
     let shells = [
-        "let a = E;",
-        "let a = (E);",
-        "let a: Int = E;",
-        "let a: Bool = E;",
-        "let a: Point = E;",
-        "let a: Option<Int> = E;",
-        "let a = { E };",
-        "let a = ( { E } );",
-        "let a = if flag { E } else { u(); };",
-        "let a: Int = if flag { E } else { 1 };",
-        "let a = if flag { E } else { E };",
-        "t = E;",
-        "if E { return 1; }",
-        "while E { break; }",
-        "return E;",
-        "discard E;",
-        "print(E);",
-        "let a = take_int(E);",
-        "let a = take_bool(E);",
-        "let a = take_pt(E);",
-        "let a = Point(x: E, y: 1);",
-        "let a = Point(x: 1, y: 1).x + E;",
-        "let a = -E;",
-        "let a = !E;",
-        "let a = E == 1;",
-        "let a = E == true;",
-        "let a = E && true;",
-        "let a = E || false;",
-        "let a = E?;",
-        "let a = (E)?;",
-        "match E { Option::Some(v) => { print(v); }, Option::None => { print(0); } }",
-        "match E { Result::Ok(v) => { print(v); }, Result::Err(e) => { print(0); } }",
-        "match E { Point { x, y } => { print(x); } }",
-        "E",
-        "{ E }",
-        "(E)",
-        "if flag { E } else { u(); }",
-        "loop { E break; }",
-        "loop { break; E }",
+        "let a = __VAL__;",
+        "let a = (__VAL__);",
+        "let a: Int = __VAL__;",
+        "let a: Bool = __VAL__;",
+        "let a: Point = __VAL__;",
+        "let a: Option<Int> = __VAL__;",
+        "let a = { __VAL__ };",
+        "let a = ( { __VAL__ } );",
+        "let a = if flag { __VAL__ } else { u(); };",
+        "let a: Int = if flag { __VAL__ } else { 1 };",
+        "let a = if flag { __VAL__ } else { __VAL__ };",
+        "t = __VAL__;",
+        "if __VAL__ { return 1; }",
+        "while __VAL__ { break; }",
+        "return __VAL__;",
+        "discard __VAL__;",
+        "print(__VAL__);",
+        "let a = take_int(__VAL__);",
+        "let a = take_bool(__VAL__);",
+        "let a = take_pt(__VAL__);",
+        "let a = Point(x: __VAL__, y: 1);",
+        "let a = Point(x: 1, y: 1).x + __VAL__;",
+        "let a = -__VAL__;",
+        "let a = !__VAL__;",
+        "let a = __VAL__ == 1;",
+        "let a = __VAL__ == true;",
+        "let a = __VAL__ && true;",
+        "let a = __VAL__ || false;",
+        "let a = __VAL__?;",
+        "let a = (__VAL__)?;",
+        "match __VAL__ { Option::Some(v) => { print(v); }, Option::None => { print(0); } }",
+        "match __VAL__ { Result::Ok(v) => { print(v); }, Result::Err(e) => { print(0); } }",
+        "match __VAL__ { _ => { print(0); } }",
+        "__VAL__",
+        "{ __VAL__ }",
+        "(__VAL__)",
+        "if flag { __VAL__ } else { u(); }",
+        "loop { let _lv = __VAL__; break; }",
+        "loop { break; let _lv = __VAL__; }",
     ];
     let mut cases = Vec::new();
     for c in callees {
         for sh in shells {
-            cases.push(sh.replace("E", c));
+            cases.push(sh.replace("__VAL__", c));
         }
     }
     let bad = check_cases("concrete_ret_tpl", &cases);

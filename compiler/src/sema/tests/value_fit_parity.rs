@@ -14,8 +14,10 @@ use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let tokens = lex_with_edition(source, Edition::M2)?;
-    let program = parse_with_edition(&tokens, Edition::M2)?;
+    let tokens = lex_with_edition(source, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to lex ({}): {source}", d.code));
+    let program = parse_with_edition(&tokens, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to parse ({}): {source}", d.code));
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -79,7 +81,13 @@ fn fmt_diag(src: &str, d: Option<&Diagnostic>) -> String {
 
 fn assert_bodies_match_plain(label: &str, bodies: &[String], ret: &str) {
     let mut bad = Vec::new();
-    for body in bodies {
+    for raw_body in bodies {
+        let body_owned = if ret == "Int" && raw_body.trim().ends_with(';') {
+            format!("{raw_body}\nreturn 0;")
+        } else {
+            raw_body.clone()
+        };
+        let body = &body_owned;
         let plain_src = format!(
             "{COMMON}{PLAIN_DECLS}fn probe(flag: Bool, p: Point) -> {ret} {{\nlet mut m = 0;\nlet mut b = true;\n{body}\n}}\nfn main() {{}}\n"
         );
@@ -144,19 +152,19 @@ fn call_argument_and_field_value_fit_unbridged_match_plain() {
     let mut bodies = Vec::new();
     for v in vals {
         for s in [
-            "let a = take_int(E);",
-            "let a = take_bool(E);",
-            "let a = take_opt(E);",
-            "let a = take_unit(E);",
-            "let a = take_pair(1, E);",
-            "let a = take_pair(E, true);",
-            "let a = mix_g(1, E, true);",
-            "let a = mix_g(1, 1, E);",
-            "let a = Point(x: E, y: 2);",
-            "let a = Point(x: 1, y: E);",
-            "let a = Deep(p: Point(x: E, y: 1), flag: true);",
+            "let a = take_int(__VAL__);",
+            "let a = take_bool(__VAL__);",
+            "let a = take_opt(__VAL__);",
+            "let a = take_unit(__VAL__);",
+            "let a = take_pair(1, __VAL__);",
+            "let a = take_pair(__VAL__, true);",
+            "let a = mix_g(1, __VAL__, true);",
+            "let a = mix_g(1, 1, __VAL__);",
+            "let a = Point(x: __VAL__, y: 2);",
+            "let a = Point(x: 1, y: __VAL__);",
+            "let a = Deep(p: Point(x: __VAL__, y: 1), flag: true);",
         ] {
-            bodies.push(s.replace('E', v));
+            bodies.push(s.replace("__VAL__", v));
         }
     }
     assert_bodies_match_plain("value_fit", &bodies, "Int");
@@ -183,15 +191,15 @@ fn assignment_and_discard_unbridged_match_plain() {
     let mut bodies = Vec::new();
     for v in vals {
         for s in [
-            "m = E;",
-            "b = E;",
-            "discard E;",
-            "let a = { E };",
-            "{ E }\nprint(1);",
-            "if flag { E }",
-            "while flag { E\nbreak; }",
+            "m = __VAL__;",
+            "b = __VAL__;",
+            "discard __VAL__;",
+            "let a = { __VAL__ };",
+            "{ __VAL__ }\nprint(1);",
+            "if flag { __VAL__ }",
+            "while flag { let _wk = __VAL__; break; }",
         ] {
-            bodies.push(s.replace('E', v));
+            bodies.push(s.replace("__VAL__", v));
         }
     }
     assert_bodies_match_plain("assign_discard", &bodies, "Int");
@@ -217,14 +225,14 @@ fn option_some_payload_unbridged_match_plain() {
     let mut bodies = Vec::new();
     for v in vals {
         for s in [
-            "let a: Option<Int> = Option::Some(E);",
-            "let a = Option::Some(E);",
-            "let a = take_opt(Option::Some(E));",
-            "let a: Option<Option<Int>> = Option::Some(Option::Some(E));",
-            "let a = Option::Some(if flag { E } else { gi(1) });",
-            "let a: Option<Int> = Option::Some(if flag { E } else { gi(1) });",
+            "let a: Option<Int> = Option::Some(__VAL__);",
+            "let a = Option::Some(__VAL__);",
+            "let a = take_opt(Option::Some(__VAL__));",
+            "let a: Option<Option<Int>> = Option::Some(Option::Some(__VAL__));",
+            "let a = Option::Some(if flag { __VAL__ } else { gi(1) });",
+            "let a: Option<Int> = Option::Some(if flag { __VAL__ } else { gi(1) });",
         ] {
-            bodies.push(s.replace('E', v));
+            bodies.push(s.replace("__VAL__", v));
         }
     }
     assert_bodies_match_plain("option_payload", &bodies, "Int");

@@ -465,6 +465,29 @@ impl<'a> Specializer<'a> {
         self.expr_state(expr, env, return_ty, tp).ast_type()
     }
 
+    /// Type bound by an unannotated `let name = init;`. Mirrors
+    /// `Checker::let_statement` (`value_in(init, Context::Init)`), where a
+    /// never-completing initializer takes `fallback_value_type(Context::Init)`
+    /// (`Int`) rather than remaining untyped, while `T`-dependent and
+    /// genuinely unknown initializers still yield `None`.
+    pub(super) fn init_binding_type(
+        &self,
+        init: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> Option<Type> {
+        if matches!(
+            self.expr_state(init, env, return_ty, tp),
+            type_state::TypeState::Never
+        ) {
+            // `Checker` takes `fallback_value_type(Context::Init)`, which is
+            // `HType::Int` for an untyped initializer position.
+            return Some(Type::Int);
+        }
+        self.expr_type(init, env, return_ty, tp)
+    }
+
     /// Whether `expr` is a bare unit value (a call returning no value or a
     /// normally completing block without a tail expression). Never-completing
     /// blocks are `Never`, not `Unit`; `print` is handled by `Print` position
@@ -501,7 +524,7 @@ impl<'a> Specializer<'a> {
         for s in stmts {
             match s {
                 Stmt::Let { name, ty, init, .. } => {
-                    let t = ty.or_else(|| self.expr_type(init, env, return_ty, tp));
+                    let t = ty.or_else(|| self.init_binding_type(init, env, return_ty, tp));
                     env.insert_last(name.clone(), BindingInfo::typed(t, false));
                 }
                 Stmt::Block(b) => {

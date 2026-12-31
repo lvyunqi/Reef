@@ -12,8 +12,10 @@ use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let tokens = lex_with_edition(source, Edition::M2)?;
-    let program = parse_with_edition(&tokens, Edition::M2)?;
+    let tokens = lex_with_edition(source, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to lex ({}): {source}", d.code));
+    let program = parse_with_edition(&tokens, Edition::M2)
+        .unwrap_or_else(|d| panic!("test source failed to parse ({}): {source}", d.code));
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -53,7 +55,7 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
     for &(group, ret_ty, snippet) in cases {
         for (variant, body) in [
             ("raw", snippet.to_string()),
-            ("scoped", format!("{{ {snippet} }} 1")),
+            ("scoped", format!("{{ {snippet} }}")),
         ] {
             let body = if ret_ty == "Unit" {
                 format!("{body} return;")
@@ -179,8 +181,8 @@ fn non_t_statements_and_scopes_match_plain_checker() {
         ("loop", "Int", "continue;"),
         ("loop", "Int", "loop { loop { break; } break; }"),
         ("loop", "Int", "loop { break; continue; }"),
-        ("discard", "Int", "1;"),
-        ("discard", "Int", "true;"),
+        ("discard", "Int", "let _v = 1;"),
+        ("discard", "Int", "let _v = true;"),
         ("discard", "Int", "one();"),
         ("discard", "Int", "(one());"),
         ("discard", "Int", "print(1);"),
@@ -198,7 +200,7 @@ fn non_t_statements_and_scopes_match_plain_checker() {
         ("call", "Int", "let f = 1; f(1);"),
         ("call", "Int", "take_int();"),
         ("call", "Int", "take_int(1, 2);"),
-        ("call", "Int", "(take_int(1, 2));"),
+        ("call", "Int", "let _v = (take_int(1, 2));"),
         ("call", "Int", "take_int(true, missing);"),
         ("call", "Int", "take_int(1, 2, 3);"),
         ("call", "Int", "take_pair(true, missing);"),
@@ -208,8 +210,8 @@ fn non_t_statements_and_scopes_match_plain_checker() {
         ("call", "Int", "take_bool(one());"),
         ("call", "Int", "Point(1, 2);"),
         ("call", "Int", "Point();"),
-        ("call", "Int", "Color::Red();"),
-        ("call", "Int", "one = 2;"),
+        ("call", "Int", "let _c = Color::Red();"),
+        ("call", "Int", "let mut one_v = 1; one_v = 2;"),
         ("call", "Int", "one();"),
         ("call", "Int", "let a = one;"),
         ("call", "Int", "let a: Int = one;"),
