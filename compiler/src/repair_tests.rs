@@ -856,7 +856,7 @@ fn uncalled_templates_share_option_case_context_rules() {
         "fn f<T: Copy>(t: T) -> Option<T> { Option::None } fn main() { match f(1) { Option::Some(v) => { print(v); }, Option::None => { print(0); } } }",
         "fn f<T: Copy>(t: T, x: Int) -> Option<Int> { let o = Option::Some(x); o } fn main() {}",
         "fn f<T: Copy>(t: T, b: Bool) -> Option<Int> { if b { Option::None } else { Option::Some(2) } } fn main() {}",
-        "fn f<T: Copy>(t: T, o: Option<T>) -> Option<T> { o } fn main() { match f(true, Option::Some(3)) { Option::Some(v) => { print(v); }, Option::None => { print(0); } } }",
+        "fn f<T: Copy>(t: T, o: Option<T>) -> Option<T> { o } fn main() { match f(true, Option::Some(false)) { Option::Some(v) => { print(v); }, Option::None => { print(0); } } }",
     ];
     for src in positive {
         check_source(src, Edition::M2)
