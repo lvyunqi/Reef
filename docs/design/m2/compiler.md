@@ -167,7 +167,10 @@ branch-tail prose-only rules so partial `Replace` edits are not emitted);
 statement-like and value-position `if`/`match`/block rules (`else` presence,
 branch discard `E1112` versus value joins `E1113`/`E1114`/`E1129`/`E1105`,
 branch-tail `Result` positions) share a single context model
-(`sema/check/generic/branch.rs`); bare/missing return (`E1107`), unit return or
+(`sema/check/generic/branch.rs` carries both the position `Context` and
+`ResultUse` through value blocks and continuing branch tails, while
+`sema/check/generic/stmts.rs` handles implicit discard and explicit
+`discard expr;`); bare/missing return (`E1107`), unit return or
 `let` initializers (`E1105`/`E1111`) and postfix `?` operand/enclosing/error-domain
 rules (`E1132`–`E1134`) are shared through `sema/check/generic/returns.rs`;
 `Result` constructor context (`E1135`) and concrete `Result` exit

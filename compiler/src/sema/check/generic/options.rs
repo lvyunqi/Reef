@@ -94,7 +94,7 @@ impl<'a> Specializer<'a> {
         // payload shape after inferring from value (value is Some syntactically
         // with `parenthesised: true` and inner expr, so shape is valid unless
         // value is unit).
-        if self.non_param_htype(v, env, return_ty, tp) == Some(HType::Unit) {
+        if self.tail_concrete_htype(v, env, return_ty, tp) == Some(HType::Unit) {
             return Err(super::super::diagnostic::unit_where_value_for_init(
                 v.location, v,
             ));

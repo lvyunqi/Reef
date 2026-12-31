@@ -154,8 +154,7 @@ impl<'a> Specializer<'a> {
                 return Ok(());
             }
         }
-        self.check_result_exit_bound(expr, ctx, env, return_ty, tp)?;
-        self.check_result_return_operand_bound(expr, ctx, env, return_ty, tp)
+        self.check_result_exit_bound(expr, ctx, env, return_ty, tp)
     }
 
     fn check_unary_bound(

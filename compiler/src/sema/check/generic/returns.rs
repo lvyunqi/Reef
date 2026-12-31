@@ -71,6 +71,7 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
+        is_tail: bool,
     ) -> Result<(), Diagnostic> {
         if self.expr_mentions_tp(v, env, return_ty, tp) {
             return Ok(());
@@ -79,13 +80,32 @@ impl<'a> Specializer<'a> {
         while let ExprKind::Paren(next) = &inner.kind {
             inner = next;
         }
+        if is_tail && return_ty.is_none() {
+            // A unit function tail goes through `expected_tail` -> `expected`,
+            // where `print` and unit expressions are valid (unlike `return u();`).
+            if matches!(inner.kind, ExprKind::Print { .. }) {
+                return Ok(());
+            }
+            if let Some(ht) = self.tail_concrete_htype(v, env, return_ty, tp)
+                && ht != HType::Unit
+                && !is_result_type(ht)
+            {
+                return Err(super::super::diagnostic::type_mismatch(
+                    v.location,
+                    HType::Unit,
+                    ht,
+                ));
+            }
+            return Ok(());
+        }
         if let ExprKind::Print { kw_loc, .. } = &inner.kind {
             let rt_ht = self.return_htype(return_ty);
-            return Err(print_where_value_in(
-                *kw_loc,
-                Context::Return(rt_ht),
-                is_parenthesised(v),
-            ));
+            let pos_ctx = if is_tail {
+                Context::Tail(rt_ht)
+            } else {
+                Context::Return(rt_ht)
+            };
+            return Err(print_where_value_in(*kw_loc, pos_ctx, is_parenthesised(v)));
         }
         if !self.value_is_unit(inner, env, return_ty, tp) {
             return Ok(());
@@ -95,12 +115,13 @@ impl<'a> Specializer<'a> {
             return Err(unit_in_unit_return(v.location, wrapped));
         }
         let rt_ht = self.return_htype(return_ty);
-        if rt_ht == HType::Unit {
-            // `-> T` has a non-unit substitution; `T` itself never unifies with `()`.
-            let label_ht = HType::Int;
-            return Err(unit_return_where_value(v.location, label_ht, wrapped));
-        }
-        Err(unit_return_where_value(v.location, rt_ht, wrapped))
+        let label_ht = if rt_ht == HType::Unit {
+            // `-> T` has a non-unit substitution; `T` never unifies with `()`.
+            HType::Int
+        } else {
+            rt_ht
+        };
+        Err(unit_return_where_value(v.location, label_ht, wrapped))
     }
 
     pub(super) fn check_let_unit_init(

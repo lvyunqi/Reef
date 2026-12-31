@@ -4,10 +4,7 @@
 //! and loop control so uncalled templates follow the same M2 statement rules
 //! (`E1110`, `E1111`, `E1105`, `E1112`, `E1131`) as expanded instances.
 
-use super::super::diagnostic::{
-    discarded_print_value, discarded_unit_value, discarded_value, is_parenthesised,
-};
-use super::super::result_diagnostic::result_discarded;
+use super::super::diagnostic::{discarded_print_value, discarded_unit_value, is_parenthesised};
 use super::branch::{PosSpec, is_branch_expr};
 use super::*;
 
@@ -92,40 +89,5 @@ impl<'a> Specializer<'a> {
             );
         }
         self.check_discarded_tail_nonbranch(expr, env, return_ty, tp, loop_depth)
-    }
-
-    pub(super) fn discard_result_diagnostic(
-        &self,
-        expr: &Expr,
-        env: &Env,
-        return_ty: Option<Type>,
-        tp: &str,
-    ) -> Option<Diagnostic> {
-        if matches!(
-            expr.kind,
-            ExprKind::If { .. } | ExprKind::Match { .. } | ExprKind::Block(_) | ExprKind::Paren(_)
-        ) {
-            return None;
-        }
-        if self.expr_is_unit(expr, env, return_ty, tp) {
-            return None;
-        }
-        let ty = self.expr_type(expr, env, return_ty, tp)?;
-        if type_mentions_param(ty, tp) {
-            return None;
-        }
-        let ht = resolve_type_pos(ty, self.records, self.functions, Edition::M2, false).ok()?;
-        if ht == HType::Unit {
-            return None;
-        }
-        if is_result_type(ht) {
-            return Some(result_discarded(&expr.location, ht.name()));
-        }
-        let rt_ht = return_ty
-            .and_then(|rt| {
-                resolve_type_pos(rt, self.records, self.functions, Edition::M2, true).ok()
-            })
-            .unwrap_or(HType::Unit);
-        Some(discarded_value(expr.location, ht, rt_ht))
     }
 }
