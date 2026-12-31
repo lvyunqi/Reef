@@ -410,8 +410,13 @@ fn take_int(v: Int) -> Int { v }
             // Instantiated control: T substituted with Int (for positions where
             // Option<T> expects Option<Int>, pass Option<Int> init via call arg t: Int
             // still keeps let v: Option<T> = let v: Option<Int>!).
-            let plain_src =
-                format!("{prelude}fn inst(t: Int) -> {ret_ty} {{ {body} }}\nfn main() {{}}\n");
+            let inst_ret = ret_ty.replace("T", "Int");
+            let inst_body = body
+                .replace(": Option<T>", ": Option<Int>")
+                .replace(": T", ": Int");
+            let plain_src = format!(
+                "{prelude}fn inst(t: Int) -> {inst_ret} {{ {inst_body} }}\nfn main() {{}}\n"
+            );
             let gen_src = format!(
                 "{prelude}fn gen<T: Copy>(t: T) -> {ret_ty} {{ {body} }}\nfn main() {{ print(gen({arg})); }}\n"
             );
