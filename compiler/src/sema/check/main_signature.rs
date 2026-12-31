@@ -787,6 +787,7 @@ pub(super) fn bad_main_signature(
     {
         help = join_help(&help, HelpJoin::And, &clause);
     }
+    help = join_help(&help, HelpJoin::Comma, "");
     Diagnostic::new(
         codes::E1006,
         *location,
