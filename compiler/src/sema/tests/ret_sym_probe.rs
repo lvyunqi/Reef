@@ -111,8 +111,8 @@ fn check_pairs(label: &str, pairs: &[(String, String)]) -> Vec<String> {
                 .join(" | ");
             bad.push(format!(
                 "{label} | {p_body}\n  P: {}\n  G: {}",
-                dp.as_ref().map_or("OK".to_string(), |d| fmt_diag(p, d)),
-                dg.as_ref().map_or("OK".to_string(), |d| fmt_diag(g, d))
+                fmt_diag(p, dp.as_ref()),
+                fmt_diag(g, dg.as_ref())
             ));
         }
     }
