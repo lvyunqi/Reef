@@ -1592,6 +1592,18 @@ fn inner_kind(expr: &Expr) -> &ExprKind {
     }
 }
 
+/// Whether an expression (through grouping parentheses) is an `if` whose
+/// chain ends without an `else` branch.
+pub(in crate::parser) fn missing_else_in_value_if(expr: &Expr) -> bool {
+    matches!(
+        inner_kind(expr),
+        ExprKind::If {
+            else_block: None,
+            ..
+        }
+    )
+}
+
 /// The diagnostic reported when a construct would add the level past
 /// `MAX_NESTING_DEPTH`, located at `location`.
 fn too_deep(location: Location) -> Diagnostic {

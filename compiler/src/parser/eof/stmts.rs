@@ -171,6 +171,15 @@ impl Parser<'_> {
         init: &Expr,
         ty: Option<Type>,
     ) -> Option<Diagnostic> {
+        if self.edition == Edition::M2 && super::super::missing_else_in_value_if(init) {
+            return Some(Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected `else` branch or `;` after the `let` initializer, found end of file",
+                "a value-producing `if` initializer must have both branches to produce a value.",
+                "add an `else` branch that produces a value, then write `;` and close the block with `}` at the end of the file.".to_string(),
+            ));
+        }
         if let Some(annotation) = ty {
             let mismatch = matches!(
                 (self.static_type(init), annotation),
@@ -228,37 +237,39 @@ impl Parser<'_> {
                 });
             }
         }
-        // A unit initializer (a `print` or a call that returns nothing)
-        // cannot initialize a binding: move it to a statement and give
-        // the binding a value.
         if matches!(self.static_type(init), Some(HType::Unit)) {
-            let (declared, sample) = match ty {
-                Some(Type::Int) => ("Int", "0"),
-                Some(Type::Bool) => ("Bool", "false"),
-                Some(ty @ (Type::Record(..) | Type::Option(..) | Type::Result(..))) => {
-                    (ty.name(), self.type_sample(ty))
-                }
-                None => ("Int", "0"),
-            };
-            let suffix = match value_kind(init) {
-                ExprKind::Print { .. } => format!(
-                    "write `;` after the `print` statement, move the `print` before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
-                ),
-                ExprKind::Call { .. } => format!(
-                    "write `;` after the call, move the call before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
-                ),
-                _ => format!(
-                    "replace the initializer with a value of type `{declared}` (such as `{sample}`)"
-                ),
-            };
-            return Some(Diagnostic::new(
-                codes::E0201,
-                self.peek().location,
-                "expected `;` after the `let` initializer, found end of file",
-                "the grammar of Reef does not allow this token here.",
-                self.eof_help(Expected::plain(""), &suffix, &[]),
-            ));
+            return self.let_unit_init_eof(init, ty);
         }
+        None
+    }
+
+    fn let_unit_init_eof(&self, init: &Expr, ty: Option<Type>) -> Option<Diagnostic> {
+        let (declared, sample) = match ty {
+            Some(Type::Int) => ("Int", "0"),
+            Some(Type::Bool) => ("Bool", "false"),
+            Some(ty @ (Type::Record(..) | Type::Option(..) | Type::Result(..))) => {
+                (ty.name(), self.type_sample(ty))
+            }
+            None => ("Int", "0"),
+        };
+        let suffix = match value_kind(init) {
+            ExprKind::Print { .. } => format!(
+                "write `;` after the `print` statement, move the `print` before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
+            ),
+            ExprKind::Call { .. } => format!(
+                "write `;` after the call, move the call before the `let`, and initialize the variable with a value of type `{declared}` (such as `{sample}`)"
+            ),
+            _ => format!(
+                "replace the initializer with a value of type `{declared}` (such as `{sample}`)"
+            ),
+        };
+        return Some(Diagnostic::new(
+            codes::E0201,
+            self.peek().location,
+            "expected `;` after the `let` initializer, found end of file",
+            "the grammar of Reef does not allow this token here.",
+            self.eof_help(Expected::plain(""), &suffix, &[]),
+        ));
         None
     }
 

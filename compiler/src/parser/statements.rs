@@ -339,6 +339,18 @@ impl Parser<'_> {
         }
         self.open_closers.pop();
         let value = value?;
+        if self.edition == Edition::M2
+            && self.peek().kind == TokenKind::Eof
+            && super::missing_else_in_value_if(&value)
+        {
+            return Err(Diagnostic::new(
+                codes::E0201,
+                self.peek().location,
+                "expected `else` branch or `;` after the assignment, found end of file",
+                "a value-producing `if` on the right of `=` must have both branches to produce a value.",
+                "add an `else` branch that produces a value, then write `;` and close the block with `}` at the end of the file.".to_string(),
+            ));
+        }
         self.expect(
             &TokenKind::Semicolon,
             Expected::naming("`;` after the assignment", NamedCloser::Semicolon),
