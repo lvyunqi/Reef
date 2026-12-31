@@ -154,10 +154,19 @@ inside templates (`let`/`assign`/`return` concrete types, unary/binary operands,
 `print` arguments, field projections, record construction and plain function
 calls) reuse the ordinary checker's operand rules and diagnostic builders
 (`sema/check/generic/concrete.rs`) even when the template is never called;
-`if`/`match` result joins and multi-branch expressions are checked on expanded
-instances by the ordinary checker. Remaining template-specific rules are only
-`Copy`-bound prohibitions on `T` (operators, `print`, `?`, field access, direct
-`T` scrutinee, `T`/`Option<T>` branch and annotation consistency). Differential
+statement-like and value-position `if`/`match`/block rules (`else` presence,
+branch discard `E1112` versus value joins `E1113`/`E1114`/`E1129`/`E1105`,
+branch-tail `Result` positions) share a single context model
+(`sema/check/generic/branch.rs`); bare/missing return (`E1107`), unit return or
+`let` initializers (`E1105`/`E1111`) and postfix `?` operand/enclosing/error-domain
+rules (`E1132`–`E1134`) are shared through `sema/check/generic/returns.rs`;
+`let` duplicate/parameter-shadowing (`E1009`), immutable or parameter assignment
+(`E1106`), non-variable targets/references and case-constructor path/payload-shape
+rules are shared through `sema/check/generic/bindings.rs` (templates track
+`mutable`/`parameter` in precheck `Env` bindings). Remaining template-specific
+rules are only `Copy`-bound prohibitions on `T` (operators, `print`, `?`, field
+access, direct `T` scrutinee, `T`/`Option<T>` branch and annotation consistency).
+Differential
 execution tests comparing generic instances against handwritten
 specializations (`compiler/tests/cross_feature_differential.rs`) and
 plain-versus-template diagnostic code comparisons guard these boundaries.
