@@ -118,14 +118,14 @@ fn run_group(label: &str, bodies: &[String], ret: &str) -> Vec<(String, Vec<Stri
     buckets
 }
 
-fn finish(label: &str, groups: Vec<(String, Vec<String>)>, total: usize) {
+fn finish(label: &str, groups: Vec<(String, Vec<(String, Vec<String>)>, usize)>) {
     let mut sum = 0usize;
     let mut out = String::new();
-    for (name, bad, n) in &groups {
-        let real: usize = bad.iter().filter(|(k, _)| true).map(|(_, v)| v.len()).sum();
+    for (name, buckets, n) in &groups {
+        let real: usize = buckets.iter().map(|(_, v)| v.len()).sum();
         sum += real;
         out.push_str(&format!("=== {name}: {real} / {n} ===\n"));
-        for (k, v) in bad {
+        for (k, v) in buckets {
             out.push_str(&format!("BUCKET {k} count={}\n", v.len()));
             for item in v.iter().take(3) {
                 out.push_str(item);
@@ -133,10 +133,8 @@ fn finish(label: &str, groups: Vec<(String, Vec<String>)>, total: usize) {
             }
         }
     }
-    let _ = total;
     assert!(sum == 0, "{label}: {sum} mismatches:{out}");
 }
-
 #[test]
 fn probe_call_and_field_value_fit() {
     let vals = [
@@ -288,8 +286,8 @@ fn probe_option_payload_and_callee() {
         }
     }
     // Ensure template param `t` called as function is non-bridged:
-    cbodies.push("let a = t(1);");
-    cbodies.push("t(1);");
+    cbodies.push("let a = t(1);".to_string());
+    cbodies.push("t(1);".to_string());
     let g2 = run_group("callee", &cbodies, "Int");
     finish(
         "opt_callee",
