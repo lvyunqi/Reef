@@ -96,10 +96,14 @@ fn call_result_step(context: Context, needed: HType, result: HType) -> String {
         // repairing the call's inner error is the whole edit: nothing about
         // the call's return type or position needs to change.
         String::new()
-    } else if needed == HType::Bool {
+    } else if needed == HType::Bool && result == HType::Int {
         "compare its result because the position needs a `Bool`".to_string()
     } else {
-        "use an `Int` expression instead of the call, because the call returns a `Bool`".to_string()
+        format!(
+            "use {} instead of the call, because the call returns a value of type `{}`",
+            operand_article(needed),
+            result.name()
+        )
     }
 }
 

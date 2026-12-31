@@ -4338,7 +4338,7 @@ fn main() { let a: Int = b(missing); }");
     assert_eq!(d.code, codes::E1001);
     assert!(
         d.help.contains(
-            "use an `Int` expression instead of the call, because the call returns a `Bool`"
+            "use an `Int` expression instead of the call, because the call returns a value of type `Bool`"
         ),
         "{}",
         d.help
@@ -9616,4 +9616,70 @@ fn repair_slices(source: &str, d: &Diagnostic) -> Vec<(String, String)> {
             crate::diag::RepairAction::Append { text } => (String::new(), text.clone()),
         })
         .collect()
+}
+
+#[test]
+fn call_result_step_names_actual_needed_and_found_types_for_non_scalar_types() {
+    // Returning a `Bool` function result where an `Int` is needed: existing help stays accurate.
+    let d = err("fn b(x: Int) -> Bool { x == 0 }\nfn main() { let a: Int = b(1); }\n");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help
+            .contains("because the call returns a value of type `Bool`"),
+        "{}",
+        d.help
+    );
+    assert!(!d.help.contains("expected type to `Bool`"), "{}", d.help);
+
+    // A record-returning call placed where an `Int` is required: help must not say the call returns `Bool`.
+    let d = err(
+        "record P { x: Int }\nfn make() -> P { P(x: 1) }\nfn main() { let a: Int = make(); }\n",
+    );
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help
+            .contains("because the call returns a value of type `P`"),
+        "{}",
+        d.help
+    );
+    assert!(!d.help.contains("returns a `Bool`"), "{}", d.help);
+
+    // A `Bool`-returning call placed where a record is required: help must name the record type, not `Int`.
+    let d =
+        err("record P { x: Int }\nfn flag() -> Bool { true }\nfn main() { let p: P = flag(); }\n");
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help.contains("use a `P` expression instead of the call"),
+        "{}",
+        d.help
+    );
+    assert!(
+        d.help.contains("returns a value of type `Bool`"),
+        "{}",
+        d.help
+    );
+    assert!(
+        !d.help
+            .contains("use an `Int` expression instead of the call"),
+        "{}",
+        d.help
+    );
+
+    // An `Int`-returning call inside a nested argument where a `Bool` is required must not recommend
+    // comparing its result as if it were non-unit or `Int`-only beyond what is valid: `Int` compares with `0`.
+    // `needed == Bool && result == Bool` (inner argument error with a Bool-returning call): replacing the
+    // whole call is a valid fix that never forces another type error.
+    let d = err(
+        "fn flag() -> Bool { true }\nfn take_int(v: Int) {}\nfn main() { take_int(flag()); }\n",
+    );
+    assert_eq!(d.code, codes::E1101);
+    assert!(
+        d.help.contains(
+            "use a `Int` expression"
+                .replace("a `Int`", "an `Int`")
+                .as_str()
+        ),
+        "{}",
+        d.help
+    );
 }
