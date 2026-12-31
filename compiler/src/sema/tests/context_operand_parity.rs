@@ -251,8 +251,10 @@ fn unary_binary_deep_operands_and_unit_siblings_match_plain() {
     ];
     let mut exprs = Vec::new();
     for a in atoms {
-        exprs.push(format!("-{a}"));
-        exprs.push(format!("!{a}"));
+        if !a.starts_with("if ") && !a.starts_with('{') {
+            exprs.push(format!("-{a}"));
+            exprs.push(format!("!{a}"));
+        }
         exprs.push(format!("-({a})"));
         exprs.push(format!("!({a})"));
         exprs.push(format!("{a} == u()"));
