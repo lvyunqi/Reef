@@ -192,7 +192,7 @@ impl<'a> Specializer<'a> {
         }
         if !is_statement_like_ctx(site.ctx) {
             return Err(super::super::diagnostic::print_where_value_in(
-                &site.kw_loc,
+                site.kw_loc,
                 site.ctx,
                 site.parenthesised,
             ));
