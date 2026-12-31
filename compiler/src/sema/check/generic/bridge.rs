@@ -341,7 +341,7 @@ impl<'a> Specializer<'a> {
                         || Self::block_uses_return_or_propagate(b)
                 }) || else_block
                     .as_ref()
-                    .is_none_or(|b| Self::block_uses_return_or_propagate(b))
+                    .is_none_or(Self::block_uses_return_or_propagate)
             }
             Stmt::While { cond, body } => {
                 Self::expr_uses_return_or_propagate(cond)
