@@ -22,10 +22,7 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
 }
 fn take_int(x: Int) -> Int { x }
 fn take_bool(b: Bool) -> Bool { b }
-fn id_i(x: Int) -> Int { x }
-fn id_b(x: Bool) -> Bool { x }
-fn take_oi(x: Option<Int>) -> Int { 1 }
-fn take_ob(x: Option<Bool>) -> Bool { true }
+fn opt_int_local() -> Option<Int> { Option::Some(3) }
 "#;
 
 const GEN_DECLS: &str = r#"fn gi<T: Copy>(x: T) -> Int { let k = x; 1 }
@@ -33,10 +30,9 @@ fn gb<T: Copy>(x: T) -> Bool { let k = x; true }
 fn gu<T: Copy>(x: T) { let k = x; }
 fn id_t<U: Copy>(x: U) -> U { x }
 fn opt_t<U: Copy>(x: Option<U>) -> Option<U> { x }
-fn wrap_t<U: Copy>(x: Option<U>) -> U { x }
 "#;
 
-fn fmt_d(_src: &str, r: &Result<(), Diagnostic>) -> String {
+fn fmt_d(r: &Result<(), Diagnostic>) -> String {
     match r {
         Ok(()) => "OK".to_string(),
         Err(d) => format!(
@@ -76,129 +72,115 @@ fn probe_a_legal_concrete_in_symbolic_positions_never_rejected() {
         "{ let k = gb(1); k }",
         "(true)",
     ];
-    let pre = format!("{PRELUDE}fn opt_int_local() -> Option<Int> {{ Option::Some(3) }}\n");
+    let pre = PRELUDE;
     let mut failures = Vec::new();
-
-    let mut check = |label: &str, p_src: &str, g_src: &str| {
-        let rp = check_m2(p_src);
-        let rg = check_m2(g_src);
-        if rp.is_err() || rg.is_err() {
-            failures.push(format!(
-                "{label}\n  P: {}\n  G: {}",
-                fmt_d(p_src, &rp),
-                fmt_d(g_src, &rg)
-            ));
-        }
-    };
 
     for (val_name, vals, alt) in [
         ("Int", &int_exprs[..], "0"),
         ("Bool", &bool_exprs[..], "false"),
     ] {
         for e in vals {
-            check(
-                &format!("ret_T/{val_name} E={e}"),
-                &format!(
-                    "{pre}fn probe(flag: Bool) -> {val_name} {{\nreturn {e};\n}}\nfn main() {{}}\n"
+            let shapes = [
+                (
+                    "ret_T",
+                    format!("fn probe(flag: Bool) -> {val_name}"),
+                    format!("return {e};"),
+                    format!("fn probe<T: Copy>(flag: Bool) -> T"),
+                    format!("return {e};"),
                 ),
-                &format!(
-                    "{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) -> T {{\nreturn {e};\n}}\nfn main() {{}}\n"
+                (
+                    "tail_T",
+                    format!("fn probe(flag: Bool) -> {val_name}"),
+                    e.to_string(),
+                    "fn probe<T: Copy>(flag: Bool) -> T".to_string(),
+                    e.to_string(),
                 ),
-            );
-            check(
-                &format!("tail_T/{val_name} E={e}"),
-                &format!("{pre}fn probe(flag: Bool) -> {val_name} {{\n{e}\n}}\nfn main() {{}}\n"),
-                &format!(
-                    "{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) -> T {{\n{e}\n}}\nfn main() {{}}\n"
+                (
+                    "let_T",
+                    format!("fn probe(flag: Bool) -> {val_name}"),
+                    format!("let v: {val_name} = {e};\nreturn v;"),
+                    "fn probe<T: Copy>(flag: Bool) -> T".to_string(),
+                    format!("let v: T = {e};\nreturn v;"),
                 ),
-            );
-            check(
-                &format!("let_T/{val_name} E={e}"),
-                &format!(
-                    "{pre}fn probe(flag: Bool) -> {val_name} {{\nlet v: {val_name} = {e};\nreturn v;\n}}\nfn main() {{}}\n"
+                (
+                    "opt_some_tail",
+                    format!("fn probe(flag: Bool) -> Option<{val_name}>"),
+                    format!("Option::Some({e})"),
+                    "fn probe<T: Copy>(flag: Bool) -> Option<T>".to_string(),
+                    format!("Option::Some({e})"),
                 ),
-                &format!(
-                    "{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) -> T {{\nlet v: T = {e};\nreturn v;\n}}\nfn main() {{}}\n"
+                (
+                    "opt_some_let",
+                    "fn probe(flag: Bool)".to_string(),
+                    format!("let w: Option<{val_name}> = Option::Some({e});\nprint(1);"),
+                    "fn probe<T: Copy>(flag: Bool)".to_string(),
+                    format!("let w: Option<T> = Option::Some({e});\nprint(1);"),
                 ),
-            );
-            check(
-                &format!("call_T/{val_name} E={e}"),
-                &format!(
-                    "{pre}fn id_same(x: {val_name}) -> {val_name} {{ x }}\nfn probe(flag: Bool) -> {val_name} {{\nlet v = id_same({e});\nreturn v;\n}}\nfn main() {{}}\n"
+                (
+                    "block_in_T",
+                    format!("fn probe(flag: Bool) -> {val_name}"),
+                    format!("return {{ let k = 1; {e} }};"),
+                    "fn probe<T: Copy>(flag: Bool) -> T".to_string(),
+                    format!("return {{ let k = 1; {e} }};"),
                 ),
-                &format!(
-                    "{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) -> T {{\nlet v = id_t({e});\nreturn v;\n}}\nfn main() {{}}\n"
+                (
+                    "if_in_T",
+                    format!("fn probe(flag: Bool) -> {val_name}"),
+                    format!("return if flag {{ {e} }} else {{ {alt} }};"),
+                    "fn probe<T: Copy>(flag: Bool) -> T".to_string(),
+                    format!("return if flag {{ {e} }} else {{ {alt} }};"),
                 ),
-            );
-            check(
-                &format!("opt_some_tail/{val_name} E={e}"),
-                &format!(
-                    "{pre}fn probe(flag: Bool) -> Option<{val_name}> {{\nOption::Some({e})\n}}\nfn main() {{}}\n"
-                ),
-                &format!(
-                    "{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) -> Option<T> {{\nOption::Some({e})\n}}\nfn main() {{}}\n"
-                ),
-            );
-            check(
-                &format!("opt_some_let/{val_name} E={e}"),
-                &format!(
-                    "{pre}fn probe(flag: Bool) {{\nlet w: Option<{val_name}> = Option::Some({e});\n}}\nfn main() {{}}\n"
-                ),
-                &format!(
-                    "{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) {{\nlet w: Option<T> = Option::Some({e});\n}}\nfn main() {{}}\n"
-                ),
-            );
-            check(
-                &format!("block_in_T/{val_name} E={e}"),
-                &format!(
-                    "{pre}fn probe(flag: Bool) -> {val_name} {{\nreturn {{ let k = 1; {e} }};\n}}\nfn main() {{}}\n"
-                ),
-                &format!(
-                    "{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) -> T {{\nreturn {{ let k = 1; {e} }};\n}}\nfn main() {{}}\n"
-                ),
-            );
-            check(
-                &format!("if_in_T/{val_name} E={e}"),
-                &format!(
-                    "{pre}fn probe(flag: Bool) -> {val_name} {{\nreturn if flag {{ {e} }} else {{ {alt} }};\n}}\nfn main() {{}}\n"
-                ),
-                &format!(
-                    "{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) -> T {{\nreturn if flag {{ {e} }} else {{ {alt} }};\n}}\nfn main() {{}}\n"
-                ),
-            );
-            let opt_callee = if val_name == "Int" {
-                "take_oi"
+            ];
+            for (label, p_sig, p_body, g_sig, g_body) in shapes {
+                let p_src = format!("{pre}{p_sig} {{\n{p_body}\n}}\nfn main() {{}}\n");
+                let g_src = format!("{pre}{GEN_DECLS}{g_sig} {{\n{g_body}\n}}\nfn main() {{}}\n");
+                let rp = check_m2(&p_src);
+                let rg = check_m2(&g_src);
+                if rp.is_err() || rg.is_err() {
+                    failures.push(format!(
+                        "{label}/{val_name} E={e}\n  P: {}\n  G: {}",
+                        fmt_d(&rp),
+                        fmt_d(&rg)
+                    ));
+                }
+            }
+
+            let plain_callee = if val_name == "Int" {
+                "id_int"
             } else {
-                "take_ob"
+                "id_bool"
             };
-            check(
-                &format!("opt_arg_call/{val_name} E={e}"),
-                &format!("{pre}fn id_opt(x: Option<{val_name}>) -> Option<{val_name}> {{ x }}\nfn probe(flag: Bool) -> {val_name} {{\n{opt_callee}(0);\n0\n}}\nfn main() {{}}\n".replace("{opt_callee}(0);\n0", &format!("let w = id_opt(Option::Some({e}));\nlet z = 1;\nlet _ = z;\nreturn 1;"))),
-                &format!("{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) {{\nlet w = opt_t(Option::Some({e}));\n}}\nfn main() {{}}\n"),
+            let p_src = format!(
+                "{pre}fn id_int(x: Int) -> Int {{ x }}\nfn id_bool(x: Bool) -> Bool {{ x }}\nfn probe(flag: Bool) -> {val_name} {{\nlet v = {plain_callee}({e});\nreturn v;\n}}\nfn main() {{}}\n"
             );
-        }
-    }
-    for (val_name, vals) in [("Int", &int_exprs[..]), ("Bool", &bool_exprs[..])] {
-        let scalar = if val_name == "Int" { "0" } else { "false" };
-        for e in vals {
-            check(
-                &format!("opt_t_call_arg/{val_name} E={e}"),
-                &format!(
-                    "{pre}fn id_opt(x: Option<{val_name}>) -> Option<{val_name}> {{ x }}\nfn probe(flag: Bool) -> {val_name} {{\nlet w = id_opt(Option::Some({e}));\nreturn {scalar};\n}}\nfn main() {{}}\n"
-                ),
-                &format!(
-                    "{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) -> T {{\nlet w = opt_t(Option::Some({e}));\nreturn {e};\n}}\nfn main() {{}}\n"
-                ),
+            let g_src = format!(
+                "{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) -> T {{\nlet v = id_t({e});\nreturn v;\n}}\nfn main() {{}}\n"
             );
-            check(
-                &format!("opt_t_unit_call/{val_name} E={e}"),
-                &format!(
-                    "{pre}fn id_opt(x: Option<{val_name}>) -> Option<{val_name}> {{ x }}\nfn probe(flag: Bool) {{\nlet w = id_opt(Option::Some({e}));\n}}\nfn main() {{}}\n"
-                ),
-                &format!(
-                    "{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) {{\nlet w = opt_t(Option::Some({e}));\n}}\nfn main() {{}}\n"
-                ),
+            let rp = check_m2(&p_src);
+            let rg = check_m2(&g_src);
+            if rp.is_err() || rg.is_err() {
+                failures.push(format!(
+                    "call_T/{val_name} E={e}\n  P: {}\n  G: {}",
+                    fmt_d(&rp),
+                    fmt_d(&rg)
+                ));
+            }
+
+            let p_src = format!(
+                "{pre}fn id_opt(x: Option<{val_name}>) -> Option<{val_name}> {{ x }}\nfn probe(flag: Bool) {{\nlet w = id_opt(Option::Some({e}));\n}}\nfn main() {{}}\n"
             );
+            let g_src = format!(
+                "{pre}{GEN_DECLS}fn probe<T: Copy>(flag: Bool) {{\nlet w = opt_t(Option::Some({e}));\n}}\nfn main() {{}}\n"
+            );
+            let rp = check_m2(&p_src);
+            let rg = check_m2(&g_src);
+            if rp.is_err() || rg.is_err() {
+                failures.push(format!(
+                    "opt_t_unit/{val_name} E={e}\n  P: {}\n  G: {}",
+                    fmt_d(&rp),
+                    fmt_d(&rg)
+                ));
+            }
         }
     }
 
@@ -217,82 +199,67 @@ fn probe_a_legal_concrete_in_symbolic_positions_never_rejected() {
 
 #[test]
 fn probe_b_inner_concrete_errors_in_symbolic_positions() {
-    // Errors inside E that are 100% concrete and independent of T.
     let bad_exprs = [
-        "missing_var_xyz",       // E1001
-        "missing_fn_xyz(1)",     // E1002
-        "u(1)",                  // E1103 wrong arg count
-        "take_bool(1)",          // E1101 inner param mismatch
-        "1 + true",              // E1104
-        "1 == true",             // E1104
-        "gi(1)?",  // E1132 ? on Int (returns Int, enclosing T or Option<T> not Result)
-        "u().x",   // E1119 field on unit
-        "gu(1).x", // E1119 field on template unit call
-        "PointMissing(x: 1)", // E1002 unknown record
-        "if 1 { 1 } else { 2 }", // E1102 non-bool condition
-        "if flag { 1 }", // E1113 missing else (in value pos)
-        "Option::None", // E1021 untyped None (in T position)
+        "missing_var_xyz",
+        "missing_fn_xyz(1)",
+        "u(1)",
+        "take_bool(1)",
+        "1 + true",
+        "1 == true",
+        "gi(1)?",
+        "u().x",
+        "gu(1).x",
+        "PointMissing(x: 1)",
+        "if 1 { 1 } else { 2 }",
+        "if flag { 1 }",
+        "Option::None",
+        "gu(1)",
+        "(gu(1))",
+        "print(1)",
     ];
-    let pre = format!("{PRELUDE}fn opt_int_local() -> Option<Int> {{ Option::Some(3) }}\n");
-
     type Bk = (String, usize, Vec<String>);
     let mut buckets: Vec<Bk> = Vec::new();
     for e in bad_exprs {
         let cases = [
             (
                 "ret_T",
-                "-> T",
+                "fn probe(flag: Bool) -> Int",
                 format!("return {e};"),
-                "-> Int",
+                "fn probe<T: Copy>(flag: Bool) -> T",
                 format!("return {e};"),
             ),
-            ("tail_T", "-> T", e.to_string(), "-> Int", e.to_string()),
             (
-                "opt_ret_Some",
-                "Option<T>",
-                format!("Option::Some({e})"),
-                "Option<Int>",
-                format!("Option::Some({e})"),
+                "tail_T",
+                "fn probe(flag: Bool) -> Int",
+                e.to_string(),
+                "fn probe<T: Copy>(flag: Bool) -> T",
+                e.to_string(),
             ),
             (
-                "opt_ret_tail_Some",
-                "Option<T>",
-                format!("return Option::Some({e});"),
-                "Option<Int>",
-                format!("return Option::Some({e});"),
+                "opt_tail_Some",
+                "fn probe(flag: Bool) -> Option<Int>",
+                format!("Option::Some({e})"),
+                "fn probe<T: Copy>(flag: Bool) -> Option<T>",
+                format!("Option::Some({e})"),
             ),
             (
                 "opt_let_Some",
-                "unit",
-                format!("let a: Option<T> = Option::Some({e});\n    return;"),
-                "unit",
-                format!("let a: Option<Int> = Option::Some({e});\n    return;"),
+                "fn probe(flag: Bool)",
+                format!("let a: Option<Int> = Option::Some({e});"),
+                "fn probe<T: Copy>(flag: Bool)",
+                format!("let a: Option<T> = Option::Some({e});"),
+            ),
+            (
+                "call_T_arg",
+                "fn probe(flag: Bool)",
+                format!("let a = id_t({e});\nprint(1);"),
+                "fn probe<T: Copy>(flag: Bool)",
+                format!("let a = id_t({e});\nprint(1);"),
             ),
         ];
-        for (label, g_rt, gb, p_rt, pb) in cases {
-            let g_sig = match g_rt {
-                "unit" => "fn probe<T: Copy>(flag: Bool)".to_string(),
-                r => format!("fn probe<T: Copy>(flag: Bool) -> {r}"),
-            };
-            let p_sig = match p_rt {
-                "unit" => "fn probe(flag: Bool)".to_string(),
-                "Int" => "fn probe(flag: Bool) -> Int".to_string(),
-                r if r.starts_with("->") => format!("fn probe(flag: Bool) {r}"),
-                r => format!("fn probe(flag: Bool) -> {r}"),
-            };
-            let _ = p_sig;
-            let p_full_sig = match p_rt {
-                "unit" => "fn probe(flag: Bool)".to_string(),
-                "Int" => "fn probe(flag: Bool) -> Int".to_string(),
-                r if r.starts_with("->") => format!("fn probe(flag: Bool) {r}"),
-                r => format!("fn probe(flag: Bool) -> {r}"),
-            };
-            let psrc = format!(
-                "{pre}fn id_t_plain(x: Int) -> Int {{ x }}\n{p_full_sig} {{\n{pb}\n}}\nfn main() {{}}\n"
-            );
-            let _ = psrc;
-            let psrc = format!("{pre}{p_full_sig} {{\n{pb}\n}}\nfn main() {{}}\n");
-            let gsrc = format!("{pre}{GEN_DECLS}{g_sig} {{\n{gb}\n}}\nfn main() {{}}\n");
+        for (label, p_sig, pb, g_sig, gb) in cases {
+            let psrc = format!("{PRELUDE}{GEN_DECLS}{p_sig} {{\n{pb}\n}}\nfn main() {{}}\n");
+            let gsrc = format!("{PRELUDE}{GEN_DECLS}{g_sig} {{\n{gb}\n}}\nfn main() {{}}\n");
             let rp = check_m2(&psrc);
             let rg = check_m2(&gsrc);
             let key = match (&rp, &rg) {
@@ -305,7 +272,7 @@ fn probe_b_inner_concrete_errors_in_symbolic_positions() {
                         && x.location.column == y.location.column
                     {
                         if x.message == y.message && x.help == y.help {
-                            continue; // exact match
+                            continue;
                         }
                         format!("{label}: SAME_CODE_POS_{}_DIFF_TEXT", x.code)
                     } else {
@@ -321,11 +288,7 @@ fn probe_b_inner_concrete_errors_in_symbolic_positions() {
                     }
                 }
             };
-            let entry = format!(
-                "{label} E = {e}\n  P: {}\n  G: {}",
-                fmt_d(&psrc, &rp),
-                fmt_d(&gsrc, &rg)
-            );
+            let entry = format!("{label} E = {e}\n  P: {}\n  G: {}", fmt_d(&rp), fmt_d(&rg));
             if let Some(b) = buckets.iter_mut().find(|(k, _, _)| *k == key) {
                 b.1 += 1;
                 if b.2.len() < 3 {
