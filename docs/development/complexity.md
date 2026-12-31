@@ -107,23 +107,43 @@ The 3 functions, longest first:
 ## Complexity ratchet (CI gate)
 
 The `repo-checks` job runs `python3 scripts/measure_complexity.py --check`
-against `scripts/complexity-ratchet.json`:
+against `scripts/complexity-ratchet.json` and unit-tests the script with
+`python3 scripts/test_measure_complexity.py`:
 
 - `large_files` records the current line count of every file at or above
   `file_line_threshold` (2000). Those files may only shrink; a file not in
-  the map that reaches the threshold fails CI. When a file is split below
-  its cap, lower its entry (or remove it once below the threshold) in the
-  same pull request so the cap ratchets downward.
+  the map that reaches the threshold fails CI.
 - `allowed_long_functions` maps each function permitted to be at or over
   `FUNCTION_LINE_THRESHOLD` (100) lines to its current length cap; those
-  functions may only shrink. Adding a long function, including a `#[test]`
-  function outside `compiler/src/tests.rs` or `tests/` directories, fails
-  CI; extract helpers instead.
+  functions may only shrink. Adding a long function fails CI; extract helpers
+  instead.
+- `file_caps` records per-file line caps for existing large modules below the
+  hard 2000-line limit (`file_cap_min_lines`, currently 1200 lines). Files in
+  `file_caps` may shrink or be removed (lowering their entry or deleting it in
+  the same pull request) but may not grow past their recorded cap without
+  splitting the module.
 
-## Current status
+Both `large_files` and `allowed_long_functions` are currently `{}`:
+every scanned file is below 2,000 lines and every function below 100 lines.
 
-After the module splits (PRs #561, #563, #564, #565, #566 and this slice),
-`large_files` and `allowed_long_functions` are both `{}`. Every file scanned
-by `measure_complexity.py` is below 2,000 lines and every function in it is
-below 100 lines. The CI ratchet still runs against this zero-tolerance
-baseline, so a new 2,000-line file or 100-line function fails `repo-checks`.
+## Incremental complexity monitoring
+
+Absolute caps alone do not show how much a pull request shifts code mass. On
+every `pull_request` build, `repo-checks` also runs:
+
+```text
+python3 scripts/measure_complexity.py --base "$BASE_SHA" --summary-file "$GITHUB_STEP_SUMMARY"
+```
+
+`--base <ref>` reads the baseline revision's `compiler/src` blobs directly
+from git objects (`git ls-tree` / `git show`), without touching the working
+tree, and computes `diff_reports(current, base)` using the exact same file and
+function rules as the hard ratchet (skipping `tests.rs` and `tests/`
+directories). It appends a summary table (source lines, file count, function
+count, changed/added/removed file counts and the 20 largest per-file line
+changes) to `GITHUB_STEP_SUMMARY` (or standard output when `--summary-file`
+is omitted), and prints non-blocking GitHub Actions `::warning::` annotations
+for files whose line count grew by more than `--warn-growth-lines` (default
+100 lines). Splitting a large file into new modules moves line counts without
+creating warnings as long as individual file deltas stay moderate, while
+concentrated growth is surfaced directly on the pull request checks page.
