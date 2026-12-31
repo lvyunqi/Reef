@@ -280,8 +280,19 @@ impl<'a> Specializer<'a> {
             .as_ref()
             .map(|p| p.name.as_str())
             .unwrap_or("");
-        let mut inf = TemplateCallInference::default();
+        let scan = UnknownScan::new(self.records, self.functions, &self.templates);
         for (arg, param) in args.iter().zip(&tmpl.params) {
+            // An undefined variable in an argument cannot supply a type for
+            // `T` inference: report `E1001` (never `E1138` cannot-infer) with
+            // the argument's position context (or free context for `T`).
+            if let Some((uname, uloc)) = scan.find(arg, env) {
+                let pctx = self.expected_pos_context(param.ty, tp, false);
+                let undef_ctx = match pctx {
+                    Context::SymbolicParam(_) => Context::Value,
+                    other => other,
+                };
+                return Err(undefined_variable(&uloc, &uname, undef_ctx));
+            }
             if !type_mentions_param(param.ty, tname) {
                 self.check_non_param_type(param.ty, arg, env, return_ty, tp)?;
                 continue;

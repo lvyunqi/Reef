@@ -201,9 +201,16 @@ impl<'a> UnknownScan<'a> {
                 scrutinee, arms, ..
             } => self.find(scrutinee, env).or_else(|| {
                 arms.iter().find_map(|arm| {
-                    let binding =
-                        arm_pattern_binding(&arm.pattern, None, self.records, self.functions);
-                    let arm_env = env_with_arm_binding(env, binding);
+                    let arm_env = env.pushed();
+                    if let PatternKind::Case {
+                        binding: Some((bname, _)),
+                        ..
+                    } = &arm.pattern.kind
+                    {
+                        // Type is irrelevant to name resolution: record the
+                        // binding with `None` type rather than `Type::Int`.
+                        arm_env.insert_last(bname.clone(), BindingInfo::typed(None, false));
+                    }
                     self.find_block(&arm.body, &arm_env)
                 })
             }),
