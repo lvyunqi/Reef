@@ -16,9 +16,9 @@ mod unit;
 pub(super) use branch::{
     assign_to_immutable, assign_to_parameter_with_local, bare_return_in_value_function,
     bare_return_with_label, block_unit_value, branch_type_mismatch, branch_unit_value,
-    discarded_print_value, discarded_unit_value, discarded_value, loop_control_outside_loop,
-    missing_if_value, non_bool_condition, type_mismatch, type_mismatch_in_main,
-    type_mismatch_in_main_return,
+    discarded_print_value, discarded_unit_value, discarded_value, discarded_value_with_return_hint,
+    loop_control_outside_loop, missing_if_value, non_bool_condition, type_mismatch,
+    type_mismatch_in_main, type_mismatch_in_main_return,
 };
 pub(super) use print::{
     print_argument_type, print_where_value, print_where_value_in, string_outside_print,

@@ -12,7 +12,7 @@ use super::*;
 struct Walk<'a> {
     name: &'a str,
     uses: NameUses,
-    return_type: HType,
+    return_type: Option<HType>,
     tail_position: Position,
     scope: VisibleScope,
     /// Other visible bindings currently holding the tracked binding's
@@ -314,9 +314,9 @@ impl Walk<'_> {
                 Position::Bool | Position::Condition => self.uses.bool_read = true,
                 Position::Int => self.uses.int_read = true,
                 Position::Return => match self.return_type {
-                    HType::Bool => self.uses.bool_read = true,
-                    HType::Int => self.uses.int_read = true,
-                    HType::Unit | HType::Record(_) | HType::Variant(_) => {}
+                    Some(HType::Bool) => self.uses.bool_read = true,
+                    Some(HType::Int) => self.uses.int_read = true,
+                    Some(HType::Unit | HType::Record(_) | HType::Variant(_)) | None => {}
                 },
                 Position::Free => {}
             },
@@ -573,7 +573,7 @@ pub(super) fn name_use_in(
     block: &ast::Block,
     name: &str,
     binding_init: &ast::Expr,
-    return_type: HType,
+    return_type: Option<HType>,
     tail_is_return: bool,
     scope: &VisibleScope,
     lookup: UseLookup<'_>,

@@ -13,7 +13,9 @@ mod callable;
 mod value;
 
 pub(super) use arguments::wrong_argument_count;
-pub(super) use callable::{unknown_callee, variable_called_as_function};
+pub(super) use callable::{
+    unknown_callee, variable_called_as_function, variable_called_as_function_symbolic,
+};
 pub(super) use value::{function_as_assignment_target, function_used_as_value};
 
 /// The help for an undefined name inside an operator whose own result cannot

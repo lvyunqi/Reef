@@ -56,6 +56,9 @@ pub(in crate::sema::check) struct BridgeContext<'a> {
     pub(in crate::sema::check) records: &'a RecordTable,
     pub(in crate::sema::check) function: &'a ast::Function,
     pub(in crate::sema::check) return_type: HType,
+    /// True when `return_type` is an `HType::Int` placeholder standing in for a
+    /// `T`-dependent template return type.
+    pub(in crate::sema::check) symbolic_return_type: bool,
     /// Precomputed summary of `function.body` (owned by the template pass).
     pub(in crate::sema::check) body_summary: BodySummary,
 }
@@ -113,6 +116,7 @@ impl<'a> PlainBridge<'a> {
             uses: Vec::new(),
             loop_depth: loop_depth as u32,
             return_type: ctx.return_type,
+            symbolic_return_type: ctx.symbolic_return_type,
             is_main: false,
             context: Context::Value,
             parenthesised: false,

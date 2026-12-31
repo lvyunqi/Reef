@@ -357,6 +357,10 @@ pub(in crate::sema::check) struct Checker<'a> {
     uses: Vec<hir::BindingUse>,
     loop_depth: u32,
     return_type: HType,
+    /// True only inside `PlainBridge` when `return_type` is a placeholder `Int`
+    /// standing in for a generic template's `T`-dependent return type. Help
+    /// generators must not treat that placeholder as the real return type.
+    symbolic_return_type: bool,
     /// Whether this is the entry function. `main` cannot declare a return
     /// type, so a tail type mismatch needs a different help sentence.
     is_main: bool,
@@ -441,6 +445,7 @@ fn check_function<'a>(
         uses: declaration_uses,
         loop_depth: 0,
         return_type,
+        symbolic_return_type: false,
         is_main: function.name == "main",
         context: Context::Value,
         parenthesised: false,

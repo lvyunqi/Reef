@@ -504,7 +504,7 @@ impl MainWalk<'_> {
             block,
             name,
             init,
-            self.function_return.unwrap_or(HType::Unit),
+            self.function_return,
             self.tail_consumed,
             &self.scope,
             UseLookup {

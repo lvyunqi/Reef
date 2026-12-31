@@ -95,15 +95,28 @@ pub(in crate::sema::check) fn discarded_value(
     found: HType,
     return_type: HType,
 ) -> Diagnostic {
+    discarded_value_with_return_hint(location, found, Some(return_type))
+}
+
+/// `discarded_value` when the enclosing return type is either a concrete
+/// `HType` (`Some`) or symbolic (`None`, e.g. template return type `T` where a
+/// concrete value is not known to satisfy `T`). When `None`, the help never
+/// suggests `return it` from a concrete type.
+pub(in crate::sema::check) fn discarded_value_with_return_hint(
+    location: Location,
+    found: HType,
+    return_type: Option<HType>,
+) -> Diagnostic {
+    let can_return = return_type == Some(found);
     // A record value cannot be passed to `print` (E1108), so its help never
     // offers printing it.
     let help = if matches!(found, HType::Record(_) | HType::Variant(_)) {
-        if return_type == found {
+        if can_return {
             "bind the value with `let`, discard it with `discard expr;`, return it (removing the function's tail if that return would leave the tail unreachable), or remove the statement or tail expression."
         } else {
             "bind the value with `let`, discard it with `discard expr;`, or remove the statement or tail expression."
         }
-    } else if return_type == found {
+    } else if can_return {
         "bind the value with `let`, print it with `print(...)`, discard it with `discard expr;`, return it (removing the function's tail if that return would leave the tail unreachable), or remove the statement or tail expression."
     } else {
         "bind the value with `let`, print it with `print(...)`, discard it with `discard expr;`, or remove the statement or tail expression."
