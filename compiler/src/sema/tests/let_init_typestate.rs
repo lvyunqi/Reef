@@ -101,7 +101,7 @@ fn annotated_let_diverging_init_keeps_declared_type() {
         (
             "Option<T>",
             "{ return Option::Some(x); }",
-            "print(f(true));",
+            "discard f(true);",
         ),
     ] {
         let src = format!(
