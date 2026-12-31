@@ -9680,7 +9680,10 @@ fn parse_res(b: Bool) -> Result<Int, ParseError> {
             }
         }
     }
-    println!("PROBE_COUNTS code={code_diffs} help={help_diffs} repair={repair_diffs}");
-    println!("HELP_SAMPLES\n{}", help_samples.join("\n"));
-    println!("REPAIR_SAMPLES\n{}", repair_samples.join("\n"));
+    assert!(
+        code_diffs + help_diffs + repair_diffs == 0,
+        "PROBE_COUNTS code={code_diffs} help={help_diffs} repair={repair_diffs}\nHELP_SAMPLES\n{}\nREPAIR_SAMPLES\n{}",
+        help_samples.join("\n"),
+        repair_samples.join("\n")
+    );
 }
