@@ -81,5 +81,5 @@ mod tests_diverging_operand_parity;
 mod tests_case_payload_parity;
 
 #[cfg(test)]
-#[path = "tests/value_fit_probe.rs"]
-mod tests_value_fit_probe;
+#[path = "tests/value_fit_parity.rs"]
+mod tests_value_fit_parity;

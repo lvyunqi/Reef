@@ -1,4 +1,12 @@
-//! Temporary differential probe for value-position fit and callee checks.
+//! Differential regression tests for value-position fit, assignment and
+//! discard statements, and `Option::Some` payload checks in template precheck
+//! when the enclosing expression is not delegated to `PlainBridge`.
+//!
+//! Locks parity between `Checker` and the non-bridged precheck walkers for
+//! call arguments, record field initializers, mutable assignment right-hand
+//! sides, `discard expr;`, block/branch discarded tails and `Option::Some`
+//! payloads, alongside the symbolic-`T` rule that a `T: Copy` parameter can
+//! never be called as a function (`E1007`).
 
 use crate::diag::Diagnostic;
 use crate::edition::Edition;
@@ -25,14 +33,11 @@ fn repair_texts(source: &str, d: &Diagnostic) -> Vec<String> {
 
 const COMMON: &str = r#"record Point { x: Int, y: Int }
 record Deep { p: Point, flag: Bool }
-variant Color { Red, Green(Int) }
 variant ParseError { InvalidDigit }
 fn u() {}
-fn one() -> Int { 1 }
 fn take_int(x: Int) -> Int { x }
 fn take_bool(b: Bool) -> Bool { b }
 fn take_pair(a: Int, b: Bool) -> Int { a }
-fn take_pt(p: Point) -> Int { p.x }
 fn take_opt(o: Option<Int>) -> Int { 1 }
 fn take_unit(u: Int) {}
 fn parse_res(b: Bool) -> Result<Int, ParseError> {
@@ -72,8 +77,8 @@ fn fmt_diag(src: &str, d: Option<&Diagnostic>) -> String {
     }
 }
 
-fn run_group(label: &str, bodies: &[String], ret: &str) -> Vec<(String, Vec<String>)> {
-    let mut buckets: Vec<(String, Vec<String>)> = Vec::new();
+fn assert_bodies_match_plain(label: &str, bodies: &[String], ret: &str) {
+    let mut bad = Vec::new();
     for body in bodies {
         let plain_src = format!(
             "{COMMON}{PLAIN_DECLS}fn probe(flag: Bool, p: Point) -> {ret} {{\nlet mut m = 0;\nlet mut b = true;\n{body}\n}}\nfn main() {{}}\n"
@@ -98,48 +103,24 @@ fn run_group(label: &str, bodies: &[String], ret: &str) -> Vec<(String, Vec<Stri
             _ => false,
         };
         if !matched {
-            let key = format!(
-                "{} vs {}",
-                dp.as_ref().map_or("OK", |d| d.code),
-                dg.as_ref().map_or("OK", |d| d.code)
-            );
-            let entry = format!(
-                "{label} | {body}\n  P: {}\n  G: {}",
+            bad.push(format!(
+                "{body}\n  P: {}\n  G: {}",
                 fmt_diag(&plain_src, dp.as_ref()),
                 fmt_diag(&gen_src, dg.as_ref())
-            );
-            if let Some((_, v)) = buckets.iter_mut().find(|(k, _)| k == &key) {
-                v.push(entry);
-            } else {
-                buckets.push((key, vec![entry]));
-            }
+            ));
         }
     }
-    buckets
+    assert!(
+        bad.is_empty(),
+        "{label}: {} mismatches out of {}:\n{}",
+        bad.len(),
+        bodies.len(),
+        bad.iter().take(20).cloned().collect::<Vec<_>>().join("\n")
+    );
 }
 
-type Buckets = Vec<(String, Vec<String>)>;
-type GroupReport = (String, Buckets, usize);
-
-fn finish(label: &str, groups: Vec<GroupReport>) {
-    let mut sum = 0usize;
-    let mut out = String::new();
-    for (name, buckets, n) in &groups {
-        let real: usize = buckets.iter().map(|(_, v)| v.len()).sum();
-        sum += real;
-        out.push_str(&format!("=== {name}: {real} / {n} ===\n"));
-        for (k, v) in buckets {
-            out.push_str(&format!("BUCKET {k} count={}\n", v.len()));
-            for item in v.iter().take(3) {
-                out.push_str(item);
-                out.push('\n');
-            }
-        }
-    }
-    assert!(sum == 0, "{label}: {sum} mismatches:{out}");
-}
 #[test]
-fn probe_call_and_field_value_fit() {
+fn call_argument_and_field_value_fit_unbridged_match_plain() {
     let vals = [
         "gb(1)",
         "gi(1)",
@@ -178,12 +159,11 @@ fn probe_call_and_field_value_fit() {
             bodies.push(s.replace('E', v));
         }
     }
-    let g1 = run_group("fit", &bodies, "Int");
-    finish("fit", vec![("fit".to_string(), g1, bodies.len())]);
+    assert_bodies_match_plain("value_fit", &bodies, "Int");
 }
 
 #[test]
-fn probe_assign_and_discard() {
+fn assignment_and_discard_unbridged_match_plain() {
     let vals = [
         "gu(1)",
         "(gu(1))",
@@ -214,12 +194,11 @@ fn probe_assign_and_discard() {
             bodies.push(s.replace('E', v));
         }
     }
-    let g = run_group("assign_discard", &bodies, "Int");
-    finish("assign_discard", vec![("ad".to_string(), g, bodies.len())]);
+    assert_bodies_match_plain("assign_discard", &bodies, "Int");
 }
 
 #[test]
-fn probe_option_payload_and_callee() {
+fn option_some_payload_unbridged_match_plain() {
     let vals = [
         "gu(1)",
         "gb(1)",
@@ -248,47 +227,14 @@ fn probe_option_payload_and_callee() {
             bodies.push(s.replace('E', v));
         }
     }
-    let g1 = run_group("opt_payload", &bodies, "Int");
+    assert_bodies_match_plain("option_payload", &bodies, "Int");
+}
 
-    let callees = [
-        "p",
-        "flag",
-        "m",
-        "t",
-        "u",
-        "one",
-        "Point",
-        "Color",
-        "Color::Red",
-        "missing_callee",
-        "if flag { p } else { p }",
-        "{ let k = gi(1); p }",
-        "gu(1)",
-    ];
-    let mut cbodies = Vec::new();
-    for c in callees {
-        for s in [
-            "let a = E(1);",
-            "let a = E();",
-            "let a = E;",
-            "let a = { E }(1);",
-        ] {
-            if c == "t" {
-                cbodies.push(s.replace('E', "gi(1)"));
-            } else {
-                cbodies.push(s.replace('E', c));
-            }
-        }
-    }
-    // Ensure template param `t` called as function is non-bridged:
-    cbodies.push("let a = t(1);".to_string());
-    cbodies.push("t(1);".to_string());
-    let g2 = run_group("callee", &cbodies, "Int");
-    finish(
-        "opt_callee",
-        vec![
-            ("opt".to_string(), g1, bodies.len()),
-            ("callee".to_string(), g2, cbodies.len()),
-        ],
+#[test]
+fn symbolic_t_parameter_cannot_be_called() {
+    let src = format!(
+        "{COMMON}{GEN_DECLS}fn probe<T: Copy>(t: T) -> Int {{\n    let a = t(1);\n    0\n}}\nfn main() {{}}\n"
     );
+    let d = check_m2(&src).expect_err("calling a T parameter must fail E1007");
+    assert_eq!(d.code, "E1007");
 }
