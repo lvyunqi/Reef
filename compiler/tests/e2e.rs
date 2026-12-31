@@ -4694,7 +4694,7 @@ fn m2_cross_feature_generic_templates_match_concrete_aot() {
         "    print(compose_int(wrap_int(wrap_int(3)), 11, 13));\n",
         "    let inner_none: Option<Int> = Option::None;\n",
         "    print(compose(Option::Some(inner_none), 11, 13));\n",
-        "    print(compose_int(wrap_int(inner_none), 11, 13));\n",
+        "    print(compose_int(Option::Some(inner_none), 11, 13));\n",
         "    print(compose(Option::None, 11, 13));\n",
         "    print(compose_int(Option::None, 11, 13));\n",
         "    let a = choose(Pair(left: 2, right: 3), Pair(left: 4, right: 5), true);\n",
