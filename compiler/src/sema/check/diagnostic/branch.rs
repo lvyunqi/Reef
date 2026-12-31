@@ -90,14 +90,6 @@ pub(in crate::sema::check) fn non_bool_condition(
 /// function's tail when that return would leave the tail unreachable under
 /// the same M2 rule. Under M2 the help also names the explicit `discard`
 /// statement (`discard expr;`), which consumes the value on purpose.
-pub(in crate::sema::check) fn discarded_value(
-    location: Location,
-    found: HType,
-    return_type: HType,
-) -> Diagnostic {
-    discarded_value_with_return_hint(location, found, Some(return_type))
-}
-
 /// `discarded_value` when the enclosing return type is either a concrete
 /// `HType` (`Some`) or symbolic (`None`, e.g. template return type `T` where a
 /// concrete value is not known to satisfy `T`). When `None`, the help never

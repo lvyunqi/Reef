@@ -29,12 +29,12 @@ mod diagnostic;
 use diagnostic::{
     assign_to_immutable, assign_to_parameter_with_local, bare_return_in_value_function,
     block_unit_value, branch_type_mismatch, branch_unit_value, discarded_print_value,
-    discarded_unit_value, discarded_value, is_parenthesised, loop_control_outside_loop,
-    missing_if_value, missing_value_at_name, non_bool_condition, operand_article,
-    print_argument_type, print_where_value, print_where_value_in, string_outside_print,
-    type_article, type_mismatch, type_mismatch_in_main, type_mismatch_in_main_return,
-    type_mismatch_in_unit_return, unit_in_unit_return, unit_return_where_value,
-    unit_where_value_for_init, unit_where_value_parenthesised,
+    discarded_unit_value, discarded_value_with_return_hint, is_parenthesised,
+    loop_control_outside_loop, missing_if_value, missing_value_at_name, non_bool_condition,
+    operand_article, print_argument_type, print_where_value, print_where_value_in,
+    string_outside_print, type_article, type_mismatch, type_mismatch_in_main,
+    type_mismatch_in_main_return, type_mismatch_in_unit_return, unit_in_unit_return,
+    unit_return_where_value, unit_where_value_for_init, unit_where_value_parenthesised,
 };
 
 mod name_diagnostic;
