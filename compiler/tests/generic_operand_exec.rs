@@ -64,7 +64,9 @@ fn assert_matches_manual(tag: &str, generic_src: &str, manual_src: &str, expecte
 #[test]
 fn generic_value_block_operands_and_discard_execute_natively() {
     require_linux!();
-    let generic_src = r###"record Point { x: Int, y: Int }
+    assert_matches_manual(
+        "blk_sel",
+        r###"record Point { x: Int, y: Int }
 variant Tag { Alpha(Int), Beta, Gamma }
 fn touch<T: Copy>(v: T) { discard v; }
 fn touch_i(v: Int) { discard v; }
@@ -81,25 +83,25 @@ fn show_t(v: Tag) {
         Tag::Gamma => { print(200); },
     }
 }
-fn select_g<T: Copy>(a: T, b: T, mode: Int, flag: Bool) -> T {
-        touch(a);
-        let base = {
-            let c = a;
-            { c }
-        };
-        if (mode > 0) && (1 + 2 < 5) && flag {
-            { base }
-        } else {
-            if mode < 0 { return b; }
-            match tag_of(mode) {
-                Tag::Alpha(_) => { { b } },
-                Tag::Beta => base,
-                Tag::Gamma => { let z = b; z },
-            }
-        }
-}
 fn tag_of(n: Int) -> Tag {
     if n == 5 { Tag::Beta } else { if n == 6 { Tag::Gamma } else { Tag::Alpha(n) } }
+}
+fn select_g<T: Copy>(a: T, b: T, mode: Int, flag: Bool) -> T {
+    touch(a);
+    let base = {
+        let c = a;
+        { c }
+    };
+    if (mode > 0) && (1 + 2 < 5) && flag {
+        { base }
+    } else {
+        if mode < 0 { return b; }
+        match tag_of(mode) {
+            Tag::Alpha(_) => { { b } },
+            Tag::Beta => { base },
+            Tag::Gamma => { let z = b; z },
+        }
+    }
 }
 fn main() {
     show_i(select_g(3, 9, 1, true));
@@ -114,8 +116,8 @@ fn main() {
     show_t(select_g(Tag::Alpha(7), Tag::Gamma, -3, true));
     show_t(select_g(Tag::Alpha(7), Tag::Gamma, 3, true));
 }
-"###;
-    let manual_src = r###"record Point { x: Int, y: Int }
+"###,
+        r###"record Point { x: Int, y: Int }
 variant Tag { Alpha(Int), Beta, Gamma }
 fn touch_i(v: Int) { discard v; }
 fn touch_b(v: Bool) { discard v; }
@@ -131,76 +133,76 @@ fn show_t(v: Tag) {
         Tag::Gamma => { print(200); },
     }
 }
-fn select_i(a: Int, b: Int, mode: Int, flag: Bool) -> Int {
-        touch(a);
-        let base = {
-            let c = a;
-            { c }
-        };
-        if (mode > 0) && (1 + 2 < 5) && flag {
-            { base }
-        } else {
-            if mode < 0 { return b; }
-            match tag_of(mode) {
-                Tag::Alpha(_) => { { b } },
-                Tag::Beta => base,
-                Tag::Gamma => { let z = b; z },
-            }
-        }
-}
-fn select_b(a: Bool, b: Bool, mode: Int, flag: Bool) -> Bool {
-        touch(a);
-        let base = {
-            let c = a;
-            { c }
-        };
-        if (mode > 0) && (1 + 2 < 5) && flag {
-            { base }
-        } else {
-            if mode < 0 { return b; }
-            match tag_of(mode) {
-                Tag::Alpha(_) => { { b } },
-                Tag::Beta => base,
-                Tag::Gamma => { let z = b; z },
-            }
-        }
-}
-fn select_p(a: Point, b: Point, mode: Int, flag: Bool) -> Point {
-        touch(a);
-        let base = {
-            let c = a;
-            { c }
-        };
-        if (mode > 0) && (1 + 2 < 5) && flag {
-            { base }
-        } else {
-            if mode < 0 { return b; }
-            match tag_of(mode) {
-                Tag::Alpha(_) => { { b } },
-                Tag::Beta => base,
-                Tag::Gamma => { let z = b; z },
-            }
-        }
-}
-fn select_t(a: Tag, b: Tag, mode: Int, flag: Bool) -> Tag {
-        touch(a);
-        let base = {
-            let c = a;
-            { c }
-        };
-        if (mode > 0) && (1 + 2 < 5) && flag {
-            { base }
-        } else {
-            if mode < 0 { return b; }
-            match tag_of(mode) {
-                Tag::Alpha(_) => { { b } },
-                Tag::Beta => base,
-                Tag::Gamma => { let z = b; z },
-            }
-        }
-}
 fn tag_of(n: Int) -> Tag {
     if n == 5 { Tag::Beta } else { if n == 6 { Tag::Gamma } else { Tag::Alpha(n) } }
+}
+fn select_i(a: Int, b: Int, mode: Int, flag: Bool) -> Int {
+    touch(a);
+    let base = {
+        let c = a;
+        { c }
+    };
+    if (mode > 0) && (1 + 2 < 5) && flag {
+        { base }
+    } else {
+        if mode < 0 { return b; }
+        match tag_of(mode) {
+            Tag::Alpha(_) => { { b } },
+            Tag::Beta => { base },
+            Tag::Gamma => { let z = b; z },
+        }
+    }
+}
+fn select_b(a: Bool, b: Bool, mode: Int, flag: Bool) -> Bool {
+    touch(a);
+    let base = {
+        let c = a;
+        { c }
+    };
+    if (mode > 0) && (1 + 2 < 5) && flag {
+        { base }
+    } else {
+        if mode < 0 { return b; }
+        match tag_of(mode) {
+            Tag::Alpha(_) => { { b } },
+            Tag::Beta => { base },
+            Tag::Gamma => { let z = b; z },
+        }
+    }
+}
+fn select_p(a: Point, b: Point, mode: Int, flag: Bool) -> Point {
+    touch(a);
+    let base = {
+        let c = a;
+        { c }
+    };
+    if (mode > 0) && (1 + 2 < 5) && flag {
+        { base }
+    } else {
+        if mode < 0 { return b; }
+        match tag_of(mode) {
+            Tag::Alpha(_) => { { b } },
+            Tag::Beta => { base },
+            Tag::Gamma => { let z = b; z },
+        }
+    }
+}
+fn select_t(a: Tag, b: Tag, mode: Int, flag: Bool) -> Tag {
+    touch(a);
+    let base = {
+        let c = a;
+        { c }
+    };
+    if (mode > 0) && (1 + 2 < 5) && flag {
+        { base }
+    } else {
+        if mode < 0 { return b; }
+        match tag_of(mode) {
+            Tag::Alpha(_) => { { b } },
+            Tag::Beta => { base },
+            Tag::Gamma => { let z = b; z },
+        }
+    }
 }
 fn main() {
     show_i(select_i(3, 9, 1, true));
@@ -215,11 +217,7 @@ fn main() {
     show_t(select_t(Tag::Alpha(7), Tag::Gamma, -3, true));
     show_t(select_t(Tag::Alpha(7), Tag::Gamma, 3, true));
 }
-"###;
-    assert_matches_manual(
-        "blk_sel",
-        generic_src,
-        manual_src,
+"###,
         r###"3
 3
 9
@@ -246,8 +244,18 @@ fn generic_result_forwarding_and_question_in_blocks_executes_natively() {
 fn fetch(ok: Bool, v: Int) -> Result<Int, AppErr> {
     if ok { Result::Ok(v) } else { Result::Err(AppErr::Bad) }
 }
-fn render(r: Result<Int, AppErr>) {
-    match r {
+fn flow_g<T: Copy>(fa: Bool, fb: Bool, pick: Bool, early: Bool, s: T) -> Result<Int, AppErr> {
+    discard s;
+    let a = fetch(fa, 11)?;
+    let b = { fetch(fb, a + 2)? };
+    if pick {
+        if a + b > 20 { Result::Ok(a * 3 + b) } else { Result::Err(AppErr::Range(a + b)) }
+    } else {
+        { if early { return Result::Err(AppErr::Range(77)); } Result::Ok(b - a) }
+    }
+}
+fn main() {
+    match flow_g(true, true, true, false, 0) {
         Result::Ok(v) => { print(v); },
         Result::Err(e) => {
             match e {
@@ -256,32 +264,79 @@ fn render(r: Result<Int, AppErr>) {
             }
         }
     }
-}
-fn flow_g<T: Copy>(fa: Bool, fb: Bool, pick: Bool, early: Bool, s: T) -> Result<Int, AppErr> {
-        discard s;
-        let a = fetch(fa, 11)?;
-        let b = { fetch(fb, a + 2)? };
-        if pick {
-            if a + b > 20 { Result::Ok(a * 3 + b) } else { Result::Err(AppErr::Range(a + b)) }
-        } else {
-            { if early { return Result::Err(AppErr::Range(77)); } Result::Ok(b - a) }
+    match flow_g(true, true, true, false, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                AppErr::Bad => { print(-1); },
+                AppErr::Range(n) => { print(n); },
+            }
         }
-}
-fn main() {
-    render(flow_g(true, true, true, false, 0));
-    render(flow_g(true, true, true, false, true));
-    render(flow_g(false, true, true, false, 3));
-    render(flow_g(true, false, false, false, 5));
-    render(flow_g(true, true, false, true, true));
-    render(flow_g(true, true, false, false, 7));
+    }
+    match flow_g(false, true, true, false, 3) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                AppErr::Bad => { print(-1); },
+                AppErr::Range(n) => { print(n); },
+            }
+        }
+    }
+    match flow_g(true, false, false, false, 5) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                AppErr::Bad => { print(-1); },
+                AppErr::Range(n) => { print(n); },
+            }
+        }
+    }
+    match flow_g(true, true, false, true, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                AppErr::Bad => { print(-1); },
+                AppErr::Range(n) => { print(n); },
+            }
+        }
+    }
+    match flow_g(true, true, false, false, 7) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                AppErr::Bad => { print(-1); },
+                AppErr::Range(n) => { print(n); },
+            }
+        }
+    }
 }
 "###,
         r###"variant AppErr { Bad, Range(Int) }
 fn fetch(ok: Bool, v: Int) -> Result<Int, AppErr> {
     if ok { Result::Ok(v) } else { Result::Err(AppErr::Bad) }
 }
-fn render(r: Result<Int, AppErr>) {
-    match r {
+fn flow_i(fa: Bool, fb: Bool, pick: Bool, early: Bool, s: Int) -> Result<Int, AppErr> {
+    discard s;
+    let a = fetch(fa, 11)?;
+    let b = { fetch(fb, a + 2)? };
+    if pick {
+        if a + b > 20 { Result::Ok(a * 3 + b) } else { Result::Err(AppErr::Range(a + b)) }
+    } else {
+        { if early { return Result::Err(AppErr::Range(77)); } Result::Ok(b - a) }
+    }
+}
+fn flow_b(fa: Bool, fb: Bool, pick: Bool, early: Bool, s: Bool) -> Result<Int, AppErr> {
+    discard s;
+    let a = fetch(fa, 11)?;
+    let b = { fetch(fb, a + 2)? };
+    if pick {
+        if a + b > 20 { Result::Ok(a * 3 + b) } else { Result::Err(AppErr::Range(a + b)) }
+    } else {
+        { if early { return Result::Err(AppErr::Range(77)); } Result::Ok(b - a) }
+    }
+}
+fn main() {
+    match flow_i(true, true, true, false, 0) {
         Result::Ok(v) => { print(v); },
         Result::Err(e) => {
             match e {
@@ -290,34 +345,51 @@ fn render(r: Result<Int, AppErr>) {
             }
         }
     }
-}
-fn flow_i(fa: Bool, fb: Bool, pick: Bool, early: Bool, s: Int) -> Result<Int, AppErr> {
-        discard s;
-        let a = fetch(fa, 11)?;
-        let b = { fetch(fb, a + 2)? };
-        if pick {
-            if a + b > 20 { Result::Ok(a * 3 + b) } else { Result::Err(AppErr::Range(a + b)) }
-        } else {
-            { if early { return Result::Err(AppErr::Range(77)); } Result::Ok(b - a) }
+    match flow_b(true, true, true, false, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                AppErr::Bad => { print(-1); },
+                AppErr::Range(n) => { print(n); },
+            }
         }
-}
-fn flow_b(fa: Bool, fb: Bool, pick: Bool, early: Bool, s: Bool) -> Result<Int, AppErr> {
-        discard s;
-        let a = fetch(fa, 11)?;
-        let b = { fetch(fb, a + 2)? };
-        if pick {
-            if a + b > 20 { Result::Ok(a * 3 + b) } else { Result::Err(AppErr::Range(a + b)) }
-        } else {
-            { if early { return Result::Err(AppErr::Range(77)); } Result::Ok(b - a) }
+    }
+    match flow_i(false, true, true, false, 3) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                AppErr::Bad => { print(-1); },
+                AppErr::Range(n) => { print(n); },
+            }
         }
-}
-fn main() {
-    render(flow_i(true, true, true, false, 0));
-    render(flow_b(true, true, true, false, true));
-    render(flow_i(false, true, true, false, 3));
-    render(flow_i(true, false, false, false, 5));
-    render(flow_b(true, true, false, true, true));
-    render(flow_i(true, true, false, false, 7));
+    }
+    match flow_i(true, false, false, false, 5) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                AppErr::Bad => { print(-1); },
+                AppErr::Range(n) => { print(n); },
+            }
+        }
+    }
+    match flow_b(true, true, false, true, true) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                AppErr::Bad => { print(-1); },
+                AppErr::Range(n) => { print(n); },
+            }
+        }
+    }
+    match flow_i(true, true, false, false, 7) {
+        Result::Ok(v) => { print(v); },
+        Result::Err(e) => {
+            match e {
+                AppErr::Bad => { print(-1); },
+                AppErr::Range(n) => { print(n); },
+            }
+        }
+    }
 }
 "###,
         r###"46
