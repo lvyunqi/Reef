@@ -302,7 +302,19 @@ impl<'a> Specializer<'a> {
             if let Some((uname, uloc)) = find_unknown_var(arg, env, self.records, self.functions) {
                 return Err(undefined_variable(&uloc, &uname, Context::Value));
             }
-            let Some(aty) = self.expr_type(arg, env, return_ty, tp) else {
+            // Explicitly separate inference-contributing states from
+            // context-dependent ones: `Never` (never-completing argument)
+            // takes its type from the other `T` positions (or fails
+            // `cannot_infer` if none fix `T`), and `Pending` (`Option::None`)
+            // never determines `T` alone. Neither is ever coerced to `Int`.
+            let aty_opt = match self.expr_state(arg, env, return_ty, tp) {
+                super::type_state::TypeState::Concrete(t)
+                | super::type_state::TypeState::Symbolic(t) => Some(t),
+                super::type_state::TypeState::Never
+                | super::type_state::TypeState::Pending
+                | super::type_state::TypeState::Unit => None,
+            };
+            let Some(aty) = aty_opt else {
                 continue;
             };
             if !tp.is_empty() && type_mentions_param(aty, tp) {
@@ -324,7 +336,11 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
-        let Some(aty) = self.expr_type(arg, env, return_ty, tp) else {
+        // Never-completing (`Never`), unit (`Unit`) and context-pending
+        // (`Pending`) arguments carry no concrete non-`T` value type here;
+        // their inner concrete errors and unit rules run in position checks
+        // and after instantiation. Never substitute `Int` for them.
+        let Some(aty) = self.expr_state(arg, env, return_ty, tp).ast_type() else {
             return Ok(());
         };
         if !tp.is_empty() && type_mentions_param(aty, tp) {

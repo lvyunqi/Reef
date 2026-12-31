@@ -353,6 +353,20 @@ pub(in crate::sema::check) fn bare_return_in_value_function(
     return_type: HType,
     body: BodySummary,
 ) -> Diagnostic {
+    bare_return_with_label(
+        location,
+        return_type.name(),
+        sample_value(return_type),
+        body,
+    )
+}
+
+pub(in crate::sema::check) fn bare_return_with_label(
+    location: &Location,
+    return_type_name: &str,
+    return_sample: &str,
+    body: BodySummary,
+) -> Diagnostic {
     // Removing the return type is a local edit only when no reachable tail,
     // other value return or recursive use would break in a unit function.
     // The caller's summary already gathered every fact in one walk.
@@ -366,29 +380,23 @@ pub(in crate::sema::check) fn bare_return_in_value_function(
             // closing brace without a value, so the tail step is named too.
             format!(
                 "return a value of type `{}`, as in `return {};`, and add a tail value of type `{}` before the closing brace on the completing path.",
-                return_type.name(),
-                sample_value(return_type),
-                return_type.name()
+                return_type_name, return_sample, return_type_name
             )
         } else {
             format!(
                 "return a value of type `{}`, as in `return {};`.",
-                return_type.name(),
-                sample_value(return_type)
+                return_type_name, return_sample
             )
         }
     } else if recursive && completes {
         format!(
             "return a value of type `{}`, as in `return {};`, add a tail value of type `{}` before the closing brace on the completing path, and keep the return type because the recursive call in this function needs it.",
-            return_type.name(),
-            sample_value(return_type),
-            return_type.name()
+            return_type_name, return_sample, return_type_name
         )
     } else if recursive {
         format!(
             "return a value of type `{}`, as in `return {};`; the recursive call in this function needs that result type.",
-            return_type.name(),
-            sample_value(return_type)
+            return_type_name, return_sample
         )
     } else if completes {
         "return a value on every completing path, or remove the return type so the function returns nothing and write `return;` without a value."
@@ -402,7 +410,7 @@ pub(in crate::sema::check) fn bare_return_in_value_function(
         *location,
         format!(
             "`return` without a value in a function returning `{}`",
-            return_type.name()
+            return_type_name
         ),
         "a function that declares a return type must return a value of that type.",
         help,

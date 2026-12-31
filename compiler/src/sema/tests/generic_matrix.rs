@@ -1,0 +1,619 @@
+//! Three-suite generic precheck test matrix (review section 5.2) and
+//! never-argument differential tests (review P2-03 / section 6):
+//!
+//! 1. Legal definitions MUST pass at definition time, even when uncalled.
+//! 2. Illegal definitions MUST fail at definition time (uncalled too) with
+//!    the expected diagnostic code and exact source location (line + column).
+//! 3. Instantiation consistency: every accepted template must pass ordinary
+//!    checking of every supported `Copy` monomorphization.
+//!
+//! Never-completing arguments are cross-checked against an equivalent
+//! non-generic function with a concrete parameter type so generic precheck
+//! and ordinary argument rules agree on never vs unit vs value arguments.
+
+use crate::diag::{Diagnostic, codes};
+use crate::edition::Edition;
+use crate::lexer::lex_with_edition;
+use crate::parser::parse_with_edition;
+
+fn check_m2(source: &str) -> Result<(), Diagnostic> {
+    let tokens = lex_with_edition(source, Edition::M2)?;
+    let program = parse_with_edition(&tokens, Edition::M2)?;
+    super::check::check_with_edition(&program, Edition::M2).map(|_| ())
+}
+
+fn ok_m2(source: &str) {
+    if let Err(d) = check_m2(source) {
+        panic!(
+            "expected M2 program to check, got {} at L{}:{}: {} | help={}\nsource:\n{}",
+            d.code, d.location.line, d.location.column, d.message, d.help, source
+        );
+    }
+}
+
+fn err_m2(source: &str) -> Diagnostic {
+    check_m2(source).expect_err("expected M2 program to be rejected")
+}
+
+/// Asserts `code` at exact `(line, column)` where `column` is the 1-based
+/// position of `needle` on 1-based line `line`.
+fn assert_err_at_token(source: &str, code: &str, line: u64, needle: &str) -> Diagnostic {
+    let d = err_m2(source);
+    assert_eq!(
+        d.code, code,
+        "expected {code}, got {} at L{}:{} ({})\nsource:\n{source}",
+        d.code, d.location.line, d.location.column, d.message
+    );
+    let line_text = source
+        .lines()
+        .nth((line - 1) as usize)
+        .unwrap_or_else(|| panic!("source has fewer than {line} lines:\n{source}"));
+    let col = line_text
+        .find(needle)
+        .unwrap_or_else(|| panic!("line {line} has no {needle:?}: {line_text:?}"))
+        as u64
+        + 1;
+    assert_eq!(
+        (d.location.line, d.location.column),
+        (line, col),
+        "expected L{line}:{col} (token {needle:?}), got L{}:{}: {}\nsource:\n{source}",
+        d.location.line,
+        d.location.column,
+        d.message
+    );
+    d
+}
+
+// ---------------------------------------------------------------------------
+// Suite 1: Legal definitions (must pass at definition time, called or uncalled)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn suite_legal_definitions_pass_even_when_uncalled() {
+    struct LegalCase {
+        prelude: &'static str,
+        tmpl: &'static str,
+        call: &'static str,
+    }
+
+    let cases = [
+        // P1-01: symbolic `T` through nested blocks, if and match in `-> T`.
+        LegalCase {
+            prelude: "",
+            tmpl: "fn f<T: Copy>(t: T) -> T { { t } }",
+            call: "discard f(1); discard f(true);",
+        },
+        LegalCase {
+            prelude: "",
+            tmpl: "fn f<T: Copy>(t: T, b: Bool) -> T { if b { { t } } else { if !b { t } else { t } } }",
+            call: "discard f(1, true); discard f(true, false);",
+        },
+        LegalCase {
+            prelude: "",
+            tmpl: "fn f<T: Copy>(t: T, o: Option<T>) -> T { match o { Option::Some(v) => { v }, Option::None => { { t } } } }",
+            call: "discard f(1, Option::Some(2)); discard f(true, Option::None);",
+        },
+        LegalCase {
+            prelude: "",
+            tmpl: "fn f<T: Copy>(t: T, b: Bool) -> T { if b { return t; } { t } }",
+            call: "discard f(1, true); discard f(true, false);",
+        },
+        // Diverging branch alongside completing symbolic branch: branch value
+        // type is `T` (from the completing branch), not Never and not Int.
+        LegalCase {
+            prelude: "",
+            tmpl: "fn f<T: Copy>(t: T, b: Bool) -> T { if b { { return t; } } else { { t } } }",
+            call: "discard f(1, true); discard f(true, false);",
+        },
+        // P1-02: inner generic calls with concrete non-Int arguments in symbolic positions.
+        LegalCase {
+            prelude: "fn id<U: Copy>(v: U) -> U { v }\n",
+            tmpl: "fn f<T: Copy>(t: T) -> Bool { id(true) }",
+            call: "discard f(1);",
+        },
+        LegalCase {
+            prelude: "record Point { x: Int, y: Int }\nfn id<U: Copy>(v: U) -> U { v }\n",
+            tmpl: "fn f<T: Copy>(t: T, p: Point) -> Point { id(p) }",
+            call: "let p = f(1, Point(x: 1, y: 2)); print(p.x);",
+        },
+        LegalCase {
+            prelude: "variant Color { Red, Green }\nfn id<U: Copy>(v: U) -> U { v }\n",
+            tmpl: "fn f<T: Copy>(t: T) -> Color { id(Color::Red) }",
+            call: "discard f(1);",
+        },
+        // P2-01: concrete locals and operators inside symbolic return templates.
+        LegalCase {
+            prelude: "",
+            tmpl: "fn f<T: Copy>(t: T) -> Int { { let a = 1; a + 2 } }",
+            call: "print(f(1)); print(f(true));",
+        },
+        // P2-02: Option::None and nested Option::None from target type.
+        LegalCase {
+            prelude: "",
+            tmpl: "fn f<T: Copy>(x: Option<T>) -> Option<T> { let mut y = x; y = Option::None; y }",
+            call: "discard f(Option::Some(1)); discard f(Option::Some(true));",
+        },
+        LegalCase {
+            prelude: "",
+            tmpl: "fn f<T: Copy>(x: Option<Option<T>>) -> Option<Option<T>> { let mut y: Option<Option<T>> = x; y = Option::None; y = Option::Some(Option::None); y }",
+            call: "discard f(Option::Some(Option::Some(1)));",
+        },
+        LegalCase {
+            prelude: "",
+            tmpl: "fn f<T: Copy>(x: T) -> Option<Option<T>> { let y: Option<Option<T>> = Option::Some(Option::None); y }",
+            call: "discard f(1); discard f(true);",
+        },
+        // Regression for `find_unknown_var`: a block argument passed to a
+        // generic call is scanned by `find_unknown_var_in_block`, which records
+        // unannotated `let a = t;` with `ty: None` in its temporary env. `a` IS
+        // bound and must never be reported as undefined `E1001`.
+        LegalCase {
+            prelude: "fn first<U: Copy>(x: U, y: U) -> U { x }\n",
+            tmpl: "fn f<T: Copy>(t: T) -> T { first({ let a = t; a }, t) }",
+            call: "print(f(3)); print(f(true));",
+        },
+        // Diverging condition stops statement reachability (P1-03).
+        LegalCase {
+            prelude: "",
+            tmpl: "fn f<T: Copy>(t: T) -> Int { let x = if ({ loop {} }) { 1 } else { 2 }; }",
+            call: "",
+        },
+        // Never-argument in symbolic template whose type comes from another arg.
+        LegalCase {
+            prelude: "fn first<U: Copy>(x: U, y: U) -> U { x }\n",
+            tmpl: "fn f<T: Copy>(t: T) -> T { first(t, { loop {} }) }",
+            call: "discard f(1); discard f(true);",
+        },
+    ];
+
+    for case in &cases {
+        // Definition alone, uncalled: must pass with fn main() {}.
+        let uncalled = format!("{}{}\nfn main() {{}}\n", case.prelude, case.tmpl);
+        ok_m2(&uncalled);
+        // With monomorphizing calls.
+        if !case.call.is_empty() {
+            let called = format!(
+                "{}{}\nfn main() {{\n    {}\n}}\n",
+                case.prelude, case.tmpl, case.call
+            );
+            ok_m2(&called);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Suite 2: Illegal definitions (fail at definition time with code + location)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn suite_illegal_definitions_fail_with_exact_code_and_location_when_uncalled() {
+    struct BadCase {
+        prelude: &'static str,
+        src: &'static str,
+        code: &'static str,
+        line: u64,
+        needle: &'static str,
+    }
+
+    let cases = [
+        // P1-01: returning `T` where concrete `Int` is declared (direct, nested block, if).
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) -> Int {\n    val\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 2,
+            needle: "val",
+        },
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) -> Int {\n    { val }\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 2,
+            needle: "val",
+        },
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T, flag: Bool) -> Int {\n    if flag { val } else { 0 }\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 2,
+            needle: "val",
+        },
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T, o: Option<T>) -> Int {\n    match o { Option::Some(v) => { val }, Option::None => { val } }\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 2,
+            needle: "val",
+        },
+        // Reverse direction: returning concrete `Int` from `-> T` (uncalled!).
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) -> T {\n    0\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 2,
+            needle: "0",
+        },
+        // `return val;` inside a template returning concrete `Int`.
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) -> Int {\n    return val;\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 2,
+            needle: "val",
+        },
+        // Annotated `let` of type `T` initialized with concrete `Int` literal.
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) {\n    let item: T = 1;\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 2,
+            needle: "item",
+        },
+        // P2-01: parameter shadowing and same-block duplicate let in uncalled generics.
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) {\n    let val = 1;\n}\nfn main() {}",
+            code: codes::E1009,
+            line: 2,
+            needle: "val",
+        },
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) {\n    {\n        let val = 1;\n    }\n}\nfn main() {}",
+            code: codes::E1009,
+            line: 3,
+            needle: "val",
+        },
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) {\n    let item: T = val;\n    let item = 2;\n}\nfn main() {}",
+            code: codes::E1009,
+            line: 3,
+            needle: "item",
+        },
+        // Concrete operator on `T` reports E1137 at the operator token `+`.
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) -> Int {\n    val + 1\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 2,
+            needle: "+",
+        },
+        // `T` used as `if` condition reports E1137 at the condition expression.
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) {\n    if val {\n        print(1);\n    }\n}\nfn main() {}",
+            code: codes::E1137,
+            line: 2,
+            needle: "val",
+        },
+        // Concrete non-generic inner function called with wrong concrete type.
+        BadCase {
+            prelude: "fn take_int(n: Int) -> Int { n }\n",
+            src: "fn bad<T: Copy>(val: T) -> Int {\n    take_int(true)\n}\nfn main() {}",
+            code: codes::E1101,
+            line: 3,
+            needle: "true",
+        },
+        // Undefined variable inside a template.
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) -> Int {\n    missing_name + 1\n}\nfn main() {}",
+            code: codes::E1001,
+            line: 2,
+            needle: "missing_name",
+        },
+        // Bare `return;` in a template returning `T` (E1107 at `return`).
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) -> T {\n    return;\n}\nfn main() {}",
+            code: codes::E1107,
+            line: 2,
+            needle: "return",
+        },
+        // `-> T` completing without any tail value (E1107 at function name).
+        BadCase {
+            prelude: "",
+            src: "fn bad<T: Copy>(val: T) -> T {\n    let x = 1;\n}\nfn main() {}",
+            code: codes::E1107,
+            line: 1,
+            needle: "bad",
+        },
+    ];
+
+    for case in &cases {
+        let full = format!("{}{}", case.prelude, case.src);
+        let d = assert_err_at_token(&full, case.code, case.line, case.needle);
+        if case.code == codes::E1107 {
+            assert!(
+                !d.message.contains("`Int`") && !d.help.contains("`Int`"),
+                "E1107 in `-> T` must not name placeholder Int: message={} help={}",
+                d.message,
+                d.help
+            );
+        }
+    }
+
+    // Help/reason text for `-> T` names `T` explicitly, not `Int` or `()`.
+    let d_ret = err_m2(
+        "fn bad<T: Copy>(val: T, b: Bool) -> T {\n    if b { return; }\n    val\n}\nfn main() {}",
+    );
+    assert_eq!(d_ret.code, codes::E1107);
+    assert!(d_ret.message.contains("`T`"), "{}", d_ret.message);
+    assert!(d_ret.help.contains("`T`"), "{}", d_ret.help);
+
+    let d_miss = err_m2("fn bad<T: Copy>(val: T) -> T {\n    let x = 1;\n}\nfn main() {}");
+    assert!(d_miss.reason.contains("`T`"), "{}", d_miss.reason);
+    assert!(d_miss.help.contains("`T`"), "{}", d_miss.help);
+
+    // Same definition instantiated must fail with the SAME code (never
+    // silently pass under `T = Int`).
+    let instantiated = "fn bad<T: Copy>(val: T) -> Int { { val } }\nfn main() { print(bad(1)); }";
+    let d_inst = err_m2(instantiated);
+    assert_eq!(d_inst.code, codes::E1137, "{d_inst:?}");
+
+    let inst_concrete_in_t = "fn bad<T: Copy>(val: T) -> T { 0 }\nfn main() { print(bad(1)); }";
+    assert_eq!(err_m2(inst_concrete_in_t).code, codes::E1137);
+}
+
+// ---------------------------------------------------------------------------
+// Suite 3: Instantiation consistency across supported `Copy` substitutions
+// ---------------------------------------------------------------------------
+
+#[test]
+fn suite_instantiation_consistency_across_copy_types() {
+    let prelude = concat!(
+        "record Point { x: Int, y: Int }\n",
+        "variant Color { Red, Green }\n",
+        "variant Tag { Mark(Int) }\n",
+    );
+
+    // Each template is (source, function name, arity, call argument transform).
+    struct TmplSpec {
+        src: &'static str,
+        name: &'static str,
+        arity: usize,
+        returns_option_of_t: bool,
+    }
+
+    let templates = [
+        TmplSpec {
+            src: "fn id<T: Copy>(t: T) -> T { { t } }\n",
+            name: "id",
+            arity: 1,
+            returns_option_of_t: false,
+        },
+        TmplSpec {
+            src: "fn id<T: Copy>(t: T) -> T { if true { t } else { t } }\n",
+            name: "id",
+            arity: 1,
+            returns_option_of_t: false,
+        },
+        TmplSpec {
+            src: "fn id<T: Copy>(t: T) -> T { match Option::Some(t) { Option::Some(v) => { v }, Option::None => { t } } }\n",
+            name: "id",
+            arity: 1,
+            returns_option_of_t: false,
+        },
+        TmplSpec {
+            src: "fn id<T: Copy>(t: T) -> T { id2(id2(t)) }\nfn id2<U: Copy>(v: U) -> U { v }\n",
+            name: "id",
+            arity: 1,
+            returns_option_of_t: false,
+        },
+        TmplSpec {
+            src: "fn keep<T: Copy>(t: T) -> Option<T> { let mut y: Option<T> = Option::None; y = Option::Some(t); y = Option::None; y = Option::Some(t); y }\n",
+            name: "keep",
+            arity: 1,
+            returns_option_of_t: true,
+        },
+        TmplSpec {
+            src: "fn keep2<T: Copy>(t: T) -> Option<Option<T>> { let mut y: Option<Option<T>> = Option::None; y = Option::Some(Option::None); y = Option::Some(Option::Some(t)); y }\n",
+            name: "keep2",
+            arity: 1,
+            returns_option_of_t: true,
+        },
+        TmplSpec {
+            src: "fn first_of<T: Copy>(a: T, b: T) -> T { if true { a } else { b } }\n",
+            name: "first_of",
+            arity: 2,
+            returns_option_of_t: false,
+        },
+        TmplSpec {
+            src: "fn via_block<T: Copy>(t: T) -> T { let x: T = { let y: T = t; y }; x }\n",
+            name: "via_block",
+            arity: 1,
+            returns_option_of_t: false,
+        },
+    ];
+
+    let substitutions = [
+        ("7", "8"),
+        ("true", "false"),
+        ("Point(x: 1, y: 2)", "Point(x: 3, y: 4)"),
+        ("Color::Red", "Color::Green"),
+        ("Tag::Mark(5)", "Tag::Mark(6)"),
+        ("Option::Some(9)", "Option::Some(10)"),
+        ("Option::Some(true)", "Option::Some(false)"),
+        (
+            "Option::Some(Point(x: 0, y: 0))",
+            "Option::Some(Point(x: 2, y: 2))",
+        ),
+    ];
+
+    for tmpl in &templates {
+        // Definition must be legal on its own (uncalled).
+        ok_m2(&format!("{prelude}{}fn main() {{}}\n", tmpl.src));
+
+        for &(a1, a2) in &substitutions {
+            let arg1 = if tmpl.name == "keep2" {
+                format!("Option::Some({a1})")
+            } else {
+                a1.to_string()
+            };
+            let arg2 = if tmpl.name == "keep2" {
+                format!("Option::Some({a2})")
+            } else {
+                a2.to_string()
+            };
+
+            let call_args = if tmpl.arity == 2 {
+                format!("{arg1}, {arg2}")
+            } else {
+                arg1.clone()
+            };
+            let src = format!(
+                "{prelude}{}fn main() {{\n    discard {}({call_args});\n}}\n",
+                tmpl.src, tmpl.name
+            );
+            ok_m2(&src);
+
+            // Nested call inside an outer generic template passing symbolic `T`.
+            let outer = if tmpl.name == "keep2" {
+                format!(
+                    "fn outer<T: Copy>(u: T) -> Option<Option<T>> {{ {}(u) }}\n",
+                    tmpl.name
+                )
+            } else if tmpl.returns_option_of_t {
+                format!(
+                    "fn outer<T: Copy>(u: T) -> Option<T> {{ {}(u) }}\n",
+                    tmpl.name
+                )
+            } else if tmpl.arity == 2 {
+                format!("fn outer<T: Copy>(u: T) -> T {{ {}(u, u) }}\n", tmpl.name)
+            } else {
+                format!("fn outer<T: Copy>(u: T) -> T {{ {}(u) }}\n", tmpl.name)
+            };
+            // Only outer T = Int needs arg1's inner type (keep2 wraps a1 in Option).
+            let outer_src = format!(
+                "{prelude}{}{outer}fn main() {{\n    discard outer({arg1});\n}}\n",
+                tmpl.src
+            );
+            ok_m2(&outer_src);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Never-argument differential tests (plain vs generic function arguments)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn never_argument_differential_plain_vs_generic_and_unit_controls() {
+    let prelude = concat!(
+        "fn first<T: Copy>(a: T, b: T) -> T { a }\n",
+        "fn plain_first_int(a: Int, b: Int) -> Int { a }\n",
+        "fn plain_first_bool(a: Bool, b: Bool) -> Bool { a }\n",
+        "fn unit_fn() {}\n",
+    );
+
+    // Arguments that never complete normally (`TypeState::Never`): accepted by
+    // BOTH plain concrete functions and generic `T` positions once `T` is
+    // fixed elsewhere. Each uses `loop {}` (not `return`) so it is independent
+    // of the enclosing function's return type.
+    let never_args = [
+        "{ loop {} }",
+        "({ loop {} })",
+        "{ { loop {} } }",
+        "{ let x = 1; loop {} }",
+        "if true { loop {} } else { loop {} }",
+    ];
+
+    for nargs in never_args {
+        for pos in 0..2 {
+            let (pa, pb) = if pos == 0 { (nargs, "5") } else { ("5", nargs) };
+            let plain_int = format!(
+                "{prelude}fn f() -> Int {{ plain_first_int({pa}, {pb}) }}\nfn main() {{ discard f(); }}\n"
+            );
+            ok_m2(&plain_int);
+
+            let (ba, bb) = if pos == 0 {
+                (nargs, "true")
+            } else {
+                ("true", nargs)
+            };
+            let plain_bool = format!(
+                "{prelude}fn f() -> Bool {{ plain_first_bool({ba}, {bb}) }}\nfn main() {{ discard f(); }}\n"
+            );
+            ok_m2(&plain_bool);
+
+            let g_int = format!(
+                "{prelude}fn f() -> Int {{ first({pa}, {pb}) }}\nfn main() {{ discard f(); }}\n"
+            );
+            ok_m2(&g_int);
+
+            let g_bool = format!(
+                "{prelude}fn f() -> Bool {{ first({ba}, {bb}) }}\nfn main() {{ discard f(); }}\n"
+            );
+            ok_m2(&g_bool);
+        }
+
+        // Inside a generic template with `T` symbolic: passing a never-block to
+        // `T` while `t` fixes `T` must pass for every `Copy` instantiation.
+        let in_tmpl = format!(
+            "{prelude}fn wrap<T: Copy>(t: T) -> T {{ first(t, {nargs}) }}\nfn main() {{ discard wrap(1); discard wrap(true); }}\n"
+        );
+        ok_m2(&in_tmpl);
+
+        // Never block inside an `if` position: diverging `if` argument takes
+        // the context type in both plain and generic calls.
+        let div_if = format!(
+            "{prelude}fn f() -> Int {{ first(if true {{ {nargs} }} else {{ 6 }}, 5) }}\nfn main() {{ discard f(); }}\n"
+        );
+        ok_m2(&div_if);
+    }
+
+    // Negative control 1: two Never arguments give NO concrete `T` to infer.
+    // Never must NOT masquerade as `Int` to invent a substitution.
+    let two_never = concat!(
+        "fn first<T: Copy>(a: T, b: T) -> T { a }\n",
+        "fn f() -> Int { first({ loop {} }, { loop {} }) }\n",
+        "fn main() { discard f(); }\n",
+    );
+    assert_eq!(err_m2(two_never).code, codes::E1138);
+
+    // Negative control 2: plain unit blocks and unit calls are Unit, NOT Never:
+    // rejected by plain Int functions (E1105) AND by generic `T` positions
+    // (`E1137` `Copy` bound rejects unit).
+    let unit_args = ["{ unit_fn(); }", "unit_fn()", "{}"];
+    for uarg in unit_args {
+        let plain =
+            format!("{prelude}fn f() -> Int {{ plain_first_int(1, {uarg}) }}\nfn main() {{}}\n");
+        let dp = err_m2(&plain);
+        assert_eq!(
+            dp.code,
+            codes::E1105,
+            "plain unit argument {uarg} must be E1105, got {dp:?}"
+        );
+
+        let generic = format!("{prelude}fn f() -> Int {{ first(1, {uarg}) }}\nfn main() {{}}\n");
+        assert_eq!(err_m2(&generic).code, codes::E1137, "uarg={uarg}");
+    }
+
+    // `?` propagation in a template returning `T` or `Option<U>` reports E1133
+    // (non-Result enclosing function) at `?`, with the real written type name.
+    let prop_prelude = concat!(
+        "variant ErrT { Bad }\n",
+        "fn get() -> Result<Int, ErrT> { Result::Ok(1) }\n",
+    );
+    let bad_q_plain = format!("{prop_prelude}fn plain_f() -> Bool {{ get()? }}\nfn main() {{}}\n");
+    let bad_q_gen =
+        format!("{prop_prelude}fn gen_f<T: Copy>(t: T) -> T {{ get()? }}\nfn main() {{}}\n");
+    let dp = err_m2(&bad_q_plain);
+    let dg = err_m2(&bad_q_gen);
+    assert_eq!(dp.code, codes::E1133);
+    assert_eq!(dg.code, codes::E1133);
+    let plain_col = "fn plain_f() -> Bool { get()? }".find('?').unwrap() as u64 + 1;
+    let gen_col = "fn gen_f<T: Copy>(t: T) -> T { get()? }".find('?').unwrap() as u64 + 1;
+    assert_eq!((dp.location.line, dp.location.column), (3, plain_col));
+    assert_eq!((dg.location.line, dg.location.column), (3, gen_col));
+    assert!(dg.message.contains("`T`"), "{}", dg.message);
+    assert!(!dg.message.contains("`()`"), "{}", dg.message);
+
+    let bad_q_opt = format!(
+        "{prop_prelude}fn gen_u<U: Copy>(u: U) -> Option<U> {{ get()? }}\nfn main() {{}}\n"
+    );
+    let d_opt = err_m2(&bad_q_opt);
+    assert_eq!(d_opt.code, codes::E1133);
+    assert!(d_opt.message.contains("`Option<U>`"), "{}", d_opt.message);
+}

@@ -48,11 +48,21 @@ pub(super) fn question_non_result(location: &Location, found: HType) -> Diagnost
 /// E1133: postfix `?` in `main` or a function whose return type is not
 /// `Result`.
 pub(super) fn question_in_non_result_fn(location: &Location, return_type: HType) -> Diagnostic {
-    let where_text = if return_type == HType::Unit {
-        "a function returning `()`".to_string()
+    let label = if return_type == HType::Unit {
+        "()"
     } else {
-        format!("a function returning `{ret}`", ret = return_type.name())
+        return_type.name()
     };
+    question_in_non_result_fn_with_label(location, label)
+}
+
+/// E1133 for a written return-type label that is not an `HType` yet (such as
+/// the symbolic parameter `T` or `Option<T>` in a generic template).
+pub(super) fn question_in_non_result_fn_with_label(
+    location: &Location,
+    return_type_label: &str,
+) -> Diagnostic {
+    let where_text = format!("a function returning `{return_type_label}`");
     Diagnostic::new(
         codes::E1133,
         *location,

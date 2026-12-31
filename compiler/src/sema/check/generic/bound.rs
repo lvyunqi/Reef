@@ -424,17 +424,13 @@ impl<'a> Specializer<'a> {
             return Err(d);
         }
         if type_mentions_param(target, tp) && !self.mentions(value, env, return_ty, tp) {
-            // `Option::None` (or `Option::Some` of a context-dependent value)
-            // whose inner type is not independently known takes its element
-            // type from the target `Option<...>`; never substitute `Int` for an
-            // unknown type here. Shape rules already ran in `check_expr_bound`,
-            // and every monomorphized instance re-checks the assignment.
-            if matches!(target, Type::Option(..))
-                && self.expr_type(value, env, return_ty, tp).is_none()
-            {
-                return Ok(());
-            }
-            let Some(vt) = self.expr_type(value, env, return_ty, tp) else {
+            // Route by explicit type state rather than substituting `Int`:
+            // `Never` takes the target type (like `Checker::expected` on a
+            // diverging block), `Pending` (`Option::None`) takes the target
+            // `Option<...>` element type (and is checked at instantiation),
+            // and `Unit` has already been rejected above by `unit_in_value_pos`.
+            let vstate = self.expr_state(value, env, return_ty, tp);
+            let Some(vt) = vstate.ast_type() else {
                 return Ok(());
             };
             return Err(bound_concrete_mismatch(name_loc, target, &vt.display()));
