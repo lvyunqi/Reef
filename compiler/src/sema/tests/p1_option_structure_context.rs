@@ -40,7 +40,6 @@ fn p1_01_nested_option_some_none_branch_against_t_is_rejected_uncalled() {
         "if b { let y = 1; Option::Some(Option::None) } else { x }",
         "match o { Option::Some(v) => { Option::Some(Option::None) }, Option::None => { x } }",
         "match o { Option::Some(v) => { x }, Option::None => { Option::Some(Option::None) } }",
-        "if b { Option::Some(Option::Some(Option::None)) } else { x }",
     ];
     for body in bodies {
         let wrappers = [
@@ -88,27 +87,65 @@ fn p1_01_other_concrete_branch_against_nested_option_shape_is_rejected() {
 }
 
 #[test]
+fn p1_01_triple_nested_option_shape_against_t_is_rejected() {
+    for body in [
+        "if b { Option::Some(Option::Some(Option::None)) } else { x }",
+        "if b { x } else { Option::Some(Option::Some(Option::None)) }",
+    ] {
+        let src = format!(
+            "{PRE}fn f<T: Copy>(x: T, b: Bool) -> Option<Option<Option<T>>> {{ {body} }}\nfn main() {{}}\n"
+        );
+        let d = err_m2(&src);
+        assert_eq!(d.code, codes::E1137, "body={body}, src={src}: {d:?}");
+    }
+}
+
+#[test]
 fn p1_01_legal_nested_option_branches_still_pass_for_all_instantiations() {
+    let calls_3 = "fn main() {\n    discard f(1, true, Option::Some(Option::Some(2)));\n    discard f(true, false, Option::None);\n    discard f(Point(x: 1, y: 2), true, Option::Some(Option::None));\n}\n";
+    let calls_2 = "fn main() {\n    discard f(1, true);\n    discard f(true, false);\n    discard f(Point(x: 1, y: 2), true);\n}\n";
+    let calls_1 = "fn main() {\n    discard f(1);\n    discard f(true);\n    discard f(Point(x: 1, y: 2));\n}\n";
     let cases = [
-        "fn f<T: Copy>(x: T, b: Bool, oo: Option<Option<T>>) -> Option<Option<T>> { if b { Option::Some(Option::None) } else { oo } }",
-        "fn f<T: Copy>(x: T, b: Bool, oo: Option<Option<T>>) -> Option<Option<T>> { if b { oo } else { Option::Some(Option::None) } }",
-        "fn f<T: Copy>(x: T, b: Bool) -> Option<Option<T>> { if b { Option::Some(Option::Some(x)) } else { Option::Some(Option::None) } }",
-        "fn f<T: Copy>(x: T, b: Bool) -> Option<Option<T>> { if b { Option::Some(Option::None) } else { Option::Some(Option::Some(x)) } }",
-        "fn f<T: Copy>(x: T, b: Bool, oo: Option<Option<T>>) -> Option<Option<T>> { if b { Option::None } else { oo } }",
-        "fn f<T: Copy>(x: T, b: Bool, oo: Option<Option<T>>) -> Option<Option<T>> { let r: Option<Option<T>> = if b { Option::Some(Option::None) } else { oo }; r }",
-        "fn f<T: Copy>(x: T, b: Bool, oo: Option<Option<T>>) -> Option<Option<T>> { return if b { Option::Some(Option::None) } else { oo }; }",
-        "fn f<T: Copy>(x: T, o: Option<T>) -> Option<Option<T>> { match o { Option::Some(v) => { Option::Some(Option::Some(v)) }, Option::None => { Option::Some(Option::None) } } }",
-        "fn f<T: Copy>(x: T) -> Option<Option<T>> { Option::Some(Option::None) }",
+        (
+            "fn f<T: Copy>(x: T, b: Bool, oo: Option<Option<T>>) -> Option<Option<T>> { if b { Option::Some(Option::None) } else { oo } }",
+            calls_3,
+        ),
+        (
+            "fn f<T: Copy>(x: T, b: Bool, oo: Option<Option<T>>) -> Option<Option<T>> { if b { oo } else { Option::Some(Option::None) } }",
+            calls_3,
+        ),
+        (
+            "fn f<T: Copy>(x: T, b: Bool) -> Option<Option<T>> { if b { Option::Some(Option::Some(x)) } else { Option::Some(Option::None) } }",
+            calls_2,
+        ),
+        (
+            "fn f<T: Copy>(x: T, b: Bool) -> Option<Option<T>> { if b { Option::Some(Option::None) } else { Option::Some(Option::Some(x)) } }",
+            calls_2,
+        ),
+        (
+            "fn f<T: Copy>(x: T, b: Bool, oo: Option<Option<T>>) -> Option<Option<T>> { if b { Option::None } else { oo } }",
+            calls_3,
+        ),
+        (
+            "fn f<T: Copy>(x: T, b: Bool, oo: Option<Option<T>>) -> Option<Option<T>> { let r: Option<Option<T>> = if b { Option::Some(Option::None) } else { oo }; r }",
+            calls_3,
+        ),
+        (
+            "fn f<T: Copy>(x: T, b: Bool, oo: Option<Option<T>>) -> Option<Option<T>> { return if b { Option::Some(Option::None) } else { oo }; }",
+            calls_3,
+        ),
+        (
+            "fn f<T: Copy>(x: T) -> Option<Option<T>> { Option::Some(Option::None) }",
+            calls_1,
+        ),
+        (
+            "fn f<T: Copy>(x: T, o: Option<T>) -> Option<Option<T>> { match o { Option::Some(v) => { Option::Some(Option::Some(v)) }, Option::None => { Option::Some(Option::None) } } }",
+            "fn main() {\n    discard f(1, Option::Some(2));\n    discard f(true, Option::None);\n}\n",
+        ),
     ];
-    for decl in cases {
-        for tail in [
-            "fn main() {}",
-            "fn main() { discard f(1, true, Option::Some(Option::Some(2))); discard f(true, false, Option::None); discard f(Point(x: 1, y: 2), true, Option::Some(Option::None)); }",
-        ] {
-            if decl.contains("o: Option<T>") {
-                continue;
-            }
-            let src = format!("{PRE}{decl}\n{tail}\n");
+    for (decl, main_fn) in cases {
+        for tail in ["fn main() {}\n", main_fn] {
+            let src = format!("{PRE}{decl}\n{tail}");
             check_m2(&src).unwrap_or_else(|d| {
                 panic!(
                     "legal nested Option template failed {}: {d:?}\n{src}",
@@ -117,11 +154,6 @@ fn p1_01_legal_nested_option_branches_still_pass_for_all_instantiations() {
             });
         }
     }
-    let match_ok = format!(
-        "{PRE}fn f<T: Copy>(x: T, o: Option<T>) -> Option<Option<T>> {{ match o {{ Option::Some(v) => {{ Option::Some(Option::Some(v)) }}, Option::None => {{ Option::Some(Option::None) }} }} }}\nfn main() {{ discard f(1, Option::Some(2)); discard f(true, Option::None); }}\n"
-    );
-    check_m2(&match_ok)
-        .unwrap_or_else(|d| panic!("legal match nested Option failed {}: {d:?}", d.code));
 }
 
 #[test]
