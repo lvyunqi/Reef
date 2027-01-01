@@ -68,6 +68,9 @@ mod tests_binary_sibling_parity;
 #[path = "tests/unary_print_matrix.rs"]
 mod tests_unary_print_matrix;
 #[cfg(test)]
+#[path = "tests/uncalled_legal_sweep.rs"]
+mod tests_uncalled_legal_sweep;
+#[cfg(test)]
 #[path = "tests/var_unary_shared_parity.rs"]
 mod tests_var_unary_shared_parity;
 
