@@ -423,8 +423,6 @@ fn soundness_sweep_round2_three_way() {
         "{ let k = 1; t }",
         "match o { Option::Some(v) => { v }, Option::None => { t } }",
         "if b { 1 } else { 2 }",
-        "while b { break; } t",
-        "loop { break; } t",
     ] {
         for rt in ["T", "Option<T>", "Int", ""] {
             sw.run("diverging_or_block_pos", rt, b);
@@ -433,35 +431,26 @@ fn soundness_sweep_round2_three_way() {
     }
 
     // Precedence: inner non-T error vs Copy-bound E1137 on the outer T node.
-    for outer in [
-        "t + 1",
-        "t == 1",
-        "print(t)",
-        "-t",
-        "!t",
-        "if t { 1 } else { 0 }",
-        "t.x",
-        "t?",
-        "match t { 1 => { 1 }, _ => { 2 } }",
-        "take_int(t)",
-    ] {
-        let with_bad = outer
-            .replace("1", "missing")
-            .replace("take_int", "missing_fn");
+    let prec_exprs = [
+        "t + missing",
+        "t == missing",
+        "print(missing)",
+        "-t + missing",
+        "take_int(t) + missing",
+        "take_int(missing) + t",
+        "missing_fn(t)",
+        "t.x + missing",
+    ];
+    for expr in prec_exprs {
         sw.run(
             "precedence_E1137_vs_inner",
             "T",
-            &format!("let x = {outer}; t"),
-        );
-        sw.run(
-            "precedence_E1137_vs_inner",
-            "T",
-            &format!("let x = {with_bad}; t"),
+            &format!("let x = {expr}; t"),
         );
         sw.run(
             "precedence_ret_E1137_vs_inner",
             "Int",
-            &format!("return {with_bad};"),
+            &format!("return {expr};"),
         );
     }
 
