@@ -389,7 +389,14 @@ impl FunctionGen<'_, '_> {
 
         for index in 0..n {
             self.enter(body_blocks[index]);
-            self.emit_match_arm(&arms[index], scrutinee_val, result_slot, join_block, ty);
+            self.emit_match_arm(
+                &arms[index],
+                scrutinee_val,
+                result_slot,
+                join_block,
+                ty,
+                completes,
+            );
         }
 
         if !completes {
@@ -417,6 +424,7 @@ impl FunctionGen<'_, '_> {
         result_slot: Option<Value>,
         join_block: Block,
         ty: HType,
+        completes: bool,
     ) {
         if let Some((slot, binding_ty)) = arm.binding {
             let payload_addr = self.record_address(scrutinee_addr, 8);
@@ -448,6 +456,13 @@ impl FunctionGen<'_, '_> {
             if self.terminated {
                 return;
             }
+            if !completes {
+                // The scrutinee never completes normally, so join_block is
+                // never entered and must not be referenced from this arm.
+                self.b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+                self.terminated = true;
+                return;
+            }
             if let Some(slot) = result_slot
                 && let Some(size) = aggregate_size(ty)
             {
@@ -462,6 +477,11 @@ impl FunctionGen<'_, '_> {
                 self.terminated = true;
                 return;
             }
+        }
+        if !completes {
+            self.b.ins().trap(TrapCode::INTEGER_OVERFLOW);
+            self.terminated = true;
+            return;
         }
         if ty == HType::Unit || result_slot.is_some() {
             self.jump(join_block);

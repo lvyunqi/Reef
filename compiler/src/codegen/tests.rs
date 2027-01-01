@@ -597,3 +597,22 @@ fn propagate_error_path_zeroes_inactive_payload_bytes_before_copying_error() {
         );
     }
 }
+
+#[test]
+fn diverging_match_scrutinee_does_not_reference_an_unentered_join_block() {
+    // The scrutinee never completes normally, so no arm reaches the match
+    // join and `join_block` is never entered. Arms must not jump to it (or
+    // pass it a block argument): Cranelift rejects a branch to a block that
+    // is not in the layout.
+    for src in [
+        "fn f() -> Int { let x = match ({ return 7; }) { _ => { 1 } }; return x; }\nfn main() { print(f()); }\n",
+        "fn f() -> Int { let x = match ({ return 7; }) { 0 => { 1 }, _ => { 2 } }; return x; }\nfn main() { print(f()); }\n",
+        "record P { x: Int }\nfn f() -> Int { let p = match ({ return 7; }) { _ => { P(x: 1) } }; return p.x; }\nfn main() { print(f()); }\n",
+        "fn f() -> Int { match ({ return 7; }) { _ => {} } return 0; }\nfn main() { print(f()); }\n",
+        "fn f() -> Int { let mut n = 0; loop { let x = match ({ n = n + 1; break; }) { _ => { 1 } }; n = x; } return n; }\nfn main() { print(f()); }\n",
+    ] {
+        let program = checked_m2(src);
+        let bytes = generate(&program, "divergent_match.rf").expect("codegen succeeds");
+        assert!(!bytes.is_empty());
+    }
+}
