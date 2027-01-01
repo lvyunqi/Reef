@@ -713,12 +713,9 @@ impl<'a> Specializer<'a> {
             if let (Some(i), Some(inf)) = (deferred_none_arg, &inferred_call)
                 && let Some(rep) = inf.concrete.or(inf.symbolic)
                 && self.deferred_none_arg_resolved(
-                    name,
-                    declared,
+                    (name, declared),
                     args,
-                    i,
-                    callee_tp,
-                    rep,
+                    (i, callee_tp, rep),
                     (env, return_ty, tp, loop_depth, ctx),
                 )?
             {
@@ -849,14 +846,13 @@ impl<'a> Specializer<'a> {
     /// contextually typed `Option::None` or nested `Some(Option::None)`).
     fn deferred_none_arg_resolved(
         &self,
-        name: &str,
-        declared: &ast::Function,
+        call: (&str, &ast::Function),
         args: &[Expr],
-        idx: usize,
-        callee_tp: &str,
-        rep: Type,
+        target: (usize, &str, Type),
         scope: (&Env, Option<Type>, &str, usize, Context),
     ) -> Result<bool, Diagnostic> {
+        let (name, declared) = call;
+        let (idx, callee_tp, rep) = target;
         let (env, return_ty, tp, loop_depth, outer_ctx) = scope;
         let pty = subst_type(declared.params[idx].ty, callee_tp, rep);
         let opt_inner = match pty {
