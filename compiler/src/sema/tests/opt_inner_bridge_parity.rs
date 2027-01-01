@@ -41,7 +41,7 @@ fn sibling_option_t_branch_supplies_container_for_option_none_in_match_and_if() 
 #[test]
 fn genuine_unresolved_option_none_still_reports_e1021() {
     for body in [
-        "let a: Int = if b { t } else { Option::None };\n    a",
+        "let a: Int = if b { Option::None } else { Option::None };\n    a",
         "let x = match n { 0 => { Option::None }, _ => { Option::None } };\n    match x { Option::Some(v) => { v }, Option::None => { t } }",
         "let a = if b { 1 } else { Option::None };\n    a",
     ] {
@@ -81,19 +81,17 @@ fn option_some_missing_payload_e1017_location_matches_plain_checker() {
 
 #[test]
 fn callee_option_param_argument_checks_survive_outer_bridge_skip() {
-    let pre = "fn take_opt<T: Copy>(x: T, o: Option<Int>) -> Int { 0 }\nfn take_opt_plain(x: Int, o: Option<Int>) -> Int { 0 }\n";
+    let gpre = "fn take_opt<T: Copy>(x: T, o: Option<Int>) -> Int { 0 }\n";
+    let ppre = "fn take_opt(x: Int, o: Option<Int>) -> Int { 0 }\n";
     let bodies = [
         "take_opt(t, Option::Some(true))",
         "take_opt(t, Option::None(1))",
     ];
     for body in bodies {
-        let psrc = format!(
-            "{pre}fn probe() -> Int {{\n    {}\n}}\nfn main() {{}}\n",
-            body.replace("take_opt(", "take_opt_plain(")
-                .replace("t,", "1,")
-        );
+        let pbody = body.replacen("t,", "1,", 1);
+        let psrc = format!("{ppre}fn probe() -> Int {{\n    {pbody}\n}}\nfn main() {{}}\n");
         let gsrc =
-            format!("{pre}fn probe<T: Copy>(t: T) -> Int {{\n    {body}\n}}\nfn main() {{}}\n");
+            format!("{gpre}fn probe<T: Copy>(t: T) -> Int {{\n    {body}\n}}\nfn main() {{}}\n");
         let dp = check_m(&psrc).expect_err("plain rejects bad Option<Int> argument");
         let dg = check_m(&gsrc).expect_err("template rejects bad Option<Int> argument");
         assert_eq!(dg.code, dp.code, "body={body}: {dg:?} vs {dp:?}");
@@ -101,14 +99,10 @@ fn callee_option_param_argument_checks_survive_outer_bridge_skip() {
     }
 
     let empty_body = "take_opt(t, Option::Some())";
-    let psrc = format!(
-        "{pre}fn probe() -> Int {{\n    {}\n}}\nfn main() {{}}\n",
-        empty_body
-            .replace("take_opt(", "take_opt_plain(")
-            .replace("t,", "1,")
-    );
+    let empty_pbody = "take_opt(1, Option::Some())";
+    let psrc = format!("{ppre}fn probe() -> Int {{\n    {empty_pbody}\n}}\nfn main() {{}}\n");
     let gsrc =
-        format!("{pre}fn probe<T: Copy>(t: T) -> Int {{\n    {empty_body}\n}}\nfn main() {{}}\n");
+        format!("{gpre}fn probe<T: Copy>(t: T) -> Int {{\n    {empty_body}\n}}\nfn main() {{}}\n");
     let dp = check_m(&psrc).expect_err("plain rejects missing payload");
     let dg = check_m(&gsrc).expect_err("template rejects missing payload");
     assert_eq!(dp.code, codes::E1017, "{dp:?}");
