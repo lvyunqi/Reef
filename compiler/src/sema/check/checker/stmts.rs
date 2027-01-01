@@ -327,6 +327,25 @@ pub(in crate::sema::check) fn check_let_shadowing_m2(
     Ok(())
 }
 
+/// Picks a fresh mutable local name for `E1106` parameter-assignment help
+/// (`{name}_mut`, or `{name}_mut2`, ...) avoiding every name in `taken`.
+/// Shared by `Checker::fresh_local_name` and template precheck's parameter
+/// assignment check so both suggest the same collision-free name from the
+/// same set of used names.
+pub(in crate::sema::check) fn fresh_local_name_for(taken: &HashSet<String>, name: &str) -> String {
+    let base = format!("{name}_mut");
+    if !taken.contains(&base) {
+        return base;
+    }
+    for number in 2u32.. {
+        let candidate = format!("{base}{number}");
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
+    }
+    unreachable!("a fresh local name always exists")
+}
+
 /// Shared `E1106` diagnostic for assigning to an immutable binding, used
 /// verbatim by `Checker::assign_statement` and template precheck: under M2 an
 /// immutable parameter names a collision-free fresh local (`fresh_local` is

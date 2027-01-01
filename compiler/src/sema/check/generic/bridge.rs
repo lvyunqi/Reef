@@ -525,17 +525,7 @@ impl<'a> Specializer<'a> {
                 names.insert(n.clone());
             }
         }
-        let base = format!("{name}_mut");
-        if !names.contains(&base) {
-            return base;
-        }
-        for number in 2u32.. {
-            let candidate = format!("{base}{number}");
-            if !names.contains(&candidate) {
-                return candidate;
-            }
-        }
-        unreachable!("a fresh local name always exists")
+        super::super::checker::stmts::fresh_local_name_for(&names, name)
     }
 
     pub(super) fn bridge_stmt(
