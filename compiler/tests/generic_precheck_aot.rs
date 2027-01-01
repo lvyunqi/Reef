@@ -117,9 +117,12 @@ fn sibling_option_context_in_branch_join_executes_natively() {
         "    match w { Option::Some(x) => { x }, Option::None => { d } }\n",
         "}\n",
         "fn main() {\n",
-        "    print(first_or(Option::None, 10, false), first_or(Option::None, 10, true));\n",
-        "    print(first_or(Option::Some(7), 10, false), first_or(Option::Some(7), 10, true));\n",
-        "    print(first_or(Option::None, true, false), first_or(Option::Some(false), true, false));\n",
+        "    print(first_or(Option::None, 10, false));\n",
+        "    print(first_or(Option::None, 10, true));\n",
+        "    print(first_or(Option::Some(7), 10, false));\n",
+        "    print(first_or(Option::Some(7), 10, true));\n",
+        "    print(first_or(Option::None, true, false));\n",
+        "    print(first_or(Option::Some(false), true, false));\n",
         "}\n",
     );
     let manual = concat!(
@@ -134,9 +137,12 @@ fn sibling_option_context_in_branch_join_executes_natively() {
         "    match w { Option::Some(x) => { x }, Option::None => { d } }\n",
         "}\n",
         "fn main() {\n",
-        "    print(first_or_i(Option::None, 10, false), first_or_i(Option::None, 10, true));\n",
-        "    print(first_or_i(Option::Some(7), 10, false), first_or_i(Option::Some(7), 10, true));\n",
-        "    print(first_or_b(Option::None, true, false), first_or_b(Option::Some(false), true, false));\n",
+        "    print(first_or_i(Option::None, 10, false));\n",
+        "    print(first_or_i(Option::None, 10, true));\n",
+        "    print(first_or_i(Option::Some(7), 10, false));\n",
+        "    print(first_or_i(Option::Some(7), 10, true));\n",
+        "    print(first_or_b(Option::None, true, false));\n",
+        "    print(first_or_b(Option::Some(false), true, false));\n",
         "}\n",
     );
     assert_generic_matches_manual(
