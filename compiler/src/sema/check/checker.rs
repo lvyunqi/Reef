@@ -461,22 +461,11 @@ impl Checker<'_> {
         if self.is_main {
             return Err(type_mismatch_in_main_return(checked.location, checked.ty));
         }
-        if self.return_type == HType::Unit {
-            return Err(type_mismatch_in_unit_return(checked.location, checked.ty));
-        }
-        if let Some(op) = outer_binary_operator(expr) {
-            return Err(mismatch_in_operator_position(
-                checked.location,
-                self.return_type,
-                checked.ty,
-                op,
-                Context::Return(self.return_type),
-            ));
-        }
-        Err(type_mismatch_in_return(
+        Err(stmts::return_operand_mismatch(
             checked.location,
             self.return_type,
             checked.ty,
+            outer_binary_operator(expr),
             self.body_facts(),
         ))
     }

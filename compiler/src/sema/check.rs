@@ -24,7 +24,7 @@ use operand_context::{
 };
 use operator_diagnostic::{
     BinaryOperands, bad_binary_operands, bad_unary_operand, lower_first,
-    mismatch_in_operator_position, type_mismatch_in_return, type_mismatch_in_tail,
+    mismatch_in_operator_position, type_mismatch_in_tail,
     type_mismatch_in_unit_tail_with_bare_return,
 };
 mod diagnostic;
@@ -35,8 +35,8 @@ use diagnostic::{
     loop_control_outside_loop, missing_if_value, missing_value_at_name, non_bool_condition,
     operand_article, print_argument_type, print_where_value, print_where_value_in,
     string_outside_print, type_article, type_mismatch, type_mismatch_in_main,
-    type_mismatch_in_main_return, type_mismatch_in_unit_return, unit_in_unit_return,
-    unit_return_where_value, unit_where_value_for_init, unit_where_value_parenthesised,
+    type_mismatch_in_main_return, unit_in_unit_return, unit_return_where_value,
+    unit_where_value_for_init, unit_where_value_parenthesised,
 };
 
 mod name_diagnostic;

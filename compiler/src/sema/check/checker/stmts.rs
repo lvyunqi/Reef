@@ -2,6 +2,8 @@
 //!
 //! Split out of `checker.rs` (pure code movement, no behaviour change).
 
+use super::super::diagnostic::type_mismatch_in_unit_return;
+use super::super::operator_diagnostic::{mismatch_in_operator_position, type_mismatch_in_return};
 use super::*;
 impl Checker<'_> {
     pub(in crate::sema::check) fn statement(
@@ -326,4 +328,27 @@ pub(in crate::sema::check) fn immutable_assignment_error(
         return assign_to_parameter_with_local(location, name, &fresh_local());
     }
     assign_to_immutable(location, name, parameter)
+}
+
+/// Shared `return expr;` type-mismatch rule for non-`main` functions and
+/// template precheck (`E1101`): a unit expected return type rejects any value
+/// (`type_mismatch_in_unit_return`), a binary expression in return position
+/// names the operator-position mismatch (`mismatch_in_operator_position`),
+/// and any other mismatch uses `type_mismatch_in_return` with the enclosing
+/// body's return facts. Unit-valued operands (`E1105`) and `main` returns are
+/// handled by each caller before this rule.
+pub(in crate::sema::check) fn return_operand_mismatch(
+    location: Location,
+    want: HType,
+    found: HType,
+    outer_op: Option<BinOp>,
+    facts: BodySummary,
+) -> Diagnostic {
+    if want == HType::Unit {
+        return type_mismatch_in_unit_return(location, found);
+    }
+    if let Some(op) = outer_op {
+        return mismatch_in_operator_position(location, want, found, op, Context::Return(want));
+    }
+    type_mismatch_in_return(location, want, found, facts)
 }
