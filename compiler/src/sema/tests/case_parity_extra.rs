@@ -174,7 +174,7 @@ fn case_payload_values_in_nonbridged_calls_match_plain() {
     for v in vals {
         for s in [
             "let a = Wrap::W(__VAL__);",
-            "let a = mix_g(Wrap::W(__VAL__), 1, flag);",
+            "let a = mix_g(gi(1), __VAL__, flag);",
             "let a = Wrap::U(__VAL__);",
             "let a = Point(x: mix_g(1, 2, flag), y: __VAL__);",
             "return Wrap::W(__VAL__).missing;",
