@@ -9,7 +9,7 @@
 use std::fs;
 use std::time::Duration;
 
-use super::super::support::{Run, TempDir, reef, run_program_with_timeout};
+use super::support::{Run, TempDir, reef, run_program_with_timeout};
 
 pub(super) fn supported() -> bool {
     cfg!(all(target_os = "linux", target_arch = "x86_64"))
@@ -17,7 +17,7 @@ pub(super) fn supported() -> bool {
 
 macro_rules! require_linux {
     () => {
-        if !super::harness::supported() {
+        if !$crate::harness::supported() {
             eprintln!("skipping: the backend targets Linux x86-64 only");
             return;
         }
