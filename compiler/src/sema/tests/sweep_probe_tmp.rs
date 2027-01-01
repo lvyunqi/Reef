@@ -598,7 +598,7 @@ fn soundness_sweep_round2_three_way() {
                     // still valid to run because `plain_sub` checks the substituted concrete program.
                 }
                 let e = tpl.replace("__A__", a).replace("__B__", bv);
-                let e_use = if tpl.starts_with("match o") { e } else { e };
+                let e_use = e;
                 for rt in ["T", "Option<T>", "Int", "Bool", ""] {
                     sw.run("m4_pos", rt, &e_use);
                     sw.run("m4_callU", "T", &format!("let q = id({e_use}); t"));
@@ -689,7 +689,6 @@ fn soundness_sweep_round2_three_way() {
                 "Int" => "n",
                 _ => "print(1);",
             };
-            let tail = tail;
             sw.run("stmt_rule", rt, &format!("{fixed} {tail}"));
         }
     }
