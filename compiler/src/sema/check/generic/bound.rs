@@ -4,7 +4,6 @@
 //! module. Shares `Specializer::infer_template_call` for calls to other
 //! generic templates so symbolic `T` consistency matches instantiation.
 
-use super::super::diagnostic::{loop_control_outside_loop, non_bool_condition};
 use super::branch::{PosSpec, is_branch_expr};
 use super::*;
 
@@ -324,14 +323,14 @@ impl<'a> Specializer<'a> {
                 self.check_implicit_discard_stmt(expr, env, return_ty, tp, loop_depth)?;
             }
             Stmt::Break { kw_loc } => {
-                if loop_depth == 0 {
-                    return Err(loop_control_outside_loop(kw_loc, "break"));
-                }
+                super::super::checker::stmts::check_loop_control_depth(
+                    kw_loc, "break", loop_depth,
+                )?;
             }
             Stmt::Continue { kw_loc } => {
-                if loop_depth == 0 {
-                    return Err(loop_control_outside_loop(kw_loc, "continue"));
-                }
+                super::super::checker::stmts::check_loop_control_depth(
+                    kw_loc, "continue", loop_depth,
+                )?;
             }
         }
         Ok(())
@@ -503,10 +502,7 @@ impl<'a> Specializer<'a> {
         let Some(ht) = ht_opt else {
             return Ok(());
         };
-        if ht != HType::Bool {
-            return Err(non_bool_condition(cond.location, keyword, ht));
-        }
-        Ok(())
+        super::super::checker::stmts::check_condition_htype(cond.location, keyword, ht)
     }
 
     fn check_assign_bound(

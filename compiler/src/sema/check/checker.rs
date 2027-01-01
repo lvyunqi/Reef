@@ -429,14 +429,11 @@ impl Checker<'_> {
             // function that returns unit, "call a function that returns a
             // value" would produce E1101, so the help names the statement
             // form and the bare `return;` instead (REQ-072).
-            let wrapped = is_parenthesised(expr);
-            if self.is_main || self.return_type == HType::Unit {
-                return Err(unit_in_unit_return(checked.location, wrapped));
-            }
-            return Err(unit_return_where_value(
+            return Err(stmts::unit_return_operand_error(
                 checked.location,
                 self.return_type,
-                wrapped,
+                expr,
+                self.is_main,
             ));
         }
         if checked.ty == self.return_type {

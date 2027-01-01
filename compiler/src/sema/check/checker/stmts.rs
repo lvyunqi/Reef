@@ -3,8 +3,8 @@
 //! Split out of `checker.rs` (pure code movement, no behaviour change).
 
 use super::super::diagnostic::{
-    type_mismatch, type_mismatch_in_main, type_mismatch_in_unit_return,
-    unit_where_value_parenthesised,
+    type_mismatch, type_mismatch_in_main, type_mismatch_in_unit_return, unit_in_unit_return,
+    unit_return_where_value, unit_where_value_parenthesised,
 };
 use super::super::operator_diagnostic::{
     mismatch_in_operator_position, type_mismatch_in_return, type_mismatch_in_tail,
@@ -43,15 +43,11 @@ impl Checker<'_> {
             }
             Stmt::Return { kw_loc, value } => self.return_statement(kw_loc, value.as_ref()),
             Stmt::Break { kw_loc } => {
-                if self.loop_depth == 0 {
-                    return Err(loop_control_outside_loop(kw_loc, "break"));
-                }
+                check_loop_control_depth(kw_loc, "break", self.loop_depth)?;
                 Ok(hir::Stmt::Break)
             }
             Stmt::Continue { kw_loc } => {
-                if self.loop_depth == 0 {
-                    return Err(loop_control_outside_loop(kw_loc, "continue"));
-                }
+                check_loop_control_depth(kw_loc, "continue", self.loop_depth)?;
                 Ok(hir::Stmt::Continue)
             }
             Stmt::Discard { expr, .. } => Ok(hir::Stmt::Discard(self.discard_expression(expr)?)),
@@ -236,12 +232,7 @@ impl Checker<'_> {
         }
         let checked =
             self.infer_with_use(expr, Context::Value, ResultUse::Discard, expr.location)?;
-        if checked.ty == HType::Unit {
-            return Err(discarded_unit_value(
-                checked.location,
-                is_parenthesised(expr),
-            ));
-        }
+        check_discard_unit_htype(checked.location, Some(checked.ty), expr)?;
         Ok(checked)
     }
     /// Checks a block whose value is discarded.
@@ -285,9 +276,7 @@ impl Checker<'_> {
         }
         let checked =
             self.infer_with_use(expr, Context::Condition, ResultUse::Store, expr.location)?;
-        if checked.ty != HType::Bool {
-            return Err(non_bool_condition(checked.location, keyword, checked.ty));
-        }
+        check_condition_htype(checked.location, keyword, checked.ty)?;
         Ok(checked)
     }
 }
@@ -475,6 +464,69 @@ pub(in crate::sema::check) fn non_local_variable_error(
 /// `op_loc` with `ctx`, `is_parenthesised(operand)` and `operand.span` so the
 /// repair action replaces the exact operand range. Callers still check the
 /// operand expression itself first in `unary_operand_context`.
+/// Shared non-`Bool` condition rule (`E1102` via `non_bool_condition`), used
+/// verbatim by `Checker::condition` and template precheck
+/// `check_concrete_cond_type` after the condition expression's own errors
+/// have been checked and a concrete type is known.
+pub(in crate::sema::check) fn check_condition_htype(
+    location: Location,
+    keyword: &str,
+    found: HType,
+) -> Result<(), Diagnostic> {
+    if found != HType::Bool {
+        return Err(non_bool_condition(location, keyword, found));
+    }
+    Ok(())
+}
+
+/// Shared loop-control depth rule (`E1110` via `loop_control_outside_loop`),
+/// used verbatim by `Checker::statement` (`break`/`continue`) and template
+/// precheck `check_body_stmt` when the enclosing loop depth is zero.
+pub(in crate::sema::check) fn check_loop_control_depth(
+    kw_loc: &Location,
+    keyword: &str,
+    loop_depth: usize,
+) -> Result<(), Diagnostic> {
+    if loop_depth == 0 {
+        return Err(loop_control_outside_loop(kw_loc, keyword));
+    }
+    Ok(())
+}
+
+/// Shared `discard expr;` unit-operand rule (`E1105` via `discarded_unit_value`),
+/// used verbatim by `Checker::discard_expression` and template precheck
+/// `check_discard_stmt`. Callers check the expression's own errors (and the
+/// `print` `E1111` case) first; `found` is `None` when precheck cannot determine
+/// a concrete type for the discarded expression.
+pub(in crate::sema::check) fn check_discard_unit_htype(
+    location: Location,
+    found: Option<HType>,
+    expr: &ast::Expr,
+) -> Result<(), Diagnostic> {
+    if found == Some(HType::Unit) {
+        return Err(discarded_unit_value(location, is_parenthesised(expr)));
+    }
+    Ok(())
+}
+
+/// Shared `return expr;` unit-operand error (`E1105`), used verbatim by
+/// `Checker::return_value` (with `is_main = self.is_main`) and template precheck
+/// `check_return_concrete_value` (where `is_main` is `false`). A unit operand
+/// in a unit-returning function or `main` reports `unit_in_unit_return`;
+/// otherwise it reports `unit_return_where_value` naming `want`.
+pub(in crate::sema::check) fn unit_return_operand_error(
+    location: Location,
+    want: HType,
+    expr: &ast::Expr,
+    is_main: bool,
+) -> Diagnostic {
+    let wrapped = is_parenthesised(expr);
+    if is_main || want == HType::Unit {
+        return unit_in_unit_return(location, wrapped);
+    }
+    unit_return_where_value(location, want, wrapped)
+}
+
 pub(in crate::sema::check) fn check_unary_operand_htype(
     op_loc: Location,
     op: UnOp,
