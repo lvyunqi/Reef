@@ -4455,6 +4455,47 @@ fn m2_diverging_tail_if_match_and_blocks_execute_branches_without_trap() {
 }
 
 #[test]
+fn m2_diverging_match_scrutinee_builds_and_runs_without_trap() {
+    require_linux!();
+    let dir = TempDir::new("m2-diverging-match-scrutinee-aot");
+    let source = concat!(
+        "record Box { v: Int }\n",
+        "fn scalar() -> Int {\n",
+        "    let x = match ({ return 7; }) { _ => { 1 } };\n",
+        "    x\n",
+        "}\n",
+        "fn aggregate() -> Int {\n",
+        "    let b = match ({ return 9; }) { _ => { Box(v: 3) } };\n",
+        "    b.v\n",
+        "}\n",
+        "fn statement() -> Int {\n",
+        "    match ({ return 5; }) { _ => {} }\n",
+        "    0\n",
+        "}\n",
+        "fn loop_break() -> Int {\n",
+        "    let mut n = 0;\n",
+        "    loop {\n",
+        "        let x = match ({ break; }) { _ => { n = n + 1; 1 } };\n",
+        "        n = x;\n",
+        "    }\n",
+        "    n\n",
+        "}\n",
+        "fn main() {\n",
+        "    print(scalar());\n",
+        "    print(aggregate());\n",
+        "    print(statement());\n",
+        "    print(loop_break());\n",
+        "}\n",
+    );
+    let input = write_source(&dir, "div_match.rf", source);
+    let built = reef(&dir, &["build", &input, "--edition=m2", "-o", "div_match"]);
+    assert_eq!(built.status, 0, "build failed: {}", built.err());
+    let run = run_program_with_timeout(&dir.join("div_match"), std::time::Duration::from_secs(5))
+        .expect("program must terminate within 5s");
+    assert_ran(&run, 0, "7\n9\n5\n0\n");
+}
+
+#[test]
 fn m2_short_circuit_break_after_loop_reaches_missing_return_check() {
     require_linux!();
     let dir = TempDir::new("m2-sc-break-aot");
