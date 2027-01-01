@@ -143,3 +143,7 @@ mod tests_symbolic_match_join;
 #[cfg(test)]
 #[path = "tests/shadow_rule_parity.rs"]
 mod tests_shadow_rule_parity;
+
+#[cfg(test)]
+#[path = "tests/sweep_probe_tmp.rs"]
+mod tests_sweep_probe_tmp;
