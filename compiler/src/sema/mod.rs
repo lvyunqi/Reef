@@ -115,3 +115,7 @@ mod tests_option_symbolic_shape;
 #[cfg(test)]
 #[path = "tests/template_arg_inner_error.rs"]
 mod tests_template_arg_inner_error;
+
+#[cfg(test)]
+#[path = "tests/sweep_probe_tmp.rs"]
+mod tests_sweep_probe_tmp;
