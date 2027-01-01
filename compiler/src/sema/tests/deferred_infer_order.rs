@@ -162,7 +162,7 @@ fn p2_01_bare_cannot_infer_still_reports_e1138_without_mangled_leaks() {
         "fn main() { print(id(Option::None)); }",
         "fn main() { discard id(Option::None); }",
         "fn main() { let a = id({ loop {} }); discard a; }",
-        "fn main() { let a = id({ break; }); discard a; }".replace("break;", "loop {}"),
+        "fn main() { let a = id({ loop {} }); discard a; }",
     ];
     for body in cases {
         let src = format!("{PRE}{body}\n");

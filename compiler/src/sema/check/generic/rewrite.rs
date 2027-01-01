@@ -21,7 +21,7 @@ impl<'a> Specializer<'a> {
         // Rewrite non-generic functions first (their discovery order determines
         // initial instance creation order deterministically).
         let mut plain = Vec::new();
-        for (orig_idx, f) in self.program.functions.iter().enumerate() {
+        for f in &self.program.functions {
             if f.type_param.is_none() || f.name == "main" {
                 let mut cloned = f.clone();
                 cloned.type_param = None;
