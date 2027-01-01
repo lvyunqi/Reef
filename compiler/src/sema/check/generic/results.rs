@@ -8,8 +8,7 @@
 //! expressions follow the ordinary `Store`/`Forward`/`Discard`/`Consume`
 //! exit rule (`check_result_exit`).
 
-use super::super::result_diagnostic::{result_constructor_unresolved, result_discarded};
-use super::super::sum_diagnostic::unknown_case;
+use super::super::result_diagnostic::result_discarded;
 use super::*;
 
 impl<'a> Specializer<'a> {
@@ -26,19 +25,13 @@ impl<'a> Specializer<'a> {
         let ExprKind::Case { case, case_loc, .. } = &expr.kind else {
             return Ok(None);
         };
-        if !matches!(case.as_str(), "Ok" | "Err") {
-            return Err(unknown_case(case_loc, "Result", case, true));
-        }
-        let enclosing = match ctx {
-            Context::Return(ht) | Context::Tail(ht) if matches!(ht, HType::Variant(v) if v.is_result()) => {
-                ht
-            }
-            _ => return Err(result_constructor_unresolved(&expr.location, case)),
-        };
-        let HType::Variant(rv) = enclosing else {
-            return Ok(None);
-        };
-        Ok(rv.case(case).and_then(|c| c.payload))
+        let (_, _, payload_ty) = super::super::checker::resolve_result_case_header(
+            case.as_str(),
+            ctx,
+            &expr.location,
+            case_loc,
+        )?;
+        Ok(payload_ty)
     }
 
     /// Verifies `Ok`/`Err` payload presence after `check_result_case_bound`
