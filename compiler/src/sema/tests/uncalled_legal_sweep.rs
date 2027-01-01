@@ -192,6 +192,8 @@ fn swept_templates_instantiate_for_int_bool_and_point() {
                     args.push(o_expr);
                 } else if param.starts_with("n:") {
                     args.push("4");
+                } else if param.starts_with("a:") {
+                    args.push("3");
                 } else if param.starts_with("b:") {
                     args.push("true");
                 } else if param.starts_with("p:") {
