@@ -37,13 +37,12 @@ fn assert_propagate_parity(ret_ty: &str, body: &str) {
         format!("fn probe(b: Bool) -> {ret_ty} {{\n{body}\n}}\n")
     };
     let plain_main = if ret_ty.starts_with("Result<") {
-        format!(
-            "fn main() {{\n    match probe(true) {{\n        Result::Ok(v) => {{ discard v; }},\n        Result::Err(e) => {{ discard e; }},\n    }}\n}}\n"
-        )
+        "fn main() {\n    match probe(true) {\n        Result::Ok(v) => { discard v; },\n        Result::Err(e) => { discard e; },\n    }\n}\n"
+            .to_string()
     } else if ret_ty.is_empty() {
         "fn main() { probe(true); }\n".to_string()
     } else {
-        format!("fn main() {{ discard probe(true); }}\n")
+        "fn main() { discard probe(true); }\n".to_string()
     };
     let psrc = format!("{PRE}{plain_fn}{plain_main}");
 
@@ -172,7 +171,6 @@ fn unbridged_return_question_statements_match_plain_return_rules() {
         let psrc = format!(
             "{PRE}fn probe(b: Bool) -> {plain_ret} {{\n    return {ret_expr};\n}}\n{main_p}"
         );
-        let _ = ps;
         // Generic template returning `Option<Int>` with `t` involved so
         // return type never equals operand mismatch unexpectedly; for
         // `plain_ret` concrete `Result<Int, NetErr>` compare against a
