@@ -1,5 +1,5 @@
 //! Parity tests for shared statement/condition pure rules in `checker/stmts.rs`:
-//! `check_condition_htype`, `check_loop_control_depth`, `check_discard_unit_htype`
+//! `check_condition_htype`, `check_loop_control`, `check_discard_unit_htype`
 //! and `unit_return_operand_error`, used verbatim by the ordinary `Checker` and
 //! template precheck.
 

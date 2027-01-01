@@ -43,11 +43,11 @@ impl Checker<'_> {
             }
             Stmt::Return { kw_loc, value } => self.return_statement(kw_loc, value.as_ref()),
             Stmt::Break { kw_loc } => {
-                check_loop_control_depth(kw_loc, "break", usize::from(self.loop_depth))?;
+                check_loop_control(kw_loc, "break", self.loop_depth > 0)?;
                 Ok(hir::Stmt::Break)
             }
             Stmt::Continue { kw_loc } => {
-                check_loop_control_depth(kw_loc, "continue", usize::from(self.loop_depth))?;
+                check_loop_control(kw_loc, "continue", self.loop_depth > 0)?;
                 Ok(hir::Stmt::Continue)
             }
             Stmt::Discard { expr, .. } => Ok(hir::Stmt::Discard(self.discard_expression(expr)?)),
@@ -479,15 +479,16 @@ pub(in crate::sema::check) fn check_condition_htype(
     Ok(())
 }
 
-/// Shared loop-control depth rule (`E1110` via `loop_control_outside_loop`),
-/// used verbatim by `Checker::statement` (`break`/`continue`) and template
-/// precheck `check_body_stmt` when the enclosing loop depth is zero.
-pub(in crate::sema::check) fn check_loop_control_depth(
+/// Shared loop-control rule (`E1110` via `loop_control_outside_loop`), used
+/// verbatim by `Checker::statement` (`break`/`continue`) and template precheck
+/// `check_body_stmt` when `in_loop` (`self.loop_depth > 0` in `Checker`,
+/// `loop_depth > 0` in precheck) is false.
+pub(in crate::sema::check) fn check_loop_control(
     kw_loc: &Location,
     keyword: &str,
-    loop_depth: usize,
+    in_loop: bool,
 ) -> Result<(), Diagnostic> {
-    if loop_depth == 0 {
+    if !in_loop {
         return Err(loop_control_outside_loop(kw_loc, keyword));
     }
     Ok(())

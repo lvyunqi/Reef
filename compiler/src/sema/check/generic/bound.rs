@@ -323,13 +323,13 @@ impl<'a> Specializer<'a> {
                 self.check_implicit_discard_stmt(expr, env, return_ty, tp, loop_depth)?;
             }
             Stmt::Break { kw_loc } => {
-                super::super::checker::stmts::check_loop_control_depth(
-                    kw_loc, "break", loop_depth,
-                )?;
+                super::super::checker::stmts::check_loop_control(kw_loc, "break", loop_depth > 0)?;
             }
             Stmt::Continue { kw_loc } => {
-                super::super::checker::stmts::check_loop_control_depth(
-                    kw_loc, "continue", loop_depth,
+                super::super::checker::stmts::check_loop_control(
+                    kw_loc,
+                    "continue",
+                    loop_depth > 0,
                 )?;
             }
         }
