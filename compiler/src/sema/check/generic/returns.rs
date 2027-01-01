@@ -7,15 +7,11 @@
 
 use super::super::diagnostic::{
     bare_return_in_value_function, bare_return_with_label, is_parenthesised, missing_value_at_name,
-    missing_value_with_label, type_mismatch, unit_in_unit_return, unit_return_where_value,
+    missing_value_with_label, unit_in_unit_return, unit_return_where_value,
     unit_where_value_for_init, unit_where_value_parenthesised,
 };
 use super::super::flow::BodySummary;
 use super::super::flow::body_summary;
-use super::super::operator_diagnostic::{
-    mismatch_in_operator_position, type_mismatch_in_tail,
-    type_mismatch_in_unit_tail_with_bare_return,
-};
 use super::super::outer_binary_operator;
 use super::super::result_diagnostic::{
     question_error_domain, question_in_non_result_fn, question_in_non_result_fn_with_label,
@@ -279,19 +275,19 @@ fn return_mismatch_help(v: &Expr, want: HType, found: HType, facts: BodySummary)
 
 fn tail_mismatch_help(v: &Expr, want: HType, found: HType, facts: BodySummary) -> Diagnostic {
     if want == HType::Unit {
-        if facts.bare_return {
-            return type_mismatch_in_unit_tail_with_bare_return(v.location, found);
-        }
-        return type_mismatch(v.location, want, found);
+        return super::super::checker::stmts::unit_value_mismatch(
+            v.location,
+            want,
+            found,
+            false,
+            facts.bare_return,
+        );
     }
-    if let Some(op) = outer_binary_operator(v) {
-        return mismatch_in_operator_position(v.location, want, found, op, Context::Tail(want));
-    }
-    type_mismatch_in_tail(
+    super::super::checker::stmts::tail_value_mismatch(
         v.location,
         want,
         found,
-        facts.value_returns > 0,
-        facts.recursive,
+        outer_binary_operator(v),
+        facts,
     )
 }

@@ -157,5 +157,8 @@ mod tests_field_proj_shared_parity;
 #[path = "tests/return_mismatch_shared_parity.rs"]
 mod tests_return_mismatch_shared_parity;
 #[cfg(test)]
+#[path = "tests/tail_mismatch_shared_parity.rs"]
+mod tests_tail_mismatch_shared_parity;
+#[cfg(test)]
 #[path = "tests/template_name_checker_parity.rs"]
 mod tests_template_name_checker_parity;

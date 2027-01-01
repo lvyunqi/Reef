@@ -306,13 +306,13 @@ impl Checker<'_> {
                 expr,
             ));
         }
-        if self.is_main && expected == HType::Unit {
-            return Err(type_mismatch_in_main(checked.location, found));
-        }
-        if expected == HType::Unit && self.body_facts().bare_return {
-            return Err(type_mismatch_in_unit_tail_with_bare_return(
+        if expected == HType::Unit {
+            return Err(stmts::unit_value_mismatch(
                 checked.location,
+                expected,
                 found,
+                self.is_main,
+                self.body_facts().bare_return,
             ));
         }
         Err(type_mismatch(checked.location, expected, found))
@@ -401,25 +401,12 @@ impl Checker<'_> {
                 expr,
             ));
         }
-        if self.is_main && expected == HType::Unit {
-            return Err(type_mismatch_in_main(checked.location, found));
-        }
-        if let Some(op) = outer_binary_operator(expr) {
-            return Err(mismatch_in_operator_position(
-                checked.location,
-                expected,
-                found,
-                op,
-                Context::Tail(expected),
-            ));
-        }
-        let facts = self.body_facts();
-        Err(type_mismatch_in_tail(
+        Err(stmts::tail_value_mismatch(
             checked.location,
             expected,
             found,
-            facts.value_returns > 0,
-            facts.recursive,
+            outer_binary_operator(expr),
+            self.body_facts(),
         ))
     }
 
