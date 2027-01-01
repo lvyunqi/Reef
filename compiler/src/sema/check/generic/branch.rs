@@ -354,9 +354,19 @@ impl<'a> Specializer<'a> {
         location: Location,
         branches: &[(Expr, ast::Block)],
         else_block: Option<&ast::Block>,
-        spec: PosSpec,
+        mut spec: PosSpec,
         site: BranchSite<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
+        if !spec.statement_like() {
+            spec.opt_inner = self.sibling_option_container_inner(
+                branches
+                    .iter()
+                    .map(|(_, b)| b)
+                    .chain(else_block.iter().map(|b| *b)),
+                &spec,
+                site,
+            );
+        }
         if spec.statement_like() {
             for (cond, body) in branches {
                 self.check_cond_bound(
@@ -462,10 +472,14 @@ impl<'a> Specializer<'a> {
         scrutinee: &Expr,
         arms: &[ast::MatchArm],
         kw_loc: Location,
-        spec: PosSpec,
+        mut spec: PosSpec,
         site: BranchSite<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
         let sty = self.expr_type(scrutinee, site.env, site.return_ty, site.tp);
+        if !spec.statement_like() {
+            spec.opt_inner =
+                self.sibling_option_container_inner(arms.iter().map(|a| &a.body), &spec, site);
+        }
         if sty.is_some_and(|t| matches!(t, Type::Record(n, _) if n == site.tp)) {
             return Err(bound_body_op(&kw_loc, "a `match` scrutinee of type `T`"));
         }
@@ -817,6 +831,37 @@ impl<'a> Specializer<'a> {
         self.expr_type(body.tail.as_ref()?, env, return_ty, tp)
             .filter(|t| !type_mentions_param(*t, tp))
             .and_then(|t| resolve_type_pos(t, self.records, self.functions, Edition::M2, true).ok())
+    }
+
+    /// Determines the `Option` element context for branch tails of a value
+    /// `if`/`match` when the surrounding position's expectation is symbolic
+    /// `T` (`opt_inner` not already fixed by an `Option<...>` container type):
+    /// a sibling completing branch tail whose type is `Option<inner>` fixes
+    /// the container shape of this branch expression, so a bare `Option::None`
+    /// in a sibling branch is an `Option` constructor with `inner` context
+    /// rather than an uncontextualised `None`.
+    fn sibling_option_container_inner<'b>(
+        &self,
+        bodies: impl Iterator<Item = &'b ast::Block> + Clone,
+        spec: &PosSpec,
+        site: BranchSite<'_>,
+    ) -> Option<Type> {
+        if spec.opt_inner.is_some() {
+            return spec.opt_inner;
+        }
+        for b in bodies {
+            if !block_completes(b) {
+                continue;
+            }
+            let Some(t) = &b.tail else { continue };
+            let local = self.env_for_block_statements(b, site.env, site.return_ty, site.tp);
+            if let Some(ty @ Type::Option(_, _)) =
+                self.expr_type(t, &local, site.return_ty, site.tp)
+            {
+                return self.option_inner_ast(ty, site.tp);
+            }
+        }
+        None
     }
 
     fn push_local_tail_type(
