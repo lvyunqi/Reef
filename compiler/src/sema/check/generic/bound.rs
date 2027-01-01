@@ -142,7 +142,7 @@ impl<'a> Specializer<'a> {
                 BlockTail::Discard => Context::Discarded,
             };
             let opt_inner = if matches!(tail_mode, BlockTail::Function) {
-                return_ty.and_then(|rt| self.option_inner_ast(rt, tp))
+                outer_opt_inner_ctx(return_ty.and_then(|rt| self.option_inner_ast(rt, tp)))
             } else {
                 None
             };
@@ -380,7 +380,7 @@ impl<'a> Specializer<'a> {
             return Ok(());
         }
         let init_ctx = self.let_init_context(*ty, tp);
-        let opt_inner = ty.and_then(|want| self.option_inner_ast(want, tp));
+        let opt_inner = outer_opt_inner_ctx(ty.and_then(|want| self.option_inner_ast(want, tp)));
         self.check_expr_bound_opt(init, env, return_ty, tp, loop_depth, (init_ctx, opt_inner))?;
         self.check_let_unit_init(init, *ty, env, return_ty, tp)?;
         // An annotated `let` keeps its annotation as the bound type and never
@@ -542,7 +542,8 @@ impl<'a> Specializer<'a> {
         let value_ctx = target_ty
             .map(|target| self.expected_pos_context(target, tp, false))
             .unwrap_or(Context::Value);
-        let opt_inner = target_ty.and_then(|target| self.option_inner_ast(target, tp));
+        let opt_inner =
+            outer_opt_inner_ctx(target_ty.and_then(|target| self.option_inner_ast(target, tp)));
         self.check_expr_bound_opt(
             value,
             env,
@@ -622,7 +623,7 @@ impl<'a> Specializer<'a> {
             None => Context::Return(HType::Unit),
             Some(rt) => self.expected_pos_context(rt, tp, true),
         };
-        let opt_inner = return_ty.and_then(|rt| self.option_inner_ast(rt, tp));
+        let opt_inner = outer_opt_inner_ctx(return_ty.and_then(|rt| self.option_inner_ast(rt, tp)));
         if super::branch::is_branch_expr(v) {
             let spec = PosSpec {
                 ctx: ret_ctx,

@@ -100,7 +100,7 @@ struct Specializer<'a> {
     expr_rmode: std::cell::Cell<ResultUse>,
     expr_outer_loc: std::cell::Cell<Option<Location>>,
     cached_plain_bridge: std::cell::RefCell<Option<CachedPlainBridge<'a>>>,
-    expected_option_inner: std::cell::Cell<Option<Type>>,
+    expected_option_inner: std::cell::Cell<Option<OptInnerCtx>>,
 }
 
 struct CachedPlainBridge<'a> {
@@ -304,6 +304,27 @@ fn env_with_arm_binding(env: &Env, binding: Option<(String, Type)>) -> Env {
 struct TemplateCallInference {
     concrete: Option<Type>,
     symbolic: Option<Type>,
+}
+
+/// `Option` element context forwarded into branch tails and `Option`
+/// constructor checks. `belongs_to_outer_tp` distinguishes an element type
+/// belonging to the enclosing template's own parameter `tp` from one
+/// belonging to a callee template's parameter (such as `Option<T>` in a call
+/// made inside a `<T: Copy>` template whose parameter is also spelled `T`),
+/// so callee `T` and caller `T` are never conflated by spelling alone.
+#[derive(Clone, Copy)]
+pub(super) struct OptInnerCtx {
+    pub(super) ty: Type,
+    pub(super) belongs_to_outer_tp: bool,
+}
+
+/// Wraps an `Option` element type belonging to the enclosing template's own
+/// `Option` expectation (return type, `let` annotation, assignment target).
+pub(super) fn outer_opt_inner_ctx(inner: Option<Type>) -> Option<OptInnerCtx> {
+    inner.map(|ty| OptInnerCtx {
+        ty,
+        belongs_to_outer_tp: true,
+    })
 }
 
 impl<'a> Specializer<'a> {

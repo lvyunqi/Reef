@@ -72,7 +72,7 @@ impl<'a> Specializer<'a> {
             };
             return self.check_expected_option_payload(expr, site, env, return_ty, tp, loop_depth);
         }
-        if let Some(inner_ty) = self.expected_option_inner.get() {
+        if let Some(opt_ctx) = self.expected_option_inner.get() {
             return self.check_symbolic_option_payload(
                 (
                     loc,
@@ -81,7 +81,7 @@ impl<'a> Specializer<'a> {
                     *parenthesised,
                     ov_shape(self.records),
                 ),
-                (inner_ty, env, return_ty, tp, loop_depth),
+                (opt_ctx, env, return_ty, tp, loop_depth),
             );
         }
         // No concrete `Option` expectation in `ctx`.
@@ -137,10 +137,11 @@ impl<'a> Specializer<'a> {
             bool,
             &'static crate::hir::VariantType,
         ),
-        pos: (Type, &Env, Option<Type>, &str, usize),
+        pos: (OptInnerCtx, &Env, Option<Type>, &str, usize),
     ) -> Result<Option<Type>, Diagnostic> {
         let (loc, case, value, parenthesised, ov) = site;
-        let (inner_ty, env, return_ty, tp, loop_depth) = pos;
+        let (opt_ctx, env, return_ty, tp, loop_depth) = pos;
+        let inner_ty = opt_ctx.ty;
         if case == "None" {
             if value.is_some() || parenthesised {
                 let decl_case = ov.case("None").expect("Option has None");
@@ -152,11 +153,11 @@ impl<'a> Specializer<'a> {
             let decl_case = ov.case("Some").expect("Option has Some");
             return Err(case_payload_shape(&loc, ov, decl_case, false));
         };
-        if type_mentions_param(inner_ty, tp) {
-            let next_opt_inner = match inner_ty {
+        if opt_ctx.belongs_to_outer_tp && type_mentions_param(inner_ty, tp) {
+            let next_opt_inner = outer_opt_inner_ctx(match inner_ty {
                 Type::Option(nested, _) => Some(*nested),
                 _ => None,
-            };
+            });
             let vctx = self.expected_pos_context(inner_ty, tp, false);
             self.check_expr_bound_opt(v, env, return_ty, tp, loop_depth, (vctx, next_opt_inner))?;
             self.check_option_payload_type(v, inner_ty, env, return_ty, tp)?;
