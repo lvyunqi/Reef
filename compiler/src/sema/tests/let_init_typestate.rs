@@ -40,38 +40,74 @@ fn nested_let_program(depth: usize, generic_in_file: bool) -> String {
 fn nested_unannotated_block_lets_do_not_reinfer_exponentially() {
     use super::check::{reset_type_state_visits, type_state_visits};
 
-    for generic_in_file in [false, true] {
-        let src8 = nested_let_program(8, generic_in_file);
-        let src16 = nested_let_program(16, generic_in_file);
-        reset_type_state_visits();
-        check_m2(&src8).expect("depth-8 nested let must be valid");
-        let v8 = type_state_visits();
-        reset_type_state_visits();
-        check_m2(&src16).expect("depth-16 nested let must be valid");
-        let v16 = type_state_visits();
-        assert!(
-            v8 > 0 && v16 < v8 * 3,
-            "type_state visits must grow linearly with nesting depth, not quadratically or exponentially: v8={v8} v16={v16}"
-        );
-        assert!(
-            v16 < 20_000,
-            "depth-16 let should take far fewer than 20k type_state visits, got {v16}"
-        );
+    // Purely non-generic files are checked directly by `Checker` and never
+    // invoke `Specializer::expr_state` at all (0 visits is optimal).
+    reset_type_state_visits();
+    check_m2(&nested_let_program(16, false)).expect("plain nested let must be valid");
+    assert_eq!(
+        type_state_visits(),
+        0,
+        "plain non-generic file must not run expr_state"
+    );
 
-        // Three-point finite-difference linearity check (P2-04): for true
-        // linear growth `v32 - v8` equals `3 * (v16 - v8)` up to constant
-        // program-preamble offsets; quadratic growth would scale it by ~6.5x.
-        let src32 = nested_let_program(32, generic_in_file);
-        reset_type_state_visits();
-        check_m2(&src32).expect("depth-32 nested let must be valid");
-        let v32 = type_state_visits();
-        assert!(v16 >= v8, "visits must be monotone: v8={v8} v16={v16}");
-        let delta1 = (v16 - v8) as f64;
-        let delta2 = (v32 - v16) as f64;
-        assert!(
-            delta2 <= delta1 * 1.5 + 32.0,
-            "marginal type_state cost per nesting level must stay constant (linear), not grow with depth: v8={v8} v16={v16} v32={v32}"
-        );
+    // A non-generic `main` sharing a file with a template is rewritten by
+    // `Specializer` and must also infer nested initializers in linear visits.
+    let src8 = nested_let_program(8, true);
+    let src16 = nested_let_program(16, true);
+    let src32 = nested_let_program(32, true);
+    reset_type_state_visits();
+    check_m2(&src8).expect("depth-8 nested let must be valid");
+    let v8 = type_state_visits();
+    reset_type_state_visits();
+    check_m2(&src16).expect("depth-16 nested let must be valid");
+    let v16 = type_state_visits();
+    reset_type_state_visits();
+    check_m2(&src32).expect("depth-32 nested let must be valid");
+    let v32 = type_state_visits();
+    assert!(
+        v8 > 0 && v16 < v8 * 3,
+        "type_state visits must grow linearly with nesting depth, not quadratically or exponentially: v8={v8} v16={v16}"
+    );
+    assert!(
+        v16 < 20_000,
+        "depth-16 let should take far fewer than 20k type_state visits, got {v16}"
+    );
+    assert!(
+        v16 >= v8 && v32 >= v16,
+        "visits must be monotone: {v8} {v16} {v32}"
+    );
+    let delta1 = (v16 - v8) as f64;
+    let delta2 = (v32 - v16) as f64;
+    assert!(
+        delta2 <= delta1 * 1.5 + 32.0,
+        "marginal type_state cost per nesting level must stay constant (linear): v8={v8} v16={v16} v32={v32}"
+    );
+}
+
+#[test]
+fn never_completing_tail_still_rewrites_inner_generic_calls() {
+    // A function body tail (or value block tail) whose `if`/`match` never
+    // completes normally still has to rewrite every generic call inside that
+    // unreachable tail into monomorphized instances before `Checker` runs.
+    for src in [
+        concat!(
+            "fn first<T: Copy>(a: T, b: T) -> T { a }\n",
+            "fn f() -> Int { first(1, { loop {} }) }\n",
+            "fn g() -> Int { first({ loop {} }, 5) }\n",
+            "fn main() { print(f()); }\n",
+        ),
+        concat!(
+            "fn unbox2<N: Copy>(x: N, y: N) -> N { x }\n",
+            "fn box2<M: Copy>(x: M) -> M { x }\n",
+            "fn f(n: Int, b: Bool) -> Int {\n",
+            "    if n > 0 { if b { return n; } else { return unbox2(box2(2), n); } } unbox2(box2(n), 3)\n",
+            "}\n",
+            "fn main() { print(f(1, true)); }\n",
+        ),
+    ] {
+        check_m2(src).unwrap_or_else(|d| {
+            panic!("never-completing tail with generic calls must check cleanly: {d:?}\n{src}")
+        });
     }
 }
 
@@ -98,8 +134,19 @@ fn template_body_nested_lets_also_infer_linearly() {
     check_m2(&large).expect("template depth-16 symbolic let chain must pass");
     let vl = type_state_visits();
     assert!(
-        vl < vs * 3,
+        vs > 0 && vl < vs * 3,
         "template let type inference must be linear in nesting depth: small={vs} large={vl}"
+    );
+    let xl = build(32);
+    reset_type_state_visits();
+    check_m2(&xl).expect("template depth-32 symbolic let chain must pass");
+    let vx = type_state_visits();
+    assert!(vl >= vs && vx >= vl, "monotone visits: {vs} {vl} {vx}");
+    let d1 = (vl - vs) as f64;
+    let d2 = (vx - vl) as f64;
+    assert!(
+        d2 <= d1 * 1.5 + 32.0,
+        "template marginal type_state cost per level must stay constant: small={vs} large={vl} xl={vx}"
     );
 }
 

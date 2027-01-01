@@ -74,7 +74,68 @@ pub(crate) fn type_state_visits() -> usize {
 
 impl<'a> Specializer<'a> {
     /// Classifies the value type state of `expr` without emitting diagnostics.
+    ///
+    /// During template precheck (`expr_state_cache` enabled) results are
+    /// memoized per `(expression address, visible variable types, return_ty,
+    /// tp)`: precheck positions routinely ask for the type of the same nested
+    /// initializer block from several walkers (`check_let_bound`,
+    /// `check_let_unit_init`, `check_branch_pos` and `walk_stmt_types`), which
+    /// without memoization re-scans the whole subtree at every nesting level
+    /// (`O(depth^2)` visits). Memoized calls never bump `TYPE_STATE_VISITS`,
+    /// so the counter measures distinct `expr_state` computations.
     pub(super) fn expr_state(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> TypeState {
+        if self.expr_state_cache.borrow().is_some() {
+            let key = self.expr_state_cache_key(expr, env, return_ty, tp);
+            if let Some(state) = self
+                .expr_state_cache
+                .borrow()
+                .as_ref()
+                .and_then(|c| c.get(&key).copied())
+            {
+                return state;
+            }
+            let state = self.compute_expr_state(expr, env, return_ty, tp);
+            if let Some(cache) = self.expr_state_cache.borrow_mut().as_mut() {
+                cache.insert(key, state);
+            }
+            return state;
+        }
+        self.compute_expr_state(expr, env, return_ty, tp)
+    }
+
+    fn expr_state_cache_key(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> (usize, Vec<(String, Option<Type>)>, Option<Type>, String) {
+        // Collect visible bindings innermost-first so shadowing is respected,
+        // then sort by name for a canonical environment fingerprint.
+        let mut visible: Vec<(String, Option<Type>)> = Vec::new();
+        for frame in env.frames().iter().rev() {
+            for (name, b) in frame.log().iter() {
+                if !visible.iter().any(|(n, _)| n == name) {
+                    visible.push((name.clone(), b.ty));
+                }
+            }
+        }
+        visible.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        (
+            expr as *const Expr as usize,
+            visible,
+            return_ty,
+            tp.to_string(),
+        )
+    }
+
+    fn compute_expr_state(
         &self,
         expr: &Expr,
         env: &Env,
@@ -179,10 +240,15 @@ impl<'a> Specializer<'a> {
         else {
             return TypeState::Pending;
         };
-        let inner_state = value
-            .as_ref()
-            .map(|v| self.expr_state(v, env, return_ty, tp))
-            .unwrap_or(TypeState::Pending);
+        let q = qualifier.as_deref().unwrap_or("Option");
+        let inner_state = if q == "Option" && case != "None" {
+            value
+                .as_ref()
+                .map(|v| self.expr_state(v, env, return_ty, tp))
+                .unwrap_or(TypeState::Pending)
+        } else {
+            TypeState::Pending
+        };
         self.case_state_from(
             qualifier.as_deref(),
             case,
@@ -319,7 +385,7 @@ impl<'a> Specializer<'a> {
     ) -> TypeState {
         let q = qualifier.unwrap_or("Option");
         if q == "Option" {
-            if case == "None" {
+            if case == "None" || matches!(inner_state, TypeState::Pending) {
                 return TypeState::Pending;
             }
             return match inner_state {

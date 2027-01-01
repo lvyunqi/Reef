@@ -70,6 +70,11 @@ impl<'a> Specializer<'a> {
     /// the same statements and bindings that rewriting visited. Computing
     /// child states bottom-up once means an enclosing unannotated `let`
     /// initializer never re-runs `expr_state` over nested initializer blocks.
+    ///
+    /// Every statement and the tail are always rewritten before consulting
+    /// `block_completes`: a never-completing block (for example one whose tail
+    /// is `if c { return 1; } else { return first(t, 2); }`) still needs every
+    /// inner generic call rewritten to its monomorphized instance.
     fn rewrite_block(
         &mut self,
         block: &mut ast::Block,
@@ -83,13 +88,15 @@ impl<'a> Specializer<'a> {
         for stmt in &mut block.statements {
             self.rewrite_stmt(stmt, &local, return_ty, tp, deferred)?;
         }
-        if !super::super::flow::block_completes(block) {
-            return Ok(TypeState::Never);
-        }
-        let Some(tail) = &mut block.tail else {
-            return Ok(TypeState::Unit);
+        let tail_state = match &mut block.tail {
+            Some(tail) => self.rewrite_expr(tail, &local, return_ty, tp, deferred)?,
+            None => TypeState::Unit,
         };
-        self.rewrite_expr(tail, &local, return_ty, tp, deferred)
+        Ok(if super::super::flow::block_completes(block) {
+            tail_state
+        } else {
+            TypeState::Never
+        })
     }
 
     fn rewrite_stmt(
@@ -181,11 +188,11 @@ impl<'a> Specializer<'a> {
                 value,
                 ..
             } => {
-                let inner_state = match value.as_deref_mut() {
+                let value_state = match value.as_deref_mut() {
                     Some(v) => self.rewrite_expr(v, env, return_ty, tp, deferred)?,
                     None => TypeState::Pending,
                 };
-                self.case_state_from(qualifier.as_deref(), case, inner_state, return_ty, tp, loc)
+                self.case_state_from(qualifier.as_deref(), case, value_state, return_ty, tp, loc)
             }
             ExprKind::If {
                 branches,
