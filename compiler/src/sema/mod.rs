@@ -251,3 +251,7 @@ mod tests_deferred_infer_order;
 #[cfg(test)]
 #[path = "tests/t_escape_determinism_pool.rs"]
 mod tests_t_escape_determinism_pool;
+
+#[cfg(test)]
+#[path = "tests/template_call_option_context.rs"]
+mod tests_template_call_option_context;
