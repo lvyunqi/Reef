@@ -23,7 +23,7 @@ pub(super) struct PrintSite<'e> {
     pub(super) parenthesised: bool,
 }
 
-type BoundPos = ((Context, Option<ResultUse>), Option<Type>);
+type BoundPos = ((Context, Option<ResultUse>), Option<OptInnerCtx>);
 
 fn is_statement_like_ctx(ctx: Context) -> bool {
     matches!(
@@ -71,7 +71,7 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
-        pos: (Context, Option<Type>),
+        pos: (Context, Option<OptInnerCtx>),
     ) -> Result<(), Diagnostic> {
         let (ctx, opt_inner) = pos;
         self.check_expr_bound_rmode_opt(
@@ -760,8 +760,13 @@ impl<'a> Specializer<'a> {
             // container context. A bare type-parameter parameter (`U`) expects
             // a `U` value, not an `Option` (except where `U` itself is `Option`,
             // which precheck treats as a structural mismatch like `-> T`).
+            // Callee parameter type: its Option element belongs to callee_tp,
+            // so tag `belongs_to_outer_tp: false` rather than caller `tp`.
             let param_opt_inner = match pty {
-                Type::Option(inner, _) => Some(*inner),
+                Type::Option(inner, _) => Some(OptInnerCtx {
+                    ty: *inner,
+                    belongs_to_outer_tp: false,
+                }),
                 _ => None,
             };
             let arg_check = self.check_expr_bound_opt(
@@ -868,10 +873,12 @@ impl<'a> Specializer<'a> {
         });
         for &idx in indices {
             let pty = subst_type(declared.params[idx].ty, callee_tp, rep);
-            let opt_inner = match pty {
+            // `pty` was already substituted with the inferred `rep`, so any
+            // remaining type parameter in it is the caller's own `tp`.
+            let opt_inner = outer_opt_inner_ctx(match pty {
                 Type::Option(inner, _) => Some(*inner),
                 _ => None,
-            };
+            });
             let pctx = if type_mentions_param(pty, tp) {
                 Context::SymbolicParam(ResultUse::Store)
             } else {

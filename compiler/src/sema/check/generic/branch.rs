@@ -24,7 +24,7 @@ pub(super) struct PosSpec {
     pub(super) ctx: Context,
     pub(super) rmode: ResultUse,
     pub(super) outer_loc: Location,
-    pub(super) opt_inner: Option<Type>,
+    pub(super) opt_inner: Option<OptInnerCtx>,
 }
 
 impl PosSpec {
@@ -37,7 +37,7 @@ impl PosSpec {
         }
     }
 
-    pub(super) fn with_opt_inner(mut self, opt_inner: Option<Type>) -> Self {
+    pub(super) fn with_opt_inner(mut self, opt_inner: Option<OptInnerCtx>) -> Self {
         self.opt_inner = opt_inner;
         self
     }
@@ -823,17 +823,17 @@ impl<'a> Specializer<'a> {
     /// `E1021`.
     fn prior_option_tail_inner(
         &self,
-        current: Option<Type>,
+        current: Option<OptInnerCtx>,
         body: &ast::Block,
         site: &BranchSite<'_>,
-    ) -> Option<Type> {
+    ) -> Option<OptInnerCtx> {
         if current.is_some() || !block_completes(body) {
             return current;
         }
         let t = body.tail.as_ref()?;
         let local = self.env_for_block_statements(body, site.env, site.return_ty, site.tp);
         let ty = self.expr_type(t, &local, site.return_ty, site.tp)?;
-        self.option_inner_ast(ty, site.tp)
+        outer_opt_inner_ctx(self.option_inner_ast(ty, site.tp))
     }
 
     fn push_local_tail_type(
@@ -841,7 +841,7 @@ impl<'a> Specializer<'a> {
         b: &ast::Block,
         base_env: &Env,
         site: BranchSite<'_>,
-        opt_inner: Option<Type>,
+        opt_inner: Option<OptInnerCtx>,
         out: &mut Vec<(Type, Location)>,
     ) {
         if !block_completes(b) {
@@ -865,10 +865,11 @@ impl<'a> Specializer<'a> {
         if matches!(
             self.expr_state(t, &local, site.return_ty, site.tp),
             super::type_state::TypeState::Pending
-        ) && let Some(inner) = opt_inner
+        ) && let Some(opt_ctx) = opt_inner
+            && opt_ctx.belongs_to_outer_tp
             && self.is_bare_option_none(t)
         {
-            let opt_ty = Type::Option(crate::intern::intern_ast_type(inner), t.location);
+            let opt_ty = Type::Option(crate::intern::intern_ast_type(opt_ctx.ty), t.location);
             out.push((opt_ty, t.location));
         }
     }
