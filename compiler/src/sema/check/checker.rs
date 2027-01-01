@@ -386,12 +386,9 @@ impl Checker<'_> {
                 false,
             ));
         }
-        let rmode = if is_result_type(expected) {
-            ResultUse::Forward
-        } else {
-            ResultUse::Discard
-        };
-        let checked = self.infer_with_use(expr, Context::Tail(expected), rmode, expr.location)?;
+        let tail_ctx = Context::Tail(expected);
+        let rmode = result_mode_for_context(tail_ctx);
+        let checked = self.infer_with_use(expr, tail_ctx, rmode, expr.location)?;
         let found = checked.ty;
         if found == expected {
             return Ok(checked);
@@ -419,17 +416,9 @@ impl Checker<'_> {
     /// function including one that returns unit: a return operand is never a
     /// unit-block tail (REQ-031).
     fn return_value(&mut self, expr: &ast::Expr) -> Result<hir::Expr, Diagnostic> {
-        let rmode = if is_result_type(self.return_type) {
-            ResultUse::Forward
-        } else {
-            ResultUse::Discard
-        };
-        let checked = self.infer_with_use(
-            expr,
-            Context::Return(self.return_type),
-            rmode,
-            expr.location,
-        )?;
+        let ret_ctx = Context::Return(self.return_type);
+        let rmode = result_mode_for_context(ret_ctx);
+        let checked = self.infer_with_use(expr, ret_ctx, rmode, expr.location)?;
         if checked.ty == HType::Unit {
             // No expression of type unit can be a return operand: in a
             // function that returns unit, "call a function that returns a
