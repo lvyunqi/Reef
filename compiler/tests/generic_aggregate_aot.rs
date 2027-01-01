@@ -151,7 +151,7 @@ fn nested_records_as_t_and_option_of_option_of_t_execute_natively() {
         "agg_opt_t",
         &format!("{common}{generic_tail}"),
         &format!("{common}{manual_tail}"),
-        concat!("1\n2\n3\n60\n10\n30\n20\n167\n167\n167\n"),
+        "1\n2\n3\n60\n10\n30\n20\n167\n167\n167\n",
     );
 }
 
