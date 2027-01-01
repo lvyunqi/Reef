@@ -129,7 +129,7 @@ impl<'a> Specializer<'a> {
             env,
             return_ty,
             tp,
-            (loop_depth, ctx, rmode_override),
+            (loop_depth, ctx, rmode_override, opt_inner),
             outer_loc,
         )? {
             let _ = ht;

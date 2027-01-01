@@ -229,7 +229,7 @@ impl<'a> Specializer<'a> {
             site.env,
             site.return_ty,
             site.tp,
-            (site.loop_depth, spec.ctx, Some(spec.rmode)),
+            (site.loop_depth, spec.ctx, Some(spec.rmode), spec.opt_inner),
             spec.outer_loc,
         )? {
             return Ok(if matches!(spec.ctx, Context::SymbolicParam(_)) {
