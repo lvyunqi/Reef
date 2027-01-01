@@ -1,66 +1,6 @@
-//! Additional native AOT differential tests (cross-feature combinations):
-//! loop-carried `T` and `Option<T>` accumulators with `break`/`continue` and
-//! inner-block shadowing, concrete `Result` `?` propagation with explicit
-//! error-domain `match` translation and side-effecting short-circuit conditions
-//! inside a generic function, and recursive generic `Option<T>` swapping
-//! combined with user-variant constructors and `match` scorers.
-//!
-//! Linux x86-64 only, matching `e2e.rs`.
+//! Cross-feature native AOT differential tests (`loop_and_result_flow`).
 
-#[path = "support/mod.rs"]
-mod support;
-
-use std::fs;
-use std::time::Duration;
-
-use support::*;
-
-fn supported() -> bool {
-    cfg!(all(target_os = "linux", target_arch = "x86_64"))
-}
-
-macro_rules! require_linux {
-    () => {
-        if !supported() {
-            eprintln!("skipping: the backend targets Linux x86-64 only");
-            return;
-        }
-    };
-}
-
-fn build_and_run(tag: &str, source: &str) -> Run {
-    let dir = TempDir::new(tag);
-    let file_name = format!("{tag}.rf");
-    let input = dir.join(&file_name);
-    fs::write(&input, source).expect("write source");
-    let built = reef(
-        &dir,
-        &[
-            "build",
-            input.to_str().expect("utf8 path"),
-            "--edition=m2",
-            "-o",
-            tag,
-        ],
-    );
-    assert_eq!(built.status, 0, "{tag} build failed:\n{}", built.err());
-    run_program_with_timeout(&dir.join(tag), Duration::from_secs(5))
-        .unwrap_or_else(|| panic!("{tag} did not terminate within 5s"))
-}
-
-fn assert_generic_matches_manual(tag: &str, generic: &str, manual: &str, expected: &str) {
-    let g = build_and_run(&format!("{tag}_g"), generic);
-    let m = build_and_run(&format!("{tag}_m"), manual);
-    assert_eq!(g.status, 0, "{tag} generic exited nonzero: {}", g.err());
-    assert_eq!(m.status, 0, "{tag} manual exited nonzero: {}", m.err());
-    assert_eq!(
-        (g.status, g.out(), g.err()),
-        (m.status, m.out(), m.err()),
-        "{tag}: generic and handwritten specializations diverged"
-    );
-    assert_eq!(g.out(), expected, "{tag}: unexpected stdout");
-    assert_eq!(g.err(), "", "{tag}: unexpected stderr");
-}
+use super::harness::{assert_generic_matches_manual, require_linux};
 
 #[test]
 fn loop_option_t_bank_short_circuit_continue_break_matches_manual() {

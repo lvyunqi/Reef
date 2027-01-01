@@ -1,66 +1,6 @@
-//! Native AOT differential tests for generic specializations whose layouts
-//! or binding slots differ sharply between `T` instantiations: `T` bound to an
-//! `Option` type itself (nested `Option<Option<...>>` tags), inner-block and
-//! `match`-binding shadowing of outer locals with aggregate `T` values, `Result`
-//! forwarding through value `if`/`match`/block tails, and diverging control flow
-//! inside short-circuit operands of loop-carrying generic functions.
-//!
-//! Linux x86-64 only, matching `e2e.rs`.
+//! Cross-feature native AOT differential tests (`layout_and_diverging_scope`).
 
-#[path = "support/mod.rs"]
-mod support;
-
-use std::fs;
-use std::time::Duration;
-
-use support::*;
-
-fn supported() -> bool {
-    cfg!(all(target_os = "linux", target_arch = "x86_64"))
-}
-
-macro_rules! require_linux {
-    () => {
-        if !supported() {
-            eprintln!("skipping: the backend targets Linux x86-64 only");
-            return;
-        }
-    };
-}
-
-fn build_and_run(tag: &str, source: &str) -> Run {
-    let dir = TempDir::new(tag);
-    let file_name = format!("{tag}.rf");
-    let input = dir.join(&file_name);
-    fs::write(&input, source).expect("write source");
-    let built = reef(
-        &dir,
-        &[
-            "build",
-            input.to_str().expect("utf8 path"),
-            "--edition=m2",
-            "-o",
-            tag,
-        ],
-    );
-    assert_eq!(built.status, 0, "{tag} build failed:\n{}", built.err());
-    run_program_with_timeout(&dir.join(tag), Duration::from_secs(5))
-        .unwrap_or_else(|| panic!("{tag} did not terminate within 5s"))
-}
-
-fn assert_generic_matches_manual(tag: &str, generic: &str, manual: &str, expected: &str) {
-    let g = build_and_run(&format!("{tag}_g"), generic);
-    let m = build_and_run(&format!("{tag}_m"), manual);
-    assert_eq!(g.status, 0, "{tag} generic exited nonzero: {}", g.err());
-    assert_eq!(m.status, 0, "{tag} manual exited nonzero: {}", m.err());
-    assert_eq!(
-        (g.status, g.out(), g.err()),
-        (m.status, m.out(), m.err()),
-        "{tag}: generic and handwritten specializations diverged"
-    );
-    assert_eq!(g.out(), expected, "{tag}: unexpected stdout");
-    assert_eq!(g.err(), "", "{tag}: unexpected stderr");
-}
+use super::harness::{assert_generic_matches_manual, require_linux};
 
 #[test]
 fn t_instantiated_as_option_executes_natively() {
@@ -477,5 +417,464 @@ fn diverging_short_circuit_operands_in_nested_generic_loops_execute_natively() {
             "3\n", "303\n", "403\n", "4\n", "404\n", "1\n", "1\n", "301\n", "401\n", "2\n", "3\n",
             "303\n", "403\n", "4\n", "404\n", "false\n"
         ),
+    );
+}
+
+#[test]
+fn block_let_shadow_layers_matches_manual() {
+    require_linux!();
+    assert_generic_matches_manual(
+        "sh_blk33",
+        concat!(
+            "fn id<T: Copy>(x: T) -> T { x }\n",
+            "fn shadow_layers<T: Copy>(seed: T, flag: Bool) -> T {\n",
+            "    let x = seed;\n",
+            "    let y = x;\n",
+            "    let out: T = {\n",
+            "        let x = 7;\n",
+            "        let x2 = { let x = true; x };\n",
+            "        print(\"inner\", x, \":\", x2, \";\");\n",
+            "        id(y)\n",
+            "    };\n",
+            "    if flag {\n",
+            "        { let tmp = Option::Some(out); match tmp { Option::Some(v) => { return v; }, Option::None => {} } }\n",
+            "    }\n",
+            "    out\n",
+            "}\n",
+            "fn main() {\n",
+            "    print(shadow_layers(42, true));\n",
+            "    print(shadow_layers(99, false));\n",
+            "    if shadow_layers(true, true) { print(\"B1\"); } else { print(\"B0\"); }\n",
+            "}\n",
+        ),
+        concat!(
+            "fn id_i(x: Int) -> Int { x }\n",
+            "fn shadow_layers_i(seed: Int, flag: Bool) -> Int {\n",
+            "    let x = seed;\n",
+            "    let y = x;\n",
+            "    let out: Int = {\n",
+            "        let x = 7;\n",
+            "        let x2 = { let x = true; x };\n",
+            "        print(\"inner\", x, \":\", x2, \";\");\n",
+            "        id_i(y)\n",
+            "    };\n",
+            "    if flag {\n",
+            "        { let tmp = Option::Some(out); match tmp { Option::Some(v) => { return v; }, Option::None => {} } }\n",
+            "    }\n",
+            "    out\n",
+            "}\n",
+            "fn id_b(x: Bool) -> Bool { x }\n",
+            "fn shadow_layers_b(seed: Bool, flag: Bool) -> Bool {\n",
+            "    let x = seed;\n",
+            "    let y = x;\n",
+            "    let out: Bool = {\n",
+            "        let x = 7;\n",
+            "        let x2 = { let x = true; x };\n",
+            "        print(\"inner\", x, \":\", x2, \";\");\n",
+            "        id_b(y)\n",
+            "    };\n",
+            "    if flag {\n",
+            "        { let tmp = Option::Some(out); match tmp { Option::Some(v) => { return v; }, Option::None => {} } }\n",
+            "    }\n",
+            "    out\n",
+            "}\n",
+            "fn main() {\n",
+            "    print(shadow_layers_i(42, true));\n",
+            "    print(shadow_layers_i(99, false));\n",
+            "    if shadow_layers_b(true, true) { print(\"B1\"); } else { print(\"B0\"); }\n",
+            "}\n",
+        ),
+        "inner7:true;\n42\ninner7:true;\n99\ninner7:true;\nB1\n",
+    );
+}
+
+#[test]
+fn pattern_binding_shadow_scope_matches_manual() {
+    require_linux!();
+    assert_generic_matches_manual(
+        "pat_sh33",
+        concat!(
+            "variant Box { Empty, Full(Int) }\n",
+            "fn unbox<T: Copy>(b: Box, o: Option<T>, fallback: T) -> T {\n",
+            "    let item = fallback;\n",
+            "    match b {\n",
+            "        Box::Full(item) => {\n",
+            "            match o {\n",
+            "                Option::Some(item) => { let tmp: T = fallback; return tmp; },\n",
+            "                Option::None => { let keep = item; discard keep; }\n",
+            "            }\n",
+            "        },\n",
+            "        Box::Empty => {}\n",
+            "    }\n",
+            "    match o {\n",
+            "        Option::Some(v) => { let item = v; item },\n",
+            "        Option::None => { item }\n",
+            "    }\n",
+            "}\n",
+            "fn main() {\n",
+            "    print(unbox(Box::Full(5), Option::Some(11), 99));\n",
+            "    print(unbox(Box::Full(5), Option::None, 99));\n",
+            "    print(unbox(Box::Empty, Option::Some(7), 99));\n",
+            "    print(unbox(Box::Empty, Option::None, 99));\n",
+            "}\n",
+        ),
+        concat!(
+            "variant Box { Empty, Full(Int) }\n",
+            "fn unbox_i(b: Box, o: Option<Int>, fallback: Int) -> Int {\n",
+            "    let item = fallback;\n",
+            "    match b {\n",
+            "        Box::Full(item) => {\n",
+            "            match o {\n",
+            "                Option::Some(item) => { let tmp: Int = fallback; return tmp; },\n",
+            "                Option::None => { let keep = item; discard keep; }\n",
+            "            }\n",
+            "        },\n",
+            "        Box::Empty => {}\n",
+            "    }\n",
+            "    match o {\n",
+            "        Option::Some(v) => { let item = v; item },\n",
+            "        Option::None => { item }\n",
+            "    }\n",
+            "}\n",
+            "fn main() {\n",
+            "    print(unbox_i(Box::Full(5), Option::Some(11), 99));\n",
+            "    print(unbox_i(Box::Full(5), Option::None, 99));\n",
+            "    print(unbox_i(Box::Empty, Option::Some(7), 99));\n",
+            "    print(unbox_i(Box::Empty, Option::None, 99));\n",
+            "}\n",
+        ),
+        "99\n99\n7\n99\n",
+    );
+}
+
+#[test]
+fn block_record_shadow_early_return_matches_manual() {
+    require_linux!();
+    assert_generic_matches_manual(
+        "blk_rec33",
+        concat!(
+            "record Wrap { inner: Int, tag: Int }\n",
+            "fn sum_wrap(w: Wrap) -> Int { w.inner * 10 + w.tag }\n",
+            "fn scale<T: Copy>(t: T, w_in: Wrap, n: Int) -> Int {\n",
+            "    let w = w_in;\n",
+            "    let a = sum_wrap(w);\n",
+            "    {\n",
+            "        let w = Wrap(inner: 3, tag: 4);\n",
+            "        let b = sum_wrap(w) + a;\n",
+            "        if b > n { return b; }\n",
+            "    }\n",
+            "    sum_wrap(w) + scale_inner(t, n)\n",
+            "}\n",
+            "fn scale_inner<T: Copy>(t: T, n: Int) -> Int {\n",
+            "    let w = Wrap(inner: n, tag: 1);\n",
+            "    sum_wrap(w)\n",
+            "}\n",
+            "fn main() {\n",
+            "    print(scale(1, Wrap(inner: 5, tag: 2), 10));\n",
+            "    print(scale(true, Wrap(inner: 1, tag: 1), 100));\n",
+            "}\n",
+        ),
+        concat!(
+            "record Wrap { inner: Int, tag: Int }\n",
+            "fn sum_wrap(w: Wrap) -> Int { w.inner * 10 + w.tag }\n",
+            "fn scale_inner_i(t: Int, n: Int) -> Int {\n",
+            "    let w = Wrap(inner: n, tag: 1);\n",
+            "    sum_wrap(w)\n",
+            "}\n",
+            "fn scale_inner_b(t: Bool, n: Int) -> Int {\n",
+            "    let w = Wrap(inner: n, tag: 1);\n",
+            "    sum_wrap(w)\n",
+            "}\n",
+            "fn scale_i(t: Int, w_in: Wrap, n: Int) -> Int {\n",
+            "    let w = w_in;\n",
+            "    let a = sum_wrap(w);\n",
+            "    {\n",
+            "        let w = Wrap(inner: 3, tag: 4);\n",
+            "        let b = sum_wrap(w) + a;\n",
+            "        if b > n { return b; }\n",
+            "    }\n",
+            "    sum_wrap(w) + scale_inner_i(t, n)\n",
+            "}\n",
+            "fn scale_b(t: Bool, w_in: Wrap, n: Int) -> Int {\n",
+            "    let w = w_in;\n",
+            "    let a = sum_wrap(w);\n",
+            "    {\n",
+            "        let w = Wrap(inner: 3, tag: 4);\n",
+            "        let b = sum_wrap(w) + a;\n",
+            "        if b > n { return b; }\n",
+            "    }\n",
+            "    sum_wrap(w) + scale_inner_b(t, n)\n",
+            "}\n",
+            "fn main() {\n",
+            "    print(scale_i(1, Wrap(inner: 5, tag: 2), 10));\n",
+            "    print(scale_b(true, Wrap(inner: 1, tag: 1), 100));\n",
+            "}\n",
+        ),
+        "86\n1012\n",
+    );
+}
+
+#[test]
+fn labelled_trace_pos_matches_manual() {
+    require_linux!();
+    assert_generic_matches_manual(
+        "label_trace",
+        concat!(
+            "record Pt { x: Int, y: Int }\n",
+            "fn trace_pos<T: Copy>(label: Int, t: T, n: Int) -> T {\n",
+            "    print(\"step: \", label);\n",
+            "    let mut acc = t;\n",
+            "    let mut i = 0;\n",
+            "    while i < n {\n",
+            "        let next = trace_helper(acc, i);\n",
+            "        acc = next;\n",
+            "        i = i + 1;\n",
+            "    }\n",
+            "    acc\n",
+            "}\n",
+            "fn trace_helper<T: Copy>(t: T, k: Int) -> T {\n",
+            "    if k % 2 == 0 { t } else { { t } }\n",
+            "}\n",
+            "fn main() {\n",
+            "    let a = trace_pos(1, 42, 4);\n",
+            "    print(\"res: \", a);\n",
+            "    let b = trace_pos(2, Pt(x: 2, y: 5), 5);\n",
+            "    print(\"pt: \", b.x + b.y * 10);\n",
+            "}\n",
+        ),
+        concat!(
+            "record Pt { x: Int, y: Int }\n",
+            "\n",
+            "fn main() {\n",
+            "    let a = trace_pos_i(1, 42, 4);\n",
+            "    print(\"res: \", a);\n",
+            "    let b = trace_pos_pt(2, Pt(x: 2, y: 5), 5);\n",
+            "    print(\"pt: \", b.x + b.y * 10);\n",
+            "}\n",
+            "\n",
+            "fn trace_pos_i(label: Int, t: Int, n: Int) -> Int {\n",
+            "    print(\"step: \", label);\n",
+            "    let mut acc = t;\n",
+            "    let mut i = 0;\n",
+            "    while i < n {\n",
+            "        let next = trace_helper_i(acc, i);\n",
+            "        acc = next;\n",
+            "        i = i + 1;\n",
+            "    }\n",
+            "    acc\n",
+            "}\n",
+            "\n",
+            "fn trace_pos_pt(label: Int, t: Pt, n: Int) -> Pt {\n",
+            "    print(\"step: \", label);\n",
+            "    let mut acc = t;\n",
+            "    let mut i = 0;\n",
+            "    while i < n {\n",
+            "        let next = trace_helper_pt(acc, i);\n",
+            "        acc = next;\n",
+            "        i = i + 1;\n",
+            "    }\n",
+            "    acc\n",
+            "}\n",
+            "\n",
+            "fn trace_helper_i(t: Int, k: Int) -> Int {\n",
+            "    if k % 2 == 0 {\n",
+            "                t\n",
+            "            }else {\n",
+            "                {\n",
+            "                                t\n",
+            "                            }\n",
+            "            }\n",
+            "}\n",
+            "\n",
+            "fn trace_helper_pt(t: Pt, k: Int) -> Pt {\n",
+            "    if k % 2 == 0 {\n",
+            "                t\n",
+            "            }else {\n",
+            "                {\n",
+            "                                t\n",
+            "                            }\n",
+            "            }\n",
+            "}\n",
+        ),
+        "step: 1\nres: 42\nstep: 2\npt: 52\n",
+    );
+}
+
+#[test]
+fn inner_let_shadow_stats_matches_manual() {
+    require_linux!();
+    assert_generic_matches_manual(
+        "inner_let_stats",
+        concat!(
+            "record Pt { x: Int, y: Int }\n",
+            "record Stats { sum: Int, cnt: Int, ok: Bool }\n",
+            "fn add_stat(s: Stats, v: Int) -> Stats {\n",
+            "    Stats(sum: s.sum + v, cnt: s.cnt + 1, ok: s.ok && v >= 0)\n",
+            "}\n",
+            "fn stats_step<T: Copy>(t: T, st: Stats, n: Int) -> T {\n",
+            "    let mut cur = st;\n",
+            "    let mut i = 0;\n",
+            "    while i < n {\n",
+            "        cur = add_stat(cur, i * 3 - 2);\n",
+            "        {\n",
+            "            let cur = add_stat(cur, 100);\n",
+            "            if cur.sum > 250 { return t; }\n",
+            "        }\n",
+            "        i = i + 1;\n",
+            "    }\n",
+            "    t\n",
+            "}\n",
+            "fn main() {\n",
+            "    print(stats_step(88, Stats(sum: 0, cnt: 0, ok: true), 10));\n",
+            "    print(stats_step(true, Stats(sum: 10, cnt: 1, ok: false), 3));\n",
+            "}\n",
+        ),
+        concat!(
+            "record Pt { x: Int, y: Int }\n",
+            "record Stats { sum: Int, cnt: Int, ok: Bool }\n",
+            "\n",
+            "fn add_stat(s: Stats, v: Int) -> Stats {\n",
+            "    Stats(sum: s.sum + v, cnt: s.cnt + 1, ok: s.ok && v >= 0)\n",
+            "}\n",
+            "\n",
+            "fn main() {\n",
+            "    print(stats_step_i(88, Stats(sum: 0, cnt: 0, ok: true), 10));\n",
+            "    print(stats_step_b(true, Stats(sum: 10, cnt: 1, ok: false), 3));\n",
+            "}\n",
+            "\n",
+            "fn stats_step_b(t: Bool, st: Stats, n: Int) -> Bool {\n",
+            "    let mut cur = st;\n",
+            "    let mut i = 0;\n",
+            "    while i < n {\n",
+            "        cur = add_stat(cur, i * 3 - 2);\n",
+            "        {\n",
+            "                let cur = add_stat(cur, 100);\n",
+            "                if cur.sum > 250 {\n",
+            "                                return t;\n",
+            "                            }\n",
+            "            }\n",
+            "        i = i + 1;\n",
+            "    }\n",
+            "    t\n",
+            "}\n",
+            "\n",
+            "fn stats_step_i(t: Int, st: Stats, n: Int) -> Int {\n",
+            "    let mut cur = st;\n",
+            "    let mut i = 0;\n",
+            "    while i < n {\n",
+            "        cur = add_stat(cur, i * 3 - 2);\n",
+            "        {\n",
+            "                let cur = add_stat(cur, 100);\n",
+            "                if cur.sum > 250 {\n",
+            "                                return t;\n",
+            "                            }\n",
+            "            }\n",
+            "        i = i + 1;\n",
+            "    }\n",
+            "    t\n",
+            "}\n",
+        ),
+        "88\ntrue\n",
+    );
+}
+
+#[test]
+fn variant_lookup_option_matches_manual() {
+    require_linux!();
+    assert_generic_matches_manual(
+        "var_lookup_opt",
+        concat!(
+            "variant Key { A, B(Int), C }\n",
+            "fn lookup_u<U: Copy>(k: Key, d: U, alt: Option<U>) -> Option<U> {\n",
+            "    match k {\n",
+            "        Key::A => {\n",
+            "            discard d;\n",
+            "            return Option::Some(d);\n",
+            "        },\n",
+            "        Key::B(n) => { if n > 3 { Option::Some(d) } else { alt } },\n",
+            "        Key::C => { alt },\n",
+            "    }\n",
+            "}\n",
+            "fn main() {\n",
+            "    let a = match lookup_u(Key::A, 7, Option::None) { Option::Some(v) => { v }, Option::None => { 0 } };\n",
+            "    print(\"k1: \", a);\n",
+            "    let b = match lookup_u(Key::B(2), 9, Option::Some(1)) { Option::Some(v) => { v }, Option::None => { 0 } };\n",
+            "    print(\"k2: \", b);\n",
+            "    let c = match lookup_u(Key::C, true, Option::None) { Option::Some(v) => { v }, Option::None => { false } };\n",
+            "    print(\"k3: \", c);\n",
+            "}\n",
+        ),
+        concat!(
+            "variant Key { A, B(Int), C }\n",
+            "\n",
+            "fn main() {\n",
+            "    let a = match lookup_u_i(Key::A, 7, Option::None) {\n",
+            "        Option::Some(v) => {\n",
+            "                v\n",
+            "            },\n",
+            "        Option::None => {\n",
+            "                0\n",
+            "            },\n",
+            "        };\n",
+            "    print(\"k1: \", a);\n",
+            "    let b = match lookup_u_i(Key::B(2), 9, Option::Some(1)) {\n",
+            "        Option::Some(v) => {\n",
+            "                v\n",
+            "            },\n",
+            "        Option::None => {\n",
+            "                0\n",
+            "            },\n",
+            "        };\n",
+            "    print(\"k2: \", b);\n",
+            "    let c = match lookup_u_b(Key::C, true, Option::None) {\n",
+            "        Option::Some(v) => {\n",
+            "                v\n",
+            "            },\n",
+            "        Option::None => {\n",
+            "                false\n",
+            "            },\n",
+            "        };\n",
+            "    print(\"k3: \", c);\n",
+            "}\n",
+            "\n",
+            "fn lookup_u_b(k: Key, d: Bool, alt: Option<Bool>) -> Option<Bool> {\n",
+            "    match k {\n",
+            "            Key::A => {\n",
+            "                    discard d;\n",
+            "                    return Option::Some(d);\n",
+            "                },\n",
+            "            Key::B(n) => {\n",
+            "                    if n > 3 {\n",
+            "                                            Option::Some(d)\n",
+            "                                        }else {\n",
+            "                                            alt\n",
+            "                                        }\n",
+            "                },\n",
+            "            Key::C => {\n",
+            "                    alt\n",
+            "                },\n",
+            "            }\n",
+            "}\n",
+            "\n",
+            "fn lookup_u_i(k: Key, d: Int, alt: Option<Int>) -> Option<Int> {\n",
+            "    match k {\n",
+            "            Key::A => {\n",
+            "                    discard d;\n",
+            "                    return Option::Some(d);\n",
+            "                },\n",
+            "            Key::B(n) => {\n",
+            "                    if n > 3 {\n",
+            "                                            Option::Some(d)\n",
+            "                                        }else {\n",
+            "                                            alt\n",
+            "                                        }\n",
+            "                },\n",
+            "            Key::C => {\n",
+            "                    alt\n",
+            "                },\n",
+            "            }\n",
+            "}\n",
+        ),
+        "k1: 7\nk2: 1\nk3: false\n",
     );
 }
