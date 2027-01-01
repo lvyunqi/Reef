@@ -67,7 +67,7 @@ fn templates() -> Vec<String> {
         r##"fn probe<T: Copy>(t: T, n: Int) -> Option<T> {
     let picked = match n {
         0 => { opt_id(Option::Some(t)) },
-        1 => { opt_id(Option::None) },
+        1 => { opt_id(Option::Some(t)) },
         _ => { Option::None },
     };
     opt_id(picked)
