@@ -135,3 +135,7 @@ mod tests_sibling_option_context;
 #[cfg(test)]
 #[path = "tests/generic_option_param_context.rs"]
 mod tests_generic_option_param_context;
+
+#[cfg(test)]
+#[path = "tests/symbolic_match_join.rs"]
+mod tests_symbolic_match_join;
