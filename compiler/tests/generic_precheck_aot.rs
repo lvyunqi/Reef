@@ -188,10 +188,12 @@ fn deferred_option_none_argument_recheck_executes_natively() {
         "    }\n",
         "}\n",
         "fn main() {\n",
-        "    show(nest_sel(Option::None, true));\n",
-        "    show(nest_sel(Option::Some(9), true));\n",
-        "    show(nest_sel(Option::None, false));\n",
-        "    show(nest_sel(Option::Some(9), false));\n",
+        "    let o0: Option<Int> = Option::None;\n",
+        "    let o9: Option<Int> = Option::Some(9);\n",
+        "    show(nest_sel(o0, true));\n",
+        "    show(nest_sel(o9, true));\n",
+        "    show(nest_sel(o0, false));\n",
+        "    show(nest_sel(o9, false));\n",
         "}\n",
     );
     let manual = concat!(
@@ -217,10 +219,12 @@ fn deferred_option_none_argument_recheck_executes_natively() {
         "    }\n",
         "}\n",
         "fn main() {\n",
-        "    show(nest_sel(Option::None, true));\n",
-        "    show(nest_sel(Option::Some(9), true));\n",
-        "    show(nest_sel(Option::None, false));\n",
-        "    show(nest_sel(Option::Some(9), false));\n",
+        "    let o0: Option<Int> = Option::None;\n",
+        "    let o9: Option<Int> = Option::Some(9);\n",
+        "    show(nest_sel(o0, true));\n",
+        "    show(nest_sel(o9, true));\n",
+        "    show(nest_sel(o0, false));\n",
+        "    show(nest_sel(o9, false));\n",
         "}\n",
     );
     assert_generic_matches_manual("def_none_recheck", generic, manual, "100\n100\n200\n9\n");
