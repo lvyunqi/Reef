@@ -67,6 +67,9 @@ mod tests_binary_sibling_parity;
 #[cfg(test)]
 #[path = "tests/unary_print_matrix.rs"]
 mod tests_unary_print_matrix;
+#[cfg(test)]
+#[path = "tests/var_unary_shared_parity.rs"]
+mod tests_var_unary_shared_parity;
 
 #[cfg(test)]
 #[path = "tests/field_projection_parity.rs"]

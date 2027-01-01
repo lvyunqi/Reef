@@ -447,3 +447,50 @@ pub(in crate::sema::check) fn expected_value_mismatch(
     }
     type_mismatch(location, expected, found)
 }
+
+/// Shared non-binding variable reference rule for `name` that did not
+/// resolve to a visible local binding or a declared function/template:
+/// a record name reports `E1121` (`record_as_value`), a variant name reports
+/// `E1018` (`variant_as_value`), and anything else reports `E1001`
+/// (`undefined_variable` with `ctx`). Used verbatim by
+/// `Checker::infer_variable` and template precheck `check_var_reference_bound`
+/// after both callers finish their local and callable lookups.
+pub(in crate::sema::check) fn non_local_variable_error(
+    records: &RecordTable,
+    name_loc: &Location,
+    name: &str,
+    ctx: Context,
+) -> Diagnostic {
+    if let Some(record) = records.get(name) {
+        return record_as_value(name_loc, record);
+    }
+    if let Some(variant) = records.variant(name) {
+        return variant_as_value(name_loc, variant);
+    }
+    undefined_variable(name_loc, name, ctx)
+}
+
+/// Shared concrete unary operand type rule (`bad_unary_operand`):
+/// when `found != HType::unary_operand(op)`, reports `bad_unary_operand` at
+/// `op_loc` with `ctx`, `is_parenthesised(operand)` and `operand.span` so the
+/// repair action replaces the exact operand range. Callers still check the
+/// operand expression itself first in `unary_operand_context`.
+pub(in crate::sema::check) fn check_unary_operand_htype(
+    op_loc: Location,
+    op: UnOp,
+    operand: &ast::Expr,
+    found: HType,
+    ctx: Context,
+) -> Result<(), Diagnostic> {
+    if found != HType::unary_operand(op) {
+        return Err(bad_unary_operand(
+            op_loc,
+            op,
+            found,
+            ctx,
+            is_parenthesised(operand),
+            operand.span,
+        ));
+    }
+    Ok(())
+}

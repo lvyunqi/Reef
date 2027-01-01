@@ -4,11 +4,8 @@
 //! uncalled `Copy`-bounded templates reject `E1001`, `E1008`, `E1009`,
 //! `E1017`–`E1019`, `E1121` and `E1106` with the same codes.
 
-use super::super::name_diagnostic::{
-    function_used_as_symbolic_return, function_used_as_value, undefined_variable,
-};
-use super::super::record_diagnostic::record_as_value;
-use super::super::sum_diagnostic::{case_path_error, unknown_case, variant_as_value};
+use super::super::name_diagnostic::{function_used_as_symbolic_return, function_used_as_value};
+use super::super::sum_diagnostic::{case_path_error, unknown_case};
 use super::*;
 
 impl<'a> Specializer<'a> {
@@ -93,13 +90,12 @@ impl<'a> Specializer<'a> {
             };
             return Err(function_used_as_value(name_loc, name, rt, ctx));
         }
-        if let Some(record) = self.records.get(name) {
-            return Err(record_as_value(name_loc, record));
-        }
-        if let Some(variant) = self.records.variant(name) {
-            return Err(variant_as_value(name_loc, variant));
-        }
-        Err(undefined_variable(name_loc, name, ctx))
+        Err(super::super::checker::stmts::non_local_variable_error(
+            self.records,
+            name_loc,
+            name,
+            ctx,
+        ))
     }
 
     /// Checks qualifier/case names and payload presence shape (E1128, E1019,
