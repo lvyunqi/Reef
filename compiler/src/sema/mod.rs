@@ -72,6 +72,10 @@ mod tests_invalid_precheck_sweep;
 mod tests_unary_print_matrix;
 
 #[cfg(test)]
+#[path = "tests/t_bound_escape_probes.rs"]
+mod tests_t_bound_escape_probes;
+
+#[cfg(test)]
 #[path = "tests/tmpl_call_precheck_parity.rs"]
 mod tests_tmpl_call_precheck_parity;
 
