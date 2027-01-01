@@ -668,7 +668,12 @@ impl<'a> Specializer<'a> {
         if ht == HType::Unit {
             return Err(branch_unit_value(loc, expected));
         }
-        if let Some(exp) = expected
+        // In a `SymbolicParam` position `expected` is `None` so T-typed tails
+        // are not forced against a concrete `HType`, but an earlier concrete
+        // branch tail already recorded in `join.current` still fixes the join
+        // type for later concrete tails (`1` vs `true` in `id(match ...)` must
+        // report `E1129` just like `Checker::match_arm_body`).
+        if let Some(exp) = expected.or(join.current)
             && exp != ht
         {
             return Err(match_branch_type_mismatch(
