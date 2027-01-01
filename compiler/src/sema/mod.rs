@@ -65,6 +65,9 @@ mod tests_mixed_param_matrix;
 mod tests_binary_sibling_parity;
 
 #[cfg(test)]
+#[path = "tests/fresh_local_name_parity.rs"]
+mod tests_fresh_local_name_parity;
+#[cfg(test)]
 #[path = "tests/invalid_precheck_sweep.rs"]
 mod tests_invalid_precheck_sweep;
 #[cfg(test)]
