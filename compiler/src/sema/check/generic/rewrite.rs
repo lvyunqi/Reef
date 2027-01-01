@@ -115,7 +115,9 @@ impl<'a> Specializer<'a> {
                 };
                 env.insert_last(name.clone(), BindingInfo::typed(inferred, *mutable));
             }
-            Stmt::Assign { value, .. } => self.rewrite_expr(value, env, return_ty, tp, deferred)?,
+            Stmt::Assign { value, .. } => {
+                self.rewrite_expr(value, env, return_ty, tp, deferred)?;
+            }
             Stmt::If {
                 branches,
                 else_block,
