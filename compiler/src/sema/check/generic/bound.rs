@@ -40,7 +40,7 @@ impl<'a> Specializer<'a> {
         expr: &Expr,
         scope: (&Env, Option<Type>, &str),
         call_site: (Context, bool),
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<Option<TemplateCallInference>, Diagnostic> {
         let (env, return_ty, tp) = scope;
         let ExprKind::Call {
             name,
@@ -49,10 +49,10 @@ impl<'a> Specializer<'a> {
             ..
         } = &expr.kind
         else {
-            return Ok(());
+            return Ok(None);
         };
         let Some(&template_idx) = self.templates.get(name.as_str()) else {
-            return Ok(());
+            return Ok(None);
         };
         let inf = self.infer_template_call(
             template_idx,
@@ -84,7 +84,7 @@ impl<'a> Specializer<'a> {
         if inf.concrete.is_none() && inf.symbolic.is_none() {
             return Err(cannot_infer(&expr.location, name, tname));
         }
-        Ok(())
+        Ok(Some(inf))
     }
 
     /// Checks one generic body against only the declared `Copy` bound in a

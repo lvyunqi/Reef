@@ -131,3 +131,7 @@ mod tests_template_arg_bound_parity;
 #[cfg(test)]
 #[path = "tests/sibling_option_context.rs"]
 mod tests_sibling_option_context;
+
+#[cfg(test)]
+#[path = "tests/generic_option_param_context.rs"]
+mod tests_generic_option_param_context;
