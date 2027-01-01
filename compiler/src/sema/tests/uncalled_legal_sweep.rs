@@ -83,7 +83,7 @@ fn templates() -> Vec<String> {
     def_t(Option::None, t)
 }"##,
         r##"fn probe<T: Copy>(t: T, b: Bool) -> Option<T> {
-    opt_id(if b { { Option::None } } else { Option::Some(t) })
+    opt_id(if b { Option::Some(t) } else { Option::None })
 }"##,
         r##"fn probe<T: Copy>(t: T, p: Point) -> T {
     discard tag(1);
@@ -142,19 +142,26 @@ fn templates() -> Vec<String> {
 
 #[test]
 fn uncalled_templates_in_sweep_pass_definition_time_precheck() {
+    let mut failures = Vec::new();
     for (idx, tmpl) in templates().iter().enumerate() {
         let src = format!("{PRELUDE}{tmpl}\nfn main() {{}}\n");
-        check_m2(&src).unwrap_or_else(|d| {
-            panic!(
-                "case {idx} rejected when uncalled: {} L{}:{} {} | help={}\nsource:\n{src}",
+        if let Err(d) = check_m2(&src) {
+            failures.push(format!(
+                "case {idx} rejected when uncalled: {} L{}:{} {} | help={}\n{tmpl}\n",
                 d.code, d.location.line, d.location.column, d.message, d.help
-            )
-        });
+            ));
+        }
     }
+    assert!(
+        failures.is_empty(),
+        "uncalled sweep failures:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]
 fn swept_templates_instantiate_for_int_bool_and_point() {
+    let mut failures = Vec::new();
     for (idx, tmpl) in templates().iter().enumerate() {
         let header = tmpl.lines().next().unwrap_or("");
         let ret_is_opt = header.contains("-> Option<");
@@ -202,12 +209,17 @@ fn swept_templates_instantiate_for_int_bool_and_point() {
                 )
             };
             let src = format!("{PRELUDE}{tmpl}\nfn main() {{\n    {stmt}\n}}\n");
-            check_m2(&src).unwrap_or_else(|d| {
-                panic!(
-                    "case {idx} rejected for {ty}: {} L{}:{} {} | help={}\nsource:\n{src}",
+            if let Err(d) = check_m2(&src) {
+                failures.push(format!(
+                    "case {idx} rejected for {ty}: {} L{}:{} {} | help={}\n{tmpl}\n",
                     d.code, d.location.line, d.location.column, d.message, d.help
-                )
-            });
+                ));
+            }
         }
     }
+    assert!(
+        failures.is_empty(),
+        "instantiation sweep failures:\n{}",
+        failures.join("\n")
+    );
 }
