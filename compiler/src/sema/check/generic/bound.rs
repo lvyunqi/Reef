@@ -249,6 +249,34 @@ impl<'a> Specializer<'a> {
                 can_return,
             ));
         }
+        // An `Option::Some(...)` whose payload never completes normally (for
+        // example `Option::Some({ return tv; })` or `Option::Some({ loop {} })`)
+        // is still a non-unit `Option` value once inner payload checks pass:
+        // `expr_state` classifies the never-completing payload as `Pending`, so
+        // `expr_type` is `None` above. Mirror `Checker::check_option_case` +
+        // `Checker::discarded` by reporting `E1112` on the `Option` container.
+        if self.expr_type(tail, local, return_ty, tp).is_none()
+            && let ExprKind::Case {
+                qualifier,
+                case,
+                value: Some(_),
+                ..
+            } = &inner.kind
+            && qualifier.as_deref().unwrap_or("Option") == "Option"
+            && case == "Some"
+        {
+            let found = HType::Variant(self.records.option(HType::Int));
+            let rt_hint = return_ty
+                .filter(|rt| !type_mentions_param(*rt, tp))
+                .and_then(|rt| {
+                    resolve_type_pos(rt, self.records, self.functions, Edition::M2, true).ok()
+                });
+            return Err(super::super::diagnostic::discarded_value_with_return_hint(
+                tail.location,
+                found,
+                rt_hint,
+            ));
+        }
         Ok(())
     }
 
