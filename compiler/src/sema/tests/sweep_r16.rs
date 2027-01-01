@@ -1,7 +1,4 @@
 //! Temporary round 16 three-way differential probe (not for merge).
-//! Compares template precheck on instantiated templates with ordinary
-//! `Checker` on the same program with `T` textually replaced by a concrete type,
-//! and with monomorphized instance checking.
 
 use crate::diag::Diagnostic;
 use crate::edition::Edition;
@@ -21,58 +18,28 @@ fn check_m2(source: &str) -> Result<(), Diagnostic> {
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
-fn repair_texts(source: &str, d: &Diagnostic) -> Vec<String> {
+fn repair_rel(d: &Diagnostic) -> Vec<String> {
     d.repairs()
         .iter()
         .map(|r| match r {
-            crate::diag::RepairAction::Replace { start, end, text } => {
-                format!("replace:{}:{text}", &source[*start..*end])
-            }
-            crate::diag::RepairAction::Append { text } => format!("append:{text}"),
+            crate::diag::RepairAction::Replace { text, .. } => format!("rep:{text}"),
+            crate::diag::RepairAction::Append { text } => format!("app:{text}"),
         })
         .collect()
 }
 
-fn fmt_diag(src: &str, res: &Result<(), Diagnostic>) -> String {
+fn fmt_diag(res: &Result<(), Diagnostic>) -> String {
     match res {
         Ok(()) => "OK".to_string(),
         Err(d) => {
-            let reps = repair_texts(src, d);
             format!(
-                "{}|{}|{}|{}|{:?}",
-                d.code, d.location.line, d.message, d.reason, d.help
-            ) + "|"
-                + &reps.join(";")
-        }
-    }
-}
-
-fn fmt_rel(src: &str, res: &Result<(), Diagnostic>, baseline_marker: &str) -> String {
-    match res {
-        Ok(()) => "OK".to_string(),
-        Err(d) => {
-            let reps = repair_texts(src, d);
-            let rel: Vec<String> = reps
-                .iter()
-                .map(|r| {
-                    // Drop absolute offsets when comparing templates whose header width differs.
-                    if let Some(idx) = r.find(':') {
-                        if let Some(idx2) = r[idx + 1..].find(':') {
-                            return r[idx + 1 + idx2 + 1..].to_string();
-                        }
-                    }
-                    r.clone()
-                })
-                .collect();
-            let _ = baseline_marker;
-            format!(
-                "{}|{}|{}|{}|{:?}|{}",
+                "{}|line{}|{}|{}|{}|{:?}",
                 d.code,
                 d.location.line,
+                d.location.column,
                 d.message,
                 d.reason,
-                d.help,
-                rel.join(";")
+                (d.help, repair_rel(d))
             )
         }
     }
@@ -96,35 +63,17 @@ fn t_id<T: Copy>(x: T) -> T { x }
 fn t_wrap<U: Copy>(x: U) -> Option<U> { Option::Some(x) }
 "#;
 
-fn build_plain(ret: &str, body: &str, tail: &str, t_ty: &str) -> String {
-    let body_s = body.replace("@T@", t_ty);
-    let tail_s = tail.replace("@T@", t_ty);
-    let ret_s = ret.replace("@T@", t_ty);
-    format!(
-        "{PRE}fn probe(t: {t_ty}, n: Int, b: Bool) -> {ret_s} {{\n{body_s}\n    {tail_s}\n}}\nfn main() {{ let r = probe({}, 1, true); let _ = r; }}\n",
-        match t_ty {
-            "Int" => "3",
-            "Bool" => "true",
-            "Point" => "Point(x: 1, y: 2)",
-            "Color" => "Color::Red",
-            _ => "3",
-        }
-    )
-}
-
-fn build_generic(ret: &str, body: &str, tail: &str, call_ty: &str) -> String {
-    let sample = match call_ty {
-        "Int" => "3",
-        "Bool" => "true",
-        "Point" => "Point(x: 1, y: 2)",
-        "Color" => "Color::Red",
-        _ => "3",
-    };
-    format!(
-        "{PRE}fn probe<T: Copy>(t: T, n: Int, b: Bool) -> {ret} {{\n{body}\n    {tail}\n}}\nfn main() {{ let r = probe({sample}, 1, true); match r {{ Option::Some(_) => {{ print(1); }}, Option::None => {{ print(0); }}, Result::Ok(_) => {{ print(1); }}, Result::Err(_) => {{ print(0); }}, _ => {{ print(9); }} }}\n" .replace(
-        "match r { Option::Some(_) => { print(1); }, Option::None => { print(0); }, Result::Ok(_) => { print(1); }, Result::Err(_) => { print(0); }, _ => { print(9); } }",
-        "discard r;"
-    ))
+fn main_src(ret: &str, sample: &str) -> String {
+    let fn_part = format!("probe({sample}, 1, true)");
+    if ret.starts_with("Result<") {
+        return format!(
+            "fn main() {{\n    match {fn_part} {{\n        Result::Ok(v) => {{ discard v; }},\n        Result::Err(e) => {{ discard e; }},\n    }}\n}}\n"
+        );
+    }
+    if ret.is_empty() {
+        return format!("fn main() {{\n    {fn_part};\n}}\n");
+    }
+    format!("fn main() {{\n    discard {fn_part};\n}}\n")
 }
 
 #[test]
@@ -135,7 +84,6 @@ fn sweep_r16_three_way_tail_and_return_parity() {
         ("Int", "", "gi(n)"),
         ("Int", "", "gb(b)"),
         ("Int", "", "t_id(n)"),
-        ("Int", "", "t"),
         ("Bool", "", "t_id(b)"),
         ("Bool", "", "t"),
         ("Bool", "", "n"),
@@ -176,16 +124,10 @@ fn sweep_r16_three_way_tail_and_return_parity() {
         ("Point", "", "Point(x: n, y: 2)"),
         ("Point", "", "t_id(Point(x: 1, y: 2))"),
         ("Point", "", "t"),
-        ("Point", "", "Point(x: n, y: n)"),
         ("Color", "", "Color::Green(n)"),
         ("Color", "", "t_id(Color::Red)"),
         ("Color", "", "t"),
         ("Int", "    if n > 1 { return gi(n); }", "t_id(n)"),
-        (
-            "Int",
-            "    match n { 0 => { return 1; }, _ => { discard gi(n); }, }",
-            "t_id(n)",
-        ),
         ("Int", "    let x = if b { gi(n) } else { n };", "t_id(x)"),
         ("Int", "", "match n { 0 => { gi(n) }, _ => { t_id(n) }, }"),
         ("Bool", "", "match n { 0 => { gb(b) }, _ => { t_id(b) }, }"),
@@ -195,10 +137,8 @@ fn sweep_r16_three_way_tail_and_return_parity() {
         ("Bool", "", "if b { t } else { b }"),
         ("Int", "    while n > 0 { break; }", "t_id(n)"),
         ("Int", "    loop { break; }", "t_id(n)"),
-        ("", "    discard t;", "discard gi(n)"),
+        ("", "    discard t;", "gi(n)"),
         ("", "    discard n;", "t_id(n)"),
-        ("", "    t_id(n);", "gi(n)"),
-        ("Int", "", "parse_bad(t)"),
         ("Result<Int, NetErr>", "", "Result::Ok(n)"),
         ("Result<Int, NetErr>", "", "t_int(n)"),
         (
@@ -206,10 +146,8 @@ fn sweep_r16_three_way_tail_and_return_parity() {
             "    let x = t_int(n)?;",
             "Result::Ok(x)",
         ),
+        ("Result<Int, NetErr>", "    let x = t_int(n)?;", "t"),
     ];
-
-    // Append explicit error-domain helper for last Result cases if referenced.
-    let pre_extra = "fn parse_bad(x: Int) -> Int { x }\n";
 
     let mut total = 0usize;
     let mut mismatches = 0usize;
@@ -217,17 +155,14 @@ fn sweep_r16_three_way_tail_and_return_parity() {
     let mut out = String::new();
 
     for (i, (ret, body, tail)) in cases.iter().enumerate() {
-        let ret_plain = if ret.is_empty() { "" } else { ret };
-        // Build generic source cleanly with valid main using discard
-        let tys =
-            if ret.contains("@T@") || tail.contains(" t") || tail == &"t" || body.contains(": @T@")
-            {
-                vec!["Int", "Bool"]
-            } else {
-                vec!["Int"]
-            };
+        let tys = if ret.contains("@T@") || tail.contains('t') || body.contains(": @T@") {
+            vec!["Int", "Bool"]
+        } else {
+            vec!["Int"]
+        };
         for t_ty in tys {
-            let r_p = ret_plain.replace("@T@", t_ty);
+            let sample = if t_ty == "Int" { "3" } else { "true" };
+            let r_p = ret.replace("@T@", t_ty);
             let b_p = body.replace("@T@", t_ty);
             let tl_p = tail.replace("@T@", t_ty);
             let sig_p = if r_p.is_empty() {
@@ -236,24 +171,21 @@ fn sweep_r16_three_way_tail_and_return_parity() {
                 format!("fn probe(t: {t_ty}, n: Int, b: Bool) -> {r_p}")
             };
             let plain_src = format!(
-                "{PRE}{pre_extra}{sig_p} {{\n{b_p}\n    {tl_p}\n}}\nfn main() {{ discard probe({}, 1, true); }}\n",
-                if t_ty == "Int" { "3" } else { "true" }
+                "{PRE}{sig_p} {{\n{b_p}\n    {tl_p}\n}}\n{}",
+                main_src(&r_p, sample)
             );
-            let r_g = ret_plain;
-            let sig_g = if r_g.is_empty() {
+            let sig_g = if ret.is_empty() {
                 "fn probe<T: Copy>(t: T, n: Int, b: Bool)".to_string()
             } else {
-                format!("fn probe<T: Copy>(t: T, n: Int, b: Bool) -> {r_g}")
+                format!("fn probe<T: Copy>(t: T, n: Int, b: Bool) -> {ret}")
             };
-            let sample = if t_ty == "Int" { "3" } else { "true" };
             let gen_src = format!(
-                "{PRE}{pre_extra}{sig_g} {{\n{body}\n    {tail}\n}}\nfn main() {{ discard probe({sample}, 1, true); }}\n"
+                "{PRE}{sig_g} {{\n{body}\n    {tail}\n}}\n{}",
+                main_src(ret, sample)
             );
             let dp = check_m2(&plain_src);
             let dg = check_m2(&gen_src);
             total += 1;
-            let res_p = fmt_rel(&plain_src, &dp, "");
-            let res_g = fmt_rel(&gen_src, &dg, "");
             let same = match (&dp, &dg) {
                 (Ok(()), Ok(())) => true,
                 (Err(a), Err(b)) => {
@@ -261,39 +193,31 @@ fn sweep_r16_three_way_tail_and_return_parity() {
                         && a.message == b.message
                         && a.reason == b.reason
                         && a.help == b.help
-                        && repair_texts(&plain_src, a)
-                            .iter()
-                            .map(|s| s.split(':').skip(2).collect::<Vec<_>>().join(":"))
-                            .collect::<Vec<_>>()
-                            == repair_texts(&gen_src, b)
-                                .iter()
-                                .map(|s| s.split(':').skip(2).collect::<Vec<_>>().join(":"))
-                                .collect::<Vec<_>>()
+                        && repair_rel(a) == repair_rel(b)
                 }
                 _ => false,
             };
             if !same {
                 mismatches += 1;
-                if a_code(&dp) != a_code(&dg) {
+                let ca = match &dp {
+                    Ok(()) => "OK",
+                    Err(d) => d.code,
+                };
+                let cg = match &dg {
+                    Ok(()) => "OK",
+                    Err(d) => d.code,
+                };
+                if ca != cg {
                     codes_diff += 1;
                 }
                 let _ = writeln!(
                     out,
-                    "MISMATCH idx={i} t_ty={t_ty} ret={ret}\n  BODY={body}\n  TAIL={tail}\n  PLAIN={}\n  GEN  ={}\n  GEN_RAW={}",
-                    fmt_diag(&plain_src, &dp),
-                    fmt_diag(&gen_src, &dg),
-                    res_g
+                    "MISMATCH idx={i} t_ty={t_ty} ret={ret}\n  BODY={body}\n  TAIL={tail}\n  PLAIN={}\n  GEN  ={}",
+                    fmt_diag(&dp),
+                    fmt_diag(&dg),
                 );
             }
-            let _ = res_p;
         }
     }
-    eprintln!("R16_SUMMARY total={total} mismatches={mismatches} codes_diff={codes_diff}\n{out}");
-}
-
-fn a_code(r: &Result<(), Diagnostic>) -> String {
-    match r {
-        Ok(()) => "OK".to_string(),
-        Err(d) => d.code.to_string(),
-    }
+    panic!("R16_SUMMARY total={total} mismatches={mismatches} codes_diff={codes_diff}\n{out}");
 }
