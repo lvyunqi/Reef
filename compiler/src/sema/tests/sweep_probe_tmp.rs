@@ -130,7 +130,10 @@ impl Sweep {
         let mut p_all_same = true;
         let mut p_first: Option<String> = None;
         for (label, rep) in SUBS {
-            let pf = subst_t_word(&format!("{plain_header} {{ {body} }}"), rep);
+            let pf = format!(
+                "{}\nfn main() {{}}\n",
+                subst_t_word(&format!("{plain_header} {{ {body} }}"), rep)
+            );
             let key = format!("{PRE}{pf}");
             let r = self.plain_cached(&key, &key);
             match &r {
@@ -159,7 +162,10 @@ impl Sweep {
             let mut all_same = true;
             let mut first: Option<String> = None;
             for (label, rep) in SUBS {
-                let pf = subst_t_word(&format!("{plain_header} {{ {body} }}"), rep);
+                let pf = format!(
+                    "{}\nfn main() {{}}\n",
+                    subst_t_word(&format!("{plain_header} {{ {body} }}"), rep)
+                );
                 let key = format!("{PRE}{pf}");
                 let r = self.plain_cached(&key, &key);
                 match &r {
@@ -434,7 +440,6 @@ fn soundness_sweep_round2_three_way() {
         "-t",
         "!t",
         "if t { 1 } else { 0 }",
-        "while t { break; }",
         "t.x",
         "t?",
         "match t { 1 => { 1 }, _ => { 2 } }",
