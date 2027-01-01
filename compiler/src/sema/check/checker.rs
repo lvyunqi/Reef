@@ -24,12 +24,15 @@ pub(in crate::sema::check) use case_match::resolve_result_case_header;
 pub(super) use case_match::{
     forwarding_tail_context, result_mode_for_context, untyped_forward_context,
 };
+pub(in crate::sema::check) use exprs::NonFunctionCalleeSite;
 pub(in crate::sema::check) use exprs::block_tail_mismatch;
 pub(in crate::sema::check) use exprs::block_value_wanted;
 pub(in crate::sema::check) use exprs::branch_tail_check;
 pub(in crate::sema::check) use exprs::check_construct_field_shape;
 pub(in crate::sema::check) use exprs::check_field_projection_shape;
+pub(in crate::sema::check) use exprs::check_plain_call_arity;
 pub(in crate::sema::check) use exprs::check_print_value_type;
+pub(in crate::sema::check) use exprs::non_function_callee_error;
 
 // Test-only counters for the name-resolution walk: how many scope entries a
 // body actually examines while resolving names, counted inside the lookup
