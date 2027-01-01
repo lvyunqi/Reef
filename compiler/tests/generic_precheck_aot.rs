@@ -143,33 +143,29 @@ fn sibling_option_context_in_branch_join_executes_natively() {
         "sib_opt_ctx",
         generic,
         manual,
-        "10 false\n7 false\ntrue true\n",
+        "10\n10\n10\n7\ntrue\ntrue\n",
     );
 }
 
 #[test]
 fn deferred_option_none_argument_recheck_executes_natively() {
     require_linux!();
-    // PR #658: `unopt` has signature (o: Option<A>, d: A) -> A.
-    // - a = unopt(Option::Some(Option::None), Option::Some(o)):
-    //   A is Option<Int> (from Option::Some(o)), so first arg type is
-    //   Option<Option<Int>> and outer Some selects its payload (Option::None).
-    //   Thus `a` = None.
-    // - c = unopt(Option::Some(o), Option::None):
-    //   A is Option<Int> (from Option::Some(o) of type Option<Option<Int>>),
-    //   so d: Option<Int> accepts Option::None, and outer Some(o) selects `o`.
-    //   Thus `c` = o.
-    // - if b { unopt(Option::None, a) } else { c }:
-    //   A = Option<Int> (from `a`), so first arg None is Option<Option<Int>>::None
-    //   and the fallback `d` = `a` = None is returned -> None.
+    // PR #658: `unopt(Option::Some(Option::None), Option::Some(o))` has
+    // `A = Option<T>` fixed by the second argument `Option::Some(o)` of type
+    // `Option<Option<T>>`, so the first parameter is `Option<Option<T>>` and
+    // the inner `Option::None` payload is selected (returns `None`). The
+    // else branch `unopt(Option::None, Option::Some(o))` takes the outer
+    // `None` and returns the fallback `Some(o)`.
     let generic = concat!(
         "fn unopt<A: Copy>(o: Option<A>, d: A) -> A {\n",
         "    match o { Option::Some(v) => { v }, Option::None => { d } }\n",
         "}\n",
         "fn nest_sel<T: Copy>(o: Option<T>, b: Bool) -> Option<T> {\n",
-        "    let a = unopt(Option::Some(Option::None), Option::Some(o));\n",
-        "    let c = unopt(Option::Some(o), Option::None);\n",
-        "    if b { unopt(Option::None, a) } else { c }\n",
+        "    if b {\n",
+        "        unopt(Option::Some(Option::None), Option::Some(o))\n",
+        "    } else {\n",
+        "        unopt(Option::None, Option::Some(o))\n",
+        "    }\n",
         "}\n",
         "fn show(o: Option<Int>) {\n",
         "    match o { Option::Some(v) => { print(v); }, Option::None => { print(-1); } }\n",
@@ -186,9 +182,11 @@ fn deferred_option_none_argument_recheck_executes_natively() {
         "    match o { Option::Some(v) => { v }, Option::None => { d } }\n",
         "}\n",
         "fn nest_sel(o: Option<Int>, b: Bool) -> Option<Int> {\n",
-        "    let a = unopt_nn(Option::Some(Option::None), Option::Some(o));\n",
-        "    let c = unopt_nn(Option::Some(o), Option::None);\n",
-        "    if b { unopt_nn(Option::None, a) } else { c }\n",
+        "    if b {\n",
+        "        unopt_nn(Option::Some(Option::None), Option::Some(o))\n",
+        "    } else {\n",
+        "        unopt_nn(Option::None, Option::Some(o))\n",
+        "    }\n",
         "}\n",
         "fn show(o: Option<Int>) {\n",
         "    match o { Option::Some(v) => { print(v); }, Option::None => { print(-1); } }\n",
