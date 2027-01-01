@@ -5,8 +5,7 @@
 //! `E1017`–`E1019`, `E1121` and `E1106` with the same codes.
 
 use super::super::name_diagnostic::{
-    function_as_assignment_target, function_used_as_symbolic_return, function_used_as_value,
-    undefined_assignment_target, undefined_variable,
+    function_used_as_symbolic_return, function_used_as_value, undefined_variable,
 };
 use super::super::record_diagnostic::record_as_value;
 use super::super::sum_diagnostic::{case_path_error, unknown_case, variant_as_value};
@@ -50,16 +49,14 @@ impl<'a> Specializer<'a> {
         name: &str,
         name_loc: &Location,
     ) -> Result<(), Diagnostic> {
-        if let Some(record) = self.records.get(name) {
-            return Err(record_as_value(name_loc, record));
-        }
-        if let Some(variant) = self.records.variant(name) {
-            return Err(variant_as_value(name_loc, variant));
-        }
-        if self.functions.contains_key(name) || self.templates.contains_key(name) {
-            return Err(function_as_assignment_target(name_loc, name));
-        }
-        Err(undefined_assignment_target(name_loc, name))
+        Err(
+            super::super::checker::stmts::assign_non_binding_target_error(
+                self.records,
+                self.functions.contains_key(name) || self.templates.contains_key(name),
+                name_loc,
+                name,
+            ),
+        )
     }
 
     pub(super) fn check_var_reference_bound(

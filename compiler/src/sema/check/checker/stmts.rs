@@ -133,19 +133,13 @@ impl Checker<'_> {
         value: &ast::Expr,
     ) -> Result<hir::Stmt, Diagnostic> {
         let Some(binding) = self.lookup(name) else {
-            if let Some(record) = self.records.get(name) {
-                return Err(record_as_value(name_loc, record));
-            }
-            if let Some(variant) = self.records.variant(name) {
-                return Err(variant_as_value(name_loc, variant));
-            }
-            return Err(
-                if self.names.contains_key(name) || self.templates.contains_key(name) {
-                    function_as_assignment_target(name_loc, name)
-                } else {
-                    undefined_assignment_target(name_loc, name)
-                },
-            );
+            let is_fn = self.names.contains_key(name) || self.templates.contains_key(name);
+            return Err(assign_non_binding_target_error(
+                self.records,
+                is_fn,
+                name_loc,
+                name,
+            ));
         };
         if !binding.mutable {
             return Err(immutable_assignment_error(
@@ -296,6 +290,32 @@ impl Checker<'_> {
         }
         Ok(checked)
     }
+}
+
+/// Shared non-binding assignment target rule, used verbatim by
+/// `Checker::assign_statement` and template precheck when the target name does
+/// not resolve to a visible local binding: a record name reports `E1121`
+/// (`record_as_value`), a variant name reports `E1018` (`variant_as_value`),
+/// a declared function or generic template name reports `E1008`
+/// (`function_as_assignment_target`), and anything else reports `E1001`
+/// (`undefined_assignment_target`). Callers still resolve the target before
+/// checking RHS mutability/value so target errors keep precedence.
+pub(in crate::sema::check) fn assign_non_binding_target_error(
+    records: &RecordTable,
+    is_function_or_template: bool,
+    name_loc: &Location,
+    name: &str,
+) -> Diagnostic {
+    if let Some(record) = records.get(name) {
+        return record_as_value(name_loc, record);
+    }
+    if let Some(variant) = records.variant(name) {
+        return variant_as_value(name_loc, variant);
+    }
+    if is_function_or_template {
+        return function_as_assignment_target(name_loc, name);
+    }
+    undefined_assignment_target(name_loc, name)
 }
 
 /// Shared M2 `let` shadowing rule (RFC 0007 REQ-005, `E1009`), used verbatim

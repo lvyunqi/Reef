@@ -145,6 +145,9 @@ mod tests_symbolic_match_join;
 mod tests_shadow_rule_parity;
 
 #[cfg(test)]
+#[path = "tests/assign_target_shared_parity.rs"]
+mod tests_assign_target_shared_parity;
+#[cfg(test)]
 #[path = "tests/block_value_shared_parity.rs"]
 mod tests_block_value_shared_parity;
 #[cfg(test)]
