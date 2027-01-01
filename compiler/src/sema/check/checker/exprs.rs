@@ -500,10 +500,7 @@ impl Checker<'_> {
         let rmode = self.result_use;
         let outer_loc = self.result_outer_loc;
         let context_origin = self.context;
-        let statement_like = matches!(
-            self.context,
-            Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
-        );
+        let statement_like = is_statement_like_context(self.context);
         if statement_like || !block_completes(body) {
             let checked = self.discard_block(body)?;
             let ty = if statement_like {
@@ -595,10 +592,7 @@ impl Checker<'_> {
     ) -> Result<hir::Expr, Diagnostic> {
         let rmode = self.result_use;
         let outer_loc = self.result_outer_loc;
-        let statement_like = matches!(
-            self.context,
-            Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
-        );
+        let statement_like = is_statement_like_context(self.context);
         if statement_like {
             let mut checked = Vec::with_capacity(branches.len());
             for (cond, body) in branches {

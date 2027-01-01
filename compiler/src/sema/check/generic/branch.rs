@@ -45,10 +45,7 @@ impl PosSpec {
     }
 
     pub(super) fn statement_like(self) -> bool {
-        matches!(
-            self.ctx,
-            Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
-        )
+        super::super::checker::is_statement_like_context(self.ctx)
     }
 
     fn forwarding_tail(self, expected: HType) -> Self {

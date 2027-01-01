@@ -169,6 +169,9 @@ mod tests_result_exit_shared_parity;
 #[path = "tests/return_mismatch_shared_parity.rs"]
 mod tests_return_mismatch_shared_parity;
 #[cfg(test)]
+#[path = "tests/statement_like_shared_parity.rs"]
+mod tests_statement_like_shared_parity;
+#[cfg(test)]
 #[path = "tests/tail_mismatch_shared_parity.rs"]
 mod tests_tail_mismatch_shared_parity;
 #[cfg(test)]

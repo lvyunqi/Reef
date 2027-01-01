@@ -382,10 +382,7 @@ impl Checker<'_> {
         }
         let planned = self.plan_match_patterns(scrutinee_ty, arms, &scrutinee_hir, kw_loc)?;
 
-        let statement_like = matches!(
-            self.context,
-            Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
-        );
+        let statement_like = is_statement_like_context(self.context);
         let rmode = if statement_like {
             ResultUse::Discard
         } else {
@@ -864,4 +861,17 @@ pub(in crate::sema::check) fn untyped_forward_context(rmode: ResultUse) -> Conte
         ResultUse::Discard => Context::Discarded,
         ResultUse::Store => Context::Value,
     }
+}
+
+/// Whether `context` treats a block, `if` or `match` expression as a
+/// statement (discarding its value and checking arm/tail values as discarded
+/// expressions rather than joining a value type): discarded positions and
+/// unit-expected / unit-tail positions. Shared verbatim by `Checker::infer_block`,
+/// `Checker::infer_if`, `Checker::check_match` and template precheck
+/// (`PosSpec::statement_like` in `generic/branch.rs`).
+pub(in crate::sema::check) fn is_statement_like_context(context: Context) -> bool {
+    matches!(
+        context,
+        Context::Discarded | Context::Expected(HType::Unit) | Context::Tail(HType::Unit)
+    )
 }
