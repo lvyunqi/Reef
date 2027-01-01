@@ -156,6 +156,7 @@ mod tests_field_proj_shared_parity;
 #[cfg(test)]
 #[path = "tests/propagate_shared_parity.rs"]
 mod tests_propagate_shared_parity;
+#[cfg(test)]
 #[path = "tests/result_exit_shared_parity.rs"]
 mod tests_result_exit_shared_parity;
 #[cfg(test)]
