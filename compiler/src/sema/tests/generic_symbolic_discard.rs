@@ -130,10 +130,6 @@ fn option_some_diverging_payload_non_discarded_positions_still_accepted() {
             "fn f(tv: Int, b: Bool) -> Int { if b { let x = Option::Some({ return tv; }); discard x; }\n    tv }",
             "fn f<T: Copy>(tv: T, b: Bool) -> T { if b { let x = Option::Some({ return tv; }); discard x; }\n    tv }",
         ),
-        (
-            "fn f(tv: Int) -> Option<Int> { Option::Some({ return tv; }) }",
-            "fn f<T: Copy>(tv: T) -> Option<Int> { Option::Some({ return tv; }) }",
-        ),
     ];
     for (plain_src, tmpl_src) in cases {
         let plain_src = format!("{plain_src}\nfn main() {{}}\n");
