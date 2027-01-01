@@ -514,17 +514,7 @@ impl Checker<'_> {
                 location,
             });
         }
-        let wanted = match self.context {
-            Context::Return(ty)
-            | Context::Expected(ty)
-            | Context::ExpectedInit(ty)
-            | Context::Tail(ty)
-                if ty != HType::Unit =>
-            {
-                Some(ty)
-            }
-            _ => None,
-        };
+        let wanted = block_value_wanted(self.context);
         self.push_scope();
         let mut statements = Vec::with_capacity(body.statements.len());
         for statement in &body.statements {
@@ -534,13 +524,9 @@ impl Checker<'_> {
             (Some(tail), Some(expected)) => {
                 let tail_ctx = forwarding_tail_context(context_origin, expected);
                 let checked = self.infer_with_use(tail, tail_ctx, rmode, outer_loc)?;
-                if checked.ty == HType::Unit {
+                if let Err(d) = block_tail_mismatch(checked.location, Some(expected), checked.ty) {
                     self.pop_scope();
-                    return Err(block_unit_value(checked.location, Some(expected)));
-                }
-                if checked.ty != expected {
-                    self.pop_scope();
-                    return Err(type_mismatch(checked.location, expected, checked.ty));
+                    return Err(d);
                 }
                 checked
             }
@@ -552,9 +538,9 @@ impl Checker<'_> {
                 } else {
                     self.infer_with_use(tail, ctx, rmode, outer_loc)?
                 };
-                if checked.ty == HType::Unit {
+                if let Err(d) = block_tail_mismatch(checked.location, None, checked.ty) {
                     self.pop_scope();
-                    return Err(block_unit_value(checked.location, None));
+                    return Err(d);
                 }
                 checked
             }
@@ -815,6 +801,48 @@ pub(in crate::sema::check) fn branch_tail_check(
             ));
         }
         return Err(branch_type_mismatch(location, exp, found, change_others));
+    }
+    Ok(())
+}
+
+/// Expected `HType` for a value block tail from its enclosing `context`:
+/// `Return`, `Expected`, `ExpectedInit` or `Tail` with a non-`Unit` type
+/// supplies `Some(ty)`; unit positions, `Value`/`Operand` and `SymbolicParam`
+/// leave the block tail untyped (`None`). Shared verbatim by
+/// `Checker::infer_block` and template precheck `walk_block`.
+pub(in crate::sema::check) fn block_value_wanted(context: Context) -> Option<HType> {
+    match context {
+        Context::Return(ty)
+        | Context::Expected(ty)
+        | Context::ExpectedInit(ty)
+        | Context::Tail(ty)
+            if ty != HType::Unit =>
+        {
+            Some(ty)
+        }
+        _ => None,
+    }
+}
+
+/// Concrete value-block tail type check for a completing block whose tail
+/// produced `found` with expected type `expected` (`None` for untyped
+/// positions). A `Unit` tail reports `block_unit_value` (`E1105`), and a
+/// non-`Unit` mismatch against `Some(exp)` reports `type_mismatch` (`E1101`).
+/// Missing tails (`None`), untyped repair stripping and `Result` exit checks
+/// stay with each caller. Shared verbatim by `Checker::infer_block` and
+/// template precheck `walk_block` (`generic/branch.rs`).
+pub(in crate::sema::check) fn block_tail_mismatch(
+    location: Location,
+    expected: Option<HType>,
+    found: HType,
+) -> Result<(), Diagnostic> {
+    if found == HType::Unit {
+        return Err(block_unit_value(location, expected));
+    }
+    if let Some(exp) = expected
+        && exp != found
+    {
+        return Err(type_mismatch(location, exp, found));
     }
     Ok(())
 }
