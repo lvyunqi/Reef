@@ -162,3 +162,7 @@ mod tests_tail_mismatch_shared_parity;
 #[cfg(test)]
 #[path = "tests/template_name_checker_parity.rs"]
 mod tests_template_name_checker_parity;
+
+#[cfg(test)]
+#[path = "tests/sweep_r16c.rs"]
+mod tests_sweep_r16c;
