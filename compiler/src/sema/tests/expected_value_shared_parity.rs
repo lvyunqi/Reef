@@ -28,11 +28,12 @@ fn repair_texts(source: &str, d: &Diagnostic) -> Vec<String> {
 
 fn assert_case_payload_parity(payload_ty: &str, expr: &str) {
     // `gi` returns Int in both programs (generic over T in the generic
-    // program, concrete in the plain program), so `gi(n)` never mentions T yet
-    // keeps template case payloads on the precheck path. Line layout of probe
-    // and main is byte-identical so line/column/help/repairs must match.
+    // program, concrete in the plain program) and returns literal `7` so it
+    // never mentions T or violates `T: Copy`, while calling a template keeps
+    // the caller on the template precheck path. Probe and main line layouts
+    // are byte-identical so line/column/help/repairs must match.
     let plain_gi = "fn gi(v: Int) -> Int { v }";
-    let generic_gi = "fn gi<T: Copy>(v: T) -> Int { v }";
+    let generic_gi = "fn gi<T: Copy>(v: T) -> Int { 7 }";
     let body = format!(
         "\nfn u() {{}}\nvariant Wrap {{ V({payload_ty}) }}\nfn probe(n: Int, b: Bool) -> Int {{\n    let w = Wrap::V({expr});\n    discard w;\n    n\n}}\nfn main() {{ discard probe(1, true); }}\n"
     );
@@ -76,19 +77,23 @@ fn unit_value_and_unit_expected_positions_keep_e1105_rules() {
         check_m2("fn u() {}\nfn main() {\n    let x: Int = u();\n    discard x;\n}\n").unwrap_err();
     assert_eq!(d.code, codes::E1105, "{d:?}");
 
-    // Unit where Unit is expected in a let initializer succeeds.
-    check_m2("fn u() {}\nfn main() {\n    let x: Unit = u();\n    discard x;\n}\n").unwrap();
+    // Template expecting `T` rejects `u()` with E1105 at precheck too.
+    let g = check_m2(
+        "fn u() {}\nfn f<T: Copy>(t: T) -> T {\n    u()\n}\nfn main() { discard f(1); }\n",
+    )
+    .unwrap_err();
+    assert_eq!(g.code, codes::E1105, "{g:?}");
 }
 
 #[test]
 fn expected_and_let_init_positions_keep_their_specific_mismatch_help() {
     // expected_let_init with a later use forcing Int keeps let-use help (E1101).
-    let let_src = "fn gi<T: Copy>(v: T) -> Int { v }\nfn probe(n: Int) -> Int {\n    let mut x: Bool = gi(n);\n    x = 2;\n    discard x;\n    0\n}\nfn main() { discard probe(1); }\n";
+    let let_src = "fn gi<T: Copy>(v: T) -> Int { 7 }\nfn probe(n: Int) -> Int {\n    let mut x: Bool = gi(n);\n    x = 2;\n    discard x;\n    0\n}\nfn main() { discard probe(1); }\n";
     let dl = check_m2(let_src).unwrap_err();
     assert_eq!(dl.code, codes::E1101, "{dl:?}");
 
     // Plain expected mismatch on a non-let, non-branch expression.
-    let exp_src = "fn gi<T: Copy>(v: T) -> Int { v }\nfn probe(n: Int) -> Bool {\n    gi(n)\n}\nfn main() { discard probe(1); }\n";
+    let exp_src = "fn gi<T: Copy>(v: T) -> Int { 7 }\nfn probe(n: Int) -> Bool {\n    gi(n)\n}\nfn main() { discard probe(1); }\n";
     let de = check_m2(exp_src).unwrap_err();
     assert_eq!(de.code, codes::E1101, "{de:?}");
 }
