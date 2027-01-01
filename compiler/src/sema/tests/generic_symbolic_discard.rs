@@ -127,8 +127,8 @@ fn option_some_diverging_payload_non_discarded_positions_still_accepted() {
             "fn f<T: Copy>(tv: T, b: Bool) -> T { if b { discard Option::Some({ loop {} }); }\n    tv }",
         ),
         (
-            "fn f(tv: Int, b: Bool) -> Int { let x = Option::Some({ return tv; });\n    discard x;\n    tv }",
-            "fn f<T: Copy>(tv: T, b: Bool) -> T { let x = Option::Some({ return tv; });\n    discard x;\n    tv }",
+            "fn f(tv: Int, b: Bool) -> Int { if b { let x = Option::Some({ return tv; }); discard x; }\n    tv }",
+            "fn f<T: Copy>(tv: T, b: Bool) -> T { if b { let x = Option::Some({ return tv; }); discard x; }\n    tv }",
         ),
         (
             "fn f(tv: Int) -> Option<Int> { Option::Some({ return tv; }) }",
