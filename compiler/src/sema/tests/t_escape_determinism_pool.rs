@@ -244,7 +244,7 @@ fn t_bound_violations_report_e1137_at_definition_with_stable_fields() {
         }
         let base = fmt(&d_unc);
         let calls = if tmpl.contains("o: Option<T>") {
-            vec!["let r = probe(Option::Some(1)); discard r;"]
+            vec!["let r = probe(Option::Some(1)); discard r;".to_string()]
         } else if tmpl.contains("-> T") && tmpl.contains("if t {")
             || tmpl.contains("while t")
             || tmpl.contains("Option::Some(if t")
