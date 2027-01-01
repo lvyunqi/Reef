@@ -159,3 +159,7 @@ mod tests_return_mismatch_shared_parity;
 #[cfg(test)]
 #[path = "tests/template_name_checker_parity.rs"]
 mod tests_template_name_checker_parity;
+
+#[cfg(test)]
+#[path = "tests/sweep_probe_r15_tmp.rs"]
+mod tests_sweep_probe_r15_tmp;
