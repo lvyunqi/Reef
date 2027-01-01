@@ -102,8 +102,6 @@ fn nested_record_fields_through_generic_matches_manual() {
             "    let second = pick_inner_i(t, o.two, o.one, n > 2);\n",
             "    Outer(one: second, two: first, tag: o.tag + n)\n",
             "}\n",
-            "record Inner { left: Int, right: Int }\n",
-            "record Outer { one: Inner, two: Inner, tag: Int }\n",
             "fn pick_inner_b(t: Bool, a: Inner, b: Inner, first: Bool) -> Inner {\n",
             "    let k = t;\n",
             "    if first { a } else { b }\n",
