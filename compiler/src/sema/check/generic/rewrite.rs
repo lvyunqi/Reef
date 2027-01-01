@@ -243,43 +243,50 @@ impl<'a> Specializer<'a> {
             return Ok(());
         }
         let template_idx = self.templates[name.as_str()];
-        // Callee arity precedes every argument subexpression (B3).
-        self.check_template_arity(
-            &self.program.functions[template_idx],
-            args.len(),
-            (*callee_loc, Context::Value, false),
-        )?;
-        for a in args.iter_mut() {
-            self.rewrite_expr(a, env, return_ty, tp, deferred)?;
-        }
         let tname = self.program.functions[template_idx]
             .type_param
             .as_ref()
             .map(|p| p.name.as_str())
             .unwrap_or("");
-        let inf = self.infer_template_call(
-            template_idx,
-            args,
-            (env, return_ty, tp),
-            (*callee_loc, Context::Value, false),
-        )?;
-        let Some(concrete) = inf.concrete else {
-            // Cannot infer `T` (for example `Option::None` alone, a `Never`
-            // argument, or a `T` supplied only symbolically in an uncalled
-            // template): never report `E1138` before outer callee/arity or
-            // sibling argument errors, and never probe arguments through a
-            // temporary `PlainBridge` (which loses loop depth, template
-            // symbols and enclosing position context). Emit a reserved
-            // sentinel variable so `Checker` reaches this exact position in
-            // source order and checks inner errors (`E1008`, `E1002`, `E1110`,
-            // ...) under its real `Context`/`loop_depth`/`templates` before
-            // reporting `E1138`.
+        // Template arity and argument-inference results are evaluated here so
+        // monomorphized instances exist, but any diagnostic from them is held
+        // in a deferred record instead of being raised during AST rewriting.
+        // `Checker` then checks enclosing callees, enclosing arity, and
+        // argument expressions in source order under real `Context`, loop
+        // depth and template symbols before emitting any deferred error.
+        let arity_error = self
+            .check_template_arity(
+                &self.program.functions[template_idx],
+                args.len(),
+                (*callee_loc, Context::Value, false),
+            )
+            .err();
+        for a in args.iter_mut() {
+            self.rewrite_expr(a, env, return_ty, tp, deferred)?;
+        }
+        let (concrete, fallback) = if arity_error.is_some() {
+            (None, None)
+        } else {
+            match self.infer_template_call(
+                template_idx,
+                args,
+                (env, return_ty, tp),
+                (*callee_loc, Context::Value, false),
+            ) {
+                Ok(inf) => (inf.concrete, None),
+                Err(d) => (None, Some(d)),
+            }
+        };
+        let Some(concrete) = concrete else {
             let sentinel = self.next_deferred_sentinel();
+            self.deferred_sentinels.insert(sentinel.clone());
             deferred.push(super::DeferredGenericCall {
                 sentinel: sentinel.clone(),
                 args: std::mem::take(args),
                 template_name: name.clone(),
                 param_name: tname.to_string(),
+                arity_error,
+                fallback,
             });
             let cl = *callee_loc;
             expr.kind = ExprKind::Var {

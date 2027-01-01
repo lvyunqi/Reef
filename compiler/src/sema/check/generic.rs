@@ -103,6 +103,8 @@ pub(in crate::sema::check) struct DeferredGenericCall {
     pub(in crate::sema::check) args: Vec<Expr>,
     pub(in crate::sema::check) template_name: String,
     pub(in crate::sema::check) param_name: String,
+    pub(in crate::sema::check) arity_error: Option<Diagnostic>,
+    pub(in crate::sema::check) fallback: Option<Diagnostic>,
 }
 
 struct Specializer<'a> {
@@ -114,6 +116,7 @@ struct Specializer<'a> {
     keys: HashMap<(usize, TypeId), usize>,
     queue: VecDeque<usize>,
     used_names: BTreeSet<String>,
+    deferred_sentinels: HashSet<String>,
     next_counter: usize,
     current_template_body: std::cell::RefCell<Option<super::BodySummary>>,
     current_template_idx: std::cell::Cell<Option<usize>>,
@@ -166,6 +169,7 @@ struct UnknownScan<'a> {
     records: &'a RecordTable,
     functions: &'a HashMap<String, usize>,
     templates: &'a HashMap<String, usize>,
+    deferred_sentinels: &'a HashSet<String>,
 }
 
 impl<'a> UnknownScan<'a> {
@@ -173,16 +177,19 @@ impl<'a> UnknownScan<'a> {
         records: &'a RecordTable,
         functions: &'a HashMap<String, usize>,
         templates: &'a HashMap<String, usize>,
+        deferred_sentinels: &'a HashSet<String>,
     ) -> Self {
         Self {
             records,
             functions,
             templates,
+            deferred_sentinels,
         }
     }
 
     fn is_known_name(&self, env: &Env, name: &str) -> bool {
-        Specializer::env_has(env, name)
+        self.deferred_sentinels.contains(name)
+            || Specializer::env_has(env, name)
             || self.functions.contains_key(name)
             || self.templates.contains_key(name)
             || self.records.get(name).is_some()
@@ -391,6 +398,7 @@ impl<'a> Specializer<'a> {
             keys: HashMap::new(),
             queue: VecDeque::new(),
             used_names,
+            deferred_sentinels: HashSet::new(),
             next_counter: 0,
             current_template_body: std::cell::RefCell::new(None),
             current_template_idx: std::cell::Cell::new(None),

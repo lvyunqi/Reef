@@ -102,7 +102,7 @@ fn p2_01_outer_unknown_callee_precedes_inner_cannot_infer() {
     ];
     for (body, name) in cases {
         let src = format!("{PRE}{body}");
-        let d = assert_code_and_col(&src, codes::E1002, 2, name);
+        let d = assert_code_and_col(&src, codes::E1002, 8, name);
         assert!(d.message.contains(name), "{d:?}");
     }
 }
@@ -111,23 +111,23 @@ fn p2_01_outer_unknown_callee_precedes_inner_cannot_infer() {
 fn p2_01_outer_arity_and_statement_order_precede_inner_cannot_infer() {
     // Arity error on a non-generic outer callee wins over `E1138` in its argument.
     let arity_src = format!("{PRE}fn main() {{\n    let x = take_one(id(Option::None), 2);\n}}\n");
-    let da = assert_code_and_col(&arity_src, codes::E1103, 2, "take_one");
+    let da = assert_code_and_col(&arity_src, codes::E1103, 8, "take_one");
     assert_eq!(da.code, codes::E1103, "{da:?}");
 
     // Earlier statement errors always win.
     let earlier_stmt = format!(
         "{PRE}fn main() {{\n    let a: Int = true;\n    print(missing(id(Option::None)));\n}}\n"
     );
-    assert_code_and_col(&earlier_stmt, codes::E1101, 2, "true");
+    assert_code_and_col(&earlier_stmt, codes::E1101, 8, "true");
 
     let earlier_call = format!(
         "{PRE}fn main() {{\n    missing_first();\n    print(missing_second(id(Option::None)));\n}}\n"
     );
-    assert_code_and_col(&earlier_call, codes::E1002, 2, "missing_first");
+    assert_code_and_col(&earlier_call, codes::E1002, 8, "missing_first");
 
     // Template callee arity in non-generic callers also precedes argument errors.
     let tpl_arity = format!("{PRE}fn main() {{\n    let x = id(1, missing_arg);\n}}\n");
-    assert_code_and_col(&tpl_arity, codes::E1103, 2, "id");
+    assert_code_and_col(&tpl_arity, codes::E1103, 8, "id");
 }
 
 #[test]
@@ -140,7 +140,7 @@ fn p2_01_sibling_arguments_and_binary_operands_follow_source_order() {
     // Earlier sibling argument's inner `E1001` beats later sibling's `E1138`.
     let left_unknown =
         format!("{PRE}fn main() {{\n    let x = take_two(missing_left, id(Option::None));\n}}\n");
-    assert_code_and_col(&left_unknown, codes::E1001, 2, "missing_left");
+    assert_code_and_col(&left_unknown, codes::E1001, 8, "missing_left");
 
     // Binary left operand vs right operand.
     let bin_left = format!("{PRE}fn main() {{\n    print(id(Option::None) + missing_right);\n}}\n");
@@ -148,11 +148,11 @@ fn p2_01_sibling_arguments_and_binary_operands_follow_source_order() {
 
     let bin_right_unknown =
         format!("{PRE}fn main() {{\n    print(missing_left + id(Option::None));\n}}\n");
-    assert_code_and_col(&bin_right_unknown, codes::E1001, 2, "missing_left");
+    assert_code_and_col(&bin_right_unknown, codes::E1001, 8, "missing_left");
 
     // Plain inner error in an argument still wins over outer `E1138`.
     let inner_unknown = format!("{PRE}fn main() {{\n    let x = id(missing_in_arg + 1);\n}}\n");
-    assert_code_and_col(&inner_unknown, codes::E1001, 2, "missing_in_arg");
+    assert_code_and_col(&inner_unknown, codes::E1001, 8, "missing_in_arg");
 }
 
 #[test]

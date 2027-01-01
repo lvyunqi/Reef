@@ -469,12 +469,18 @@ impl Checker<'_> {
         location: Location,
         call: &super::super::generic::DeferredGenericCall,
     ) -> Result<hir::Expr, Diagnostic> {
+        if let Some(arity) = &call.arity_error {
+            return Err(arity.clone());
+        }
         for arg in &call.args {
             match self.infer_with_use(arg, Context::Value, ResultUse::Store, arg.location) {
                 Ok(_) => {}
                 Err(d) if Self::deferred_arg_error_defers_to_e1138(d.code) => {}
                 Err(d) => return Err(d),
             }
+        }
+        if let Some(fallback) = &call.fallback {
+            return Err(fallback.clone());
         }
         let e1138 = super::super::generic::cannot_infer_for_deferred(
             &location,
