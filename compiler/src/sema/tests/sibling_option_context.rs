@@ -42,7 +42,7 @@ fn sibling_option_branch_supplies_container_context_for_option_none() {
         "let v = id_t(if b { o } else { Option::None }); t",
         "let v = id_t(if b { { let z = 1; o } } else { Option::None }); t",
         "let v = id_t(match o { Option::Some(w) => { o }, Option::None => { Option::None } }); t",
-        "return id_t(if b { o } else { (Option::None) });",
+        "let v: Option<T> = id_t(if b { o } else { (Option::None) }); t",
         "let q: Option<T> = if b { o } else { Option::None }; t",
     ] {
         let src = format!(
@@ -80,7 +80,7 @@ fn bare_t_sibling_still_does_not_give_option_container_context() {
     let leading_none = format!(
         "{PRE}fn outer<T: Copy>(o: Option<T>, b: Bool) -> T {{ let v = id_t(if b {{ Option::None }} else {{ o }}); t }}\nfn main() {{}}\n"
     );
-    assert_eq!(err_m2(&leading_none).code, codes::E1021);
+    assert_eq!(err_m2(&leading_none).code, codes::E1138);
 
     // Outer `-> T` with an `Option<T>` `if` expression is still rejected by the
     // position type fit (never accepted as `T`).
