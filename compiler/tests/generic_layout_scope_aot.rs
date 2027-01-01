@@ -72,79 +72,71 @@ fn t_instantiated_as_option_executes_natively() {
     assert_generic_matches_manual(
         "t_is_opt",
         &concat!(
-            "record Point { x: Int, y: Int }\n"
-            "fn pt_val(p: Point) -> Int { p.x * 10 + p.y }\n"
-            "fn opt_i_tag(o: Option<Int>) -> Int { match o { Option::Some(v) => { v + 100 }, Option::None => { -1 } } }\n"
-            "fn opt_p_tag(o: Option<Point>) -> Int { match o { Option::Some(v) => { pt_val(v) + 1000 }, Option::None => { -2 } } }\n"
-            "fn choose_or<T: Copy>(a: T, b: T, first: Bool) -> T {\n"
-            "    if first { a } else { b }\n"
-            "}\n"
-            "fn first_opt<T: Copy>(ot: Option<T>, dt: T) -> T {\n"
-            "    match ot { Option::Some(v) => { v }, Option::None => { dt } }\n"
-            "}\n"
-            "fn main() {\n"
-            "    let n0: Option<Int> = Option::None;\n"
-            "    let n7: Option<Int> = Option::Some(7);\n"
-            "    print(opt_i_tag(choose_or(n0, n7, true)));\n"
-            "    print(opt_i_tag(choose_or(n0, n7, false)));\n"
-            "    print(opt_i_tag(first_opt(Option::Some(n7), n0)));\n"
-            "    print(opt_i_tag(first_opt(Option::None, n7)));\n"
-            "    let nn0: Option<Int> = Option::None;\n"
-            "    print(opt_i_tag(first_opt(Option::Some(nn0), n7)));\n"
-            "    let p0: Option<Point> = Option::None;\n"
-            "    let p1: Option<Point> = Option::Some(Point(x: 3, y: 4));\n"
-            "    print(opt_p_tag(choose_or(p0, p1, true)));\n"
-            "    print(opt_p_tag(choose_or(p0, p1, false)));\n"
-            "    let p8: Option<Point> = Option::Some(Point(x: 8, y: 9));\n"
-            "    print(opt_p_tag(first_opt(Option::Some(p1), p8)));\n"
-            "    print(opt_p_tag(first_opt(Option::None, p8)));\n"
+            "record Point { x: Int, y: Int }\n",
+            "fn pt_val(p: Point) -> Int { p.x * 10 + p.y }\n",
+            "fn opt_i_tag(o: Option<Int>) -> Int { match o { Option::Some(v) => { v + 100 }, Option::None => { -1 } } }\n",
+            "fn opt_p_tag(o: Option<Point>) -> Int { match o { Option::Some(v) => { pt_val(v) + 1000 }, Option::None => { -2 } } }\n",
+            "fn choose_or<T: Copy>(a: T, b: T, first: Bool) -> T {\n",
+            "    if first { a } else { b }\n",
+            "}\n",
+            "fn first_opt<T: Copy>(ot: Option<T>, dt: T) -> T {\n",
+            "    match ot { Option::Some(v) => { v }, Option::None => { dt } }\n",
+            "}\n",
+            "fn main() {\n",
+            "    let n0: Option<Int> = Option::None;\n",
+            "    let n7: Option<Int> = Option::Some(7);\n",
+            "    print(opt_i_tag(choose_or(n0, n7, true)));\n",
+            "    print(opt_i_tag(choose_or(n0, n7, false)));\n",
+            "    print(opt_i_tag(first_opt(Option::Some(n7), n0)));\n",
+            "    print(opt_i_tag(first_opt(Option::None, n7)));\n",
+            "    let nn0: Option<Int> = Option::None;\n",
+            "    print(opt_i_tag(first_opt(Option::Some(nn0), n7)));\n",
+            "    let p0: Option<Point> = Option::None;\n",
+            "    let p1: Option<Point> = Option::Some(Point(x: 3, y: 4));\n",
+            "    print(opt_p_tag(choose_or(p0, p1, true)));\n",
+            "    print(opt_p_tag(choose_or(p0, p1, false)));\n",
+            "    let p8: Option<Point> = Option::Some(Point(x: 8, y: 9));\n",
+            "    print(opt_p_tag(first_opt(Option::Some(p1), p8)));\n",
+            "    print(opt_p_tag(first_opt(Option::None, p8)));\n",
             "}\n"
         ),
         &concat!(
-            "record Point { x: Int, y: Int }\n"
-            "fn pt_val(p: Point) -> Int { p.x * 10 + p.y }\n"
-            "fn opt_i_tag(o: Option<Int>) -> Int { match o { Option::Some(v) => { v + 100 }, Option::None => { -1 } } }\n"
-            "fn opt_p_tag(o: Option<Point>) -> Int { match o { Option::Some(v) => { pt_val(v) + 1000 }, Option::None => { -2 } } }\n"
-            "fn choose_or_oi(a: Option<Int>, b: Option<Int>, first: Bool) -> Option<Int> {\n"
-            "    if first { a } else { b }\n"
-            "}\n"
-            "fn first_opt_oi(ot: Option<Option<Int>>, dt: Option<Int>) -> Option<Int> {\n"
-            "    match ot { Option::Some(v) => { v }, Option::None => { dt } }\n"
-            "}\n"
-            "fn choose_or_op(a: Option<Point>, b: Option<Point>, first: Bool) -> Option<Point> {\n"
-            "    if first { a } else { b }\n"
-            "}\n"
-            "fn first_opt_op(ot: Option<Option<Point>>, dt: Option<Point>) -> Option<Point> {\n"
-            "    match ot { Option::Some(v) => { v }, Option::None => { dt } }\n"
-            "}\n"
-            "fn main() {\n"
-            "    let n0: Option<Int> = Option::None;\n"
-            "    let n7: Option<Int> = Option::Some(7);\n"
-            "    print(opt_i_tag(choose_or_oi(n0, n7, true)));\n"
-            "    print(opt_i_tag(choose_or_oi(n0, n7, false)));\n"
-            "    print(opt_i_tag(first_opt_oi(Option::Some(n7), n0)));\n"
-            "    print(opt_i_tag(first_opt_oi(Option::None, n7)));\n"
-            "    let nn0: Option<Int> = Option::None;\n"
-            "    print(opt_i_tag(first_opt_oi(Option::Some(nn0), n7)));\n"
-            "    let p0: Option<Point> = Option::None;\n"
-            "    let p1: Option<Point> = Option::Some(Point(x: 3, y: 4));\n"
-            "    print(opt_p_tag(choose_or_op(p0, p1, true)));\n"
-            "    print(opt_p_tag(choose_or_op(p0, p1, false)));\n"
-            "    let p8: Option<Point> = Option::Some(Point(x: 8, y: 9));\n"
-            "    print(opt_p_tag(first_opt_op(Option::Some(p1), p8)));\n"
-            "    print(opt_p_tag(first_opt_op(Option::None, p8)));\n"
+            "record Point { x: Int, y: Int }\n",
+            "fn pt_val(p: Point) -> Int { p.x * 10 + p.y }\n",
+            "fn opt_i_tag(o: Option<Int>) -> Int { match o { Option::Some(v) => { v + 100 }, Option::None => { -1 } } }\n",
+            "fn opt_p_tag(o: Option<Point>) -> Int { match o { Option::Some(v) => { pt_val(v) + 1000 }, Option::None => { -2 } } }\n",
+            "fn choose_or_oi(a: Option<Int>, b: Option<Int>, first: Bool) -> Option<Int> {\n",
+            "    if first { a } else { b }\n",
+            "}\n",
+            "fn first_opt_oi(ot: Option<Option<Int>>, dt: Option<Int>) -> Option<Int> {\n",
+            "    match ot { Option::Some(v) => { v }, Option::None => { dt } }\n",
+            "}\n",
+            "fn choose_or_op(a: Option<Point>, b: Option<Point>, first: Bool) -> Option<Point> {\n",
+            "    if first { a } else { b }\n",
+            "}\n",
+            "fn first_opt_op(ot: Option<Option<Point>>, dt: Option<Point>) -> Option<Point> {\n",
+            "    match ot { Option::Some(v) => { v }, Option::None => { dt } }\n",
+            "}\n",
+            "fn main() {\n",
+            "    let n0: Option<Int> = Option::None;\n",
+            "    let n7: Option<Int> = Option::Some(7);\n",
+            "    print(opt_i_tag(choose_or_oi(n0, n7, true)));\n",
+            "    print(opt_i_tag(choose_or_oi(n0, n7, false)));\n",
+            "    print(opt_i_tag(first_opt_oi(Option::Some(n7), n0)));\n",
+            "    print(opt_i_tag(first_opt_oi(Option::None, n7)));\n",
+            "    let nn0: Option<Int> = Option::None;\n",
+            "    print(opt_i_tag(first_opt_oi(Option::Some(nn0), n7)));\n",
+            "    let p0: Option<Point> = Option::None;\n",
+            "    let p1: Option<Point> = Option::Some(Point(x: 3, y: 4));\n",
+            "    print(opt_p_tag(choose_or_op(p0, p1, true)));\n",
+            "    print(opt_p_tag(choose_or_op(p0, p1, false)));\n",
+            "    let p8: Option<Point> = Option::Some(Point(x: 8, y: 9));\n",
+            "    print(opt_p_tag(first_opt_op(Option::Some(p1), p8)));\n",
+            "    print(opt_p_tag(first_opt_op(Option::None, p8)));\n",
             "}\n"
         ),
         concat!(
-            "-1\n"
-            "107\n"
-            "107\n"
-            "107\n"
-            "-1\n"
-            "-2\n"
-            "1034\n"
-            "1034\n"
-            "1089\n"
+            "-1\n", "107\n", "107\n", "107\n", "-1\n", "-2\n", "1034\n", "1034\n", "1089\n"
         ),
     );
 }
@@ -161,171 +153,156 @@ fn inner_block_and_match_binding_shadowing_with_aggregate_t_executes_natively() 
     assert_generic_matches_manual(
         "shdw_agg",
         &concat!(
-            "record Point { x: Int, y: Int, z: Int }\n"
-            "variant Shape { Dot, Size(Int) }\n"
-            "fn shadow_t<T: Copy>(v: T, seed: Int, stop: Bool) -> Int {\n"
-            "    let mut acc = seed;\n"
-            "    let mut i = 0;\n"
-            "    while i < 3 {\n"
-            "        i = i + 1;\n"
-            "        let item = acc;\n"
-            "        {\n"
-            "            let item = 100 + i;\n"
-            "            acc = acc + item;\n"
-            "        }\n"
-            "        let arm_val = match Option::Some(v) {\n"
-            "            Option::Some(item) => {\n"
-            "                { let item = 1000 + i; print(item); }\n"
-            "                10 + i\n"
-            "            },\n"
-            "            Option::None => { 0 },\n"
-            "        };\n"
-            "        acc = acc + arm_val + item;\n"
-            "        if i == 2 && stop { return acc; }\n"
-            "    }\n"
-            "    acc\n"
-            "}\n"
-            "fn pair_shadow_t<T: Copy>(v: T, a: Int, b: Int) -> Int {\n"
-            "    let item = a;\n"
-            "    let from_call = match Option::Some(v) {\n"
-            "        Option::Some(item) => {\n"
-            "            { let item = b + 1; print(item); }\n"
-            "            b * 10\n"
-            "        },\n"
-            "        Option::None => {\n"
-            "            print(-9);\n"
-            "            0\n"
-            "        },\n"
-            "    };\n"
-            "    from_call + item\n"
-            "}\n"
-            "fn main() {\n"
-            "    let p = Point(x: 1, y: 2, z: 3);\n"
-            "    print(shadow_t(p, 5, false));\n"
-            "    print(shadow_t(p, 5, true));\n"
-            "    print(shadow_t(Shape::Size(7), 10, false));\n"
-            "    print(pair_shadow_t(p, 11, 22));\n"
-            "    print(pair_shadow_t(Shape::Size(7), 11, 22));\n"
-            "    print(pair_shadow_t(42, 3, 4));\n"
+            "record Point { x: Int, y: Int, z: Int }\n",
+            "variant Shape { Dot, Size(Int) }\n",
+            "fn shadow_t<T: Copy>(v: T, seed: Int, stop: Bool) -> Int {\n",
+            "    let mut acc = seed;\n",
+            "    let mut i = 0;\n",
+            "    while i < 3 {\n",
+            "        i = i + 1;\n",
+            "        let item = acc;\n",
+            "        {\n",
+            "            let item = 100 + i;\n",
+            "            acc = acc + item;\n",
+            "        }\n",
+            "        let arm_val = match Option::Some(v) {\n",
+            "            Option::Some(item) => {\n",
+            "                { let item = 1000 + i; print(item); }\n",
+            "                10 + i\n",
+            "            },\n",
+            "            Option::None => { 0 },\n",
+            "        };\n",
+            "        acc = acc + arm_val + item;\n",
+            "        if i == 2 && stop { return acc; }\n",
+            "    }\n",
+            "    acc\n",
+            "}\n",
+            "fn pair_shadow_t<T: Copy>(v: T, a: Int, b: Int) -> Int {\n",
+            "    let item = a;\n",
+            "    let from_call = match Option::Some(v) {\n",
+            "        Option::Some(item) => {\n",
+            "            { let item = b + 1; print(item); }\n",
+            "            b * 10\n",
+            "        },\n",
+            "        Option::None => {\n",
+            "            print(-9);\n",
+            "            0\n",
+            "        },\n",
+            "    };\n",
+            "    from_call + item\n",
+            "}\n",
+            "fn main() {\n",
+            "    let p = Point(x: 1, y: 2, z: 3);\n",
+            "    print(shadow_t(p, 5, false));\n",
+            "    print(shadow_t(p, 5, true));\n",
+            "    print(shadow_t(Shape::Size(7), 10, false));\n",
+            "    print(pair_shadow_t(p, 11, 22));\n",
+            "    print(pair_shadow_t(Shape::Size(7), 11, 22));\n",
+            "    print(pair_shadow_t(42, 3, 4));\n",
             "}\n"
         ),
         &concat!(
-            "record Point { x: Int, y: Int, z: Int }\n"
-            "variant Shape { Dot, Size(Int) }\n"
-            "fn shadow_p(v: Point, seed: Int, stop: Bool) -> Int {\n"
-            "    let mut acc = seed;\n"
-            "    let mut i = 0;\n"
-            "    while i < 3 {\n"
-            "        i = i + 1;\n"
-            "        let item = acc;\n"
-            "        {\n"
-            "            let item = 100 + i;\n"
-            "            acc = acc + item;\n"
-            "        }\n"
-            "        let arm_val = match Option::Some(v) {\n"
-            "            Option::Some(item) => {\n"
-            "                { let item = 1000 + i; print(item); }\n"
-            "                10 + i\n"
-            "            },\n"
-            "            Option::None => { 0 },\n"
-            "        };\n"
-            "        acc = acc + arm_val + item;\n"
-            "        if i == 2 && stop { return acc; }\n"
-            "    }\n"
-            "    acc\n"
-            "}\n"
-            "fn shadow_s(v: Shape, seed: Int, stop: Bool) -> Int {\n"
-            "    let mut acc = seed;\n"
-            "    let mut i = 0;\n"
-            "    while i < 3 {\n"
-            "        i = i + 1;\n"
-            "        let item = acc;\n"
-            "        {\n"
-            "            let item = 100 + i;\n"
-            "            acc = acc + item;\n"
-            "        }\n"
-            "        let arm_val = match Option::Some(v) {\n"
-            "            Option::Some(item) => {\n"
-            "                { let item = 1000 + i; print(item); }\n"
-            "                10 + i\n"
-            "            },\n"
-            "            Option::None => { 0 },\n"
-            "        };\n"
-            "        acc = acc + arm_val + item;\n"
-            "        if i == 2 && stop { return acc; }\n"
-            "    }\n"
-            "    acc\n"
-            "}\n"
-            "fn pair_shadow_p(v: Point, a: Int, b: Int) -> Int {\n"
-            "    let item = a;\n"
-            "    let from_call = match Option::Some(v) {\n"
-            "        Option::Some(item) => {\n"
-            "            { let item = b + 1; print(item); }\n"
-            "            b * 10\n"
-            "        },\n"
-            "        Option::None => {\n"
-            "            print(-9);\n"
-            "            0\n"
-            "        },\n"
-            "    };\n"
-            "    from_call + item\n"
-            "}\n"
-            "fn pair_shadow_s(v: Shape, a: Int, b: Int) -> Int {\n"
-            "    let item = a;\n"
-            "    let from_call = match Option::Some(v) {\n"
-            "        Option::Some(item) => {\n"
-            "            { let item = b + 1; print(item); }\n"
-            "            b * 10\n"
-            "        },\n"
-            "        Option::None => {\n"
-            "            print(-9);\n"
-            "            0\n"
-            "        },\n"
-            "    };\n"
-            "    from_call + item\n"
-            "}\n"
-            "fn pair_shadow_i(v: Int, a: Int, b: Int) -> Int {\n"
-            "    let item = a;\n"
-            "    let from_call = match Option::Some(v) {\n"
-            "        Option::Some(item) => {\n"
-            "            { let item = b + 1; print(item); }\n"
-            "            b * 10\n"
-            "        },\n"
-            "        Option::None => {\n"
-            "            print(-9);\n"
-            "            0\n"
-            "        },\n"
-            "    };\n"
-            "    from_call + item\n"
-            "}\n"
-            "fn main() {\n"
-            "    let p = Point(x: 1, y: 2, z: 3);\n"
-            "    print(shadow_p(p, 5, false));\n"
-            "    print(shadow_p(p, 5, true));\n"
-            "    print(shadow_s(Shape::Size(7), 10, false));\n"
-            "    print(pair_shadow_p(p, 11, 22));\n"
-            "    print(pair_shadow_s(Shape::Size(7), 11, 22));\n"
-            "    print(pair_shadow_i(42, 3, 4));\n"
+            "record Point { x: Int, y: Int, z: Int }\n",
+            "variant Shape { Dot, Size(Int) }\n",
+            "fn shadow_p(v: Point, seed: Int, stop: Bool) -> Int {\n",
+            "    let mut acc = seed;\n",
+            "    let mut i = 0;\n",
+            "    while i < 3 {\n",
+            "        i = i + 1;\n",
+            "        let item = acc;\n",
+            "        {\n",
+            "            let item = 100 + i;\n",
+            "            acc = acc + item;\n",
+            "        }\n",
+            "        let arm_val = match Option::Some(v) {\n",
+            "            Option::Some(item) => {\n",
+            "                { let item = 1000 + i; print(item); }\n",
+            "                10 + i\n",
+            "            },\n",
+            "            Option::None => { 0 },\n",
+            "        };\n",
+            "        acc = acc + arm_val + item;\n",
+            "        if i == 2 && stop { return acc; }\n",
+            "    }\n",
+            "    acc\n",
+            "}\n",
+            "fn shadow_s(v: Shape, seed: Int, stop: Bool) -> Int {\n",
+            "    let mut acc = seed;\n",
+            "    let mut i = 0;\n",
+            "    while i < 3 {\n",
+            "        i = i + 1;\n",
+            "        let item = acc;\n",
+            "        {\n",
+            "            let item = 100 + i;\n",
+            "            acc = acc + item;\n",
+            "        }\n",
+            "        let arm_val = match Option::Some(v) {\n",
+            "            Option::Some(item) => {\n",
+            "                { let item = 1000 + i; print(item); }\n",
+            "                10 + i\n",
+            "            },\n",
+            "            Option::None => { 0 },\n",
+            "        };\n",
+            "        acc = acc + arm_val + item;\n",
+            "        if i == 2 && stop { return acc; }\n",
+            "    }\n",
+            "    acc\n",
+            "}\n",
+            "fn pair_shadow_p(v: Point, a: Int, b: Int) -> Int {\n",
+            "    let item = a;\n",
+            "    let from_call = match Option::Some(v) {\n",
+            "        Option::Some(item) => {\n",
+            "            { let item = b + 1; print(item); }\n",
+            "            b * 10\n",
+            "        },\n",
+            "        Option::None => {\n",
+            "            print(-9);\n",
+            "            0\n",
+            "        },\n",
+            "    };\n",
+            "    from_call + item\n",
+            "}\n",
+            "fn pair_shadow_s(v: Shape, a: Int, b: Int) -> Int {\n",
+            "    let item = a;\n",
+            "    let from_call = match Option::Some(v) {\n",
+            "        Option::Some(item) => {\n",
+            "            { let item = b + 1; print(item); }\n",
+            "            b * 10\n",
+            "        },\n",
+            "        Option::None => {\n",
+            "            print(-9);\n",
+            "            0\n",
+            "        },\n",
+            "    };\n",
+            "    from_call + item\n",
+            "}\n",
+            "fn pair_shadow_i(v: Int, a: Int, b: Int) -> Int {\n",
+            "    let item = a;\n",
+            "    let from_call = match Option::Some(v) {\n",
+            "        Option::Some(item) => {\n",
+            "            { let item = b + 1; print(item); }\n",
+            "            b * 10\n",
+            "        },\n",
+            "        Option::None => {\n",
+            "            print(-9);\n",
+            "            0\n",
+            "        },\n",
+            "    };\n",
+            "    from_call + item\n",
+            "}\n",
+            "fn main() {\n",
+            "    let p = Point(x: 1, y: 2, z: 3);\n",
+            "    print(shadow_p(p, 5, false));\n",
+            "    print(shadow_p(p, 5, true));\n",
+            "    print(shadow_s(Shape::Size(7), 10, false));\n",
+            "    print(pair_shadow_p(p, 11, 22));\n",
+            "    print(pair_shadow_s(Shape::Size(7), 11, 22));\n",
+            "    print(pair_shadow_i(42, 3, 4));\n",
             "}\n"
         ),
         concat!(
-            "1001\n"
-            "1002\n"
-            "1003\n"
-            "832\n"
-            "1001\n"
-            "1002\n"
-            "358\n"
-            "1001\n"
-            "1002\n"
-            "1003\n"
-            "872\n"
-            "23\n"
-            "231\n"
-            "23\n"
-            "231\n"
-            "5\n"
-            "43\n"
+            "1001\n", "1002\n", "1003\n", "832\n", "1001\n", "1002\n", "358\n", "1001\n", "1002\n",
+            "1003\n", "872\n", "23\n", "231\n", "23\n", "231\n", "5\n", "43\n"
         ),
     );
 }
@@ -339,90 +316,81 @@ fn result_forwarding_through_branch_and_block_tails_executes_natively() {
     assert_generic_matches_manual(
         "res_fwd_t",
         &concat!(
-            "variant ParseError { InvalidDigit, Overflow(Int) }\n"
-            "fn step(ok: Bool, tag: Int) -> Result<Int, ParseError> {\n"
-            "    print(100 + tag);\n"
-            "    if ok { Result::Ok(tag * 3) } else { Result::Err(ParseError::Overflow(tag * 10)) }\n"
-            "}\n"
-            "fn fwd_g<T: Copy>(x: T, ok1: Bool, ok2: Bool, mode: Int) -> Result<Int, ParseError> {\n"
-            "    discard x;\n"
-            "    if mode == 0 {\n"
-            "        return if ok1 { step(ok1, 1) } else { step(false, 9) };\n"
-            "    }\n"
-            "    if mode == 1 {\n"
-            "        if ok1 { step(ok2, 2) } else { { Result::Ok(77) } }\n"
-            "    } else {\n"
-            "        match ok1 {\n"
-            "            true => { let v = (if ok2 { step(true, 3) } else { Result::Ok(8) })? + 1000; Result::Ok(v) },\n"
-            "            false => { Result::Err(ParseError::InvalidDigit) },\n"
-            "        }\n"
-            "    }\n"
-            "}\n"
-            "fn main() {\n"
-            "    match fwd_g(1, true, true, 0) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
-            "    match fwd_g(true, false, true, 0) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
-            "    match fwd_g(2, true, false, 1) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
-            "    match fwd_g(2, false, true, 1) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
-            "    match fwd_g(true, true, true, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
-            "    match fwd_g(false, true, false, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
-            "    match fwd_g(3, false, true, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
+            "variant ParseError { InvalidDigit, Overflow(Int) }\n",
+            "fn step(ok: Bool, tag: Int) -> Result<Int, ParseError> {\n",
+            "    print(100 + tag);\n",
+            "    if ok { Result::Ok(tag * 3) } else { Result::Err(ParseError::Overflow(tag * 10)) }\n",
+            "}\n",
+            "fn fwd_g<T: Copy>(x: T, ok1: Bool, ok2: Bool, mode: Int) -> Result<Int, ParseError> {\n",
+            "    discard x;\n",
+            "    if mode == 0 {\n",
+            "        return if ok1 { step(ok1, 1) } else { step(false, 9) };\n",
+            "    }\n",
+            "    if mode == 1 {\n",
+            "        if ok1 { step(ok2, 2) } else { { Result::Ok(77) } }\n",
+            "    } else {\n",
+            "        match ok1 {\n",
+            "            true => { let v = (if ok2 { step(true, 3) } else { Result::Ok(8) })? + 1000; Result::Ok(v) },\n",
+            "            false => { Result::Err(ParseError::InvalidDigit) },\n",
+            "        }\n",
+            "    }\n",
+            "}\n",
+            "fn main() {\n",
+            "    match fwd_g(1, true, true, 0) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
+            "    match fwd_g(true, false, true, 0) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
+            "    match fwd_g(2, true, false, 1) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
+            "    match fwd_g(2, false, true, 1) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
+            "    match fwd_g(true, true, true, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
+            "    match fwd_g(false, true, false, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
+            "    match fwd_g(3, false, true, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
             "}\n"
         ),
         &concat!(
-            "variant ParseError { InvalidDigit, Overflow(Int) }\n"
-            "fn step(ok: Bool, tag: Int) -> Result<Int, ParseError> {\n"
-            "    print(100 + tag);\n"
-            "    if ok { Result::Ok(tag * 3) } else { Result::Err(ParseError::Overflow(tag * 10)) }\n"
-            "}\n"
-            "fn fwd_i(x: Int, ok1: Bool, ok2: Bool, mode: Int) -> Result<Int, ParseError> {\n"
-            "    discard x;\n"
-            "    if mode == 0 {\n"
-            "        return if ok1 { step(ok1, 1) } else { step(false, 9) };\n"
-            "    }\n"
-            "    if mode == 1 {\n"
-            "        if ok1 { step(ok2, 2) } else { { Result::Ok(77) } }\n"
-            "    } else {\n"
-            "        match ok1 {\n"
-            "            true => { let v = (if ok2 { step(true, 3) } else { Result::Ok(8) })? + 1000; Result::Ok(v) },\n"
-            "            false => { Result::Err(ParseError::InvalidDigit) },\n"
-            "        }\n"
-            "    }\n"
-            "}\n"
-            "fn fwd_b(x: Bool, ok1: Bool, ok2: Bool, mode: Int) -> Result<Int, ParseError> {\n"
-            "    discard x;\n"
-            "    if mode == 0 {\n"
-            "        return if ok1 { step(ok1, 1) } else { step(false, 9) };\n"
-            "    }\n"
-            "    if mode == 1 {\n"
-            "        if ok1 { step(ok2, 2) } else { { Result::Ok(77) } }\n"
-            "    } else {\n"
-            "        match ok1 {\n"
-            "            true => { let v = (if ok2 { step(true, 3) } else { Result::Ok(8) })? + 1000; Result::Ok(v) },\n"
-            "            false => { Result::Err(ParseError::InvalidDigit) },\n"
-            "        }\n"
-            "    }\n"
-            "}\n"
-            "fn main() {\n"
-            "    match fwd_i(1, true, true, 0) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
-            "    match fwd_b(true, false, true, 0) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
-            "    match fwd_i(2, true, false, 1) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
-            "    match fwd_i(2, false, true, 1) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
-            "    match fwd_b(true, true, true, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
-            "    match fwd_b(false, true, false, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
-            "    match fwd_i(3, false, true, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n"
+            "variant ParseError { InvalidDigit, Overflow(Int) }\n",
+            "fn step(ok: Bool, tag: Int) -> Result<Int, ParseError> {\n",
+            "    print(100 + tag);\n",
+            "    if ok { Result::Ok(tag * 3) } else { Result::Err(ParseError::Overflow(tag * 10)) }\n",
+            "}\n",
+            "fn fwd_i(x: Int, ok1: Bool, ok2: Bool, mode: Int) -> Result<Int, ParseError> {\n",
+            "    discard x;\n",
+            "    if mode == 0 {\n",
+            "        return if ok1 { step(ok1, 1) } else { step(false, 9) };\n",
+            "    }\n",
+            "    if mode == 1 {\n",
+            "        if ok1 { step(ok2, 2) } else { { Result::Ok(77) } }\n",
+            "    } else {\n",
+            "        match ok1 {\n",
+            "            true => { let v = (if ok2 { step(true, 3) } else { Result::Ok(8) })? + 1000; Result::Ok(v) },\n",
+            "            false => { Result::Err(ParseError::InvalidDigit) },\n",
+            "        }\n",
+            "    }\n",
+            "}\n",
+            "fn fwd_b(x: Bool, ok1: Bool, ok2: Bool, mode: Int) -> Result<Int, ParseError> {\n",
+            "    discard x;\n",
+            "    if mode == 0 {\n",
+            "        return if ok1 { step(ok1, 1) } else { step(false, 9) };\n",
+            "    }\n",
+            "    if mode == 1 {\n",
+            "        if ok1 { step(ok2, 2) } else { { Result::Ok(77) } }\n",
+            "    } else {\n",
+            "        match ok1 {\n",
+            "            true => { let v = (if ok2 { step(true, 3) } else { Result::Ok(8) })? + 1000; Result::Ok(v) },\n",
+            "            false => { Result::Err(ParseError::InvalidDigit) },\n",
+            "        }\n",
+            "    }\n",
+            "}\n",
+            "fn main() {\n",
+            "    match fwd_i(1, true, true, 0) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
+            "    match fwd_b(true, false, true, 0) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
+            "    match fwd_i(2, true, false, 1) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
+            "    match fwd_i(2, false, true, 1) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
+            "    match fwd_b(true, true, true, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
+            "    match fwd_b(false, true, false, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
+            "    match fwd_i(3, false, true, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
             "}\n"
         ),
         concat!(
-            "101\n"
-            "3\n"
-            "109\n"
-            "90\n"
-            "102\n"
-            "20\n"
-            "77\n"
-            "103\n"
-            "1009\n"
-            "1008\n"
+            "101\n", "3\n", "109\n", "90\n", "102\n", "20\n", "77\n", "103\n", "1009\n", "1008\n",
             "-1\n"
         ),
     );
@@ -434,122 +402,80 @@ fn diverging_short_circuit_operands_in_nested_generic_loops_execute_natively() {
     assert_generic_matches_manual(
         "div_sc_t",
         &concat!(
-            "fn tap(n: Int, b: Bool) -> Bool { print(n); b }\n"
-            "fn probe_t<T: Copy>(start: T, alt: T, n: Int, stop: Bool) -> T {\n"
-            "    let mut cur = start;\n"
-            "    let mut i = 0;\n"
-            "    while i < n {\n"
-            "        i = i + 1;\n"
-            "        let cond = tap(i, i % 2 == 1) && (if i == 2 { tap(200 + i, true) } else { tap(300 + i, false) });\n"
-            "        let take_alt = if stop && i == 2 { true } else { cond || tap(400 + i, false) };\n"
-            "        if take_alt {\n"
-            "            cur = alt;\n"
-            "        } else {\n"
-            "            let next = if i == 3 { { cur = start; true } } else { false };\n"
-            "            if next { continue; }\n"
-            "        }\n"
-            "        if i >= 4 && !stop { break; }\n"
-            "    }\n"
-            "    cur\n"
-            "}\n"
-            "fn main() {\n"
-            "    print(probe_t(10, 99, 6, false));\n"
-            "    print(probe_t(10, 99, 6, true));\n"
-            "    print(probe_t(1, 0, 4, false));\n"
-            "    print(probe_t(false, true, 4, true));\n"
+            "fn tap(n: Int, b: Bool) -> Bool { print(n); b }\n",
+            "fn probe_t<T: Copy>(start: T, alt: T, n: Int, stop: Bool) -> T {\n",
+            "    let mut cur = start;\n",
+            "    let mut i = 0;\n",
+            "    while i < n {\n",
+            "        i = i + 1;\n",
+            "        let cond = tap(i, i % 2 == 1) && (if i == 2 { tap(200 + i, true) } else { tap(300 + i, false) });\n",
+            "        let take_alt = if stop && i == 2 { true } else { cond || tap(400 + i, false) };\n",
+            "        if take_alt {\n",
+            "            cur = alt;\n",
+            "        } else {\n",
+            "            let next = if i == 3 { { cur = start; true } } else { false };\n",
+            "            if next { continue; }\n",
+            "        }\n",
+            "        if i >= 4 && !stop { break; }\n",
+            "    }\n",
+            "    cur\n",
+            "}\n",
+            "fn main() {\n",
+            "    print(probe_t(10, 99, 6, false));\n",
+            "    print(probe_t(10, 99, 6, true));\n",
+            "    print(probe_t(1, 0, 4, false));\n",
+            "    print(probe_t(false, true, 4, true));\n",
             "}\n"
         ),
         &concat!(
-            "fn tap(n: Int, b: Bool) -> Bool { print(n); b }\n"
-            "fn probe_i(start: Int, alt: Int, n: Int, stop: Bool) -> Int {\n"
-            "    let mut cur = start;\n"
-            "    let mut i = 0;\n"
-            "    while i < n {\n"
-            "        i = i + 1;\n"
-            "        let cond = tap(i, i % 2 == 1) && (if i == 2 { tap(200 + i, true) } else { tap(300 + i, false) });\n"
-            "        let take_alt = if stop && i == 2 { true } else { cond || tap(400 + i, false) };\n"
-            "        if take_alt {\n"
-            "            cur = alt;\n"
-            "        } else {\n"
-            "            let next = if i == 3 { { cur = start; true } } else { false };\n"
-            "            if next { continue; }\n"
-            "        }\n"
-            "        if i >= 4 && !stop { break; }\n"
-            "    }\n"
-            "    cur\n"
-            "}\n"
-            "fn probe_b(start: Bool, alt: Bool, n: Int, stop: Bool) -> Bool {\n"
-            "    let mut cur = start;\n"
-            "    let mut i = 0;\n"
-            "    while i < n {\n"
-            "        i = i + 1;\n"
-            "        let cond = tap(i, i % 2 == 1) && (if i == 2 { tap(200 + i, true) } else { tap(300 + i, false) });\n"
-            "        let take_alt = if stop && i == 2 { true } else { cond || tap(400 + i, false) };\n"
-            "        if take_alt {\n"
-            "            cur = alt;\n"
-            "        } else {\n"
-            "            let next = if i == 3 { { cur = start; true } } else { false };\n"
-            "            if next { continue; }\n"
-            "        }\n"
-            "        if i >= 4 && !stop { break; }\n"
-            "    }\n"
-            "    cur\n"
-            "}\n"
-            "fn main() {\n"
-            "    print(probe_i(10, 99, 6, false));\n"
-            "    print(probe_i(10, 99, 6, true));\n"
-            "    print(probe_i(1, 0, 4, false));\n"
-            "    print(probe_b(false, true, 4, true));\n"
+            "fn tap(n: Int, b: Bool) -> Bool { print(n); b }\n",
+            "fn probe_i(start: Int, alt: Int, n: Int, stop: Bool) -> Int {\n",
+            "    let mut cur = start;\n",
+            "    let mut i = 0;\n",
+            "    while i < n {\n",
+            "        i = i + 1;\n",
+            "        let cond = tap(i, i % 2 == 1) && (if i == 2 { tap(200 + i, true) } else { tap(300 + i, false) });\n",
+            "        let take_alt = if stop && i == 2 { true } else { cond || tap(400 + i, false) };\n",
+            "        if take_alt {\n",
+            "            cur = alt;\n",
+            "        } else {\n",
+            "            let next = if i == 3 { { cur = start; true } } else { false };\n",
+            "            if next { continue; }\n",
+            "        }\n",
+            "        if i >= 4 && !stop { break; }\n",
+            "    }\n",
+            "    cur\n",
+            "}\n",
+            "fn probe_b(start: Bool, alt: Bool, n: Int, stop: Bool) -> Bool {\n",
+            "    let mut cur = start;\n",
+            "    let mut i = 0;\n",
+            "    while i < n {\n",
+            "        i = i + 1;\n",
+            "        let cond = tap(i, i % 2 == 1) && (if i == 2 { tap(200 + i, true) } else { tap(300 + i, false) });\n",
+            "        let take_alt = if stop && i == 2 { true } else { cond || tap(400 + i, false) };\n",
+            "        if take_alt {\n",
+            "            cur = alt;\n",
+            "        } else {\n",
+            "            let next = if i == 3 { { cur = start; true } } else { false };\n",
+            "            if next { continue; }\n",
+            "        }\n",
+            "        if i >= 4 && !stop { break; }\n",
+            "    }\n",
+            "    cur\n",
+            "}\n",
+            "fn main() {\n",
+            "    print(probe_i(10, 99, 6, false));\n",
+            "    print(probe_i(10, 99, 6, true));\n",
+            "    print(probe_i(1, 0, 4, false));\n",
+            "    print(probe_b(false, true, 4, true));\n",
             "}\n"
         ),
         concat!(
-            "1\n"
-            "301\n"
-            "401\n"
-            "2\n"
-            "402\n"
-            "3\n"
-            "303\n"
-            "403\n"
-            "4\n"
-            "404\n"
-            "10\n"
-            "1\n"
-            "301\n"
-            "401\n"
-            "2\n"
-            "3\n"
-            "303\n"
-            "403\n"
-            "4\n"
-            "404\n"
-            "5\n"
-            "305\n"
-            "405\n"
-            "6\n"
-            "406\n"
-            "10\n"
-            "1\n"
-            "301\n"
-            "401\n"
-            "2\n"
-            "402\n"
-            "3\n"
-            "303\n"
-            "403\n"
-            "4\n"
-            "404\n"
-            "1\n"
-            "1\n"
-            "301\n"
-            "401\n"
-            "2\n"
-            "3\n"
-            "303\n"
-            "403\n"
-            "4\n"
-            "404\n"
-            "false\n"
+            "1\n", "301\n", "401\n", "2\n", "402\n", "3\n", "303\n", "403\n", "4\n", "404\n",
+            "10\n", "1\n", "301\n", "401\n", "2\n", "3\n", "303\n", "403\n", "4\n", "404\n", "5\n",
+            "305\n", "405\n", "6\n", "406\n", "10\n", "1\n", "301\n", "401\n", "2\n", "402\n",
+            "3\n", "303\n", "403\n", "4\n", "404\n", "1\n", "1\n", "301\n", "401\n", "2\n", "3\n",
+            "303\n", "403\n", "4\n", "404\n", "false\n"
         ),
     );
 }
