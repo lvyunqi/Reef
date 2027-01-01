@@ -494,7 +494,7 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         for (index, f) in fields.iter().enumerate() {
-            self.check_construct_field_shape(rt, fields, index)?;
+            super::super::checker::check_construct_field_shape(rt, fields, index)?;
             let declared = rt
                 .fields
                 .iter()

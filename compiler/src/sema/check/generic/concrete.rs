@@ -14,8 +14,7 @@ use super::super::name_diagnostic::{
 };
 use super::super::operator_diagnostic::bad_unary_operand;
 use super::super::record_diagnostic::{
-    duplicate_initializer, field_access_non_record, field_order, missing_fields, positional_record,
-    unknown_field,
+    field_access_non_record, missing_fields, positional_record, unknown_field,
 };
 use super::bound::{bound_body_op, bound_concrete_mismatch};
 use super::check_binary_operand_types;
@@ -190,35 +189,6 @@ impl<'a> Specializer<'a> {
             return Ok(Some(ht));
         }
         Ok(None)
-    }
-
-    /// Validates one field slot's name, non-duplication and declaration
-    /// position (the field-shape half of `Checker::check_construct`'s loop
-    /// body, before the field's value is checked).
-    pub(super) fn check_construct_field_shape(
-        &self,
-        rt: &'static crate::hir::RecordType,
-        fields: &[ast::FieldInit],
-        index: usize,
-    ) -> Result<(), Diagnostic> {
-        let f = &fields[index];
-        let Some(declared) = rt
-            .fields
-            .iter()
-            .find(|declared| declared.name == f.name.as_str())
-        else {
-            return Err(unknown_field(&f.name_loc, rt, &f.name, true));
-        };
-        if fields[..index].iter().any(|e| e.name == f.name) {
-            return Err(duplicate_initializer(&f.name_loc, rt, &f.name));
-        }
-        let Some(expected) = rt.fields.get(index) else {
-            return Err(duplicate_initializer(&f.name_loc, rt, &f.name));
-        };
-        if declared.name != expected.name {
-            return Err(field_order(&f.name_loc, rt, expected.name, &f.name));
-        }
-        Ok(())
     }
 
     /// Validates the constructor head of a record construction (the callee

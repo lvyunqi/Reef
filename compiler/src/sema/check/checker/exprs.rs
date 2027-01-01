@@ -303,33 +303,12 @@ impl Checker<'_> {
         };
         let mut checked = Vec::with_capacity(fields.len());
         for (index, field) in fields.iter().enumerate() {
-            let Some(declared) = record
+            check_construct_field_shape(record, fields, index)?;
+            let declared = record
                 .fields
                 .iter()
                 .find(|declared| declared.name == field.name.as_str())
-            else {
-                return Err(unknown_field(&field.name_loc, record, &field.name, true));
-            };
-            if fields[..index]
-                .iter()
-                .any(|earlier| earlier.name == field.name)
-            {
-                return Err(duplicate_initializer(&field.name_loc, record, &field.name));
-            }
-            let expected = match record.fields.get(index) {
-                Some(expected) => expected,
-                None => {
-                    return Err(duplicate_initializer(&field.name_loc, record, &field.name));
-                }
-            };
-            if declared.name != expected.name {
-                return Err(field_order(
-                    &field.name_loc,
-                    record,
-                    expected.name,
-                    &field.name,
-                ));
-            }
+                .expect("field shape verified above");
             let value = self.expected(&field.value, declared.ty)?;
             checked.push(value);
         }
@@ -745,4 +724,48 @@ impl Checker<'_> {
         self.pop_scope();
         Ok(hir::Block { statements, tail })
     }
+}
+
+/// Shared record-construction field shape rule for one field slot
+/// (`E1117` unknown field, `E1118` duplicate initializer or surplus slot,
+/// `E1116` declaration-order mismatch), checked before the field's value.
+/// Used verbatim by `Checker::check_construct` and template precheck
+/// (`generic/expr.rs::check_construct_bound`) so field shape diagnostics and
+/// precedence cannot diverge. Constructor-name resolution and missing-field
+/// checks (`missing_fields` at the closing parenthesis) run outside this
+/// per-slot helper in each caller's established order.
+pub(in crate::sema::check) fn check_construct_field_shape(
+    record: &'static crate::hir::RecordType,
+    fields: &[ast::FieldInit],
+    index: usize,
+) -> Result<(), Diagnostic> {
+    let field = &fields[index];
+    let Some(declared) = record
+        .fields
+        .iter()
+        .find(|declared| declared.name == field.name.as_str())
+    else {
+        return Err(unknown_field(&field.name_loc, record, &field.name, true));
+    };
+    if fields[..index]
+        .iter()
+        .any(|earlier| earlier.name == field.name)
+    {
+        return Err(duplicate_initializer(&field.name_loc, record, &field.name));
+    }
+    let expected = match record.fields.get(index) {
+        Some(expected) => expected,
+        None => {
+            return Err(duplicate_initializer(&field.name_loc, record, &field.name));
+        }
+    };
+    if declared.name != expected.name {
+        return Err(field_order(
+            &field.name_loc,
+            record,
+            expected.name,
+            &field.name,
+        ));
+    }
+    Ok(())
 }
