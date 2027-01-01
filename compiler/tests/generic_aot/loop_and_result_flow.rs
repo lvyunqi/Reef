@@ -1087,3 +1087,27 @@ fn recursive_generic_option_swap_with_variant_match_helpers_matches_manual() {
         concat!("358\n", "2\n", "169\n", "184\n", "342\n", "347\n", "553\n"),
     );
 }
+
+#[test]
+fn divergent_argument_evaluation_order_and_prop() {
+    require_linux!();
+    // Diverging argument evaluation order combined with template propagation and `Result`.
+    assert_generic_matches_manual(
+        "xf_2050",
+        include_str!("fixtures/cross_diff/xf_2050.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2050.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2050.expected"),
+    );
+}
+
+#[test]
+fn divergent_while_cond_and_call_arg_composition() {
+    require_linux!();
+    // Diverging `while` conditions and template call argument positions in concrete flows.
+    assert_generic_matches_manual(
+        "xf_2126",
+        include_str!("fixtures/cross_diff/xf_2126.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2126.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2126.expected"),
+    );
+}

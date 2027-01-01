@@ -859,3 +859,15 @@ fn nested_option_peel_and_rewrap_matches_manual() {
         "11\n1\n",
     );
 }
+
+#[test]
+fn cross_combo_record_option_result_composition() {
+    require_linux!();
+    // Records and variants as `T` combined with `Option` layers and `Result` handling.
+    assert_generic_matches_manual(
+        "xf_1009",
+        include_str!("fixtures/cross_diff/xf_1009.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_1009.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_1009.expected"),
+    );
+}

@@ -752,3 +752,15 @@ fn option_int_as_t_rebuild_matches_manual() {
         "4\n0\n",
     );
 }
+
+#[test]
+fn cross_combo_recursive_template_and_match() {
+    require_linux!();
+    // Recursive `T: Copy` template over `Int`/`Record` arguments with match-based summaries.
+    assert_generic_matches_manual(
+        "xf_1006",
+        include_str!("fixtures/cross_diff/xf_1006.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_1006.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_1006.expected"),
+    );
+}

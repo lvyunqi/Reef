@@ -1,0 +1,561 @@
+record Point { x: Int, y: Int }
+record Flag { ok: Bool, n: Int }
+variant Color { Red, Green(Int), Blue(Bool) }
+variant Pair { Two(Int), One(Option<Int>), Empty }
+variant NetErr { Timeout, Refused(Int) }
+variant AppErr { Denied, Net(NetErr), Limit(Int) }
+
+
+fn herr_i_vneterr(e: NetErr) -> Result<Int, NetErr> {
+    Result::Err(e)
+}
+
+fn hok_i_vneterr(v: Int) -> Result<Int, NetErr> {
+    Result::Ok(v)
+}
+
+fn trace_b(tag: Int, v: Bool) -> Bool {
+    print(tag);
+    v
+}
+
+fn trace_i(tag: Int, v: Int) -> Int {
+    print(tag);
+    v
+}
+
+fn app_pipe<T: Copy>(t: T, n: Int, mode: Int) -> Result<Int, AppErr> {
+    discard t;
+    if ((mode > 0)) {
+        match hok_i_vneterr(n) {
+            Result::Ok(rv) => {
+                Result::Ok((rv + 3))
+            },
+            Result::Err(re) => {
+                match re {
+                    NetErr::Timeout => {
+                        Result::Err(AppErr::Denied)
+                    },
+                    NetErr::Refused(code) => {
+                        Result::Err(AppErr::Limit(code))
+                    },
+                }
+            },
+        }
+    } else {
+        if ((mode == 0)) {
+            Result::Ok(n)
+        } else {
+            Result::Err(AppErr::Denied)
+        }
+    }
+}
+
+fn box_twice<T: Copy>(t: T) -> Option<Option<T>> {
+    let o1 = box_u(t, true);
+    box_u(o1, true)
+}
+
+fn box_u<T: Copy>(v0: T, yes: Bool) -> Option<T> {
+    if yes {
+        Option::Some(v0)
+    } else {
+        Option::None
+    }
+}
+
+fn choose_t<T: Copy>(a: T, b: T, flag: Bool, mode: Int) -> T {
+    let pick = flag;
+    match mode {
+        0 => {
+            a
+        },
+        1 => {
+            if pick {
+                b
+            } else {
+                a
+            }
+        },
+        _ => {
+            b
+        },
+    }
+}
+
+fn dup_opt<T: Copy>(t: T, k: Bool) -> Option<Option<T>> {
+    let inner = Option::Some(t);
+    if k {
+        Option::Some(inner)
+    } else {
+        Option::None
+    }
+}
+
+fn fpipe<T: Copy>(t: T, n: Int, b: Bool) -> Result<Int, NetErr> {
+    discard t;
+    let x = (if b {
+        hok_i_vneterr(n)
+    } else {
+        herr_i_vneterr(NetErr::Refused(7))
+    })?;
+    if ((x < 0)) {
+            return Result::Err(NetErr::Timeout);
+        }
+    if ((x > 5)) {
+        Result::Ok((x + 1))
+    } else {
+        hok_i_vneterr(x)
+    }
+}
+
+fn mloop<T: Copy>(init: T, t: T, lim: Int, flag: Bool) -> T {
+    let mut cur = init;
+    let mut k = 0;
+    loop {
+        k = (k + 1);
+        if ((k >= lim)) {
+                    break;
+                }
+        if flag {
+            cur = t;
+        } else {
+            cur = init;
+        }
+    }
+    cur
+}
+
+fn mscope<T: Copy>(t: T, n: Int) -> Int {
+    let mut acc = 0;
+    {
+            let mut acc = 100;
+        }
+    if ((n > 2)) {
+            return n;
+        }
+    {
+        let y = acc;
+        y
+    }
+}
+
+fn nest_peel<T: Copy>(oo: Option<Option<T>>, dflt: T) -> T {
+    match oo {
+        Option::Some(inner) => {
+            match inner {
+                Option::Some(val) => {
+                    val
+                },
+                Option::None => {
+                    dflt
+                },
+            }
+        },
+        Option::None => {
+            dflt
+        },
+    }
+}
+
+fn oget<T: Copy>(o: Option<T>, dflt: T) -> T {
+    let extra = dflt;
+    match o {
+        Option::Some(val) => {
+            val
+        },
+        Option::None => {
+            extra
+        },
+    }
+}
+
+fn owrap<T: Copy>(t: T, b: Bool) -> Option<T> {
+    if b {
+        Option::Some(t)
+    } else {
+        Option::None
+    }
+}
+
+fn rcount<T: Copy>(t: T, n: Int) -> Int {
+    discard t;
+    if ((n <= 0)) {
+        1
+    } else {
+        (2 + rcount(t, (n - 1)))
+    }
+}
+
+fn short_trace<T: Copy>(t: T, a: Bool, b: Bool) -> Bool {
+    discard t;
+    (((a && trace_b(31, b))) == ((b || trace_b(32, false))))
+}
+
+fn tid<T: Copy>(t: T) -> T {
+    let mut cur = t;
+    cur = t;
+    cur
+}
+
+fn tloop<T: Copy>(t: T, steps: Int) -> T {
+    let mut cur = t;
+    let mut i = 0;
+    while ((i < steps)) {
+        i = (i + 1);
+        if ((((i % 3)) == 0)) {
+                    continue;
+                }
+        if ((i > 8)) {
+                    break;
+                }
+        cur = t;
+    }
+    cur
+}
+
+fn sc_0(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    {
+            if ((false && true)) {} else if false {
+                        discard seed_b;
+                        return 9;
+                    }
+            print("t")
+        }
+    acc = (acc + tloop(seed_n, seed_n));
+    acc = (acc + trace_i(36, rcount(Option::Some((0 - 3)), 5)));
+    let x2 = tid(Option::Some(Option::Some(2)));
+    acc = (acc + (match x2 {
+        Option::Some(q3) => {
+            match q3 {
+                Option::Some(q4) => {
+                    q4
+                },
+                Option::None => {
+                    0
+                },
+            }
+        },
+        Option::None => {
+            56
+        },
+    }));
+    let x5 = mloop(Point(x: 0, y: seed_n), Point(x: seed_n, y: seed_n), seed_n, seed_b);
+    acc = (acc + ((x5.x + x5.y)));
+    {
+            let x6 = tid(Option::Some(seed_n));
+            discard Color::Blue(seed_b);
+        }
+    let x7 = box_twice(Option::Some(Option::Some(seed_n)));
+    acc = (acc + (match x7 {
+        Option::Some(q8) => {
+            match q8 {
+                Option::Some(q9) => {
+                    match q9 {
+                        Option::Some(q10) => {
+                            match q10 {
+                                Option::Some(q11) => {
+                                    q11
+                                },
+                                Option::None => {
+                                    0
+                                },
+                            }
+                        },
+                        Option::None => {
+                            0
+                        },
+                    }
+                },
+                Option::None => {
+                    0
+                },
+            }
+        },
+        Option::None => {
+            95
+        },
+    }));
+    let x12 = box_twice(true);
+    acc = (acc + (match x12 {
+        Option::Some(q13) => {
+            match q13 {
+                Option::Some(q14) => {
+                    if q14 {
+                        105
+                    } else {
+                        0
+                    }
+                },
+                Option::None => {
+                    0
+                },
+            }
+        },
+        Option::None => {
+            108
+        },
+    }));
+    acc = (acc + trace_i(114, tid(5)));
+    acc
+}
+
+fn sc_1(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    let rs15 = match app_pipe(Color::Green(seed_n), seed_n, seed_n) {
+        Result::Ok(okv) => {
+            okv
+        },
+        Result::Err(errv) => {
+            match errv {
+                AppErr::Denied => {
+                    1
+                },
+                AppErr::Net(nc) => {
+                    match nc {
+                        NetErr::Timeout => {
+                            5
+                        },
+                        NetErr::Refused(rc) => {
+                            rc
+                        },
+                    }
+                },
+                AppErr::Limit(lc) => {
+                    lc
+                },
+            }
+        },
+    };
+    acc = (acc + rs15);
+    let x16 = mloop(Color::Red, Color::Red, seed_n, seed_b);
+    acc = (acc + (match x16 {
+        Color::Red => {
+            23
+        },
+        Color::Green(p17) => {
+            (24 + p17)
+        },
+        Color::Blue(p18) => {
+            if p18 {
+                25
+            } else {
+                2
+            }
+        },
+    }));
+    if true {} else {
+            if (true) {} else {}
+            return nest_peel(Option::Some(Option::None), rs15);
+            discard if false {
+                Point(x: rs15, y: 1)
+            } else {
+                Point(x: seed_n, y: 9)
+            };
+        }
+    acc = (acc + (if tloop(false, 0) {
+        49
+    } else {
+        50
+    }));
+    return match (Color::Red) {
+        Color::Red => {
+            return rs15;
+        },
+        Color::Green(p19) => {
+            (0 - 3)
+        },
+        Color::Blue(p20) => {
+            trace_i(102, 0)
+        },
+    };
+    let x21 = tid(Option::Some(Point(x: seed_n, y: 2)));
+    acc = (acc + (match x21 {
+        Option::Some(q22) => {
+            q22.x
+        },
+        Option::None => {
+            82
+        },
+    }));
+    return (0 - 3);
+    let x23 = tid(Color::Blue(seed_b));
+    acc = (acc + (match x23 {
+        Color::Red => {
+            101
+        },
+        Color::Green(p24) => {
+            (102 + p24)
+        },
+        Color::Blue(p25) => {
+            if p25 {
+                103
+            } else {
+                2
+            }
+        },
+    }));
+    let x26 = nest_peel(Option::Some(Option::Some(Color::Red)), Color::Blue(true));
+    acc = (acc + (match x26 {
+        Color::Red => {
+            114
+        },
+        Color::Green(p27) => {
+            (115 + p27)
+        },
+        Color::Blue(p28) => {
+            if p28 {
+                116
+            } else {
+                2
+            }
+        },
+    }));
+}
+
+fn sc_2(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    let x29 = nest_peel(Option::Some(Option::Some(Option::Some(Point(x: 9, y: seed_n)))), Option::Some(Point(x: seed_n, y: seed_n)));
+    acc = (acc + (match x29 {
+        Option::Some(q30) => {
+            q30.x
+        },
+        Option::None => {
+            17
+        },
+    }));
+    let x31 = choose_t(Color::Red, Color::Red, seed_b, (0 - 3));
+    acc = (acc + (match x31 {
+        Color::Red => {
+            23
+        },
+        Color::Green(p32) => {
+            (24 + p32)
+        },
+        Color::Blue(p33) => {
+            if p33 {
+                25
+            } else {
+                2
+            }
+        },
+    }));
+    let x34 = box_u(true, false);
+    acc = (acc + (match x34 {
+        Option::Some(q35) => {
+            if q35 {
+                39
+            } else {
+                0
+            }
+        },
+        Option::None => {
+            43
+        },
+    }));
+    discard x31;
+    acc = (acc + (if trace_b(62, tid(false)) {
+        62
+    } else {
+        63
+    }));
+    return match (Pair::One(Option::Some(seed_n))) {
+        Pair::Two(p36) => {
+            p36
+        },
+        Pair::One(p37) => {
+            seed_n
+        },
+        Pair::Empty => {
+            discard seed_n;
+            seed_n
+        },
+    };
+    acc = (acc + rcount(Point(x: 0, y: 2), (0 - 3)));
+    discard match seed_n {
+        0 => {
+            seed_n
+        },
+        1 => {
+            seed_n
+        },
+        _ => {
+            seed_n
+        },
+    };
+    acc = (acc + trace_i(114, rcount(Point(x: 0, y: 2), 0)));
+}
+
+fn sc_3(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    let x46 = dup_opt(Point(x: seed_n, y: 9), seed_b);
+    acc = (acc + (match x46 {
+        Option::Some(q47) => {
+            match q47 {
+                Option::Some(q48) => {
+                    q48.x
+                },
+                Option::None => {
+                    0
+                },
+            }
+        },
+        Option::None => {
+            17
+        },
+    }));
+    let x49 = box_twice(false);
+    acc = (acc + (match x49 {
+        Option::Some(q50) => {
+            match q50 {
+                Option::Some(q51) => {
+                    if q51 {
+                        27
+                    } else {
+                        0
+                    }
+                },
+                Option::None => {
+                    0
+                },
+            }
+        },
+        Option::None => {
+            30
+        },
+    }));
+    let x52 = tid(Color::Red);
+    acc = (acc + (match x52 {
+        Color::Red => {
+            36
+        },
+        Color::Green(p53) => {
+            (37 + p53)
+        },
+        Color::Blue(p54) => {
+            if p54 {
+                38
+            } else {
+                2
+            }
+        },
+    }));
+    discard if ((4 == 1)) {
+        return (2 % ((((4 * 2)) + 11)));
+    } else {
+        return (5 * 4);
+    };
+    discard seed_n;
+}
+
+fn main() {
+    print("[sc_0]");
+    print(sc_0(5, false));
+    print("[sc_1]");
+    print(sc_1(0, false));
+    print("[sc_2]");
+    print(sc_2(6, true));
+    print("[sc_3]");
+    print(sc_3(6, false));
+}

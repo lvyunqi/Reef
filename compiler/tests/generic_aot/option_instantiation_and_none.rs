@@ -944,3 +944,27 @@ fn deferred_option_none_argument_recheck_executes_natively() {
     );
     assert_generic_matches_manual("def_none_recheck", generic, manual, "100\n100\n200\n9\n");
 }
+
+#[test]
+fn cross_combo_option_peel_and_variant_payloads() {
+    require_linux!();
+    // Option peeling over variant payloads and `None` defaults in monomorphized templates.
+    assert_generic_matches_manual(
+        "xf_1003",
+        include_str!("fixtures/cross_diff/xf_1003.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_1003.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_1003.expected"),
+    );
+}
+
+#[test]
+fn cross_combo_nested_option_instantiation_chain() {
+    require_linux!();
+    // Deep nested `Option` instantiations chained across multiple generic templates.
+    assert_generic_matches_manual(
+        "xf_1008",
+        include_str!("fixtures/cross_diff/xf_1008.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_1008.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_1008.expected"),
+    );
+}

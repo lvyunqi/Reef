@@ -1064,3 +1064,51 @@ fn three_layer_same_tp_option_chain_matches_manual() {
         "9\n4\n4\n4\ntrue\n",
     );
 }
+
+#[test]
+fn divergent_if_condition_with_break_else() {
+    require_linux!();
+    // Diverging `if` conditions with `break` in else arm and plain-bridge template results.
+    assert_generic_matches_manual(
+        "xf_2089",
+        include_str!("fixtures/cross_diff/xf_2089.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2089.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2089.expected"),
+    );
+}
+
+#[test]
+fn divergent_block_tail_statement_vs_value() {
+    require_linux!();
+    // Unannotated block tails adjacent to `if` statements and template calls.
+    assert_generic_matches_manual(
+        "xf_2121",
+        include_str!("fixtures/cross_diff/xf_2121.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2121.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2121.expected"),
+    );
+}
+
+#[test]
+fn divergent_match_arm_exit_and_short_circuit() {
+    require_linux!();
+    // Match arm exits combined with short-circuit operands and template instance reuse.
+    assert_generic_matches_manual(
+        "xf_2123",
+        include_str!("fixtures/cross_diff/xf_2123.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2123.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2123.expected"),
+    );
+}
+
+#[test]
+fn divergent_value_block_join_with_early_return() {
+    require_linux!();
+    // Value block joins alongside diverging early returns and nested generic calls.
+    assert_generic_matches_manual(
+        "xf_2125",
+        include_str!("fixtures/cross_diff/xf_2125.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2125.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2125.expected"),
+    );
+}

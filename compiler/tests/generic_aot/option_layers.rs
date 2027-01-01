@@ -972,3 +972,27 @@ fn t_is_option_sibling_none_matches_manual() {
         "5\n5\n56\n",
     );
 }
+
+#[test]
+fn cross_combo_layered_option_and_template_bridge() {
+    require_linux!();
+    // Composed `Option<Option<T>>` peeling, nested `Some` layers and template bridges.
+    assert_generic_matches_manual(
+        "xf_1000",
+        include_str!("fixtures/cross_diff/xf_1000.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_1000.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_1000.expected"),
+    );
+}
+
+#[test]
+fn cross_combo_box_twice_nested_instantiation() {
+    require_linux!();
+    // Type-changing template composition `T` -> `Option<T>` and nested `Option` instances.
+    assert_generic_matches_manual(
+        "xf_1005",
+        include_str!("fixtures/cross_diff/xf_1005.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_1005.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_1005.expected"),
+    );
+}

@@ -1,0 +1,607 @@
+record Point { x: Int, y: Int }
+record Flag { ok: Bool, n: Int }
+variant Color { Red, Green(Int), Blue(Bool) }
+variant Pair { Two(Int), One(Option<Int>), Empty }
+variant NetErr { Timeout, Refused(Int) }
+variant AppErr { Denied, Net(NetErr), Limit(Int) }
+
+
+fn app_pipe__m_rpoint(t: Point, n: Int, mode: Int) -> Result<Int, AppErr> {
+    discard t;
+    if ((mode > 0)) {
+        match hok_i_vneterr(n) {
+            Result::Ok(rv) => {
+                Result::Ok((rv + 3))
+            },
+            Result::Err(re) => {
+                match re {
+                    NetErr::Timeout => {
+                        Result::Err(AppErr::Denied)
+                    },
+                    NetErr::Refused(code) => {
+                        Result::Err(AppErr::Limit(code))
+                    },
+                }
+            },
+        }
+    } else {
+        if ((mode == 0)) {
+            Result::Ok(n)
+        } else {
+            Result::Err(AppErr::Denied)
+        }
+    }
+}
+
+fn box_twice__m_i(t: Int) -> Option<Option<Int>> {
+    let o1 = box_u__m_i(t, true);
+    box_u__m_oi(o1, true)
+}
+
+fn box_u__m_i(v0: Int, yes: Bool) -> Option<Int> {
+    if yes {
+        Option::Some(v0)
+    } else {
+        Option::None
+    }
+}
+
+fn box_u__m_oi(v0: Option<Int>, yes: Bool) -> Option<Option<Int>> {
+    if yes {
+        Option::Some(v0)
+    } else {
+        Option::None
+    }
+}
+
+fn choose_t__m_b(a: Bool, b: Bool, flag: Bool, mode: Int) -> Bool {
+    let pick = flag;
+    match mode {
+        0 => {
+            a
+        },
+        1 => {
+            if pick {
+                b
+            } else {
+                a
+            }
+        },
+        _ => {
+            b
+        },
+    }
+}
+
+fn choose_t__m_ob(a: Option<Bool>, b: Option<Bool>, flag: Bool, mode: Int) -> Option<Bool> {
+    let pick = flag;
+    match mode {
+        0 => {
+            a
+        },
+        1 => {
+            if pick {
+                b
+            } else {
+                a
+            }
+        },
+        _ => {
+            b
+        },
+    }
+}
+
+fn choose_t__m_rflag(a: Flag, b: Flag, flag: Bool, mode: Int) -> Flag {
+    let pick = flag;
+    match mode {
+        0 => {
+            a
+        },
+        1 => {
+            if pick {
+                b
+            } else {
+                a
+            }
+        },
+        _ => {
+            b
+        },
+    }
+}
+
+fn choose_t__m_rpoint(a: Point, b: Point, flag: Bool, mode: Int) -> Point {
+    let pick = flag;
+    match mode {
+        0 => {
+            a
+        },
+        1 => {
+            if pick {
+                b
+            } else {
+                a
+            }
+        },
+        _ => {
+            b
+        },
+    }
+}
+
+fn dup_opt__m_oi(t: Option<Int>, k: Bool) -> Option<Option<Option<Int>>> {
+    let inner = Option::Some(t);
+    if k {
+        Option::Some(inner)
+    } else {
+        Option::None
+    }
+}
+
+fn herr_i_vneterr(e: NetErr) -> Result<Int, NetErr> {
+    Result::Err(e)
+}
+
+fn hok_i_vneterr(v: Int) -> Result<Int, NetErr> {
+    Result::Ok(v)
+}
+
+fn main() {
+    print("[sc_0]");
+    print(sc_0(1, true));
+    print("[sc_1]");
+    print(sc_1(2, true));
+    print("[sc_2]");
+    print(sc_2(1, true));
+    print("[sc_3]");
+    print(sc_3(1, false));
+}
+
+fn mloop__m_rpoint(init: Point, t: Point, lim: Int, flag: Bool) -> Point {
+    let mut cur = init;
+    let mut k = 0;
+    loop {
+        k = (k + 1);
+        if ((k >= lim)) {
+                    break;
+                }
+        if flag {
+            cur = t;
+        } else {
+            cur = init;
+        }
+    }
+    cur
+}
+
+fn mscope__m_rpoint(t: Point, n: Int) -> Int {
+    let mut acc = 0;
+    {
+            let mut acc = 100;
+        }
+    if ((n > 2)) {
+            return n;
+        }
+    {
+        let y = acc;
+        y
+    }
+}
+
+fn nest_peel__m_ooi(oo: Option<Option<Option<Option<Int>>>>, dflt: Option<Option<Int>>) -> Option<Option<Int>> {
+    match oo {
+        Option::Some(inner) => {
+            match inner {
+                Option::Some(val) => {
+                    val
+                },
+                Option::None => {
+                    dflt
+                },
+            }
+        },
+        Option::None => {
+            dflt
+        },
+    }
+}
+
+fn nest_peel__m_rflag(oo: Option<Option<Flag>>, dflt: Flag) -> Flag {
+    match oo {
+        Option::Some(inner) => {
+            match inner {
+                Option::Some(val) => {
+                    val
+                },
+                Option::None => {
+                    dflt
+                },
+            }
+        },
+        Option::None => {
+            dflt
+        },
+    }
+}
+
+fn nest_peel__m_rpoint(oo: Option<Option<Point>>, dflt: Point) -> Point {
+    match oo {
+        Option::Some(inner) => {
+            match inner {
+                Option::Some(val) => {
+                    val
+                },
+                Option::None => {
+                    dflt
+                },
+            }
+        },
+        Option::None => {
+            dflt
+        },
+    }
+}
+
+fn oget__m_rflag(o: Option<Flag>, dflt: Flag) -> Flag {
+    let extra = dflt;
+    match o {
+        Option::Some(val) => {
+            val
+        },
+        Option::None => {
+            extra
+        },
+    }
+}
+
+fn owrap__m_vcolor(t: Color, b: Bool) -> Option<Color> {
+    if b {
+        Option::Some(t)
+    } else {
+        Option::None
+    }
+}
+
+fn sc_0(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    if seed_b {
+            {}
+            {}
+            print("t")
+        } else {}
+    let x1 = choose_t__m_rpoint(Point(x: seed_n, y: 0), Point(x: (0 - 3), y: seed_n), true, 9);
+    acc = (acc + ((x1.x + x1.y)));
+    let x6 = tid__m_rpoint(Point(x: seed_n, y: seed_n));
+    acc = (acc + ((x6.x + x6.y)));
+    let x7 = owrap__m_vcolor(Color::Blue(seed_b), seed_b);
+    acc = (acc + (match x7 {
+        Option::Some(q8) => {
+            65
+        },
+        Option::None => {
+            69
+        },
+    }));
+    acc
+}
+
+fn sc_1(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    if (((((0 - 3) * 2)) == 1)) {
+            let x9: Bool = seed_b;
+            let x10 = 9;
+        } else if false {
+            let x11 = if seed_b {
+                Color::Green(seed_n)
+            } else {
+                discard Option::Some(seed_n);
+                Color::Green(seed_n)
+            };
+        }
+    let x12 = nest_peel__m_ooi(Option::Some(Option::Some(Option::Some(Option::Some(seed_n)))), Option::Some(Option::Some(5)));
+    acc = (acc + (match x12 {
+        Option::Some(q13) => {
+            match q13 {
+                Option::Some(q14) => {
+                    q14
+                },
+                Option::None => {
+                    0
+                },
+            }
+        },
+        Option::None => {
+            30
+        },
+    }));
+    let x15 = tloop__m_rpoint(Point(x: 0, y: seed_n), 5);
+    acc = (acc + ((x15.x + x15.y)));
+    let x16 = dup_opt__m_oi(Option::Some(2), seed_b);
+    acc = (acc + (match x16 {
+        Option::Some(q17) => {
+            match q17 {
+                Option::Some(q18) => {
+                    match q18 {
+                        Option::Some(q19) => {
+                            q19
+                        },
+                        Option::None => {
+                            0
+                        },
+                    }
+                },
+                Option::None => {
+                    0
+                },
+            }
+        },
+        Option::None => {
+            56
+        },
+    }));
+    acc = (acc + (if short_trace__m_ooi(Option::Some(Option::Some(9)), seed_b, true) {
+        62
+    } else {
+        63
+    }));
+    if ((5 == 5)) {
+            {
+                {
+                                return trace_i(101, 0);
+                            }
+                discard Point(x: (0 - 6), y: seed_n);
+            }
+        } else if true {
+            if (((0 - 3) <= 0)) {
+                        if false {
+                                        if true {
+                                                            discard 2;
+                                                        } else if true {
+                                                            discard Point(x: seed_n, y: 9);
+                                                            {
+                                                                                    return (0 - 1);
+                                                                                    let x20 = seed_b;
+                                                                                    {
+                                                                                                                let x21: Option<Int> = Option::Some(seed_n);
+                                                                                                                discard x21;
+                                                                                                            }
+                                                                                    print("t")
+                                                                                }
+                                                            print("t")
+                                                        } else {}
+                                        print("t")
+                                    } else if true {
+                                        let mut x22 = Color::Green(seed_n);
+                                        x22 = Color::Red;
+                                    }
+                        let x23 = seed_b;
+                        return (0 - 1);
+                    } else if false {
+                        discard Option::Some(seed_n);
+                        return seed_n;
+                    }
+            if seed_b {
+                discard true;
+                let mut x24: Flag = Flag(ok: true, n: (0 - 6));
+                print("t")
+            } else {
+                let mut x25 = seed_n;
+                {
+                    print("t")
+                }
+            }
+        } else {}
+    let x26 = choose_t__m_rflag(Flag(ok: seed_b, n: 5), Flag(ok: false, n: (0 - 3)), true, seed_n);
+    acc = (acc + (((if x26.ok {
+        1
+    } else {
+        0
+    }) + x26.n)));
+    if false {
+            if seed_b {
+                        if seed_b {} else if false {}
+                        return (0 - 6);
+                        if true {} else {
+                            {
+                                                if true {
+                                                    if (seed_b) {
+                                                                                if false {
+                                                                                                                if false {} else {
+                                                                                                                    discard seed_b;
+                                                                                                                }
+                                                                                                            }
+                                                                                discard Point(x: seed_n, y: 0);
+                                                                                print("t")
+                                                                            }
+                                                    discard 0;
+                                                } else {
+                                                    discard Option::Some(seed_n);
+                                                }
+                                            }
+                            {
+                                discard (0 - 3);
+                            }
+                        }
+                    } else {
+                        return 0;
+                    }
+            return 0;
+            let x27: Option<Int> = match seed_b {
+                true => {
+                    Option::Some((0 - 1))
+                },
+                false => {
+                    Option::Some(seed_n)
+                },
+            };
+        } else if false {} else {
+            return {
+                discard seed_b;
+                trace_i(102, 14)
+            };
+            let x28 = {
+                true
+            };
+            {}
+        }
+    acc
+}
+
+fn sc_2(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    let x29 = nest_peel__m_rpoint(Option::Some(Option::Some(Point(x: (0 - 3), y: 9))), Point(x: seed_n, y: seed_n));
+    acc = (acc + ((x29.x + x29.y)));
+    let mut x30: Option<Int> = Option::None;
+    let rs31 = match app_pipe__m_rpoint(Point(x: seed_n, y: (0 - 3)), seed_n, seed_n) {
+        Result::Ok(okv) => {
+            okv
+        },
+        Result::Err(errv) => {
+            match errv {
+                AppErr::Denied => {
+                    1
+                },
+                AppErr::Net(nc) => {
+                    match nc {
+                        NetErr::Timeout => {
+                            5
+                        },
+                        NetErr::Refused(rc) => {
+                            rc
+                        },
+                    }
+                },
+                AppErr::Limit(lc) => {
+                    lc
+                },
+            }
+        },
+    };
+    acc = (acc + rs31);
+    let x32 = box_twice__m_i(0);
+    acc = (acc + (match x32 {
+        Option::Some(q33) => {
+            match q33 {
+                Option::Some(q34) => {
+                    q34
+                },
+                Option::None => {
+                    0
+                },
+            }
+        },
+        Option::None => {
+            56
+        },
+    }));
+    acc = (acc + trace_i(62, mscope__m_rpoint(Point(x: seed_n, y: 2), (0 - 3))));
+    let x35 = box_u__m_oi(Option::Some((0 - 3)), true);
+    acc = (acc + (match x35 {
+        Option::Some(q36) => {
+            match q36 {
+                Option::Some(q37) => {
+                    q37
+                },
+                Option::None => {
+                    0
+                },
+            }
+        },
+        Option::None => {
+            82
+        },
+    }));
+    acc
+}
+
+fn sc_3(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    let x38 = tid__m_rflag(Flag(ok: seed_b, n: 0));
+    acc = (acc + (((if x38.ok {
+        1
+    } else {
+        0
+    }) + x38.n)));
+    let x39 = nest_peel__m_rflag(Option::Some(Option::Some(Flag(ok: seed_b, n: seed_n))), Flag(ok: true, n: seed_n));
+    acc = (acc + (((if x39.ok {
+        1
+    } else {
+        0
+    }) + x39.n)));
+    let x40 = oget__m_rflag(Option::Some(Flag(ok: seed_b, n: seed_n)), Flag(ok: seed_b, n: seed_n));
+    acc = (acc + (((if x40.ok {
+        1
+    } else {
+        0
+    }) + x40.n)));
+    if seed_b {} else {
+            {
+                print("t")
+            }
+        }
+    let x41 = mloop__m_rpoint(Point(x: 9, y: 0), Point(x: (0 - 3), y: 9), seed_n, seed_b);
+    acc = (acc + ((x41.x + x41.y)));
+    let x42 = choose_t__m_ob(Option::Some(seed_b), Option::Some(seed_b), true, (0 - 3));
+    acc = (acc + (match x42 {
+        Option::Some(q43) => {
+            if q43 {
+                104
+            } else {
+                0
+            }
+        },
+        Option::None => {
+            108
+        },
+    }));
+    acc = (acc + (if trace_b(114, choose_t__m_b(seed_b, seed_b, false, 5)) {
+        114
+    } else {
+        115
+    }));
+    acc
+}
+
+fn short_trace__m_ooi(t: Option<Option<Int>>, a: Bool, b: Bool) -> Bool {
+    discard t;
+    (((a && trace_b(31, b))) == ((b || trace_b(32, false))))
+}
+
+fn tid__m_rflag(t: Flag) -> Flag {
+    let mut cur = t;
+    cur = t;
+    cur
+}
+
+fn tid__m_rpoint(t: Point) -> Point {
+    let mut cur = t;
+    cur = t;
+    cur
+}
+
+fn tloop__m_rpoint(t: Point, steps: Int) -> Point {
+    let mut cur = t;
+    let mut i = 0;
+    while ((i < steps)) {
+        i = (i + 1);
+        if ((((i % 3)) == 0)) {
+                    continue;
+                }
+        if ((i > 8)) {
+                    break;
+                }
+        cur = t;
+    }
+    cur
+}
+
+fn trace_b(tag: Int, v: Bool) -> Bool {
+    print(tag);
+    v
+}
+
+fn trace_i(tag: Int, v: Int) -> Int {
+    print(tag);
+    v
+}

@@ -1487,3 +1487,27 @@ fn nested_loop_break_continue_in_templates_match_manual() {
         concat!("61\n", "128\n", "46\n", "92\n",),
     );
 }
+
+#[test]
+fn divergent_match_scrutinee_and_binary_operands() {
+    require_linux!();
+    // Diverging match scrutinees and binary operands flowing into template bridges.
+    assert_generic_matches_manual(
+        "xf_2012",
+        include_str!("fixtures/cross_diff/xf_2012.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2012.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2012.expected"),
+    );
+}
+
+#[test]
+fn divergent_short_circuit_lhs_break_and_rhs_return() {
+    require_linux!();
+    // Loop `break` inside `&&`/`||` LHS combined with `return` in RHS and call arguments.
+    assert_generic_matches_manual(
+        "xf_2111",
+        include_str!("fixtures/cross_diff/xf_2111.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2111.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2111.expected"),
+    );
+}

@@ -1,0 +1,989 @@
+record Point { x: Int, y: Int }
+record Flag { ok: Bool, n: Int }
+variant Color { Red, Green(Int), Blue(Bool) }
+variant Pair { Two(Int), One(Option<Int>), Empty }
+variant NetErr { Timeout, Refused(Int) }
+variant AppErr { Denied, Net(NetErr), Limit(Int) }
+
+
+fn herr_i_vneterr(e: NetErr) -> Result<Int, NetErr> {
+    Result::Err(e)
+}
+
+fn hok_i_vneterr(v: Int) -> Result<Int, NetErr> {
+    Result::Ok(v)
+}
+
+fn trace_b(tag: Int, v: Bool) -> Bool {
+    print(tag);
+    v
+}
+
+fn trace_i(tag: Int, v: Int) -> Int {
+    print(tag);
+    v
+}
+
+fn app_pipe<T: Copy>(t: T, n: Int, mode: Int) -> Result<Int, AppErr> {
+    discard t;
+    if ((mode > 0)) {
+        match hok_i_vneterr(n) {
+            Result::Ok(rv) => {
+                Result::Ok((rv + 3))
+            },
+            Result::Err(re) => {
+                match re {
+                    NetErr::Timeout => {
+                        Result::Err(AppErr::Denied)
+                    },
+                    NetErr::Refused(code) => {
+                        Result::Err(AppErr::Limit(code))
+                    },
+                }
+            },
+        }
+    } else {
+        if ((mode == 0)) {
+            Result::Ok(n)
+        } else {
+            Result::Err(AppErr::Denied)
+        }
+    }
+}
+
+fn box_twice<T: Copy>(t: T) -> Option<Option<T>> {
+    let o1 = box_u(t, true);
+    box_u(o1, true)
+}
+
+fn box_u<T: Copy>(v0: T, yes: Bool) -> Option<T> {
+    if yes {
+        Option::Some(v0)
+    } else {
+        Option::None
+    }
+}
+
+fn choose_t<T: Copy>(a: T, b: T, flag: Bool, mode: Int) -> T {
+    let pick = flag;
+    match mode {
+        0 => {
+            a
+        },
+        1 => {
+            if pick {
+                b
+            } else {
+                a
+            }
+        },
+        _ => {
+            b
+        },
+    }
+}
+
+fn dup_opt<T: Copy>(t: T, k: Bool) -> Option<Option<T>> {
+    let inner = Option::Some(t);
+    if k {
+        Option::Some(inner)
+    } else {
+        Option::None
+    }
+}
+
+fn fpipe<T: Copy>(t: T, n: Int, b: Bool) -> Result<Int, NetErr> {
+    discard t;
+    let x = (if b {
+        hok_i_vneterr(n)
+    } else {
+        herr_i_vneterr(NetErr::Refused(7))
+    })?;
+    if ((x < 0)) {
+            return Result::Err(NetErr::Timeout);
+        }
+    if ((x > 5)) {
+        Result::Ok((x + 1))
+    } else {
+        hok_i_vneterr(x)
+    }
+}
+
+fn mloop<T: Copy>(init: T, t: T, lim: Int, flag: Bool) -> T {
+    let mut cur = init;
+    let mut k = 0;
+    loop {
+        k = (k + 1);
+        if ((k >= lim)) {
+                    break;
+                }
+        if flag {
+            cur = t;
+        } else {
+            cur = init;
+        }
+    }
+    cur
+}
+
+fn mscope<T: Copy>(t: T, n: Int) -> Int {
+    let mut acc = 0;
+    {
+            let mut acc = 100;
+        }
+    if ((n > 2)) {
+            return n;
+        }
+    {
+        let y = acc;
+        y
+    }
+}
+
+fn nest_peel<T: Copy>(oo: Option<Option<T>>, dflt: T) -> T {
+    match oo {
+        Option::Some(inner) => {
+            match inner {
+                Option::Some(val) => {
+                    val
+                },
+                Option::None => {
+                    dflt
+                },
+            }
+        },
+        Option::None => {
+            dflt
+        },
+    }
+}
+
+fn oget<T: Copy>(o: Option<T>, dflt: T) -> T {
+    let extra = dflt;
+    match o {
+        Option::Some(val) => {
+            val
+        },
+        Option::None => {
+            extra
+        },
+    }
+}
+
+fn owrap<T: Copy>(t: T, b: Bool) -> Option<T> {
+    if b {
+        Option::Some(t)
+    } else {
+        Option::None
+    }
+}
+
+fn rcount<T: Copy>(t: T, n: Int) -> Int {
+    discard t;
+    if ((n <= 0)) {
+        1
+    } else {
+        (2 + rcount(t, (n - 1)))
+    }
+}
+
+fn short_trace<T: Copy>(t: T, a: Bool, b: Bool) -> Bool {
+    discard t;
+    (((a && trace_b(31, b))) == ((b || trace_b(32, false))))
+}
+
+fn tid<T: Copy>(t: T) -> T {
+    let mut cur = t;
+    cur = t;
+    cur
+}
+
+fn tloop<T: Copy>(t: T, steps: Int) -> T {
+    let mut cur = t;
+    let mut i = 0;
+    while ((i < steps)) {
+        i = (i + 1);
+        if ((((i % 3)) == 0)) {
+                    continue;
+                }
+        if ((i > 8)) {
+                    break;
+                }
+        cur = t;
+    }
+    cur
+}
+
+fn dv_0(n: Int, b: Bool) -> Int {
+    let mut acc = n;
+    while true {
+        acc = (acc + (if (((if true {
+            return if true {
+                if false {
+                                    let mut x6 = Option::Some(3);
+                                    acc = 9;
+                                } else if true {
+                                    discard (0 - 1);
+                                } else {
+                                    if (true) {
+                                                            continue;
+                                                        }
+                                    acc = 1;
+                                    discard Color::Blue(b);
+                                    print("t")
+                                }
+                n
+            } else {
+                break;
+            };
+        } else {
+            return {
+                3
+            };
+        }) && b)) {
+            1
+        } else {
+            2
+        }));
+        if true {
+            break;
+        }
+    }
+    while true {
+        acc = (acc + (if ((true && (if ((acc != 1)) {
+            return if false {
+                6
+            } else {
+                continue;
+            };
+        } else {
+            return rcount(Flag(ok: b, n: 9), acc);
+        }))) {
+            1
+        } else {
+            2
+        }));
+        if true {
+            break;
+        }
+    }
+    while true {
+        acc = (acc + (if ((false || (((if false {
+            break;
+        } else {
+            return (((4 - 3)) * ((n - 2)));
+        }) && true)))) {
+            1
+        } else {
+            2
+        }));
+        if true {
+            break;
+        }
+    }
+    let dg0 = (tid(if false {
+        1
+    } else {
+        return acc;
+    }) + 3);
+    acc = (acc + (match owrap(tid(if b {
+        return 6;
+    } else {
+        return (2 / (((dg0) + 11)));
+    }), true) {
+        Option::Some(ov0) => {
+            ov0
+        },
+        Option::None => {
+            0
+        },
+    }));
+    let dg1 = (tid(if ((acc > 4)) {
+        1
+    } else {
+        return 6;
+    }) + 3);
+    acc = (acc + (match owrap(tid(if false {
+        return mloop(trace_i(103, (0 - 3)), dg0, dg1, false);
+    } else {
+        return {
+            acc = acc;
+            acc
+        };
+    }), true) {
+        Option::Some(ov1) => {
+            ov1
+        },
+        Option::None => {
+            0
+        },
+    }));
+    let mut wn0_w18 = 0;
+    loop {
+        wn0_w18 = (wn0_w18 + 1);
+        if ((!if ((wn0_w18 > 0)) {
+                    false
+                } else {
+                    break;
+                })) {
+                    acc = (acc + 3);
+                }
+        if ((wn0_w18 > 3)) {
+            break;
+        }
+    }
+    let mut wn1_w19 = 0;
+    loop {
+        wn1_w19 = (wn1_w19 + 1);
+        if ((!if ((wn1_w19 > 0)) {
+                    false
+                } else {
+                    break;
+                })) {
+                    acc = (acc + 3);
+                }
+        if ((wn1_w19 > 3)) {
+            break;
+        }
+    }
+    if b {
+            return choose_t(1, 3, b, trace_i(102, (0 - 2)));
+        } else {
+            print("q");
+        }
+    return acc;
+    if b {
+        return {
+            discard Option::Some(2);
+            dg0
+        };
+    } else {
+        return ((0 - 1) / (((((0 - 1) + 3)) + 11)));
+    }
+}
+
+fn dv_1(n: Int, b: Bool) -> Int {
+    let mut acc = n;
+    while true {
+        acc = (acc + (if (((if ((n <= 2)) {
+            return acc;
+        } else {
+            return acc;
+        }) && true)) {
+            1
+        } else {
+            2
+        }));
+        if true {
+            break;
+        }
+    }
+    while true {
+        acc = (acc + (if ((((n <= 3)) && (if b {
+            return 2;
+        } else {
+            return (1 - (((0 - 3) - 1)));
+        }))) {
+            1
+        } else {
+            2
+        }));
+        if true {
+            break;
+        }
+    }
+    while true {
+        acc = (acc + (if (((((if true {
+            break;
+        } else {
+            true
+        }) && (if true {
+            return (1 - ((4 + 3)));
+        } else {
+            false
+        }))) || b)) {
+            1
+        } else {
+            2
+        }));
+        if true {
+            break;
+        }
+    }
+    let dg0 = (tid(if b {
+        1
+    } else {
+        return n;
+    }) + 3);
+    acc = (acc + (match owrap(tid(if b {
+        return (0 - 3);
+    } else {
+        return choose_t(dg0, dg0, true, 0);
+    }), true) {
+        Option::Some(ov0) => {
+            ov0
+        },
+        Option::None => {
+            0
+        },
+    }));
+    let dg1 = (tid(if false {
+        return mscope(Option::Some(b), 2);
+    } else {
+        return (((2 + 1)) * ((n + 3)));
+    }) + 3);
+    acc = (acc + (match owrap(tid(if ((20 != 1)) {
+        return mscope(trace_b(201, false), acc);
+    } else {
+        return nest_peel(Option::Some(Option::Some(dg1)), 3);
+    }), true) {
+        Option::Some(ov1) => {
+            ov1
+        },
+        Option::None => {
+            0
+        },
+    }));
+    let mut wn0_w30 = 0;
+    loop {
+        wn0_w30 = (wn0_w30 + 1);
+        if ((!if ((wn0_w30 > 0)) {
+                    false
+                } else {
+                    break;
+                })) {
+                    acc = (acc + 3);
+                }
+        if ((wn0_w30 > 3)) {
+            break;
+        }
+    }
+    let mut wn1_w31 = 0;
+    loop {
+        wn1_w31 = (wn1_w31 + 1);
+        if ((!if ((wn1_w31 > 0)) {
+                    false
+                } else {
+                    break;
+                })) {
+                    acc = (acc + 3);
+                }
+        if ((wn1_w31 > 3)) {
+            break;
+        }
+    }
+    if b {
+            return mscope(Option::Some(trace_b(202, false)), trace_i(102, 17));
+        } else {
+            print("q");
+        }
+    return acc;
+    if ((15 == 1)) {
+        return (0 - 1);
+    } else {
+        return n;
+    }
+}
+
+fn dv_2(n: Int, b: Bool) -> Int {
+    let mut acc = n;
+    while true {
+        acc = (acc + (if (((if true {
+            break;
+        } else {
+            true
+        }) || (((if ((acc >= 3)) {
+            break;
+        } else {
+            return (0 - 3);
+        }) && true)))) {
+            1
+        } else {
+            2
+        }));
+        if true {
+            break;
+        }
+    }
+    while true {
+        acc = (acc + (if (((if ((n < 3)) {
+            return acc;
+        } else {
+            return acc;
+        }) || b)) {
+            1
+        } else {
+            2
+        }));
+        if true {
+            break;
+        }
+    }
+    while true {
+        acc = (acc + (if (((if true {
+            return if b {
+                trace_i(101, 7)
+            } else {
+                break;
+            };
+        } else {
+            return if (false) {
+                continue;
+            } else {
+                return n;
+            };
+        }) && ((acc <= 4)))) {
+            1
+        } else {
+            2
+        }));
+        if true {
+            break;
+        }
+    }
+    let dg0 = (tid(if ((12 < 2)) {
+        1
+    } else {
+        return acc;
+    }) + 3);
+    acc = (acc + (match owrap(tid(if ((n <= 0)) {
+        return match b {
+            true => {
+                let mut x42: Option<Int> = Option::Some((0 - 1));
+                4
+            },
+            false => {
+                4
+            },
+        };
+    } else {
+        return if (false) {
+            n
+        } else {
+            trace_i(103, 17)
+        };
+    }), true) {
+        Option::Some(ov0) => {
+            ov0
+        },
+        Option::None => {
+            0
+        },
+    }));
+    let dg1 = (tid(if true {
+        1
+    } else {
+        return choose_t(9, acc, true, 6);
+    }) + 3);
+    acc = (acc + (match owrap(tid(if true {
+        return nest_peel(Option::Some(Option::Some(acc)), n);
+    } else {
+        return if false {
+            let x43: Int = dg0;
+            dg1
+        } else {
+            trace_i(101, 12)
+        };
+    }), true) {
+        Option::Some(ov1) => {
+            ov1
+        },
+        Option::None => {
+            0
+        },
+    }));
+    let mut wn0_w44 = 0;
+    loop {
+        wn0_w44 = (wn0_w44 + 1);
+        if ((!if ((wn0_w44 > 0)) {
+                    false
+                } else {
+                    break;
+                })) {
+                    acc = (acc + 3);
+                }
+        if ((wn0_w44 > 3)) {
+            break;
+        }
+    }
+    let mut wn1_w45 = 0;
+    loop {
+        wn1_w45 = (wn1_w45 + 1);
+        if ((!if ((wn1_w45 > 0)) {
+                    false
+                } else {
+                    break;
+                })) {
+                    acc = (acc + 3);
+                }
+        if ((wn1_w45 > 3)) {
+            break;
+        }
+    }
+    if b {
+            return {
+                0
+            };
+        } else {
+            print("q");
+        }
+    return acc;
+    if true {
+        return if true {
+            3
+        } else {
+            if false {
+                            acc = 9;
+                            acc = dg1;
+                        } else {
+                            let x46: Bool = true;
+                            if false {} else {}
+                            return dg1;
+                        }
+            acc
+        };
+    } else {
+        return mscope(true, trace_i(102, (0 - 2)));
+    }
+}
+
+fn sc_3(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    acc = (acc + (if short_trace(Option::Some(Point(x: seed_n, y: 5)), false, true) {
+        10
+    } else {
+        11
+    }));
+    if false {
+            if seed_b {} else {
+                        {
+                                        discard Point(x: 4, y: seed_n);
+                                        print("t")
+                                    }
+                        {
+                            discard (0 - 6);
+                            let x47: Option<Int> = Option::Some(seed_n);
+                            discard x47;
+                        }
+                    }
+            return {
+                4
+            };
+            return 0;
+            print("t")
+        }
+    {
+            let mut x48 = match seed_n {
+                0 => {
+                    Option::Some(trace_i(102, 15))
+                },
+                1 => {
+                    Option::Some(6)
+                },
+                _ => {
+                    Option::None
+                },
+            };
+            if false {
+                x48 = x48;
+                x48 = x48;
+                if true {} else if false {
+                    {
+                                        let mut x49: Option<Bool> = Option::Some(seed_b);
+                                        if false {
+                                            if true {
+                                                discard Point(x: 0, y: (0 - 3));
+                                                return (0 - 6);
+                                                if false {
+                                                    {
+                                                        {
+                                                                                                x49 = x49;
+                                                                                                print("t")
+                                                                                            }
+                                                        if (true) {}
+                                                    }
+                                                } else if seed_b {
+                                                    x48 = Option::Some(trace_i(101, 5));
+                                                    {
+                                                                                        let mut x50 = Point(x: 4, y: 2);
+                                                                                        discard x50;
+                                                                                        {}
+                                                                                    }
+                                                    print("t")
+                                                } else {
+                                                    if false {
+                                                                                        if seed_b {
+                                                                                                                                {
+                                                                                                                                                                            let x51: Bool = false;
+                                                                                                                                                                            return 1;
+                                                                                                                                                                        }
+                                                                                                                                {
+                                                                                                                                                                            return 4;
+                                                                                                                                                                        }
+                                                                                                                                discard seed_n;
+                                                                                                                            } else if false {
+                                                                                                                                discard Color::Blue(seed_b);
+                                                                                                                                if false {
+                                                                                                                                                                            discard Option::Some(4);
+                                                                                                                                                                            print("t")
+                                                                                                                                                                        } else if true {
+                                                                                                                                                                            if true {
+                                                                                                                                                                                                                            discard trace_b(202, false);
+                                                                                                                                                                                                                        } else if true {
+                                                                                                                                                                                                                            let x52: Option<Int> = Option::Some(seed_n);
+                                                                                                                                                                                                                        } else {
+                                                                                                                                                                                                                            print("t")
+                                                                                                                                                                                                                        }
+                                                                                                                                                                            if true {
+                                                                                                                                                                                                                            if true {
+                                                                                                                                                                                                                                                                                let x53: Bool = trace_b(201, false);
+                                                                                                                                                                                                                                                                                return seed_n;
+                                                                                                                                                                                                                                                                                let mut x54 = 3;
+                                                                                                                                                                                                                                                                            } else {
+                                                                                                                                                                                                                                                                                let x55: Flag = Flag(ok: seed_b, n: 2);
+                                                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                            let x56: Flag = Flag(ok: true, n: (0 - 1));
+                                                                                                                                                                                                                            discard Point(x: seed_n, y: seed_n);
+                                                                                                                                                                                                                        } else if (true) {
+                                                                                                                                                                                                                            {
+                                                                                                                                                                                                                                                                                {
+                                                                                                                                                                                                                                                                                                                                        if false {
+                                                                                                                                                                                                                                                                                                                                                                                                    return (0 - 1);
+                                                                                                                                                                                                                                                                                                                                                                                                    return seed_n;
+                                                                                                                                                                                                                                                                                                                                                                                                    discard seed_n;
+                                                                                                                                                                                                                                                                                                                                                                                                } else {}
+                                                                                                                                                                                                                                                                                                                                        if seed_b {
+                                                                                                                                                                                                                                                                                                                                                                                                    return seed_n;
+                                                                                                                                                                                                                                                                                                                                                                                                } else {
+                                                                                                                                                                                                                                                                                                                                                                                                    return seed_n;
+                                                                                                                                                                                                                                                                                                                                                                                                    discard x48;
+                                                                                                                                                                                                                                                                                                                                                                                                }
+                                                                                                                                                                                                                                                                                                                                        let mut x57: Option<Int> = x48;
+                                                                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                                                                discard Point(x: trace_i(101, 16), y: seed_n);
+                                                                                                                                                                                                                                                                                x49 = Option::None;
+                                                                                                                                                                                                                                                                                print("t")
+                                                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                            x48 = Option::Some((0 - 6));
+                                                                                                                                                                                                                            return seed_n;
+                                                                                                                                                                                                                        } else {
+                                                                                                                                                                                                                            discard x48;
+                                                                                                                                                                                                                        }
+                                                                                                                                                                            x49 = Option::None;
+                                                                                                                                                                            print("t")
+                                                                                                                                                                        } else {
+                                                                                                                                                                            {
+                                                                                                                                                                                {
+                                                                                                                                                                                                                                    if false {
+                                                                                                                                                                                                                                                                                            print("t")
+                                                                                                                                                                                                                                                                                        } else {
+                                                                                                                                                                                                                                                                                            let x58: Flag = Flag(ok: true, n: seed_n);
+                                                                                                                                                                                                                                                                                            {
+                                                                                                                                                                                                                                                                                                                                                        x48 = x48;
+                                                                                                                                                                                                                                                                                                                                                        if (false) {
+                                                                                                                                                                                                                                                                                                                                                                                                                        x48 = Option::None;
+                                                                                                                                                                                                                                                                                                                                                                                                                        let x59: Point = Point(x: seed_n, y: seed_n);
+                                                                                                                                                                                                                                                                                                                                                                                                                        discard Color::Green(seed_n);
+                                                                                                                                                                                                                                                                                                                                                                                                                    } else if seed_b {
+                                                                                                                                                                                                                                                                                                                                                                                                                        x49 = Option::Some(trace_b(201, true));
+                                                                                                                                                                                                                                                                                                                                                                                                                        discard 3;
+                                                                                                                                                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                                                                                                                                        print("t")
+                                                                                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                                                                            if true {
+                                                                                                                                                                                                                                                                                                return seed_n;
+                                                                                                                                                                                                                                                                                            } else if true {
+                                                                                                                                                                                                                                                                                                x49 = Option::Some(seed_b);
+                                                                                                                                                                                                                                                                                            } else {
+                                                                                                                                                                                                                                                                                                if true {
+                                                                                                                                                                                                                                                                                                    {}
+                                                                                                                                                                                                                                                                                                    discard trace_b(201, true);
+                                                                                                                                                                                                                                                                                                }
+                                                                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                                                                                        }
+                                                                                                                                                                                                                                    {
+                                                                                                                                                                                                                                                                                            print("t")
+                                                                                                                                                                                                                                                                                        }
+                                                                                                                                                                                                                                    discard Point(x: seed_n, y: seed_n);
+                                                                                                                                                                                                                                }
+                                                                                                                                                                                {
+                                                                                                                                                                                                                                    {
+                                                                                                                                                                                                                                                                                            return (0 - 3);
+                                                                                                                                                                                                                                                                                            {
+                                                                                                                                                                                                                                                                                                                                                        if (true) {
+                                                                                                                                                                                                                                                                                                                                                                                                                        {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            {}
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            if false {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    {}
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    x48 = Option::Some(1);
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    discard Point(x: seed_n, y: seed_n);
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                } else {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    discard 9;
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                }
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            return seed_n;
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            print("t")
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        }
+                                                                                                                                                                                                                                                                                                                                                                                                                        discard Option::Some(trace_i(102, 11));
+                                                                                                                                                                                                                                                                                                                                                                                                                        discard Option::Some(trace_i(103, 5));
+                                                                                                                                                                                                                                                                                                                                                                                                                    } else {}
+                                                                                                                                                                                                                                                                                                                                                        discard Point(x: seed_n, y: seed_n);
+                                                                                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                                                                            {
+                                                                                                                                                                                                                                                                                                {
+                                                                                                                                                                                                                                                                                                    if seed_b {
+                                                                                                                                                                                                                                                                                                                                                                        {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                {}
+                                                                                                                                                                                                                                                                                                                                                                                                                                                x49 = Option::Some(trace_b(201, false));
+                                                                                                                                                                                                                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                                                                                                                                                                        print("t")
+                                                                                                                                                                                                                                                                                                                                                                    } else if seed_b {
+                                                                                                                                                                                                                                                                                                                                                                        x49 = Option::None;
+                                                                                                                                                                                                                                                                                                                                                                        {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                let mut x60: Point = Point(x: 6, y: 1);
+                                                                                                                                                                                                                                                                                                                                                                                                                                                let mut x61: Bool = false;
+                                                                                                                                                                                                                                                                                                                                                                                                                                                return (0 - 3);
+                                                                                                                                                                                                                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                                                                                                                                                                        discard true;
+                                                                                                                                                                                                                                                                                                                                                                        print("t")
+                                                                                                                                                                                                                                                                                                                                                                    } else {
+                                                                                                                                                                                                                                                                                                                                                                        {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                if true {} else {
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            let mut x62: Option<Bool> = Option::None;
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            return seed_n;
+                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        }
+                                                                                                                                                                                                                                                                                                                                                                                                                                                let mut x63: Int = seed_n;
+                                                                                                                                                                                                                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                                                                                                                                                                        x49 = x49;
+                                                                                                                                                                                                                                                                                                                                                                        let x64: Point = Point(x: trace_i(101, 20), y: trace_i(101, 18));
+                                                                                                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                                                                                    x48 = x48;
+                                                                                                                                                                                                                                                                                                    return seed_n;
+                                                                                                                                                                                                                                                                                                }
+                                                                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                                                                                        }
+                                                                                                                                                                                                                                    if seed_b {
+                                                                                                                                                                                                                                        discard seed_n;
+                                                                                                                                                                                                                                        return 2;
+                                                                                                                                                                                                                                    } else {
+                                                                                                                                                                                                                                        discard Point(x: 1, y: seed_n);
+                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                }
+                                                                                                                                                                                discard Point(x: seed_n, y: 9);
+                                                                                                                                                                            }
+                                                                                                                                                                        }
+                                                                                                                                print("t")
+                                                                                                                            } else {
+                                                                                                                                return trace_i(102, 15);
+                                                                                                                                print("t")
+                                                                                                                            }
+                                                                                        discard Option::Some(trace_i(103, 9));
+                                                                                        if true {} else if false {
+                                                                                                                                {
+                                                                                                                                                                            {
+                                                                                                                                                                                                                            {
+                                                                                                                                                                                                                                                                                {}
+                                                                                                                                                                                                                                                                                discard Point(x: trace_i(102, 5), y: seed_n);
+                                                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                            if true {} else if seed_b {
+                                                                                                                                                                                                                                                                                {
+                                                                                                                                                                                                                                                                                                                                        x48 = Option::Some(0);
+                                                                                                                                                                                                                                                                                                                                        discard seed_n;
+                                                                                                                                                                                                                                                                                                                                        let mut x65: Option<Bool> = Option::None;
+                                                                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                                                                if (true) {
+                                                                                                                                                                                                                                                                                                                                        {}
+                                                                                                                                                                                                                                                                                                                                    }
+                                                                                                                                                                                                                                                                                let mut x66: Option<Bool> = x49;
+                                                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                            if seed_b {
+                                                                                                                                                                                                                                {}
+                                                                                                                                                                                                                                return 2;
+                                                                                                                                                                                                                                return seed_n;
+                                                                                                                                                                                                                            } else {}
+                                                                                                                                                                                                                        }
+                                                                                                                                                                            let mut x67: Option<Int> = Option::None;
+                                                                                                                                                                            discard false;
+                                                                                                                                                                        }
+                                                                                                                                let x68: Option<Bool> = x49;
+                                                                                                                            } else {}
+                                                                                        print("t")
+                                                                                    } else {
+                                                                                        return seed_n;
+                                                                                        print("t")
+                                                                                    }
+                                                    {
+                                                                                        let x69: Int = seed_n;
+                                                                                        {}
+                                                                                    }
+                                                    {
+                                                        {
+                                                                                                return 4;
+                                                                                                x49 = Option::Some(false);
+                                                                                            }
+                                                        let mut x70 = Color::Green(4);
+                                                        return 4;
+                                                    }
+                                                }
+                                            } else {
+                                                return (0 - 6);
+                                                print("t")
+                                            }
+                                        }
+                                    }
+                    print("t")
+                }
+            } else {
+                {
+                                print("t")
+                            }
+                {
+                    x48 = x48;
+                    x48 = Option::Some(seed_n);
+                    print("t")
+                }
+            }
+        }
+    acc = (acc + tloop(0, seed_n));
+    acc = (acc + (if nest_peel(Option::Some(Option::Some(false)), seed_b) {
+        62
+    } else {
+        63
+    }));
+    let x71 = mloop(Option::Some(Option::Some(9)), Option::Some(Option::Some(seed_n)), seed_n, seed_b);
+    acc = (acc + (match x71 {
+        Option::Some(q72) => {
+            match q72 {
+                Option::Some(q73) => {
+                    q73
+                },
+                Option::None => {
+                    0
+                },
+            }
+        },
+        Option::None => {
+            95
+        },
+    }));
+    let x76 = tloop(Option::Some(Point(x: seed_n, y: seed_n)), seed_n);
+    acc = (acc + (match x76 {
+        Option::Some(q77) => {
+            q77.x
+        },
+        Option::None => {
+            121
+        },
+    }));
+    acc
+}
+
+fn main() {
+    print("[dv_0]");
+    print(dv_0(4, true));
+    print("[dv_1]");
+    print(dv_1(3, false));
+    print("[dv_2]");
+    print(dv_2(5, true));
+    print("[sc_3]");
+    print(sc_3(1, true));
+}
