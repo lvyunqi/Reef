@@ -203,7 +203,8 @@ impl<'a> Specializer<'a> {
             ExprKind::If { .. } | ExprKind::Block(_) | ExprKind::Match { .. } => {
                 self.check_branch_pos(
                     expr,
-                    PosSpec::from_context(ctx, self.expr_outer_loc.get().unwrap_or(expr.location)),
+                    PosSpec::from_context(ctx, self.expr_outer_loc.get().unwrap_or(expr.location))
+                        .with_opt_inner(self.expected_option_inner.get()),
                     env,
                     return_ty,
                     tp,
@@ -665,15 +666,25 @@ impl<'a> Specializer<'a> {
             .as_ref()
             .map(|t| t.name.as_str())
             .unwrap_or("");
-        self.check_call_bound_args(
+        // A bare `Option::None` in a non-`Option` template parameter position
+        // has no `Option` container context (`E1021`), but if `T` of the callee
+        // also cannot be inferred from any argument, `cannot_infer` (`E1138`)
+        // takes precedence (`id_g(Option::None)`). Defer argument `E1021` until
+        // after `check_template_call_bound` runs, and keep checking remaining
+        // arguments so a real inner argument error still wins over `E1138`.
+        let mut deferred_none_err = self.check_call_bound_args(
             name,
             declared,
             args,
             (env, return_ty, tp, loop_depth),
             (callee_tp, ctx),
+            is_template,
         )?;
         if is_template {
             self.check_template_call_bound(expr, (env, return_ty, tp), (ctx, parenthesised))?;
+        }
+        if let Some(d) = deferred_none_err.take() {
+            return Err(d);
         }
         Ok(())
     }
@@ -685,7 +696,8 @@ impl<'a> Specializer<'a> {
         args: &[Expr],
         scope: (&Env, Option<Type>, &str, usize),
         ctxs: (&str, Context),
-    ) -> Result<(), Diagnostic> {
+        defer_none_err: bool,
+    ) -> Result<Option<Diagnostic>, Diagnostic> {
         let (env, return_ty, tp, loop_depth) = scope;
         let (callee_tp, ctx) = ctxs;
         let param_htypes = |idx_param: usize| -> Option<HType> {
@@ -718,31 +730,31 @@ impl<'a> Specializer<'a> {
                 None => d,
             }
         };
+        let mut deferred: Option<Diagnostic> = None;
         for (i, a) in args.iter().enumerate() {
             let pty = declared.params[i].ty;
             let param_ctx = self.call_arg_context(name, i, tp);
-            // Supply an element context only when the parameter's type depends
-            // on the *callee* template's parameter (e.g. `U` or `Option<U>`), so
-            // `Option::None` arguments defer element resolution to template
-            // inference (`E1138` when no other argument fixes `U`) instead of
-            // reporting `E1021`. Concrete parameters (`Option<Int>`) already
-            // carry `Context::Expected` via `required_type(ctx)`.
-            let param_opt_inner = if type_mentions_param(pty, callee_tp) {
-                Some(match pty {
-                    Type::Option(inner, _) => *inner,
-                    other => other,
-                })
-            } else {
-                None
+            // Only an `Option<...>` parameter gives `Option::None` an `Option`
+            // container context. A bare type-parameter parameter (`U`) expects
+            // a `U` value, not an `Option` (except where `U` itself is `Option`,
+            // which precheck treats as a structural mismatch like `-> T`).
+            let param_opt_inner = match pty {
+                Type::Option(inner, _) => Some(*inner),
+                _ => None,
             };
-            if let Err(d) = self.check_expr_bound_opt(
+            let arg_check = self.check_expr_bound_opt(
                 a,
                 env,
                 return_ty,
                 tp,
                 loop_depth,
                 (param_ctx, param_opt_inner),
-            ) {
+            );
+            if let Err(d) = arg_check {
+                if defer_none_err && d.code == codes::E1021 && deferred.is_none() {
+                    deferred = Some(d);
+                    continue;
+                }
                 // Only wrap with the call's outer position (`ctx`), not the
                 // argument's own `param_ctx`: `Checker::check_call` wraps
                 // errors raised inside `self.expected(arg, param_ty)` using
@@ -759,7 +771,7 @@ impl<'a> Specializer<'a> {
                 return Err(wrap_arg(d, i, ctx));
             }
         }
-        Ok(())
+        Ok(deferred)
     }
 
     fn call_arg_context(&self, name: &str, i: usize, outer_tp: &str) -> Context {

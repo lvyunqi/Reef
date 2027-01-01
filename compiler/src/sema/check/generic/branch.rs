@@ -390,7 +390,7 @@ impl<'a> Specializer<'a> {
             if block_completes(body) && join.current.is_none() && tail_ht.is_some() {
                 join.current = tail_ht;
             }
-            self.push_local_tail_type(body, site.env, site, &mut branch_tail_types);
+            self.push_local_tail_type(body, site.env, site, spec.opt_inner, &mut branch_tail_types);
         }
         let Some(eb) = else_block else {
             return Err(missing_if_value(location, join.current));
@@ -399,7 +399,7 @@ impl<'a> Specializer<'a> {
         if block_completes(eb) && join.current.is_none() && tail_ht.is_some() {
             join.current = tail_ht;
         }
-        self.push_local_tail_type(eb, site.env, site, &mut branch_tail_types);
+        self.push_local_tail_type(eb, site.env, site, spec.opt_inner, &mut branch_tail_types);
         check_types_agree_on_param(&branch_tail_types, site.tp)?;
         let Some(ty) = join.current else {
             // Either all branches diverge, or their common type involves `T`.
@@ -510,7 +510,13 @@ impl<'a> Specializer<'a> {
             if block_completes(&arm.body) && join.current.is_none() {
                 join.current = self.branch_tail_htype(&arm.body, &arm_env, site.return_ty, site.tp);
             }
-            self.push_local_tail_type(&arm.body, &arm_env, site, &mut branch_tail_types);
+            self.push_local_tail_type(
+                &arm.body,
+                &arm_env,
+                site,
+                spec.opt_inner,
+                &mut branch_tail_types,
+            );
         }
         check_types_agree_on_param(&branch_tail_types, site.tp)?;
         let Some(ty) = join.current else {
@@ -818,16 +824,54 @@ impl<'a> Specializer<'a> {
         b: &ast::Block,
         base_env: &Env,
         site: BranchSite<'_>,
+        opt_inner: Option<Type>,
         out: &mut Vec<(Type, Location)>,
     ) {
         if !block_completes(b) {
             return;
         }
         let local = self.env_for_block_statements(b, base_env, site.return_ty, site.tp);
-        if let Some(t) = &b.tail
-            && let Some(vt) = self.expr_type(t, &local, site.return_ty, site.tp)
-        {
+        let Some(t) = &b.tail else {
+            return;
+        };
+        if let Some(vt) = self.expr_type(t, &local, site.return_ty, site.tp) {
             out.push((vt, t.location));
+            return;
+        }
+        // A bare `Option::None` tail (or grouped one) has `TypeState::Pending`,
+        // so `expr_type` returns `None` and it used to be skipped from
+        // `branch_tail_types` entirely. In a position with an `Option` element
+        // context (`opt_inner = Some(inner)`), a valid `Option::None` branch tail
+        // has type `Option<inner>`; recording that type lets
+        // `check_types_agree_on_param` catch mismatched sibling branches such as
+        // `if b { Option::None } else { t }` in an `-> Option<T>` template.
+        if matches!(
+            self.expr_state(t, &local, site.return_ty, site.tp),
+            super::type_state::TypeState::Pending
+        ) && let Some(inner) = opt_inner
+            && self.is_bare_option_none(t)
+        {
+            let opt_ty = Type::Option(crate::intern::intern_ast_type(inner), t.location);
+            out.push((opt_ty, t.location));
+        }
+    }
+
+    fn is_bare_option_none(&self, expr: &Expr) -> bool {
+        match &expr.kind {
+            ExprKind::Paren(inner) => self.is_bare_option_none(inner),
+            ExprKind::Case {
+                qualifier,
+                case,
+                value,
+                parenthesised,
+                ..
+            } => {
+                qualifier.as_deref().unwrap_or("Option") == "Option"
+                    && case == "None"
+                    && value.is_none()
+                    && !*parenthesised
+            }
+            _ => false,
         }
     }
 
