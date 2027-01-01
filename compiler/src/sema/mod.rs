@@ -196,6 +196,9 @@ mod tests_same_tp_param_precheck;
 #[path = "tests/statement_like_shared_parity.rs"]
 mod tests_statement_like_shared_parity;
 #[cfg(test)]
+#[path = "tests/stmt_rule_shared_parity.rs"]
+mod tests_stmt_rule_shared_parity;
+#[cfg(test)]
 #[path = "tests/tail_mismatch_shared_parity.rs"]
 mod tests_tail_mismatch_shared_parity;
 #[cfg(test)]

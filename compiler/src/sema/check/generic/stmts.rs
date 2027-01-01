@@ -4,7 +4,7 @@
 //! and loop control so uncalled templates follow the same M2 statement rules
 //! (`E1110`, `E1111`, `E1105`, `E1112`, `E1131`) as expanded instances.
 
-use super::super::diagnostic::{discarded_print_value, discarded_unit_value, is_parenthesised};
+use super::super::diagnostic::{discarded_print_value, is_parenthesised};
 use super::branch::{PosSpec, is_branch_expr};
 use super::*;
 
@@ -56,10 +56,11 @@ impl<'a> Specializer<'a> {
             loop_depth,
             (Context::Value, Some(ResultUse::Discard)),
         )?;
-        if self.tail_concrete_htype(inner, env, return_ty, tp) == Some(HType::Unit) {
-            return Err(discarded_unit_value(expr.location, is_parenthesised(expr)));
-        }
-        Ok(())
+        super::super::checker::stmts::check_discard_unit_htype(
+            expr.location,
+            self.tail_concrete_htype(inner, env, return_ty, tp),
+            expr,
+        )
     }
 
     pub(super) fn check_implicit_discard_stmt(

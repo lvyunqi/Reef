@@ -6,9 +6,8 @@
 //! leaving `T`-dependent value types to instantiation.
 
 use super::super::diagnostic::{
-    bare_return_in_value_function, bare_return_with_label, is_parenthesised, missing_value_at_name,
-    missing_value_with_label, unit_in_unit_return, unit_return_where_value,
-    unit_where_value_for_init, unit_where_value_parenthesised,
+    bare_return_in_value_function, bare_return_with_label, missing_value_at_name,
+    missing_value_with_label, unit_where_value_for_init, unit_where_value_parenthesised,
 };
 use super::super::flow::BodySummary;
 use super::super::flow::body_summary;
@@ -125,15 +124,16 @@ impl<'a> Specializer<'a> {
             if is_tail && want == HType::Unit {
                 return Ok(());
             }
-            let wrapped = is_parenthesised(v);
-            return Err(match (is_tail, want == HType::Unit) {
-                (true, false) => unit_where_value_parenthesised(v.location, Context::Tail(want), v),
-                (true, true) => {
-                    unit_where_value_parenthesised(v.location, Context::Expected(want), v)
-                }
-                (false, true) => unit_in_unit_return(v.location, wrapped),
-                (false, false) => unit_return_where_value(v.location, want, wrapped),
-            });
+            if !is_tail {
+                return Err(super::super::checker::stmts::unit_return_operand_error(
+                    v.location, want, v, false,
+                ));
+            }
+            return Err(unit_where_value_parenthesised(
+                v.location,
+                Context::Tail(want),
+                v,
+            ));
         }
         if found == want {
             return Ok(());
