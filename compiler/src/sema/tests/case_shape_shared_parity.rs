@@ -19,6 +19,7 @@ fn check_m2(source: &str) -> Result<(), Diagnostic> {
 const PRE: &str = concat!(
     "variant Color { Red, Green(Int), Blue(Bool) }\n",
     "record Point { x: Int, y: Int }\n",
+    "variant ParseError { Bad, Worse }\n",
 );
 
 #[test]
@@ -92,12 +93,12 @@ fn result_payload_presence_runs_after_e1135_and_matches_checker() {
     // case.payload = Some(Int), value = None -> missing payload E1017 at open_loc or location!
     // Result::Ok takes 1 arg so `Result::Ok` (bare) in `Result` tail is missing payload E1017 (not valid).
     let plain_src = format!(
-        "{PRE}fn f         (p: Int) -> Result<Int, Int> {{ Result::Ok }}\nfn main() {{}}\n"
+        "{PRE}fn f         (p: Int) -> Result<Int, ParseError> {{ Result::Ok }}\nfn main() {{}}\n"
     );
     let gen_src = format!(
-        "{PRE}fn f<T: Copy>(p: Int) -> Result<Int, Int> {{ Result::Ok }}\nfn main() {{}}\n"
+        "{PRE}fn f<T: Copy>(p: Int) -> Result<Int, ParseError> {{ Result::Ok }}\nfn main() {{}}\n"
     );
-    // Note: Result<Int, Int> return does not mention T, allowed in template signature.
+    // Note: Result<Int, ParseError> return does not mention T, allowed in template signature.
     let p = check_m2(&plain_src).expect_err("plain Result::Ok missing payload must fail");
     let g = check_m2(&gen_src).expect_err("template Result::Ok missing payload must fail");
     assert_eq!(p.code, codes::E1017, "plain: {p:?}");
