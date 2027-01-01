@@ -119,3 +119,7 @@ mod tests_template_arg_inner_error;
 #[cfg(test)]
 #[path = "tests/option_none_symbolic_join.rs"]
 mod tests_option_none_symbolic_join;
+
+#[cfg(test)]
+#[path = "tests/symbolic_block_option_none.rs"]
+mod tests_symbolic_block_option_none;

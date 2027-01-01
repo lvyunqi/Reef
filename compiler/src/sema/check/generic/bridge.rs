@@ -429,7 +429,14 @@ impl<'a> Specializer<'a> {
             return Ok(None);
         }
         if matches!(ctx, Context::SymbolicParam(_)) {
-            self.bridge_symbolic_value(expr, env, return_ty, tp, loop_depth)?;
+            // Keep value blocks / `if` / `match` in a symbolic `T` position on the
+            // symbolic branch walker so `opt_inner` and branch-tail joins are
+            // forwarded to every branch tail (a `PlainBridge` run over the whole
+            // branch would give bare `Option::None` block tails `Context::Value`
+            // and misreport `E1021`). Non-branch tails delegate per-leaf below.
+            if !super::branch::is_branch_expr(expr) {
+                self.bridge_symbolic_value(expr, env, return_ty, tp, loop_depth)?;
+            }
             return Ok(None);
         }
         let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
@@ -604,13 +611,9 @@ impl<'a> Specializer<'a> {
             // Grouping is transparent (REQ-011): `(Option::None)` in a
             // `-> Option<T>` template must take the same non-bridge path as
             // bare `Option::None` so its expected `T` element context is kept.
-            if matches!(
-                strip_parens(expr).kind,
-                ExprKind::Case { .. }
-                    | ExprKind::If { .. }
-                    | ExprKind::Match { .. }
-                    | ExprKind::Block(_)
-            ) {
+            if super::branch::is_branch_expr(expr)
+                || matches!(strip_parens(expr).kind, ExprKind::Case { .. })
+            {
                 return Ok(false);
             }
             return self.bridge_symbolic_value(expr, env, return_ty, tp, loop_depth);
@@ -649,8 +652,15 @@ impl<'a> Specializer<'a> {
         let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
             return Ok(false);
         };
-        let checked =
-            bridge.infer_with_use(expr, Context::Value, ResultUse::Consume, expr.location)?;
+        // Preserve the symbolic parameter context (not `Context::Value`) so
+        // non-`T` blocks/branches containing bare `Option::None` keep their
+        // `Option` container context instead of failing with `E1021`.
+        let checked = bridge.infer_with_use(
+            expr,
+            Context::SymbolicParam(ResultUse::Consume),
+            ResultUse::Consume,
+            expr.location,
+        )?;
         if checked == HType::Unit
             || self.tail_concrete_htype(expr, env, return_ty, tp) == Some(HType::Unit)
         {
