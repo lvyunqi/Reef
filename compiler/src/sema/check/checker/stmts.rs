@@ -43,11 +43,11 @@ impl Checker<'_> {
             }
             Stmt::Return { kw_loc, value } => self.return_statement(kw_loc, value.as_ref()),
             Stmt::Break { kw_loc } => {
-                check_loop_control_depth(kw_loc, "break", self.loop_depth)?;
+                check_loop_control_depth(kw_loc, "break", usize::from(self.loop_depth))?;
                 Ok(hir::Stmt::Break)
             }
             Stmt::Continue { kw_loc } => {
-                check_loop_control_depth(kw_loc, "continue", self.loop_depth)?;
+                check_loop_control_depth(kw_loc, "continue", usize::from(self.loop_depth))?;
                 Ok(hir::Stmt::Continue)
             }
             Stmt::Discard { expr, .. } => Ok(hir::Stmt::Discard(self.discard_expression(expr)?)),

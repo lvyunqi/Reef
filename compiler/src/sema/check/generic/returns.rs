@@ -6,7 +6,7 @@
 //! leaving `T`-dependent value types to instantiation.
 
 use super::super::diagnostic::{
-    bare_return_in_value_function, bare_return_with_label, is_parenthesised, missing_value_at_name,
+    bare_return_in_value_function, bare_return_with_label, missing_value_at_name,
     missing_value_with_label, unit_where_value_for_init, unit_where_value_parenthesised,
 };
 use super::super::flow::BodySummary;
