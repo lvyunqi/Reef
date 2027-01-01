@@ -857,8 +857,19 @@ impl<'a> Specializer<'a> {
     }
 
     fn is_bare_option_none(&self, expr: &Expr) -> bool {
+        self.is_bare_option_none_at(expr, 0)
+    }
+
+    fn is_bare_option_none_at(&self, expr: &Expr, depth: usize) -> bool {
+        if depth > 32 {
+            return false;
+        }
         match &expr.kind {
-            ExprKind::Paren(inner) => self.is_bare_option_none(inner),
+            ExprKind::Paren(inner) => self.is_bare_option_none_at(inner, depth + 1),
+            ExprKind::Block(b) if super::super::flow::block_completes(b) => b
+                .tail
+                .as_ref()
+                .is_some_and(|t| self.is_bare_option_none_at(t, depth + 1)),
             ExprKind::Case {
                 qualifier,
                 case,
