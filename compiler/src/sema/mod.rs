@@ -166,6 +166,9 @@ mod tests_expected_value_shared_parity;
 #[path = "tests/field_proj_shared_parity.rs"]
 mod tests_field_proj_shared_parity;
 #[cfg(test)]
+#[path = "tests/print_value_type_shared_parity.rs"]
+mod tests_print_value_type_shared_parity;
+#[cfg(test)]
 #[path = "tests/propagate_shared_parity.rs"]
 mod tests_propagate_shared_parity;
 #[cfg(test)]

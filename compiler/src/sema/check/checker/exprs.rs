@@ -846,3 +846,29 @@ pub(in crate::sema::check) fn block_tail_mismatch(
     }
     Ok(())
 }
+
+/// Shared `print` argument value-type check for a checked expression whose
+/// value is not a direct string literal, used verbatim by `Checker::print_arguments`
+/// and template precheck (`check_concrete_print_arg_htype` in
+/// `generic/concrete.rs`): a `Unit` value reports `E1105`
+/// (`unit_where_value_parenthesised` in `Context::Value` at `location`), a
+/// non-`Result` record or variant value reports `E1108` (`print_argument_type`),
+/// and `Int`/`Bool` (plus `Result` types, which callers already reject via
+/// `result_discarded`/`check_print_result_arg` before calling here) pass.
+pub(in crate::sema::check) fn check_print_value_type(
+    location: Location,
+    ty: HType,
+    arg: &ast::Expr,
+) -> Result<(), Diagnostic> {
+    if ty == HType::Unit {
+        return Err(unit_where_value_parenthesised(
+            location,
+            Context::Value,
+            arg,
+        ));
+    }
+    if !is_result_type(ty) && !matches!(ty, HType::Int | HType::Bool) {
+        return Err(print_argument_type(location, ty));
+    }
+    Ok(())
+}
