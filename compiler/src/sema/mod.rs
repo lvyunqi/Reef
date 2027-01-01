@@ -154,6 +154,9 @@ mod tests_assign_target_shared_parity;
 #[path = "tests/block_value_shared_parity.rs"]
 mod tests_block_value_shared_parity;
 #[cfg(test)]
+#[path = "tests/branch_tail_plan_shared_parity.rs"]
+mod tests_branch_tail_plan_shared_parity;
+#[cfg(test)]
 #[path = "tests/branch_tail_shared_parity.rs"]
 mod tests_branch_tail_shared_parity;
 #[cfg(test)]
