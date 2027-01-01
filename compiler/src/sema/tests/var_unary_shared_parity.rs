@@ -101,13 +101,22 @@ fn non_local_variable_errors_match_plain_checker() {
 }
 
 #[test]
-fn local_binding_still_wins_over_record_name_rejects_type_mismatch() {
+fn local_binding_still_wins_over_record_name_positive() {
     // Both `Checker::infer_variable` and template precheck check local scope
     // before falling through to the shared non-local helper.
+    let pre = "record Point { x: Int, y: Int }\n";
+    let ok_plain = format!(
+        "{pre}fn probe(n: Int) -> Int {{\n    let Point = 42;\n    Point\n}}\nfn main() {{}}\n"
+    );
+    let ok_gen = format!(
+        "{pre}fn probe<T: Copy>(n: Int, t: T) -> Int {{\n    let Point = 42;\n    Point\n}}\nfn main() {{}}\n"
+    );
+    check_m(&ok_plain).expect("local Point in plain function must pass");
+    check_m(&ok_gen).expect("local Point in template must pass");
     assert_pair(
-        "local let named Point wins",
-        "record Point { x: Int, y: Int }\n",
-        "    let Point = 42;\n    Point",
+        "mismatching local Point still fails on type not E1121",
+        pre,
+        "    let Point = true;\n    Point",
         codes::E1101,
     );
 }
