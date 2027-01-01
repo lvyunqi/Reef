@@ -30,66 +30,16 @@ use super::subst::{type_mentions_param, value_htype_to_ast};
 use super::{Env, Specializer, arm_pattern_binding, env_with_arm_binding};
 
 /// Cache key for precheck `expr_state` memoization: expression address,
-/// visible `(name, type)` bindings (innermost shadowing already resolved and
-/// sorted by name), enclosing `return_ty` and template parameter name.
-#[derive(PartialEq, Eq)]
+/// canonical encoding of visible variable types (innermost shadowing already
+/// resolved), enclosing `return_ty` and template parameter name. The `Debug`
+/// formatting of `Type` includes every variant field and source location.
+#[derive(PartialEq, Eq, Hash)]
 pub(super) struct ExprStateCacheKey(
     pub(super) usize,
-    pub(super) Vec<(String, Option<Type>)>,
-    pub(super) Option<Type>,
+    pub(super) String,
+    pub(super) String,
     pub(super) String,
 );
-
-impl std::hash::Hash for ExprStateCacheKey {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.0.hash(state);
-        for (name, ty) in &self.1 {
-            name.hash(state);
-            hash_option_type(ty, state);
-        }
-        0xffu8.hash(state); // separator between bindings and return_ty
-        hash_option_type(&self.2, state);
-        self.3.hash(state);
-    }
-}
-
-fn hash_option_type<H: std::hash::Hasher>(ty: &Option<Type>, state: &mut H) {
-    match ty {
-        Some(t) => {
-            1u8.hash(state);
-            hash_ast_type(*t, state);
-        }
-        None => 0u8.hash(state),
-    }
-}
-
-fn hash_ast_type<H: std::hash::Hasher>(ty: Type, state: &mut H) {
-    match ty {
-        Type::Int => 0u8.hash(state),
-        Type::Bool => 1u8.hash(state),
-        Type::Record(name, loc) => {
-            2u8.hash(state);
-            name.hash(state);
-            hash_loc(loc, state);
-        }
-        Type::Option(inner, loc) => {
-            3u8.hash(state);
-            hash_ast_type(*inner, state);
-            hash_loc(loc, state);
-        }
-        Type::Result(ok, err, loc) => {
-            4u8.hash(state);
-            hash_ast_type(*ok, state);
-            hash_ast_type(*err, state);
-            hash_loc(loc, state);
-        }
-    }
-}
-
-fn hash_loc<H: std::hash::Hasher>(loc: Location, state: &mut H) {
-    loc.line.hash(state);
-    loc.column.hash(state);
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TypeState {
@@ -189,10 +139,12 @@ impl<'a> Specializer<'a> {
             }
         }
         visible.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let env_key = format!("{visible:?}");
+        let ret_key = format!("{return_ty:?}");
         ExprStateCacheKey(
             expr as *const Expr as usize,
-            visible,
-            return_ty,
+            env_key,
+            ret_key,
             tp.to_string(),
         )
     }
