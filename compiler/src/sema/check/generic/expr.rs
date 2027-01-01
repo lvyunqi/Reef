@@ -33,6 +33,25 @@ fn is_statement_like_ctx(ctx: Context) -> bool {
     )
 }
 
+fn defer_symbolic_arg_to_inference(
+    code: &str,
+    param_ty: Type,
+    callee_tp: &str,
+    can_defer: bool,
+) -> bool {
+    if !can_defer {
+        return false;
+    }
+    if code == codes::E1021 {
+        return true;
+    }
+    type_mentions_param(param_ty, callee_tp)
+        && matches!(
+            code,
+            codes::E1105 | codes::E1111 | codes::E1130 | codes::E1131 | codes::E1135
+        )
+}
+
 impl<'a> Specializer<'a> {
     pub(super) fn check_expr_bound(
         &self,
@@ -672,7 +691,7 @@ impl<'a> Specializer<'a> {
         // takes precedence (`id_g(Option::None)`). Defer argument `E1021` until
         // after `check_template_call_bound` runs, and keep checking remaining
         // arguments so a real inner argument error still wins over `E1138`.
-        let mut deferred_none_err = self.check_call_bound_args(
+        let mut deferred_arg_err = self.check_call_bound_args(
             name,
             declared,
             args,
@@ -683,7 +702,7 @@ impl<'a> Specializer<'a> {
         if is_template {
             self.check_template_call_bound(expr, (env, return_ty, tp), (ctx, parenthesised))?;
         }
-        if let Some(d) = deferred_none_err.take() {
+        if let Some(d) = deferred_arg_err.take() {
             return Err(d);
         }
         Ok(())
@@ -751,7 +770,18 @@ impl<'a> Specializer<'a> {
                 (param_ctx, param_opt_inner),
             );
             if let Err(d) = arg_check {
-                if defer_none_err && d.code == codes::E1021 && deferred.is_none() {
+                // Leave `Option::None` (`E1021`) and unit/`Result`/`print` position
+                // errors on symbolic type-parameter parameters (`U` / `Option<U>`)
+                // to `infer_template_call` / Copy substitution checking first, so
+                // template-bodied callers report the same `E1137`/`E1138`/`E1139`
+                // as plain callers (`main` / non-generic functions). Inner
+                // expression errors (e.g. `E1001`/`E1002`/`E1119`) are never deferred.
+                if defer_symbolic_arg_to_inference(
+                    &d.code,
+                    pty,
+                    callee_tp,
+                    defer_none_err && deferred.is_none(),
+                ) {
                     deferred = Some(wrap_arg(d, i, ctx));
                     continue;
                 }

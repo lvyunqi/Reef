@@ -76,6 +76,11 @@ impl<'a> Specializer<'a> {
                 ));
             }
         }
+        if let Some(concrete) = inf.concrete
+            && !is_copy_substitution(concrete, self.records, self.functions)
+        {
+            return Err(non_copy_substitution(callee_loc, concrete));
+        }
         if inf.concrete.is_none() && inf.symbolic.is_none() {
             return Err(cannot_infer(&expr.location, name, tname));
         }

@@ -123,3 +123,7 @@ mod tests_option_none_symbolic_join;
 #[cfg(test)]
 #[path = "tests/symbolic_block_option_none.rs"]
 mod tests_symbolic_block_option_none;
+
+#[cfg(test)]
+#[path = "tests/template_arg_bound_parity.rs"]
+mod tests_template_arg_bound_parity;
