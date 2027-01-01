@@ -53,11 +53,7 @@ fn assert_propagate_parity(ret_ty: &str, body: &str) {
     } else {
         format!(" -> {ret_ty}")
     };
-    let gsrc = format!(
-        "{PRE}fn probe<T: Copy>(t: T, b: Bool){gret} {{\n    discard t;\n{body}\n}}\n{plain_main}"
-    );
-    // Avoid `discard t;` before an expression that diverges with `?` triggering
-    // unreachable-tail quirks: `discard t;` is fine and keeps `t` Copy.
+    let gsrc = format!("{PRE}fn probe<T: Copy>(t: T, b: Bool){gret} {{\n{body}\n}}\n{plain_main}");
     let dp = check_m2(&psrc).expect_err("plain ? probe must fail");
     let dg = check_m2(&gsrc).expect_err("template ? probe must fail");
     assert_eq!(dg.code, dp.code, "body={body}: {dg:?} vs {dp:?}");
