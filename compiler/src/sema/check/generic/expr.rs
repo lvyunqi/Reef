@@ -689,7 +689,7 @@ impl<'a> Specializer<'a> {
         // takes precedence (`id_g(Option::None)`). Defer argument `E1021` until
         // after `check_template_call_bound` runs, and keep checking remaining
         // arguments so a real inner argument error still wins over `E1138`.
-        let (mut deferred_arg_err, deferred_none_args) = self.check_call_bound_args(
+        let (deferred_arg_err, deferred_none_args) = self.check_call_bound_args(
             name,
             declared,
             args,
@@ -702,6 +702,32 @@ impl<'a> Specializer<'a> {
             inferred_call =
                 self.check_template_call_bound(expr, (env, return_ty, tp), (ctx, parenthesised))?;
         }
+        self.finish_call_bound(
+            (name, declared, args),
+            (
+                callee_tp,
+                deferred_arg_err,
+                deferred_none_args,
+                inferred_call,
+            ),
+            (env, return_ty, tp, loop_depth, ctx),
+        )
+    }
+
+    fn finish_call_bound(
+        &self,
+        call: (&str, &ast::Function, &[Expr]),
+        state: (
+            &str,
+            Option<Diagnostic>,
+            Vec<usize>,
+            Option<TemplateCallInference>,
+        ),
+        scope: (&Env, Option<Type>, &str, usize, Context),
+    ) -> Result<(), Diagnostic> {
+        let (name, declared, args) = call;
+        let (callee_tp, mut deferred_arg_err, deferred_none_args, inferred_call) = state;
+        let (env, return_ty, tp, loop_depth, ctx) = scope;
         if let Some(d) = deferred_arg_err.take() {
             // Re-examine deferred `E1021` arguments only when the earliest
             // deferred diagnostic itself is `E1021` (a non-`E1021` deferral such
@@ -722,6 +748,86 @@ impl<'a> Specializer<'a> {
                 return Ok(());
             }
             return Err(d);
+        }
+        if let Some(inf) = &inferred_call
+            && let Some(rep) = inf.concrete
+        {
+            self.recheck_concrete_inferred_args(
+                (name, declared),
+                args,
+                (callee_tp, rep),
+                (env, return_ty, tp, loop_depth, ctx),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Rechecks arguments in parameter slots mentioning the callee's type
+    /// parameter once inference has fully fixed it to a concrete `rep`.
+    /// `rewrite_call` rewrites such a call directly to a monomorphized
+    /// ordinary function call, so `Checker::check_call` later checks each
+    /// plain argument against `subst_type(param_ty, callee_tp, rep)`.
+    /// Symbolic parameter checks ran before `U` was known (under
+    /// `Context::SymbolicParam`, where branch joins leave `expected = None`
+    /// and `Option::None` stays `Pending`), so a branch such as
+    /// `if b { Option::None } else { o }` with `o: Option<Int>` in an
+    /// `Option<U>` slot was not compared against the `Option<U>` type
+    /// `U` later inferred from a sibling argument, letting `E1114` escape
+    /// uncalled templates. Arguments whose substituted parameter or value
+    /// still mentions the caller's `T`, or that are not plain-safe, keep
+    /// their existing symbolic/instantiation handling. Deferred argument
+    /// errors and inference errors above always run first so established
+    /// error precedence is unchanged.
+    fn recheck_concrete_inferred_args(
+        &self,
+        call: (&str, &ast::Function),
+        args: &[Expr],
+        target: (&str, Type),
+        scope: (&Env, Option<Type>, &str, usize, Context),
+    ) -> Result<(), Diagnostic> {
+        let (name, declared) = call;
+        let (callee_tp, rep) = target;
+        let (env, return_ty, tp, loop_depth, outer_ctx) = scope;
+        if callee_tp.is_empty() {
+            return Ok(());
+        }
+        let callee_ret_ht = declared.return_type.and_then(|rt| {
+            let sub = subst_type(rt, callee_tp, rep);
+            if type_mentions_param(sub, tp) || type_mentions_param(sub, callee_tp) {
+                None
+            } else {
+                resolve_type_pos(sub, self.records, self.functions, Edition::M2, true).ok()
+            }
+        });
+        for (idx, arg) in args.iter().enumerate() {
+            let raw_pty = declared.params[idx].ty;
+            if !type_mentions_param(raw_pty, callee_tp) {
+                continue;
+            }
+            let pty = subst_type(raw_pty, callee_tp, rep);
+            if type_mentions_param(pty, tp) || !self.plain_expr_ok(arg, env, return_ty, tp) {
+                continue;
+            }
+            let Ok(pht) = resolve_type_pos(pty, self.records, self.functions, Edition::M2, false)
+            else {
+                continue;
+            };
+            let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
+                return Ok(());
+            };
+            if let Err(d) = bridge.expected(arg, pht) {
+                let d = match callee_ret_ht {
+                    Some(cret) => super::super::operand_context::call_argument_error(
+                        d,
+                        name,
+                        Some(pht),
+                        outer_ctx,
+                        cret,
+                    ),
+                    None => d,
+                };
+                return Err(d);
+            }
         }
         Ok(())
     }
