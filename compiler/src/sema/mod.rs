@@ -247,3 +247,7 @@ mod tests_p1_option_structure_context;
 #[cfg(test)]
 #[path = "tests/deferred_infer_order.rs"]
 mod tests_deferred_infer_order;
+
+#[cfg(test)]
+#[path = "tests/t_escape_determinism_pool.rs"]
+mod tests_t_escape_determinism_pool;
