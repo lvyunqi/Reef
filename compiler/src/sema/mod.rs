@@ -139,3 +139,7 @@ mod tests_generic_option_param_context;
 #[cfg(test)]
 #[path = "tests/symbolic_match_join.rs"]
 mod tests_symbolic_match_join;
+
+#[cfg(test)]
+#[path = "tests/sweep_probe_tmp.rs"]
+mod sweep_probe_tmp;
