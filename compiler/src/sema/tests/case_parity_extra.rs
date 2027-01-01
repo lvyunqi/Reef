@@ -87,7 +87,7 @@ fn gr(x: Int) -> Result<Int, ParseError> { let k = x; parse_res(true) }
 fn mix_g(v: Int, n: Int, b: Bool) -> Int { let k = v; let m = n; let f = b; m }
 "#;
         let plain_sig = if ret == "Unit" {
-            format!("fn probe(flag: Bool) -> Int")
+            "fn probe(flag: Bool) -> Int".to_string()
         } else {
             format!("fn probe(flag: Bool) -> {plain_ret}")
         };
