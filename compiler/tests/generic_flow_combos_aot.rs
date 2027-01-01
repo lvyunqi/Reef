@@ -43,7 +43,7 @@ fn build_and_run(tag: &str, source: &str) -> Run {
             tag,
         ],
     );
-    assert_eq!(built.status, 0, "{tag} build failed:\\n{}", built.err());
+    assert_eq!(built.status, 0, "{tag} build failed:\n{}", built.err());
     run_program_with_timeout(&dir.join(tag), Duration::from_secs(5))
         .unwrap_or_else(|| panic!("{tag} did not terminate within 5s"))
 }
