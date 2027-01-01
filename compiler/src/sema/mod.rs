@@ -78,6 +78,8 @@ mod tests_soundness_algebra_pool;
 #[path = "tests/soundness_control_flow_pool.rs"]
 mod tests_soundness_control_flow_pool;
 
+#[path = "tests/t_escape_determinism_pool.rs"]
+mod tests_t_escape_determinism_pool;
 #[cfg(test)]
 #[path = "tests/unary_print_matrix.rs"]
 mod tests_unary_print_matrix;
