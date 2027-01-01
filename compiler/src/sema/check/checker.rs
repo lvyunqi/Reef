@@ -22,6 +22,7 @@ pub(in crate::sema) use case_match::plan_match_coverage;
 pub(super) use case_match::{
     forwarding_tail_context, result_mode_for_context, untyped_forward_context,
 };
+pub(in crate::sema::check) use exprs::check_construct_field_shape;
 
 // Test-only counters for the name-resolution walk: how many scope entries a
 // body actually examines while resolving names, counted inside the lookup
