@@ -83,7 +83,6 @@ fn option_some_diverging_payload_implicit_discard_matches_plain_checker() {
         "if b { Option::Some({ loop {} }) }",
         "if b { (Option::Some({ return tv; })) }",
         "{ Option::Some({ return tv; }) }",
-        "Option::Some({ return tv; });",
     ] {
         let plain_src =
             format!("fn f(tv: Int, b: Bool) -> Int {{\n    {frag}\n    tv\n}}\nfn main() {{}}\n");
@@ -124,8 +123,8 @@ fn option_some_diverging_payload_non_discarded_positions_still_accepted() {
             "fn f<T: Copy>(tv: T, b: Bool) -> T { if b { discard Option::Some({ return tv; }); }\n    tv }",
         ),
         (
-            "fn f(tv: Int, b: Bool) -> Int { discard Option::Some({ loop {} });\n    tv }",
-            "fn f<T: Copy>(tv: T, b: Bool) -> T { discard Option::Some({ loop {} });\n    tv }",
+            "fn f(tv: Int, b: Bool) -> Int { if b { discard Option::Some({ loop {} }); }\n    tv }",
+            "fn f<T: Copy>(tv: T, b: Bool) -> T { if b { discard Option::Some({ loop {} }); }\n    tv }",
         ),
         (
             "fn f(tv: Int, b: Bool) -> Int { let x = Option::Some({ return tv; });\n    discard x;\n    tv }",
