@@ -67,16 +67,12 @@ impl Checker<'_> {
         // A local in an enclosing block may still be hidden by an inner
         // block's local; M1 keeps allowing both.
         if self.edition == Edition::M2 {
-            if self
+            let duplicate_in_block = self
                 .scopes
                 .last()
-                .is_some_and(|scope| scope.contains_key(name))
-            {
-                return Err(duplicate_binding(name_loc, name));
-            }
-            if self.lookup(name).is_some_and(|binding| binding.parameter) {
-                return Err(shadowed_parameter(name_loc, name));
-            }
+                .is_some_and(|scope| scope.contains_key(name));
+            let nearest_is_parameter = self.lookup(name).is_some_and(|b| b.parameter);
+            check_let_shadowing_m2(duplicate_in_block, nearest_is_parameter, name_loc, name)?;
         }
         // The declaration is recorded at its name token, before the
         // initializer is checked, so the use list is in source order. The
@@ -142,13 +138,13 @@ impl Checker<'_> {
             });
         };
         if !binding.mutable {
-            if binding.parameter && self.edition == Edition::M2 {
-                // Under M2 a `let` may not shadow the parameter, so an
-                // independent mutable local with a fresh name is named.
-                let local = self.fresh_local_name(name);
-                return Err(assign_to_parameter_with_local(name_loc, name, &local));
-            }
-            return Err(assign_to_immutable(name_loc, name, binding.parameter));
+            return Err(immutable_assignment_error(
+                name_loc,
+                name,
+                binding.parameter,
+                self.edition,
+                || self.fresh_local_name(name),
+            ));
         }
         // The target name is written before its right-hand side is read.
         self.record_use(binding.id, hir::BindingUseKind::Write, *name_loc);
@@ -290,4 +286,42 @@ impl Checker<'_> {
         }
         Ok(checked)
     }
+}
+
+/// Shared M2 `let` shadowing rule (RFC 0007 REQ-005, `E1009`), used verbatim
+/// by `Checker::let_statement` and template precheck so both agree on which
+/// binding a `let` would hide: only the innermost visible binding matters,
+/// so a non-parameter binding (such as a `match` payload binding) hiding a
+/// parameter already shields that parameter from a further inner `let`.
+pub(in crate::sema::check) fn check_let_shadowing_m2(
+    duplicate_in_block: bool,
+    nearest_is_parameter: bool,
+    name_loc: &Location,
+    name: &str,
+) -> Result<(), Diagnostic> {
+    if duplicate_in_block {
+        return Err(duplicate_binding(name_loc, name));
+    }
+    if nearest_is_parameter {
+        return Err(shadowed_parameter(name_loc, name));
+    }
+    Ok(())
+}
+
+/// Shared `E1106` diagnostic for assigning to an immutable binding, used
+/// verbatim by `Checker::assign_statement` and template precheck: under M2 an
+/// immutable parameter names a collision-free fresh local (`fresh_local` is
+/// evaluated lazily and only when needed), while M1 or a plain non-`mut` local
+/// uses `assign_to_immutable`.
+pub(in crate::sema::check) fn immutable_assignment_error(
+    location: &Location,
+    name: &str,
+    parameter: bool,
+    edition: Edition,
+    fresh_local: impl FnOnce() -> String,
+) -> Diagnostic {
+    if parameter && edition == Edition::M2 {
+        return assign_to_parameter_with_local(location, name, &fresh_local());
+    }
+    assign_to_immutable(location, name, parameter)
 }

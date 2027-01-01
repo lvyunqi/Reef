@@ -534,8 +534,9 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         if !binding.mutable {
-            let fresh_local = self.fresh_param_local_name(name, env, return_ty, tp, loop_depth);
-            self.check_immutable_assign(name, *name_loc, binding.parameter, &fresh_local)?;
+            self.check_immutable_assign(name, *name_loc, binding.parameter, || {
+                self.fresh_param_local_name(name, env, return_ty, tp, loop_depth)
+            })?;
         }
         let target_ty = binding.ty;
         let value_ctx = target_ty
