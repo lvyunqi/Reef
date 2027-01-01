@@ -429,13 +429,22 @@ impl<'a> Specializer<'a> {
             return Ok(None);
         }
         // `PlainBridge` runs the ordinary checker without the precheck's
-        // `expected_option_inner` element context (`OptInnerCtx`). Keep
-        // branch/block positions and `Option` constructors on the symbolic
-        // walker when `opt_inner` is active so `Option::None` tails inherit
-        // their sibling's `Option` element context instead of a false `E1021`.
-        if opt_inner.is_some()
+        // `expected_option_inner` element context (`OptInnerCtx`). When the
+        // enclosing template's own `Option` element type mentions `T`, an
+        // earlier `Option<T>` branch tail cannot record a concrete `join`
+        // `HType`, so later `Option::None` / `Option::Some` leaves reach here
+        // with an untyped `ctx`. Keep branch positions and `Option` cases on
+        // the symbolic walker in that case so they use `opt_inner`; callee
+        // parameter `OptInnerCtx` (`belongs_to_outer_tp == false`) and
+        // concrete element types keep bridging to `PlainBridge`.
+        let outer_t_opt_inner =
+            opt_inner.is_some_and(|c| c.belongs_to_outer_tp && type_mentions_param(c.ty, tp));
+        if outer_t_opt_inner
             && (super::branch::is_branch_expr(expr)
-                || matches!(strip_parens(expr).kind, ExprKind::Case { .. }))
+                || matches!(
+                    &strip_parens(expr).kind,
+                    ExprKind::Case { qualifier, .. } if qualifier.as_deref() == Some("Option")
+                ))
         {
             return Ok(None);
         }

@@ -16,7 +16,7 @@ fn check_m(source: &str) -> Result<(), Diagnostic> {
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
-const PRE: &str = concat!("fn tag(n: Int) -> Int { n }\n",);
+const PRE: &str = "fn tag(n: Int) -> Int { n }\n";
 
 #[test]
 fn sibling_option_t_branch_supplies_container_for_option_none_in_match_and_if() {
@@ -77,4 +77,41 @@ fn option_some_missing_payload_e1017_location_matches_plain_checker() {
     assert_eq!(dg.code, dp.code, "{dg:?}");
     assert_eq!(dg.location, dp.location, "{dg:?} vs {dp:?}");
     assert_eq!(dg.message, dp.message);
+}
+
+#[test]
+fn callee_option_param_argument_checks_survive_outer_bridge_skip() {
+    let pre = "fn take_opt<T: Copy>(x: T, o: Option<Int>) -> Int { 0 }\nfn take_opt_plain(x: Int, o: Option<Int>) -> Int { 0 }\n";
+    let bodies = [
+        "take_opt(t, Option::Some(true))",
+        "take_opt(t, Option::None(1))",
+    ];
+    for body in bodies {
+        let psrc = format!(
+            "{pre}fn probe() -> Int {{\n    {}\n}}\nfn main() {{}}\n",
+            body.replace("take_opt(", "take_opt_plain(")
+                .replace("t,", "1,")
+        );
+        let gsrc =
+            format!("{pre}fn probe<T: Copy>(t: T) -> Int {{\n    {body}\n}}\nfn main() {{}}\n");
+        let dp = check_m(&psrc).expect_err("plain rejects bad Option<Int> argument");
+        let dg = check_m(&gsrc).expect_err("template rejects bad Option<Int> argument");
+        assert_eq!(dg.code, dp.code, "body={body}: {dg:?} vs {dp:?}");
+        assert_eq!(dg.location, dp.location, "body={body}: {dg:?} vs {dp:?}");
+    }
+
+    let empty_body = "take_opt(t, Option::Some())";
+    let psrc = format!(
+        "{pre}fn probe() -> Int {{\n    {}\n}}\nfn main() {{}}\n",
+        empty_body
+            .replace("take_opt(", "take_opt_plain(")
+            .replace("t,", "1,")
+    );
+    let gsrc =
+        format!("{pre}fn probe<T: Copy>(t: T) -> Int {{\n    {empty_body}\n}}\nfn main() {{}}\n");
+    let dp = check_m(&psrc).expect_err("plain rejects missing payload");
+    let dg = check_m(&gsrc).expect_err("template rejects missing payload");
+    assert_eq!(dp.code, codes::E1017, "{dp:?}");
+    assert_eq!(dg.code, dp.code, "{dg:?}");
+    assert_eq!(dg.location, dp.location, "{dg:?} vs {dp:?}");
 }
