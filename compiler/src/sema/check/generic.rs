@@ -599,10 +599,10 @@ impl<'a> Specializer<'a> {
                     };
                     env.insert_last(name.clone(), BindingInfo::typed(t, false));
                 }
-                Stmt::Block(b) => {
-                    let inner = env.pushed();
-                    self.walk_stmt_types(&b.statements, &inner, return_ty, tp);
-                }
+                // Bare statement blocks push their own scope when evaluated;
+                // walking their bindings into a throwaway `env.pushed()` frame
+                // never reached any caller and re-scanned inner `let` inits.
+                Stmt::Block(_) => {}
                 _ => {}
             }
         }

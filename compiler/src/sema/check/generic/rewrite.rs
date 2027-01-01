@@ -66,6 +66,10 @@ impl<'a> Specializer<'a> {
         })
     }
 
+    /// Rewrites `block` in place and returns its `TypeState` computed over
+    /// the same statements and bindings that rewriting visited. Computing
+    /// child states bottom-up once means an enclosing unannotated `let`
+    /// initializer never re-runs `expr_state` over nested initializer blocks.
     fn rewrite_block(
         &mut self,
         block: &mut ast::Block,
@@ -73,15 +77,19 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         deferred: &mut Vec<super::DeferredGenericCall>,
-    ) -> Result<(), Diagnostic> {
+    ) -> Result<super::type_state::TypeState, Diagnostic> {
+        use super::type_state::TypeState;
         let local = env.pushed();
         for stmt in &mut block.statements {
             self.rewrite_stmt(stmt, &local, return_ty, tp, deferred)?;
         }
-        if let Some(tail) = &mut block.tail {
-            self.rewrite_expr(tail, &local, return_ty, tp, deferred)?;
+        if !super::super::flow::block_completes(block) {
+            return Ok(TypeState::Never);
         }
-        Ok(())
+        let Some(tail) = &mut block.tail else {
+            return Ok(TypeState::Unit);
+        };
+        self.rewrite_expr(tail, &local, return_ty, tp, deferred)
     }
 
     fn rewrite_stmt(
@@ -100,12 +108,10 @@ impl<'a> Specializer<'a> {
                 mutable,
                 ..
             } => {
-                self.rewrite_expr(init, env, return_ty, tp, deferred)?;
+                let init_state = self.rewrite_expr(init, env, return_ty, tp, deferred)?;
                 let inferred = match ty {
                     Some(t) => Some(*t),
-                    None => self.unannotated_init_type_from_state(
-                        self.expr_state(init, env, return_ty, tp),
-                    ),
+                    None => self.unannotated_init_type_from_state(init_state),
                 };
                 env.insert_last(name.clone(), BindingInfo::typed(inferred, *mutable));
             }
@@ -142,6 +148,10 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
+    /// Rewrites `expr` in place and returns its `TypeState`, reusing child
+    /// states for `Paren`, `Block`, `If`, `Match`, `Field`, `Propagate` and
+    /// `Option` constructors so nested initializer blocks are never scanned
+    /// again by an enclosing unannotated `let`.
     fn rewrite_expr(
         &mut self,
         expr: &mut Expr,
@@ -149,68 +159,114 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         deferred: &mut Vec<super::DeferredGenericCall>,
-    ) -> Result<(), Diagnostic> {
-        match &mut expr.kind {
-            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {}
-            ExprKind::Paren(inner) | ExprKind::Unary { operand: inner, .. } => {
-                self.rewrite_expr(inner, env, return_ty, tp, deferred)?;
-            }
-            ExprKind::Field { base, .. } => {
-                self.rewrite_expr(base, env, return_ty, tp, deferred)?
-            }
+    ) -> Result<super::type_state::TypeState, Diagnostic> {
+        use super::type_state::TypeState;
+        let loc = expr.location;
+        let state = match &mut expr.kind {
+            ExprKind::Paren(inner) => self.rewrite_expr(inner, env, return_ty, tp, deferred)?,
+            ExprKind::Block(b) => self.rewrite_block(b, env, return_ty, tp, deferred)?,
             ExprKind::Propagate { operand, .. } => {
-                self.rewrite_expr(operand, env, return_ty, tp, deferred)?
+                let inner = self.rewrite_expr(operand, env, return_ty, tp, deferred)?;
+                self.propagate_state_from(inner, tp)
             }
-            ExprKind::Case { value: Some(v), .. } => {
-                self.rewrite_expr(v, env, return_ty, tp, deferred)?
+            ExprKind::Field { base, name, .. } => {
+                let base_state = self.rewrite_expr(base, env, return_ty, tp, deferred)?;
+                self.field_state_from(base_state, name, loc)
             }
-            ExprKind::Case { .. } => {}
-            ExprKind::Binary { lhs, rhs, .. } => {
-                self.rewrite_expr(lhs, env, return_ty, tp, deferred)?;
-                self.rewrite_expr(rhs, env, return_ty, tp, deferred)?;
-            }
-            ExprKind::Print { args, .. } => {
-                for a in args {
-                    self.rewrite_expr(a, env, return_ty, tp, deferred)?;
-                }
-            }
-            ExprKind::Construct { fields, .. } => {
-                for f in fields {
-                    self.rewrite_expr(&mut f.value, env, return_ty, tp, deferred)?;
-                }
-            }
-            ExprKind::Call { .. } => {
-                self.rewrite_call(expr, env, return_ty, tp, deferred)?;
+            ExprKind::Case {
+                qualifier,
+                case,
+                value,
+                ..
+            } => {
+                let inner_state = match value.as_deref_mut() {
+                    Some(v) => self.rewrite_expr(v, env, return_ty, tp, deferred)?,
+                    None => TypeState::Pending,
+                };
+                self.case_state_from(qualifier.as_deref(), case, inner_state, return_ty, tp, loc)
             }
             ExprKind::If {
                 branches,
                 else_block,
             } => {
-                for (cond, b) in branches {
+                let mut first_completing = None;
+                for (cond, b) in branches.iter_mut() {
                     self.rewrite_expr(cond, env, return_ty, tp, deferred)?;
-                    self.rewrite_block(b, env, return_ty, tp, deferred)?;
+                    let b_state = self.rewrite_block(b, env, return_ty, tp, deferred)?;
+                    if first_completing.is_none() && super::super::flow::block_completes(b) {
+                        first_completing = Some(b_state);
+                    }
                 }
-                if let Some(b) = else_block {
-                    self.rewrite_block(b, env, return_ty, tp, deferred)?;
+                if let Some(eb) = else_block.as_deref_mut() {
+                    let eb_state = self.rewrite_block(eb, env, return_ty, tp, deferred)?;
+                    if first_completing.is_none() && super::super::flow::block_completes(eb) {
+                        first_completing = Some(eb_state);
+                    }
                 }
+                first_completing.unwrap_or(TypeState::Never)
             }
-            ExprKind::Block(b) => {
-                self.rewrite_block(b, env, return_ty, tp, deferred)?;
+            ExprKind::Match { .. } => {
+                self.rewrite_match_expr(expr, env, return_ty, tp, deferred)?
             }
-            ExprKind::Match {
-                scrutinee, arms, ..
-            } => {
-                self.rewrite_expr(scrutinee, env, return_ty, tp, deferred)?;
-                let sty = self.expr_type(scrutinee, env, return_ty, tp);
-                for arm in arms {
-                    let binding =
-                        arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
-                    let arm_env = env_with_arm_binding(env, binding);
-                    self.rewrite_block(&mut arm.body, &arm_env, return_ty, tp, deferred)?;
+            ExprKind::Unary { operand, .. } => {
+                self.rewrite_expr(operand, env, return_ty, tp, deferred)?;
+                self.leaf_state_after_rewrite(expr, env, return_ty, tp)
+            }
+            ExprKind::Binary { lhs, rhs, .. } => {
+                self.rewrite_expr(lhs, env, return_ty, tp, deferred)?;
+                self.rewrite_expr(rhs, env, return_ty, tp, deferred)?;
+                self.leaf_state_after_rewrite(expr, env, return_ty, tp)
+            }
+            ExprKind::Print { args, .. } => {
+                for a in args {
+                    self.rewrite_expr(a, env, return_ty, tp, deferred)?;
                 }
+                TypeState::Unit
+            }
+            ExprKind::Construct { fields, .. } => {
+                for f in fields {
+                    self.rewrite_expr(&mut f.value, env, return_ty, tp, deferred)?;
+                }
+                self.leaf_state_after_rewrite(expr, env, return_ty, tp)
+            }
+            ExprKind::Call { .. } => {
+                self.rewrite_call(expr, env, return_ty, tp, deferred)?;
+                self.leaf_state_after_rewrite(expr, env, return_ty, tp)
+            }
+            ExprKind::Int(_) | ExprKind::Bool(_) | ExprKind::Str(_) | ExprKind::Var { .. } => {
+                self.leaf_state_after_rewrite(expr, env, return_ty, tp)
+            }
+        };
+        Ok(state)
+    }
+
+    fn rewrite_match_expr(
+        &mut self,
+        expr: &mut Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        deferred: &mut Vec<super::DeferredGenericCall>,
+    ) -> Result<super::type_state::TypeState, Diagnostic> {
+        use super::type_state::TypeState;
+        let ExprKind::Match {
+            scrutinee, arms, ..
+        } = &mut expr.kind
+        else {
+            return Ok(TypeState::Pending);
+        };
+        let scrut_state = self.rewrite_expr(scrutinee, env, return_ty, tp, deferred)?;
+        let sty = scrut_state.ast_type();
+        let mut first_completing = None;
+        for arm in arms.iter_mut() {
+            let binding = arm_pattern_binding(&arm.pattern, sty, self.records, self.functions);
+            let arm_env = env_with_arm_binding(env, binding);
+            let arm_state = self.rewrite_block(&mut arm.body, &arm_env, return_ty, tp, deferred)?;
+            if first_completing.is_none() && super::super::flow::block_completes(&arm.body) {
+                first_completing = Some(arm_state);
             }
         }
-        Ok(())
+        Ok(first_completing.unwrap_or(TypeState::Never))
     }
 
     fn rewrite_call(

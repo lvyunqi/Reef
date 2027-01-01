@@ -141,8 +141,17 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> TypeState {
-        let Some(Type::Record(rname, _)) = self.expr_state(base, env, return_ty, tp).ast_type()
-        else {
+        let base_state = self.expr_state(base, env, return_ty, tp);
+        self.field_state_from(base_state, name, loc)
+    }
+
+    pub(super) fn field_state_from(
+        &self,
+        base_state: TypeState,
+        name: &str,
+        loc: Location,
+    ) -> TypeState {
+        let Some(Type::Record(rname, _)) = base_state.ast_type() else {
             return TypeState::Pending;
         };
         let Some(r) = self.records.get(rname) else {
@@ -170,31 +179,18 @@ impl<'a> Specializer<'a> {
         else {
             return TypeState::Pending;
         };
-        let q = qualifier.as_deref().unwrap_or("Option");
-        if q == "Option" {
-            if case == "None" {
-                return TypeState::Pending;
-            }
-            let Some(v) = value.as_ref() else {
-                return TypeState::Pending;
-            };
-            return match self.expr_state(v, env, return_ty, tp) {
-                TypeState::Concrete(inner) => {
-                    TypeState::Concrete(Type::Option(intern::intern_ast_type(inner), expr.location))
-                }
-                TypeState::Symbolic(inner) => {
-                    TypeState::Symbolic(Type::Option(intern::intern_ast_type(inner), expr.location))
-                }
-                _ => TypeState::Pending,
-            };
-        }
-        if q == "Result" {
-            return return_ty
-                .filter(|rt| matches!(rt, Type::Result(..)))
-                .map(|t| TypeState::from_ast(t, tp))
-                .unwrap_or(TypeState::Pending);
-        }
-        TypeState::Concrete(Type::Record(intern::intern(q), expr.location))
+        let inner_state = value
+            .as_ref()
+            .map(|v| self.expr_state(v, env, return_ty, tp))
+            .unwrap_or(TypeState::Pending);
+        self.case_state_from(
+            qualifier.as_deref(),
+            case,
+            inner_state,
+            return_ty,
+            tp,
+            expr.location,
+        )
     }
 
     fn propagate_type_state(
@@ -204,11 +200,8 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> TypeState {
-        match self.expr_state(operand, env, return_ty, tp) {
-            TypeState::Concrete(Type::Result(ok, _, _))
-            | TypeState::Symbolic(Type::Result(ok, _, _)) => TypeState::from_ast(*ok, tp),
-            _ => TypeState::Pending,
-        }
+        let inner_state = self.expr_state(operand, env, return_ty, tp);
+        self.propagate_state_from(inner_state, tp)
     }
 
     fn if_type_state(
@@ -311,6 +304,66 @@ impl<'a> Specializer<'a> {
         };
         let local = self.env_for_block_statements(block, env, return_ty, tp);
         self.expr_state(tail, &local, return_ty, tp)
+    }
+
+    /// Pure `Option`/`Result`/variant constructor combination rule shared by
+    /// `case_type_state` and bottom-up rewrite type-state computation.
+    pub(super) fn case_state_from(
+        &self,
+        qualifier: Option<&str>,
+        case: &str,
+        inner_state: TypeState,
+        return_ty: Option<Type>,
+        tp: &str,
+        loc: Location,
+    ) -> TypeState {
+        let q = qualifier.unwrap_or("Option");
+        if q == "Option" {
+            if case == "None" {
+                return TypeState::Pending;
+            }
+            return match inner_state {
+                TypeState::Concrete(inner) => {
+                    TypeState::Concrete(Type::Option(intern::intern_ast_type(inner), loc))
+                }
+                TypeState::Symbolic(inner) => {
+                    TypeState::Symbolic(Type::Option(intern::intern_ast_type(inner), loc))
+                }
+                _ => TypeState::Pending,
+            };
+        }
+        if q == "Result" {
+            return return_ty
+                .filter(|rt| matches!(rt, Type::Result(..)))
+                .map(|t| TypeState::from_ast(t, tp))
+                .unwrap_or(TypeState::Pending);
+        }
+        TypeState::Concrete(Type::Record(intern::intern(q), loc))
+    }
+
+    /// Pure `?` combination rule shared by `propagate_type_state` and
+    /// bottom-up rewrite type-state computation.
+    pub(super) fn propagate_state_from(&self, inner_state: TypeState, tp: &str) -> TypeState {
+        match inner_state {
+            TypeState::Concrete(Type::Result(ok, _, _))
+            | TypeState::Symbolic(Type::Result(ok, _, _)) => TypeState::from_ast(*ok, tp),
+            _ => TypeState::Pending,
+        }
+    }
+
+    /// Computes `TypeState` of an already-state-classified non-block,
+    /// non-branch expression without re-walking any rewritten subtree.
+    /// Used by `rewrite_expr` after recursively rewriting children so
+    /// unannotated `let` initializers never re-run `expr_state` over nested
+    /// initializer blocks.
+    pub(super) fn leaf_state_after_rewrite(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> TypeState {
+        self.expr_state(expr, env, return_ty, tp)
     }
 
     fn value_htype_state(&self, ht: HType, loc: Location) -> TypeState {

@@ -49,16 +49,29 @@ fn nested_unannotated_block_lets_do_not_reinfer_exponentially() {
         reset_type_state_visits();
         check_m2(&src16).expect("depth-16 nested let must be valid");
         let v16 = type_state_visits();
-        if generic_in_file {
-            assert!(
-                v8 > 0 && v16 < v8 * 8,
-                "type_state visits must grow polynomially (linearly), not exponentially: v8={v8} v16={v16}"
-            );
-            assert!(
-                v16 < 20_000,
-                "depth-16 let should take far fewer than 20k type_state visits, got {v16}"
-            );
-        }
+        assert!(
+            v8 > 0 && v16 < v8 * 3,
+            "type_state visits must grow linearly with nesting depth, not quadratically or exponentially: v8={v8} v16={v16}"
+        );
+        assert!(
+            v16 < 20_000,
+            "depth-16 let should take far fewer than 20k type_state visits, got {v16}"
+        );
+
+        // Three-point finite-difference linearity check (P2-04): for true
+        // linear growth `v32 - v8` equals `3 * (v16 - v8)` up to constant
+        // program-preamble offsets; quadratic growth would scale it by ~6.5x.
+        let src32 = nested_let_program(32, generic_in_file);
+        reset_type_state_visits();
+        check_m2(&src32).expect("depth-32 nested let must be valid");
+        let v32 = type_state_visits();
+        assert!(v16 >= v8, "visits must be monotone: v8={v8} v16={v16}");
+        let delta1 = (v16 - v8) as f64;
+        let delta2 = (v32 - v16) as f64;
+        assert!(
+            delta2 <= delta1 * 1.5 + 32.0,
+            "marginal type_state cost per nesting level must stay constant (linear), not grow with depth: v8={v8} v16={v16} v32={v32}"
+        );
     }
 }
 
@@ -85,7 +98,7 @@ fn template_body_nested_lets_also_infer_linearly() {
     check_m2(&large).expect("template depth-16 symbolic let chain must pass");
     let vl = type_state_visits();
     assert!(
-        vl < vs * 8,
+        vl < vs * 3,
         "template let type inference must be linear in nesting depth: small={vs} large={vl}"
     );
 }
