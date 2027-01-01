@@ -300,23 +300,26 @@ impl Checker<'_> {
         if found == expected {
             return Ok(checked);
         }
-        if found == HType::Unit {
-            return Err(unit_where_value_parenthesised(
-                checked.location,
-                Context::Expected(expected),
-                expr,
-            ));
-        }
-        if expected == HType::Unit {
-            return Err(stmts::unit_value_mismatch(
-                checked.location,
-                expected,
-                found,
-                self.is_main,
-                self.body_facts().bare_return,
-            ));
-        }
-        Err(type_mismatch(checked.location, expected, found))
+        Err(stmts::expected_value_mismatch(
+            checked.location,
+            expected,
+            found,
+            Context::Expected(expected),
+            expr,
+            || {
+                if expected == HType::Unit {
+                    Some(stmts::unit_value_mismatch(
+                        checked.location,
+                        expected,
+                        found,
+                        self.is_main,
+                        self.body_facts().bare_return,
+                    ))
+                } else {
+                    None
+                }
+            },
+        ))
     }
 
     /// Checks an annotated `let` initializer against its annotation with
@@ -347,19 +350,14 @@ impl Checker<'_> {
         if found == expected {
             return Ok(checked);
         }
-        if found == HType::Unit {
-            return Err(unit_where_value_parenthesised(
-                checked.location,
-                Context::ExpectedInit(expected),
-                expr,
-            ));
-        }
-        if let Some(diagnostic) =
-            self.let_init_use_mismatch(name, expr, expected, found, checked.location)
-        {
-            return Err(diagnostic);
-        }
-        Err(type_mismatch(checked.location, expected, found))
+        Err(stmts::expected_value_mismatch(
+            checked.location,
+            expected,
+            found,
+            Context::ExpectedInit(expected),
+            expr,
+            || self.let_init_use_mismatch(name, expr, expected, found, checked.location),
+        ))
     }
 
     /// Checks the tail expression of a function body that can complete

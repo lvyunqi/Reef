@@ -154,6 +154,9 @@ mod tests_case_shape_shared_parity;
 #[path = "tests/construct_shape_shared_parity.rs"]
 mod tests_construct_shape_shared_parity;
 #[cfg(test)]
+#[path = "tests/expected_value_shared_parity.rs"]
+mod tests_expected_value_shared_parity;
+#[cfg(test)]
 #[path = "tests/field_proj_shared_parity.rs"]
 mod tests_field_proj_shared_parity;
 #[cfg(test)]
