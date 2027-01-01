@@ -110,6 +110,7 @@ impl<'a> PlainBridge<'a> {
             program: ctx.program,
             names: ctx.names,
             templates: super::super::no_template_symbols(),
+            deferred_generics: &[],
             records: ctx.records,
             function_body: &ctx.function.body,
             function_name: &ctx.function.name,

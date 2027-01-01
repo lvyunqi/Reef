@@ -109,11 +109,11 @@ pub fn check_with_edition(
     edition: Edition,
 ) -> Result<hir::Program, Diagnostic> {
     if edition == Edition::M2 && program.functions.iter().any(|f| f.type_param.is_some()) {
-        let expanded = generic::expand_and_precheck(program, edition)?;
+        let (expanded, deferred) = generic::expand_and_precheck(program, edition)?;
         let templates = collect_template_symbols(program, &expanded, edition);
-        return check_expanded(&expanded, edition, &templates);
+        return check_expanded(&expanded, edition, &templates, &deferred);
     }
-    check_expanded(program, edition, no_template_symbols())
+    check_expanded(program, edition, no_template_symbols(), &[])
 }
 
 /// Captures source-level generic template signatures so ordinary body checks
@@ -163,6 +163,7 @@ fn check_expanded(
     program: &ast::Program,
     edition: Edition,
     templates: &HashMap<String, TemplateSymbol>,
+    deferred: &[generic::DeferredGenericCall],
 ) -> Result<hir::Program, Diagnostic> {
     let mut names: HashMap<String, usize> = HashMap::new();
     for (index, function) in program.functions.iter().enumerate() {
@@ -216,7 +217,7 @@ fn check_expanded(
     let mut functions = Vec::with_capacity(program.functions.len());
     for function in program.functions.iter() {
         functions.push(check_function(
-            program, &names, &records, templates, function, edition,
+            program, &names, &records, templates, deferred, function, edition,
         )?);
     }
     Ok(hir::Program { functions })
@@ -431,6 +432,10 @@ pub(in crate::sema::check) struct Checker<'a> {
     /// Generic template names from the unexpanded source (empty outside
     /// monomorphized M2 checking). Locals and declared functions always win.
     pub(in crate::sema::check) templates: &'a HashMap<String, TemplateSymbol>,
+    /// Uninferable generic calls replaced by reserved sentinel variables at
+    /// monomorphization time, checked at their exact source position in
+    /// `Checker::infer` (`PlainBridge` passes an empty slice).
+    deferred_generics: &'a [generic::DeferredGenericCall],
     /// The resolved record types of the program, for record annotations,
     /// constructors and field projections.
     records: &'a RecordTable,
@@ -514,6 +519,7 @@ fn check_function<'a>(
     names: &'a HashMap<String, usize>,
     records: &'a RecordTable,
     templates: &'a HashMap<String, TemplateSymbol>,
+    deferred_generics: &'a [generic::DeferredGenericCall],
     function: &'a ast::Function,
     edition: Edition,
 ) -> Result<hir::Function, Diagnostic> {
@@ -534,6 +540,7 @@ fn check_function<'a>(
         program,
         names,
         templates,
+        deferred_generics,
         records,
         function_body: &function.body,
         function_name: &function.name,

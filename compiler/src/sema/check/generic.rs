@@ -83,6 +83,30 @@ enum BlockTail {
 /// Maximum number of distinct monomorphized generic instances per program.
 pub const MAX_GENERIC_INSTANCES: usize = 1024;
 
+/// Builds the canonical `E1138` diagnostic for a deferred generic call
+/// resolved by the ordinary checker after monomorphization.
+pub(in crate::sema::check) fn cannot_infer_for_deferred(
+    location: &Location,
+    fn_name: &str,
+    param: &str,
+) -> Diagnostic {
+    cannot_infer(location, fn_name, param)
+}
+
+/// A generic template call whose type parameter could not be inferred at
+/// rewrite time, replaced in the expanded AST by a unique sentinel variable.
+/// The ordinary `Checker` resolves it at its exact source position so callee
+/// checks, argument order, loop context, template symbols and enclosing
+/// `Context` all match non-generic calls before reporting `E1138`.
+pub(in crate::sema::check) struct DeferredGenericCall {
+    pub(in crate::sema::check) sentinel: String,
+    pub(in crate::sema::check) args: Vec<Expr>,
+    pub(in crate::sema::check) template_name: String,
+    pub(in crate::sema::check) param_name: String,
+    pub(in crate::sema::check) arity_error: Option<Diagnostic>,
+    pub(in crate::sema::check) fallback: Option<Diagnostic>,
+}
+
 struct Specializer<'a> {
     program: &'a ast::Program,
     records: &'a RecordTable,
@@ -92,10 +116,10 @@ struct Specializer<'a> {
     keys: HashMap<(usize, TypeId), usize>,
     queue: VecDeque<usize>,
     used_names: BTreeSet<String>,
+    deferred_sentinels: HashSet<String>,
     next_counter: usize,
     current_template_body: std::cell::RefCell<Option<super::BodySummary>>,
     current_template_idx: std::cell::Cell<Option<usize>>,
-    rewrite_host_idx: std::cell::Cell<Option<usize>>,
     expr_parenthesised: std::cell::Cell<bool>,
     expr_rmode: std::cell::Cell<ResultUse>,
     expr_outer_loc: std::cell::Cell<Option<Location>>,
@@ -145,6 +169,7 @@ struct UnknownScan<'a> {
     records: &'a RecordTable,
     functions: &'a HashMap<String, usize>,
     templates: &'a HashMap<String, usize>,
+    deferred_sentinels: &'a HashSet<String>,
 }
 
 impl<'a> UnknownScan<'a> {
@@ -152,16 +177,19 @@ impl<'a> UnknownScan<'a> {
         records: &'a RecordTable,
         functions: &'a HashMap<String, usize>,
         templates: &'a HashMap<String, usize>,
+        deferred_sentinels: &'a HashSet<String>,
     ) -> Self {
         Self {
             records,
             functions,
             templates,
+            deferred_sentinels,
         }
     }
 
     fn is_known_name(&self, env: &Env, name: &str) -> bool {
-        Specializer::env_has(env, name)
+        self.deferred_sentinels.contains(name)
+            || Specializer::env_has(env, name)
             || self.functions.contains_key(name)
             || self.templates.contains_key(name)
             || self.records.get(name).is_some()
@@ -370,10 +398,10 @@ impl<'a> Specializer<'a> {
             keys: HashMap::new(),
             queue: VecDeque::new(),
             used_names,
+            deferred_sentinels: HashSet::new(),
             next_counter: 0,
             current_template_body: std::cell::RefCell::new(None),
             current_template_idx: std::cell::Cell::new(None),
-            rewrite_host_idx: std::cell::Cell::new(None),
             expr_parenthesised: std::cell::Cell::new(false),
             expr_rmode: std::cell::Cell::new(ResultUse::Store),
             expr_outer_loc: std::cell::Cell::new(None),
@@ -653,7 +681,7 @@ pub(super) fn describe_template_for_checker(
 pub(super) fn expand_and_precheck(
     program: &ast::Program,
     edition: Edition,
-) -> Result<ast::Program, Diagnostic> {
+) -> Result<(ast::Program, Vec<DeferredGenericCall>), Diagnostic> {
     let mut names: HashMap<String, usize> = HashMap::new();
     for (index, function) in program.functions.iter().enumerate() {
         if function.name == "print" {
@@ -713,5 +741,7 @@ pub(super) fn expand_and_precheck(
     }
     validate_template_signatures(program, &records, &names, edition)?;
     let mut s = Specializer::new(program, &records, &names);
-    s.run()
+    let mut deferred = Vec::new();
+    let expanded = s.run(&mut deferred)?;
+    Ok((expanded, deferred))
 }

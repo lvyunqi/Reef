@@ -280,7 +280,12 @@ impl<'a> Specializer<'a> {
             .as_ref()
             .map(|p| p.name.as_str())
             .unwrap_or("");
-        let scan = UnknownScan::new(self.records, self.functions, &self.templates);
+        let scan = UnknownScan::new(
+            self.records,
+            self.functions,
+            &self.templates,
+            &self.deferred_sentinels,
+        );
         let mut inf = TemplateCallInference::default();
         for (arg, param) in args.iter().zip(&tmpl.params) {
             // An undefined variable in an argument cannot supply a type for

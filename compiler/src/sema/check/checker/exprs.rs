@@ -187,7 +187,16 @@ impl Checker<'_> {
                 location,
             }),
             ExprKind::Str(_) => Err(string_outside_print(location, self.context)),
-            ExprKind::Var { name, name_loc } => self.infer_variable(location, name, name_loc),
+            ExprKind::Var { name, name_loc } => {
+                if let Some(call) = self
+                    .deferred_generics
+                    .iter()
+                    .find(|call| call.sentinel == name.as_str())
+                {
+                    return self.infer_deferred_generic(location, call);
+                }
+                self.infer_variable(location, name, name_loc)
+            }
             ExprKind::Call {
                 name,
                 callee_loc,
@@ -446,6 +455,48 @@ impl Checker<'_> {
             location,
         })
     }
+    /// Resolves a deferred uninferable template call emitted by the AST
+    /// rewriter. Runs under the ordinary checker's real position, loop
+    /// depth, template symbol table and local scopes, in normal left-to-right
+    /// evaluation order. Inner argument errors that are independent of
+    /// `T`-inference (`E1008` template used as a value, `E1002` unknown inner
+    /// callee, `E1110` loop control outside a loop, `E1119`, `E1132`, `E1133`,
+    /// ...) are reported verbatim at their own locations before `E1138`;
+    /// context-dependent `Option::None` / `Result` / unit / `print` position
+    /// errors stay governed by the outer template's `E1138` inference rule.
+    fn infer_deferred_generic(
+        &mut self,
+        location: Location,
+        call: &super::super::generic::DeferredGenericCall,
+    ) -> Result<hir::Expr, Diagnostic> {
+        if let Some(arity) = &call.arity_error {
+            return Err(arity.clone());
+        }
+        for arg in &call.args {
+            match self.infer_with_use(arg, Context::Value, ResultUse::Store, arg.location) {
+                Ok(_) => {}
+                Err(d) if Self::deferred_arg_error_defers_to_e1138(d.code) => {}
+                Err(d) => return Err(d),
+            }
+        }
+        if let Some(fallback) = &call.fallback {
+            return Err(fallback.clone());
+        }
+        let e1138 = super::super::generic::cannot_infer_for_deferred(
+            &location,
+            &call.template_name,
+            &call.param_name,
+        );
+        Err(e1138)
+    }
+
+    fn deferred_arg_error_defers_to_e1138(code: &str) -> bool {
+        matches!(
+            code,
+            codes::E1021 | codes::E1105 | codes::E1111 | codes::E1130 | codes::E1131 | codes::E1135
+        )
+    }
+
     /// Infers a parenthesised group: the inner expression is inferred with
     /// the parenthesised flag set, and the group's own location replaces the
     /// inner one.

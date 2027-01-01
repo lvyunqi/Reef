@@ -243,3 +243,7 @@ mod tests_template_name_checker_parity;
 #[cfg(test)]
 #[path = "tests/p1_option_structure_context.rs"]
 mod tests_p1_option_structure_context;
+
+#[cfg(test)]
+#[path = "tests/deferred_infer_order.rs"]
+mod tests_deferred_infer_order;
