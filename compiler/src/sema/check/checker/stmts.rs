@@ -332,7 +332,7 @@ pub(in crate::sema::check) fn check_let_shadowing_m2(
 /// Shared by `Checker::fresh_local_name` and template precheck's parameter
 /// assignment check so both suggest the same collision-free name from the
 /// same set of used names.
-pub(in crate::sema::check) fn fresh_local_name_for(taken: &HashSet<String>, name: &str) -> String {
+pub(in crate::sema) fn fresh_local_name_for(taken: &HashSet<String>, name: &str) -> String {
     let base = format!("{name}_mut");
     if !taken.contains(&base) {
         return base;
