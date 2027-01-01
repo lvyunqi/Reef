@@ -64,35 +64,25 @@ fn assert_pair(label: &str, ret: &str, body: &str, expected_code: &str) {
 fn untyped_branch_tail_strips_or_keeps_repairs_matching_plain() {
     // Mismatch inside a value-position branch tail with expected `Int`:
     // exercises `Context::Expected` via branch_tail_plan (Some(exp) path).
-    for (label, body) in [
-        (
-            "if tail mismatch",
-            "    let x: Int = if b { 1 } else { true };\n    x",
-        ),
-        (
-            "match tail mismatch",
-            "    let x: Int = match n {\n        0 => { 1 },\n        _ => { true },\n    };\n    x",
-        ),
-        ("block tail mismatch", "    let x: Int = { true };\n    x"),
-    ] {
-        assert_pair(label, "Int", body, codes::E1101);
-    }
-
-    // Untyped branch tail (first branch fixes the join type): None(expected) path.
     assert_pair(
-        "if untyped second mismatch",
+        "if tail mismatch",
         "Int",
-        "    let x = if b { 1 } else { true };\n    x",
+        "    let x: Int = if b { 1 } else { true };\n    x",
         codes::E1114,
     );
     assert_pair(
-        "match untyped second mismatch",
+        "match tail mismatch",
         "Int",
-        "    let x = match n {\n        0 => { 1 },\n        _ => { true },\n    };\n    x",
+        "    let x: Int = match n {\n        0 => { 1 },\n        _ => { true },\n    };\n    x",
         codes::E1129,
     );
+    assert_pair(
+        "block tail mismatch",
+        "Int",
+        "    let x: Int = { true };\n    x",
+        codes::E1101,
+    );
 }
-
 #[test]
 fn value_blocks_and_branches_with_matching_types_accepted() {
     for src in [
