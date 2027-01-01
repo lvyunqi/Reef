@@ -593,12 +593,14 @@ impl<'a> Specializer<'a> {
         if found == pht {
             return Ok(());
         }
-        if found == HType::Unit {
-            return Err(super::super::diagnostic::unit_where_value_parenthesised(
-                v.location, vctx, v,
-            ));
-        }
-        Err(type_mismatch(v.location, pht, found))
+        Err(super::super::checker::stmts::expected_value_mismatch(
+            v.location,
+            pht,
+            found,
+            vctx,
+            v,
+            || None,
+        ))
     }
 
     fn check_construct_or_call_bound(

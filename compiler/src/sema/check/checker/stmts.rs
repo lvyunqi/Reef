@@ -4,6 +4,7 @@
 
 use super::super::diagnostic::{
     type_mismatch, type_mismatch_in_main, type_mismatch_in_unit_return,
+    unit_where_value_parenthesised,
 };
 use super::super::operator_diagnostic::{
     mismatch_in_operator_position, type_mismatch_in_return, type_mismatch_in_tail,
@@ -401,4 +402,28 @@ pub(in crate::sema::check) fn tail_value_mismatch(
         facts.value_returns > 0,
         facts.recursive,
     )
+}
+
+/// Shared `expected` value-mismatch rule for concrete `expected != found`
+/// mismatches: a `Unit` operand reports `unit_where_value_parenthesised`
+/// (`E1105`) first, then a caller-supplied site-specific mismatch (for example
+/// `let` binding-use help or `Unit`-expectation `unit_value_mismatch`) when
+/// present, and otherwise `type_mismatch` (`E1101`). Callers check
+/// `found == expected` before calling and pass `context` matching their
+/// position (`Context::Expected`, `Context::ExpectedInit`, etc.).
+pub(in crate::sema::check) fn expected_value_mismatch(
+    location: Location,
+    expected: HType,
+    found: HType,
+    context: Context,
+    expr: &ast::Expr,
+    site_mismatch: impl FnOnce() -> Option<Diagnostic>,
+) -> Diagnostic {
+    if found == HType::Unit {
+        return unit_where_value_parenthesised(location, context, expr);
+    }
+    if let Some(d) = site_mismatch() {
+        return d;
+    }
+    type_mismatch(location, expected, found)
 }
