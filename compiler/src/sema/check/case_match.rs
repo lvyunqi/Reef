@@ -286,13 +286,6 @@ impl Checker<'_> {
             ResultUse::Consume,
             operand.location,
         )?;
-        let HType::Variant(operand_variant) = operand_checked.ty else {
-            return Err(question_non_result(&q_loc, operand_checked.ty));
-        };
-        if !operand_variant.is_result() {
-            return Err(question_non_result(&q_loc, operand_checked.ty));
-        }
-
         let enclosing_err = if self.is_main || self.edition != Edition::M2 {
             None
         } else {
@@ -301,32 +294,20 @@ impl Checker<'_> {
                 _ => None,
             }
         };
-        let Some(enclosing_variant) = enclosing_err else {
-            return Err(question_in_non_result_fn(&q_loc, self.return_type));
+        propagate_type_rule(
+            &q_loc,
+            Some(operand_checked.ty),
+            enclosing_err,
+            self.return_type,
+        )?;
+        let (ok_ty, operand_err) = match operand_checked.ty {
+            HType::Variant(v) if v.is_result() => (
+                v.case("Ok").and_then(|c| c.payload).unwrap_or(HType::Int),
+                v.case("Err").and_then(|c| c.payload).unwrap_or(HType::Int),
+            ),
+            other => (other, HType::Int),
         };
 
-        // Tag 1 (`Err`) payload is the operand's error type; tag 1 of the
-        // enclosing `Result` is the function's error type.
-        let operand_err = operand_variant
-            .case("Err")
-            .and_then(|case| case.payload)
-            .unwrap_or(HType::Int);
-        let return_err = enclosing_variant
-            .case("Err")
-            .and_then(|case| case.payload)
-            .unwrap_or(HType::Int);
-        if operand_err != return_err {
-            return Err(question_error_domain(
-                &q_loc,
-                operand_err.name(),
-                return_err.name(),
-            ));
-        }
-
-        let ok_ty = operand_variant
-            .case("Ok")
-            .and_then(|case| case.payload)
-            .unwrap_or(HType::Int);
         Ok(hir::Expr {
             kind: hir::ExprKind::Propagate {
                 operand: Box::new(operand_checked),

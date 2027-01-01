@@ -136,3 +136,43 @@ pub(super) fn result_arity(location: &Location, found: &str) -> Diagnostic {
             .to_string(),
     )
 }
+
+/// Shared postfix `?` operand / enclosing-return type rule:
+/// 1. a known concrete operand must be `Result<T, E>` (`E1132` at `?`);
+/// 2. the enclosing position must permit `Result` propagation (`enclosing_variant`
+///    is `None` -> `E1133` at `?` naming `enclosing_label`);
+/// 3. when both operand and enclosing error types are known, the operand `Err`
+///    payload type must equal the enclosing `Err` payload type (`E1134` at `?`).
+///
+/// `operand_ty` is `None` for a symbolic operand type that cannot be decided
+/// until instantiation. Shared verbatim by `Checker::infer_propagate` and
+/// template precheck (`check_propagate_htype`); template-only symbolic `T`
+/// return labels (`question_in_non_result_fn_with_label`) and inner operand
+/// expression checks stay in each caller.
+pub(in crate::sema::check) fn propagate_type_rule(
+    location: &Location,
+    operand_ty: Option<HType>,
+    enclosing_variant: Option<&'static crate::hir::VariantType>,
+    enclosing_label: HType,
+) -> Result<(), Diagnostic> {
+    if let Some(oht) = operand_ty {
+        let is_result = matches!(oht, HType::Variant(v) if v.is_result());
+        if !is_result {
+            return Err(question_non_result(location, oht));
+        }
+    }
+    let Some(enclosing_variant) = enclosing_variant else {
+        return Err(question_in_non_result_fn(location, enclosing_label));
+    };
+    if let Some(HType::Variant(ov)) = operand_ty {
+        let oerr = ov.case("Err").and_then(|c| c.payload).unwrap_or(HType::Int);
+        let rerr = enclosing_variant
+            .case("Err")
+            .and_then(|c| c.payload)
+            .unwrap_or(HType::Int);
+        if oerr != rerr {
+            return Err(question_error_domain(location, oerr.name(), rerr.name()));
+        }
+    }
+    Ok(())
+}

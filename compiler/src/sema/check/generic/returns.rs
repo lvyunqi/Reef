@@ -14,8 +14,7 @@ use super::super::flow::BodySummary;
 use super::super::flow::body_summary;
 use super::super::outer_binary_operator;
 use super::super::result_diagnostic::{
-    question_error_domain, question_in_non_result_fn, question_in_non_result_fn_with_label,
-    question_non_result,
+    propagate_type_rule, question_in_non_result_fn_with_label, question_non_result,
 };
 use super::branch::is_branch_expr;
 use super::*;
@@ -207,36 +206,22 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> Result<(), Diagnostic> {
-        if let Some(oht) = operand_ht {
-            let is_result = matches!(oht, HType::Variant(v) if v.is_result());
-            if !is_result {
-                return Err(question_non_result(&q_loc, oht));
-            }
-        }
         if let Some(rt) = return_ty
             && type_mentions_param(rt, tp)
         {
+            if let Some(oht) = operand_ht
+                && !matches!(oht, HType::Variant(v) if v.is_result())
+            {
+                return Err(question_non_result(&q_loc, oht));
+            }
             return Err(question_in_non_result_fn_with_label(&q_loc, &rt.display()));
         }
         let rt_ht = self.return_htype(return_ty);
-        let HType::Variant(enclosing_variant) = rt_ht else {
-            return Err(question_in_non_result_fn(&q_loc, rt_ht));
+        let enclosing_variant = match rt_ht {
+            HType::Variant(v) if v.is_result() => Some(v),
+            _ => None,
         };
-        if !enclosing_variant.is_result() {
-            return Err(question_in_non_result_fn(&q_loc, rt_ht));
-        }
-        if let Some(HType::Variant(ov)) = operand_ht
-            && let Some(oerr) = ov.case("Err").and_then(|c| c.payload)
-        {
-            let rerr = enclosing_variant
-                .case("Err")
-                .and_then(|c| c.payload)
-                .unwrap_or(HType::Int);
-            if oerr != rerr {
-                return Err(question_error_domain(&q_loc, oerr.name(), rerr.name()));
-            }
-        }
-        Ok(())
+        propagate_type_rule(&q_loc, operand_ht, enclosing_variant, rt_ht)
     }
 
     fn return_htype(&self, return_ty: Option<Type>) -> HType {
