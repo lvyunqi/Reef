@@ -107,7 +107,7 @@ fn mixed_option_none_block_and_t_branch_report_e1137_at_definition() {
         } else {
             "fn f<T: Copy>(t: T, o: Option<T>, b: Bool) -> Option<T>"
         };
-        for tail_wrap in [format!("{body}"), format!("return {body};")] {
+        for tail_wrap in [body.to_string(), format!("return {body};")] {
             let src = format!("{PRE}{sig} {{ {tail_wrap} }}\nfn main() {{}}\n");
             let d = err_m2(&src);
             assert_eq!(d.code, codes::E1137, "body={body} wrap={tail_wrap}: {d:?}");
