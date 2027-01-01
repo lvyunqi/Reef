@@ -402,7 +402,7 @@ impl<'a> Specializer<'a> {
                 branch_opt_inner,
                 &mut branch_tail_types,
             );
-            branch_opt_inner = self.prior_option_tail_inner(branch_opt_inner, body, site);
+            branch_opt_inner = self.prior_option_tail_inner(branch_opt_inner, body, &site);
         }
         let Some(eb) = else_block else {
             return Err(missing_if_value(location, join.current));
