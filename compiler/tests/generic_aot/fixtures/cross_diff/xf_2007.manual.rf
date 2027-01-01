@@ -6,66 +6,74 @@ variant NetErr { Timeout, Refused(Int) }
 variant AppErr { Denied, Net(NetErr), Limit(Int) }
 
 
-fn dup_opt__m_orpoint(t: Option<Point>, k: Bool) -> Option<Option<Option<Point>>> {
-    let inner = Option::Some(t);
-    if k {
-        Option::Some(inner)
+fn box_twice__m_b(t: Bool) -> Option<Option<Bool>> {
+    let o1 = box_u__m_b(t, true);
+    box_u__m_ob(o1, true)
+}
+
+fn box_u__m_b(v0: Bool, yes: Bool) -> Option<Bool> {
+    if yes {
+        Option::Some(v0)
     } else {
         Option::None
+    }
+}
+
+fn box_u__m_ob(v0: Option<Bool>, yes: Bool) -> Option<Option<Bool>> {
+    if yes {
+        Option::Some(v0)
+    } else {
+        Option::None
+    }
+}
+
+fn choose_t__m_i(a: Int, b: Int, flag: Bool, mode: Int) -> Int {
+    let pick = flag;
+    match mode {
+        0 => {
+            a
+        },
+        1 => {
+            if pick {
+                b
+            } else {
+                a
+            }
+        },
+        _ => {
+            b
+        },
+    }
+}
+
+fn choose_t__m_orpoint(a: Option<Point>, b: Option<Point>, flag: Bool, mode: Int) -> Option<Point> {
+    let pick = flag;
+    match mode {
+        0 => {
+            a
+        },
+        1 => {
+            if pick {
+                b
+            } else {
+                a
+            }
+        },
+        _ => {
+            b
+        },
     }
 }
 
 fn dv_0(n: Int, b: Bool) -> Int {
     let mut acc = n;
     while true {
-        acc = (acc + (if ((false && (((if b {
-            break;
+        acc = (acc + (if ((false && (if ((18 >= 2)) {
+            return tloop__m_i(1, 2);
         } else {
-            return (({
-                if false {
-                                    break;
-                                }
-                4
-            }) * 1);
-        }) && true)))) {
-            1
-        } else {
-            2
-        }));
-        if true {
-            break;
-        }
-    }
-    while true {
-        acc = (acc + (if ((true || (if b {
-            return mloop__m_i(acc, 1, acc, false);
-        } else {
-            return match b {
-                true => {
-                    n
-                },
-                false => {
-                    acc
-                },
-            };
-        }))) {
-            1
-        } else {
-            2
-        }));
-        if true {
-            break;
-        }
-    }
-    while true {
-        acc = (acc + (if ((b || (if ((acc <= 4)) {
-            return if false {
-                continue;
-            } else {
+            return {
                 acc
             };
-        } else {
-            return nest_peel__m_i(Option::None, acc);
         }))) {
             1
         } else {
@@ -75,114 +83,170 @@ fn dv_0(n: Int, b: Bool) -> Int {
             break;
         }
     }
-    let dg0 = (tid__m_i(if b {
-        1
+    while true {
+        acc = (acc + (if (((((if true {
+            break;
+        } else {
+            true
+        }) || (if true {
+            return 6;
+        } else {
+            false
+        }))) || b)) {
+            1
+        } else {
+            2
+        }));
+        if true {
+            break;
+        }
+    }
+    while true {
+        acc = (acc + (if (((((if ((acc >= 0)) {
+            break;
+        } else {
+            true
+        }) && (if true {
+            return tid__m_i((0 - 3));
+        } else {
+            false
+        }))) && true)) {
+            1
+        } else {
+            2
+        }));
+        if true {
+            break;
+        }
+    }
+    let dg0 = (choose_t__m_i(if false {
+        return match (Color::Green(n)) {
+            Color::Red => {
+                acc
+            },
+            Color::Green(p32) => {
+                0
+            },
+            Color::Blue(p33) => {
+                acc
+            },
+        };
     } else {
-        return 9;
-    }) + 3);
-    acc = (acc + (match owrap__m_i(tid__m_i(if ((n >= 2)) {
-        return acc;
-    } else {
-        return if (b) {
-            let x5: Point = Point(x: dg0, y: acc);
-            6
-        } else if b {
-            if false {
-                            return 2;
-                            let x6: Color = Color::Green(trace_i(103, 1));
-                        } else if b {} else {}
-            6
+        return if true {
+            let x34: Option<Bool> = Option::Some(false);
+            (0 - 3)
         } else {
             acc
         };
-    }), true) {
-        Option::Some(ov0) => {
+    }, 7, b, 0) + 3);
+    acc = (acc + ((oget__m_i(if true {
+        return mscope__m_rpoint(Point(x: n, y: (0 - 6)), acc);
+    } else {
+        return {
+            return acc;
+        };
+    }, 4) + (match fpipe__m_i(4, if ((acc != 1)) {
+        6
+    } else {
+        return 9;
+    }, b) {
+        Result::Ok(ov0) => {
             ov0
         },
-        Option::None => {
-            0
+        Result::Err(er0) => {
+            match er0 {
+                NetErr::Timeout => {
+                    3
+                },
+                NetErr::Refused(rc0) => {
+                    rc0
+                },
+            }
         },
-    }));
-    let dg1 = (tid__m_i(if true {
-        1
+    }))));
+    let dg1 = (choose_t__m_i(if false {
+        return 4;
     } else {
-        return match dg0 {
-            0 => {
-                n
-            },
-            1 => {
-                dg0
-            },
-            _ => {
-                (0 - 1)
-            },
+        return {
+            dg0
         };
-    }) + 3);
-    acc = (acc + (match owrap__m_i(tid__m_i(if ((n < 4)) {
-        return oget__m_i(Option::Some((0 - 1)), n);
+    }, 2, b, 2) + 3);
+    acc = (acc + ((oget__m_i(if ((dg0 >= 2)) {
+        return 9;
     } else {
-        return dg1;
-    }), true) {
-        Option::Some(ov1) => {
+        return 9;
+    }, 1) + (match fpipe__m_i(2, if ((acc < 4)) {
+        3
+    } else {
+        return tid__m_i(trace_i(103, 9));
+    }, b) {
+        Result::Ok(ov1) => {
             ov1
         },
-        Option::None => {
-            0
+        Result::Err(er1) => {
+            match er1 {
+                NetErr::Timeout => {
+                    3
+                },
+                NetErr::Refused(rc1) => {
+                    rc1
+                },
+            }
         },
-    }));
-    let mut wn0_w9 = 0;
+    }))));
+    let mut wn0_w35 = 0;
     loop {
-        wn0_w9 = (wn0_w9 + 1);
-        if ((!if ((wn0_w9 > 0)) {
+        wn0_w35 = (wn0_w35 + 1);
+        if ((!if ((wn0_w35 > 0)) {
                     false
                 } else {
                     break;
                 })) {
                     acc = (acc + 3);
                 }
-        if ((wn0_w9 > 3)) {
+        if ((wn0_w35 > 3)) {
             break;
         }
     }
-    let mut wn1_w10 = 0;
+    let mut wn1_w36 = 0;
     loop {
-        wn1_w10 = (wn1_w10 + 1);
-        if ((!if ((wn1_w10 > 0)) {
+        wn1_w36 = (wn1_w36 + 1);
+        if ((!if ((wn1_w36 > 0)) {
                     false
                 } else {
                     break;
                 })) {
                     acc = (acc + 3);
                 }
-        if ((wn1_w10 > 3)) {
+        if ((wn1_w36 > 3)) {
             break;
         }
     }
     if b {
-            return 3;
+            return 1;
         } else {
             print("q");
         }
-    if b {
-        return dg1;
+    if true {
+        return rcount__m_rflag(Flag(ok: b, n: dg0), dg1);
     } else {
-        return 1;
+        return (1 % ((((0 - 3)) + 11)));
     }
 }
 
 fn dv_1(n: Int, b: Bool) -> Int {
     let mut acc = n;
     while true {
-        acc = (acc + (if ((true && (if true {
-            return if b {
-                acc = acc;
-                0
-            } else {
-                break;
-            };
+        acc = (acc + (if (((if false {
+            break;
+        } else {
+            true
+        }) && (if ((acc > 5)) {
+            return nest_peel__m_i(Option::Some(Option::Some(4)), trace_i(102, 2));
         } else {
             return {
-                trace_i(101, (0 - 1))
+                acc = trace_i(103, 7);
+                n
             };
         }))) {
             1
@@ -194,15 +258,11 @@ fn dv_1(n: Int, b: Bool) -> Int {
         }
     }
     while true {
-        acc = (acc + (if ((b && (((if true {
-            break;
+        acc = (acc + (if ((b && (if ((acc != 1)) {
+            return rcount__m_vcolor(Color::Blue(b), 2);
         } else {
-            false
-        }) || (if true {
             return n;
-        } else {
-            false
-        }))))) {
+        }))) {
             1
         } else {
             2
@@ -212,19 +272,15 @@ fn dv_1(n: Int, b: Bool) -> Int {
         }
     }
     while true {
-        acc = (acc + (if (((if false {
+        acc = (acc + (if (((((if b {
             break;
         } else {
             true
-        }) && (((if b {
-            break;
+        }) && (if true {
+            return rcount__m_i(acc, acc);
         } else {
             false
-        }) || (if true {
-            return acc;
-        } else {
-            false
-        }))))) {
+        }))) && b)) {
             1
         } else {
             2
@@ -233,114 +289,125 @@ fn dv_1(n: Int, b: Bool) -> Int {
             break;
         }
     }
-    let dg0 = (tid__m_i(if false {
-        1
+    let dg0 = (choose_t__m_i(if b {
+        2
     } else {
-        return (0 - 3);
-    }) + 3);
-    acc = (acc + (match owrap__m_i(tid__m_i(if b {
-        return (((1 - 2)) % ((((0 - 3)) + 11)));
+        return if (false) {
+            trace_i(102, 4)
+        } else {
+            n
+        };
+    }, 8, b, 3) + 3);
+    acc = (acc + ((oget__m_i(if ((12 <= 5)) {
+        return {
+            return acc;
+        };
+    } else {
+        return (acc + ((n - 1)));
+    }, 7) + (match fpipe__m_i(1, if ((1 < 1)) {
+        2
     } else {
         return 4;
-    }), true) {
-        Option::Some(ov0) => {
+    }, b) {
+        Result::Ok(ov0) => {
             ov0
         },
-        Option::None => {
-            0
+        Result::Err(er0) => {
+            match er0 {
+                NetErr::Timeout => {
+                    3
+                },
+                NetErr::Refused(rc0) => {
+                    rc0
+                },
+            }
         },
-    }));
-    let dg1 = (tid__m_i(if false {
-        1
+    }))));
+    let dg1 = (choose_t__m_i(if false {
+        4
     } else {
-        return mscope__m_vcolor(Color::Green((0 - 1)), (0 - 3));
-    }) + 3);
-    acc = (acc + (match owrap__m_i(tid__m_i(if (((0 - 2) != 0)) {
-        return match (Pair::Empty) {
-            Pair::Two(p27) => {
-                dg0
-            },
-            Pair::One(p28) => {
-                return (0 - 6);
-            },
-            Pair::Empty => {
-                acc
-            },
-        };
+        return rcount__m_i(trace_i(103, 16), 0);
+    }, 5, b, 0) + 3);
+    acc = (acc + ((oget__m_i(if false {
+        return ((0 - 3) % ((((0 - 3)) + 11)));
+    } else {
+        return (dg1 + n);
+    }, 4) + (match fpipe__m_i(2, if ((acc >= 1)) {
+        2
     } else {
         return if (b) {
-            n
-        } else if false {
-            acc = n;
-            1
+            0
         } else {
-            let x30: Option<Bool> = Option::Some(b);
-            acc
+            dg1
         };
-    }), true) {
-        Option::Some(ov1) => {
+    }, b) {
+        Result::Ok(ov1) => {
             ov1
         },
-        Option::None => {
-            0
+        Result::Err(er1) => {
+            match er1 {
+                NetErr::Timeout => {
+                    3
+                },
+                NetErr::Refused(rc1) => {
+                    rc1
+                },
+            }
         },
-    }));
-    let mut wn0_w31 = 0;
+    }))));
+    let mut wn0_w48 = 0;
     loop {
-        wn0_w31 = (wn0_w31 + 1);
-        if ((!if ((wn0_w31 > 0)) {
+        wn0_w48 = (wn0_w48 + 1);
+        if ((!if ((wn0_w48 > 0)) {
                     false
                 } else {
                     break;
                 })) {
                     acc = (acc + 3);
                 }
-        if ((wn0_w31 > 3)) {
+        if ((wn0_w48 > 3)) {
             break;
         }
     }
-    let mut wn1_w32 = 0;
+    let mut wn1_w49 = 0;
     loop {
-        wn1_w32 = (wn1_w32 + 1);
-        if ((!if ((wn1_w32 > 0)) {
+        wn1_w49 = (wn1_w49 + 1);
+        if ((!if ((wn1_w49 > 0)) {
                     false
                 } else {
                     break;
                 })) {
                     acc = (acc + 3);
                 }
-        if ((wn1_w32 > 3)) {
+        if ((wn1_w49 > 3)) {
             break;
         }
     }
     if b {
-            return if false {
-                discard false;
-                acc
-            } else {
-                n
-            };
+            return mscope__m_ob(Option::Some(trace_b(202, false)), n);
         } else {
             print("q");
         }
-    return acc;
-    if b {
-        return 3;
+    if true {
+        return 1;
     } else {
-        return {
-            trace_i(101, (0 - 5))
-        };
+        return (dg0 * acc);
     }
 }
 
 fn dv_2(n: Int, b: Bool) -> Int {
     let mut acc = n;
     while true {
-        acc = (acc + (if (((if true {
-            return 3;
+        acc = (acc + (if (((if false {
+            return rcount__m_rpoint(Point(x: trace_i(103, (0 - 4)), y: 1), trace_i(102, 5));
         } else {
-            return 0;
-        }) || false)) {
+            return (({
+                if false {
+                                    break;
+                                }
+                1
+            }) * (0 - 1));
+        }) || ((n == 1)))) {
             1
         } else {
             2
@@ -351,15 +418,25 @@ fn dv_2(n: Int, b: Bool) -> Int {
     }
     while true {
         acc = (acc + (if (((if b {
-            return mloop__m_i((0 - 3), n, acc, b);
+            return if false {
+                continue;
+            } else {
+                n
+            };
         } else {
-            return (({
-                if false {
-                                    break;
+            return if false {
+                if true {
+                                    continue;
+                                } else if b {
+                                    discard Option::Some(n);
                                 }
-                4
-            }) % (((acc) + 11)));
-        }) || b)) {
+                trace_i(103, 4)
+            } else if false {
+                trace_i(101, 5)
+            } else {
+                (0 - 6)
+            };
+        }) || false)) {
             1
         } else {
             2
@@ -369,17 +446,12 @@ fn dv_2(n: Int, b: Bool) -> Int {
         }
     }
     while true {
-        acc = (acc + (if ((false && (((if false {
+        acc = (acc + (if ((((9 < 3)) && (((if b {
             break;
         } else {
             true
-        }) && (if true {
-            return (1 - ({
-                if true {
-                                    break;
-                                }
-                0
-            }));
+        }) || (if true {
+            return tid__m_i(9);
         } else {
             false
         }))))) {
@@ -391,97 +463,137 @@ fn dv_2(n: Int, b: Bool) -> Int {
             break;
         }
     }
-    let dg0 = (tid__m_i(if true {
-        1
-    } else {
-        return {
-            (0 - 3)
+    let dg0 = (choose_t__m_i(if ((n >= 1)) {
+        return match (Color::Red) {
+            Color::Red => {
+                acc
+            },
+            Color::Green(p73) => {
+                discard false;
+                acc
+            },
+            Color::Blue(p74) => {
+                acc
+            },
         };
-    }) + 3);
-    acc = (acc + (match owrap__m_i(tid__m_i(if true {
-        return nest_peel__m_i(Option::Some(Option::Some(acc)), n);
+    } else {
+        return 6;
+    }, 2, b, 0) + 3);
+    acc = (acc + ((oget__m_i(if b {
+        return if (true) {
+            (0 - 3)
+        } else if true {
+            acc = dg0;
+            dg0
+        } else {
+            return dg0;
+        };
+    } else {
+        return acc;
+    }, 5) + (match fpipe__m_i(1, if b {
+        6
+    } else {
+        return tloop__m_i(0, n);
+    }, b) {
+        Result::Ok(ov0) => {
+            ov0
+        },
+        Result::Err(er0) => {
+            match er0 {
+                NetErr::Timeout => {
+                    3
+                },
+                NetErr::Refused(rc0) => {
+                    rc0
+                },
+            }
+        },
+    }))));
+    let dg1 = (choose_t__m_i(if true {
+        7
+    } else {
+        return n;
+    }, 2, b, 1) + 3);
+    acc = (acc + ((oget__m_i(if ((dg1 > 4)) {
+        return (0 - 6);
     } else {
         return {
             dg0
         };
-    }), true) {
-        Option::Some(ov0) => {
-            ov0
-        },
-        Option::None => {
-            0
-        },
-    }));
-    let dg1 = (tid__m_i(if b {
-        return mloop__m_i(dg0, n, acc, true);
+    }, 3) + (match fpipe__m_i(2, if ((dg1 > 5)) {
+        0
     } else {
-        return oget__m_i(Option::None, trace_i(103, 19));
-    }) + 3);
-    acc = (acc + (match owrap__m_i(tid__m_i(if b {
-        return dg0;
-    } else {
-        return dg0;
-    }), true) {
-        Option::Some(ov1) => {
+        return (1 / (((4) + 11)));
+    }, b) {
+        Result::Ok(ov1) => {
             ov1
         },
-        Option::None => {
-            0
+        Result::Err(er1) => {
+            match er1 {
+                NetErr::Timeout => {
+                    3
+                },
+                NetErr::Refused(rc1) => {
+                    rc1
+                },
+            }
         },
-    }));
-    let mut wn0_w70 = 0;
+    }))));
+    let mut wn0_w79 = 0;
     loop {
-        wn0_w70 = (wn0_w70 + 1);
-        if ((!if ((wn0_w70 > 0)) {
+        wn0_w79 = (wn0_w79 + 1);
+        if ((!if ((wn0_w79 > 0)) {
                     false
                 } else {
                     break;
                 })) {
                     acc = (acc + 3);
                 }
-        if ((wn0_w70 > 3)) {
+        if ((wn0_w79 > 3)) {
             break;
         }
     }
-    let mut wn1_w71 = 0;
+    let mut wn1_w80 = 0;
     loop {
-        wn1_w71 = (wn1_w71 + 1);
-        if ((!if ((wn1_w71 > 0)) {
+        wn1_w80 = (wn1_w80 + 1);
+        if ((!if ((wn1_w80 > 0)) {
                     false
                 } else {
                     break;
                 })) {
                     acc = (acc + 3);
                 }
-        if ((wn1_w71 > 3)) {
+        if ((wn1_w80 > 3)) {
             break;
         }
     }
     if b {
-            return (((2 + 2)) + 4);
+            return rcount__m_oi(Option::Some(dg0), (0 - 3));
         } else {
             print("q");
         }
     return acc;
-    if b {
-        return match (Pair::One(Option::Some(dg1))) {
-            Pair::Two(p72) => {
-                return trace_i(102, 1);
-            },
-            Pair::One(p73) => {
-                3
-            },
-            Pair::Empty => {
-                discard b;
-                dg0
-            },
-        };
+    print("u")
+}
+
+fn fpipe__m_i(t: Int, n: Int, b: Bool) -> Result<Int, NetErr> {
+    discard t;
+    let x = (if b {
+        hok_i_vneterr(n)
     } else {
-        return (4 % ((((0 - 3)) + 11)));
+        herr_i_vneterr(NetErr::Refused(7))
+    })?;
+    if ((x < 0)) {
+            return Result::Err(NetErr::Timeout);
+        }
+    if ((x > 5)) {
+        Result::Ok((x + 1))
+    } else {
+        hok_i_vneterr(x)
     }
 }
 
-fn fpipe__m_rpoint(t: Point, n: Int, b: Bool) -> Result<Int, NetErr> {
+fn fpipe__m_ooi(t: Option<Option<Int>>, n: Int, b: Bool) -> Result<Int, NetErr> {
     discard t;
     let x = (if b {
         hok_i_vneterr(n)
@@ -508,13 +620,13 @@ fn hok_i_vneterr(v: Int) -> Result<Int, NetErr> {
 
 fn main() {
     print("[dv_0]");
-    print(dv_0(3, true));
+    print(dv_0(4, false));
     print("[dv_1]");
-    print(dv_1(0, false));
+    print(dv_1(3, false));
     print("[dv_2]");
-    print(dv_2(1, true));
+    print(dv_2(5, true));
     print("[sc_3]");
-    print(sc_3(5, true));
+    print(sc_3(0, false));
 }
 
 fn mloop__m_i(init: Int, t: Int, lim: Int, flag: Bool) -> Int {
@@ -534,7 +646,21 @@ fn mloop__m_i(init: Int, t: Int, lim: Int, flag: Bool) -> Int {
     cur
 }
 
-fn mscope__m_vcolor(t: Color, n: Int) -> Int {
+fn mscope__m_ob(t: Option<Bool>, n: Int) -> Int {
+    let mut acc = 0;
+    {
+            let mut acc = 100;
+        }
+    if ((n > 2)) {
+            return n;
+        }
+    {
+        let y = acc;
+        y
+    }
+}
+
+fn mscope__m_rpoint(t: Point, n: Int) -> Int {
     let mut acc = 0;
     {
             let mut acc = 100;
@@ -566,7 +692,7 @@ fn nest_peel__m_i(oo: Option<Option<Int>>, dflt: Int) -> Int {
     }
 }
 
-fn nest_peel__m_rpoint(oo: Option<Option<Point>>, dflt: Point) -> Point {
+fn nest_peel__m_vcolor(oo: Option<Option<Color>>, dflt: Color) -> Color {
     match oo {
         Option::Some(inner) => {
             match inner {
@@ -596,29 +722,183 @@ fn oget__m_i(o: Option<Int>, dflt: Int) -> Int {
     }
 }
 
-fn owrap__m_i(t: Int, b: Bool) -> Option<Int> {
-    if b {
-        Option::Some(t)
+fn rcount__m_i(t: Int, n: Int) -> Int {
+    discard t;
+    if ((n <= 0)) {
+        1
     } else {
-        Option::None
+        (2 + rcount__m_i(t, (n - 1)))
+    }
+}
+
+fn rcount__m_oi(t: Option<Int>, n: Int) -> Int {
+    discard t;
+    if ((n <= 0)) {
+        1
+    } else {
+        (2 + rcount__m_oi(t, (n - 1)))
+    }
+}
+
+fn rcount__m_rflag(t: Flag, n: Int) -> Int {
+    discard t;
+    if ((n <= 0)) {
+        1
+    } else {
+        (2 + rcount__m_rflag(t, (n - 1)))
+    }
+}
+
+fn rcount__m_rpoint(t: Point, n: Int) -> Int {
+    discard t;
+    if ((n <= 0)) {
+        1
+    } else {
+        (2 + rcount__m_rpoint(t, (n - 1)))
+    }
+}
+
+fn rcount__m_vcolor(t: Color, n: Int) -> Int {
+    discard t;
+    if ((n <= 0)) {
+        1
+    } else {
+        (2 + rcount__m_vcolor(t, (n - 1)))
     }
 }
 
 fn sc_3(seed_n: Int, seed_b: Bool) -> Int {
     let mut acc = seed_n;
-    acc = (acc + tid__m_i(9));
-    let x74 = dup_opt__m_orpoint(Option::Some(Point(x: seed_n, y: 5)), true);
-    acc = (acc + (match x74 {
-        Option::Some(q75) => {
-            match q75 {
-                Option::Some(q76) => {
-                    match q76 {
-                        Option::Some(q77) => {
-                            q77.x
-                        },
-                        Option::None => {
-                            0
-                        },
+    discard match 2 {
+        0 => {
+            seed_n
+        },
+        1 => {
+            return seed_n;
+        },
+        _ => {
+            trace_i(102, 18)
+        },
+    };
+    if seed_b {
+            print("t")
+        } else if (false) {
+            if true {
+                        if false {
+                                        return 0;
+                                    } else {
+                                        return seed_n;
+                                        print("t")
+                                    }
+                        {
+                                        let x81 = Option::Some((0 - 1));
+                                        let mut x82: Bool = seed_b;
+                                        {
+                                            x82 = trace_b(201, false);
+                                            {
+                                                                    return seed_n;
+                                                                    x82 = false;
+                                                                    if seed_b {} else {
+                                                                                                let x83 = Color::Blue(false);
+                                                                                                return trace_i(102, (0 - 1));
+                                                                                                let mut x84: Point = Point(x: seed_n, y: seed_n);
+                                                                                                print("t")
+                                                                                            }
+                                                                    print("t")
+                                                                }
+                                            print("t")
+                                        }
+                                    }
+                        return 9;
+                    } else if ((5 > (0 - 1))) {
+                        {
+                                        discard seed_n;
+                                        {}
+                                    }
+                        if (false) {} else if seed_b {} else {
+                            return seed_n;
+                            return (0 - 1);
+                            let mut x85 = seed_b;
+                        }
+                    } else {
+                        {
+                                        {
+                                                            return trace_i(102, 2);
+                                                            if true {
+                                                                let x86: Flag = Flag(ok: seed_b, n: seed_n);
+                                                                if false {
+                                                                    if (true) {
+                                                                                                    discard Option::Some(seed_n);
+                                                                                                    discard Color::Green(0);
+                                                                                                    discard Option::Some(seed_n);
+                                                                                                } else if seed_b {
+                                                                                                    if false {
+                                                                                                        {}
+                                                                                                        return (0 - 1);
+                                                                                                        print("t")
+                                                                                                    } else if seed_b {
+                                                                                                        if false {
+                                                                                                                                                discard seed_n;
+                                                                                                                                                return trace_i(102, 1);
+                                                                                                                                            }
+                                                                                                        let x87: Option<Int> = Option::None;
+                                                                                                        print("t")
+                                                                                                    }
+                                                                                                } else {
+                                                                                                    discard trace_i(102, 11);
+                                                                                                    return 9;
+                                                                                                    let x88: Point = Point(x: 0, y: seed_n);
+                                                                                                    print("t")
+                                                                                                }
+                                                                    discard Color::Green((0 - 1));
+                                                                } else {}
+                                                            } else {
+                                                                {}
+                                                                {
+                                                                    return seed_n;
+                                                                }
+                                                            }
+                                                        }
+                                        {
+                                            return seed_n;
+                                            return seed_n;
+                                        }
+                                    }
+                        discard (0 - 1);
+                    }
+            {
+                        if (false) {
+                                        let x89: Point = Point(x: 2, y: seed_n);
+                                        {}
+                                        print("t")
+                                    } else {
+                                        discard 0;
+                                        {}
+                                    }
+                        return 4;
+                    }
+            {
+                if (false) {
+                    return seed_n;
+                    {
+                                        {
+                                                                return (0 - 6);
+                                                            }
+                                        return seed_n;
+                                    }
+                    let x90: Bool = true;
+                } else {}
+            }
+        }
+    let x91 = box_twice__m_b(false);
+    acc = (acc + (match x91 {
+        Option::Some(q92) => {
+            match q92 {
+                Option::Some(q93) => {
+                    if q93 {
+                        53
+                    } else {
+                        0
                     }
                 },
                 Option::None => {
@@ -627,13 +907,10 @@ fn sc_3(seed_n: Int, seed_b: Bool) -> Int {
             }
         },
         Option::None => {
-            30
+            56
         },
     }));
-    discard Option::Some(trace_i(102, (0 - 2)));
-    let x78 = nest_peel__m_rpoint(Option::Some(Option::Some(Point(x: seed_n, y: (0 - 3)))), Point(x: seed_n, y: seed_n));
-    acc = (acc + ((x78.x + x78.y)));
-    let rs79 = match fpipe__m_rpoint(Point(x: 2, y: 0), 9, seed_b) {
+    let rs94 = match fpipe__m_ooi(Option::Some(Option::Some(2)), seed_n, true) {
         Result::Ok(okv) => {
             okv
         },
@@ -648,13 +925,58 @@ fn sc_3(seed_n: Int, seed_b: Bool) -> Int {
             }
         },
     };
-    acc = (acc + rs79);
-    acc
+    acc = (acc + rs94);
+    discard if (((((0 - 1) > 0)) || false)) {
+        return mloop__m_i(rs94, (0 - 6), rs94, seed_b);
+    } else {
+        return rcount__m_vcolor(Color::Green(seed_n), rs94);
+    };
+    let x97 = nest_peel__m_vcolor(Option::Some(Option::Some(Color::Red)), Color::Green(rs94));
+    acc = (acc + (match x97 {
+        Color::Red => {
+            88
+        },
+        Color::Green(p98) => {
+            (89 + p98)
+        },
+        Color::Blue(p99) => {
+            if p99 {
+                90
+            } else {
+                2
+            }
+        },
+    }));
+    let x100 = choose_t__m_orpoint(Option::Some(Point(x: rs94, y: 2)), Option::Some(Point(x: rs94, y: rs94)), seed_b, (0 - 3));
+    acc = (acc + (match x100 {
+        Option::Some(q101) => {
+            q101.x
+        },
+        Option::None => {
+            108
+        },
+    }));
 }
 
 fn tid__m_i(t: Int) -> Int {
     let mut cur = t;
     cur = t;
+    cur
+}
+
+fn tloop__m_i(t: Int, steps: Int) -> Int {
+    let mut cur = t;
+    let mut i = 0;
+    while ((i < steps)) {
+        i = (i + 1);
+        if ((((i % 3)) == 0)) {
+                    continue;
+                }
+        if ((i > 8)) {
+                    break;
+                }
+        cur = t;
+    }
     cur
 }
 
