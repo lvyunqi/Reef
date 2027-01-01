@@ -78,19 +78,17 @@ fn discarded_symbolic_value_return_suggestion_only_when_return_type_matches() {
 
 #[test]
 fn option_some_diverging_payload_implicit_discard_matches_plain_checker() {
-    for (ret, plain_ret, frag, tail) in [
-        ("T", "Int", "if b { Option::Some({ return tv; }) }", "tv"),
-        ("T", "Int", "if b { Option::Some({ return n; }) }", "tv"),
-        ("T", "Int", "{ Option::Some({ return tv; }) }", "tv"),
-        ("T", "Int", "if b { (Option::Some({ loop {} })) }", "tv"),
+    for frag in [
+        "if b { Option::Some({ return tv; }) }",
+        "if b { Option::Some({ loop {} }) }",
+        "if b { (Option::Some({ return tv; })) }",
+        "{ Option::Some({ return tv; }) }",
+        "Option::Some({ return tv; });",
     ] {
-        let plain_frag = frag.replace("tv", "n");
-        let plain_tail = tail.replace("tv", "n");
-        let plain_src = format!(
-            "fn f(t: Int, n: Int, b: Bool, o: Option<Int>) -> {plain_ret} {{\n    {plain_frag}\n    {plain_tail}\n}}\nfn main() {{}}\n"
-        );
+        let plain_src =
+            format!("fn f(tv: Int, b: Bool) -> Int {{\n    {frag}\n    tv\n}}\nfn main() {{}}\n");
         let tmpl_src = format!(
-            "fn f<T: Copy>(t: T, n: Int, b: Bool, o: Option<Int>) -> {ret} {{\n    {frag}\n    {tail}\n}}\nfn main() {{}}\n"
+            "fn f<T: Copy>(tv: T, b: Bool) -> T {{\n    {frag}\n    tv\n}}\nfn main() {{}}\n"
         );
         let dp = err_m2(&plain_src);
         let dt = err_m2(&tmpl_src);
@@ -119,15 +117,58 @@ fn option_some_diverging_payload_implicit_discard_matches_plain_checker() {
 }
 
 #[test]
-fn option_some_diverging_payload_explicit_discard_or_let_still_accepted() {
+fn option_some_diverging_payload_non_discarded_positions_still_accepted() {
     let cases = [
-        "fn f<T: Copy>(tv: T, b: Bool) -> T { discard if b { Option::Some({ return tv; }) } else { tv };\n    tv }",
-        "fn f<T: Copy>(tv: T, b: Bool) -> T { let x = Option::Some({ return tv; });\n    discard x;\n    tv }",
-        "fn f<T: Copy>(tv: T, b: Bool) -> Option<T> { Option::Some({ return tv; }) }",
+        (
+            "fn f(tv: Int, b: Bool) -> Int { if b { discard Option::Some({ return tv; }); }\n    tv }",
+            "fn f<T: Copy>(tv: T, b: Bool) -> T { if b { discard Option::Some({ return tv; }); }\n    tv }",
+        ),
+        (
+            "fn f(tv: Int, b: Bool) -> Int { discard Option::Some({ loop {} });\n    tv }",
+            "fn f<T: Copy>(tv: T, b: Bool) -> T { discard Option::Some({ loop {} });\n    tv }",
+        ),
+        (
+            "fn f(tv: Int, b: Bool) -> Int { let x = Option::Some({ return tv; });\n    discard x;\n    tv }",
+            "fn f<T: Copy>(tv: T, b: Bool) -> T { let x = Option::Some({ return tv; });\n    discard x;\n    tv }",
+        ),
+        (
+            "fn f(tv: Int) -> Option<Int> { Option::Some({ return tv; }) }",
+            "fn f<T: Copy>(tv: T) -> Option<Int> { Option::Some({ return tv; }) }",
+        ),
     ];
-    for body in cases {
-        let src = format!("{body}\nfn main() {{}}\n");
-        check_m2(&src).unwrap_or_else(|d| panic!("legal template rejected: {src}: {d:?}"));
+    for (plain_src, tmpl_src) in cases {
+        let plain_src = format!("{plain_src}\nfn main() {{}}\n");
+        let tmpl_src = format!("{tmpl_src}\nfn main() {{}}\n");
+        check_m2(&plain_src)
+            .unwrap_or_else(|d| panic!("plain control unexpectedly rejected: {plain_src}: {d:?}"));
+        check_m2(&tmpl_src)
+            .unwrap_or_else(|d| panic!("legal template rejected: {tmpl_src}: {d:?}"));
+    }
+}
+
+#[test]
+fn option_some_diverging_payload_non_discarded_positions_still_accepted() {
+    let cases = [
+        (
+            "fn f(tv: Int, b: Bool) -> Int { if b { discard Option::Some({ return tv; }); }\n    tv }",
+            "fn f<T: Copy>(tv: T, b: Bool) -> T { if b { discard Option::Some({ return tv; }); }\n    tv }",
+        ),
+        (
+            "fn f(tv: Int, b: Bool) -> Int { let x = Option::Some({ return tv; });\n    discard x;\n    tv }",
+            "fn f<T: Copy>(tv: T, b: Bool) -> T { let x = Option::Some({ return tv; });\n    discard x;\n    tv }",
+        ),
+        (
+            "fn f(tv: Int, b: Bool) -> Option<Int> { Option::Some({ return tv; }) }",
+            "fn f<T: Copy>(tv: T, b: Bool) -> Option<T> { Option::Some({ return tv; }) }",
+        ),
+    ];
+    for (plain_src, tmpl_src) in cases {
+        let plain_src = format!("{plain_src}\nfn main() {{}}\n");
+        let tmpl_src = format!("{tmpl_src}\nfn main() {{}}\n");
+        check_m2(&plain_src)
+            .unwrap_or_else(|d| panic!("plain control unexpectedly rejected: {plain_src}: {d:?}"));
+        check_m2(&tmpl_src)
+            .unwrap_or_else(|d| panic!("legal template rejected: {tmpl_src}: {d:?}"));
     }
 }
 
