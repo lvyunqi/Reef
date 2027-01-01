@@ -29,6 +29,7 @@ pub(in crate::sema::check) use exprs::block_value_wanted;
 pub(in crate::sema::check) use exprs::branch_tail_check;
 pub(in crate::sema::check) use exprs::check_construct_field_shape;
 pub(in crate::sema::check) use exprs::check_field_projection_shape;
+pub(in crate::sema::check) use exprs::check_print_value_type;
 
 // Test-only counters for the name-resolution walk: how many scope entries a
 // body actually examines while resolving names, counted inside the lookup
@@ -492,19 +493,8 @@ impl Checker<'_> {
             if self.edition == Edition::M2 && is_result_type(value.ty) {
                 return Err(result_discarded(&arg.location, value.ty.name()));
             }
-            match value.ty {
-                HType::Int | HType::Bool => checked.push(hir::PrintArg::Expr(value)),
-                HType::Unit => {
-                    return Err(unit_where_value_parenthesised(
-                        value.location,
-                        Context::Value,
-                        arg,
-                    ));
-                }
-                HType::Record(_) | HType::Variant(_) => {
-                    return Err(print_argument_type(value.location, value.ty));
-                }
-            }
+            check_print_value_type(value.location, value.ty, arg)?;
+            checked.push(hir::PrintArg::Expr(value));
         }
         Ok(checked)
     }

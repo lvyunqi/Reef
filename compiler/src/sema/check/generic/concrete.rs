@@ -6,9 +6,7 @@
 //! Multi-branch expressions (`if`/`match`) are left to the ordinary checker
 //! on expanded instances to avoid join-order false positives.
 
-use super::super::diagnostic::{
-    is_parenthesised, print_argument_type, type_mismatch, unit_where_value_parenthesised,
-};
+use super::super::diagnostic::{is_parenthesised, type_mismatch, unit_where_value_parenthesised};
 use super::super::name_diagnostic::{
     variable_called_as_function, variable_called_as_function_symbolic,
 };
@@ -88,17 +86,7 @@ impl<'a> Specializer<'a> {
         arg: &Expr,
         ht: HType,
     ) -> Result<(), Diagnostic> {
-        if ht == HType::Unit {
-            return Err(unit_where_value_parenthesised(
-                arg.location,
-                Context::Value,
-                arg,
-            ));
-        }
-        if !is_result_type(ht) && !matches!(ht, HType::Int | HType::Bool) {
-            return Err(print_argument_type(arg.location, ht));
-        }
-        Ok(())
+        super::super::checker::check_print_value_type(arg.location, ht, arg)
     }
 
     /// Checks a field projection `base.name` in a non-bridged position.
