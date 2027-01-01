@@ -10,8 +10,8 @@ use crate::lexer::lex_with_edition;
 use crate::parser::parse_with_edition;
 
 fn check_m2(source: &str) -> Result<(), Diagnostic> {
-    let tokens = lex_with_edition(source, Edition::M2).map_err(|d| d)?;
-    let program = parse_with_edition(&tokens, Edition::M2).map_err(|d| d)?;
+    let tokens = lex_with_edition(source, Edition::M2)?;
+    let program = parse_with_edition(&tokens, Edition::M2)?;
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
@@ -200,10 +200,6 @@ impl Sweep {
         } else {
             format!("P_MIXED({})", p_codes.join(","))
         };
-        let def_label = match &def_r {
-            Ok(()) => "DEF_OK".to_string(),
-            Err(d) => format!("DEF_FAIL({})", d.code),
-        };
 
         let skip_noise = matches!(p_first.as_deref(), Some("E1137" | "E1138" | "E1139"));
         if def_ok && p_all_same && p_ok == 0 && !skip_noise {
@@ -213,20 +209,20 @@ impl Sweep {
             let sample = format!("rt={rt} body={body}");
             self.push(&bkey, sample);
         } else if !def_ok && p_all_same && p_ok == 0 {
-            if let Err(d) = &def_r {
-                if d.code != p_first.clone().unwrap_or_default() {
-                    let bkey = format!(
-                        "C_BOTH_FAIL_DIFF_CODE tag={tag} def={} plain={} inst={}",
-                        d.code,
-                        p_first.clone().unwrap_or_default(),
-                        inst_res
-                    );
-                    let sample = format!(
-                        "rt={rt} body={body}\n  def_msg={} help={}",
-                        d.message, d.help
-                    );
-                    self.push(&bkey, sample);
-                }
+            if let Err(d) = &def_r
+                && d.code != p_first.clone().unwrap_or_default()
+            {
+                let bkey = format!(
+                    "C_BOTH_FAIL_DIFF_CODE tag={tag} def={} plain={} inst={}",
+                    d.code,
+                    p_first.clone().unwrap_or_default(),
+                    inst_res
+                );
+                let sample = format!(
+                    "rt={rt} body={body}\n  def_msg={} help={}",
+                    d.message, d.help
+                );
+                self.push(&bkey, sample);
             }
         } else if !def_ok {
             let def_code = def_r.as_ref().err().map(|d| d.code).unwrap_or("OK");
