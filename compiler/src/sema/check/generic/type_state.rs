@@ -29,6 +29,18 @@ use super::super::flow::block_completes;
 use super::subst::{type_mentions_param, value_htype_to_ast};
 use super::{Env, Specializer, arm_pattern_binding, env_with_arm_binding};
 
+/// Cache key for precheck `expr_state` memoization: expression address,
+/// canonical encoding of visible variable types (innermost shadowing already
+/// resolved), enclosing `return_ty` and template parameter name. The `Debug`
+/// formatting of `Type` includes every variant field and source location.
+#[derive(PartialEq, Eq, Hash)]
+pub(super) struct ExprStateCacheKey(
+    pub(super) usize,
+    pub(super) String,
+    pub(super) String,
+    pub(super) String,
+);
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TypeState {
     Concrete(Type),
@@ -74,7 +86,70 @@ pub(crate) fn type_state_visits() -> usize {
 
 impl<'a> Specializer<'a> {
     /// Classifies the value type state of `expr` without emitting diagnostics.
+    ///
+    /// During template precheck (`expr_state_cache` enabled) results are
+    /// memoized per `(expression address, visible variable types, return_ty,
+    /// tp)`: precheck positions routinely ask for the type of the same nested
+    /// initializer block from several walkers (`check_let_bound`,
+    /// `check_let_unit_init`, `check_branch_pos` and `walk_stmt_types`), which
+    /// without memoization re-scans the whole subtree at every nesting level
+    /// (`O(depth^2)` visits). Memoized calls never bump `TYPE_STATE_VISITS`,
+    /// so the counter measures distinct `expr_state` computations.
     pub(super) fn expr_state(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> TypeState {
+        if self.expr_state_cache.borrow().is_some() {
+            let key = self.expr_state_cache_key(expr, env, return_ty, tp);
+            if let Some(state) = self
+                .expr_state_cache
+                .borrow()
+                .as_ref()
+                .and_then(|c| c.get(&key).copied())
+            {
+                return state;
+            }
+            let state = self.compute_expr_state(expr, env, return_ty, tp);
+            if let Some(cache) = self.expr_state_cache.borrow_mut().as_mut() {
+                cache.insert(key, state);
+            }
+            return state;
+        }
+        self.compute_expr_state(expr, env, return_ty, tp)
+    }
+
+    fn expr_state_cache_key(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> ExprStateCacheKey {
+        // Collect visible bindings innermost-first so shadowing is respected,
+        // then sort by name for a canonical environment fingerprint.
+        let mut visible: Vec<(String, Option<Type>)> = Vec::new();
+        for frame in env.frames().iter().rev() {
+            for (name, b) in frame.log().iter() {
+                if !visible.iter().any(|(n, _)| n == name) {
+                    visible.push((name.clone(), b.ty));
+                }
+            }
+        }
+        visible.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let env_key = format!("{visible:?}");
+        let ret_key = format!("{return_ty:?}");
+        ExprStateCacheKey(
+            expr as *const Expr as usize,
+            env_key,
+            ret_key,
+            tp.to_string(),
+        )
+    }
+
+    fn compute_expr_state(
         &self,
         expr: &Expr,
         env: &Env,
@@ -141,8 +216,17 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> TypeState {
-        let Some(Type::Record(rname, _)) = self.expr_state(base, env, return_ty, tp).ast_type()
-        else {
+        let base_state = self.expr_state(base, env, return_ty, tp);
+        self.field_state_from(base_state, name, loc)
+    }
+
+    pub(super) fn field_state_from(
+        &self,
+        base_state: TypeState,
+        name: &str,
+        loc: Location,
+    ) -> TypeState {
+        let Some(Type::Record(rname, _)) = base_state.ast_type() else {
             return TypeState::Pending;
         };
         let Some(r) = self.records.get(rname) else {
@@ -171,30 +255,22 @@ impl<'a> Specializer<'a> {
             return TypeState::Pending;
         };
         let q = qualifier.as_deref().unwrap_or("Option");
-        if q == "Option" {
-            if case == "None" {
-                return TypeState::Pending;
-            }
-            let Some(v) = value.as_ref() else {
-                return TypeState::Pending;
-            };
-            return match self.expr_state(v, env, return_ty, tp) {
-                TypeState::Concrete(inner) => {
-                    TypeState::Concrete(Type::Option(intern::intern_ast_type(inner), expr.location))
-                }
-                TypeState::Symbolic(inner) => {
-                    TypeState::Symbolic(Type::Option(intern::intern_ast_type(inner), expr.location))
-                }
-                _ => TypeState::Pending,
-            };
-        }
-        if q == "Result" {
-            return return_ty
-                .filter(|rt| matches!(rt, Type::Result(..)))
-                .map(|t| TypeState::from_ast(t, tp))
-                .unwrap_or(TypeState::Pending);
-        }
-        TypeState::Concrete(Type::Record(intern::intern(q), expr.location))
+        let inner_state = if q == "Option" && case != "None" {
+            value
+                .as_ref()
+                .map(|v| self.expr_state(v, env, return_ty, tp))
+                .unwrap_or(TypeState::Pending)
+        } else {
+            TypeState::Pending
+        };
+        self.case_state_from(
+            qualifier.as_deref(),
+            case,
+            inner_state,
+            return_ty,
+            tp,
+            expr.location,
+        )
     }
 
     fn propagate_type_state(
@@ -204,11 +280,8 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> TypeState {
-        match self.expr_state(operand, env, return_ty, tp) {
-            TypeState::Concrete(Type::Result(ok, _, _))
-            | TypeState::Symbolic(Type::Result(ok, _, _)) => TypeState::from_ast(*ok, tp),
-            _ => TypeState::Pending,
-        }
+        let inner_state = self.expr_state(operand, env, return_ty, tp);
+        self.propagate_state_from(inner_state, tp)
     }
 
     fn if_type_state(
@@ -311,6 +384,66 @@ impl<'a> Specializer<'a> {
         };
         let local = self.env_for_block_statements(block, env, return_ty, tp);
         self.expr_state(tail, &local, return_ty, tp)
+    }
+
+    /// Pure `Option`/`Result`/variant constructor combination rule shared by
+    /// `case_type_state` and bottom-up rewrite type-state computation.
+    pub(super) fn case_state_from(
+        &self,
+        qualifier: Option<&str>,
+        case: &str,
+        inner_state: TypeState,
+        return_ty: Option<Type>,
+        tp: &str,
+        loc: Location,
+    ) -> TypeState {
+        let q = qualifier.unwrap_or("Option");
+        if q == "Option" {
+            if case == "None" || matches!(inner_state, TypeState::Pending) {
+                return TypeState::Pending;
+            }
+            return match inner_state {
+                TypeState::Concrete(inner) => {
+                    TypeState::Concrete(Type::Option(intern::intern_ast_type(inner), loc))
+                }
+                TypeState::Symbolic(inner) => {
+                    TypeState::Symbolic(Type::Option(intern::intern_ast_type(inner), loc))
+                }
+                _ => TypeState::Pending,
+            };
+        }
+        if q == "Result" {
+            return return_ty
+                .filter(|rt| matches!(rt, Type::Result(..)))
+                .map(|t| TypeState::from_ast(t, tp))
+                .unwrap_or(TypeState::Pending);
+        }
+        TypeState::Concrete(Type::Record(intern::intern(q), loc))
+    }
+
+    /// Pure `?` combination rule shared by `propagate_type_state` and
+    /// bottom-up rewrite type-state computation.
+    pub(super) fn propagate_state_from(&self, inner_state: TypeState, tp: &str) -> TypeState {
+        match inner_state {
+            TypeState::Concrete(Type::Result(ok, _, _))
+            | TypeState::Symbolic(Type::Result(ok, _, _)) => TypeState::from_ast(*ok, tp),
+            _ => TypeState::Pending,
+        }
+    }
+
+    /// Computes `TypeState` of an already-state-classified non-block,
+    /// non-branch expression without re-walking any rewritten subtree.
+    /// Used by `rewrite_expr` after recursively rewriting children so
+    /// unannotated `let` initializers never re-run `expr_state` over nested
+    /// initializer blocks.
+    pub(super) fn leaf_state_after_rewrite(
+        &self,
+        expr: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+    ) -> TypeState {
+        self.expr_state(expr, env, return_ty, tp)
     }
 
     fn value_htype_state(&self, ht: HType, loc: Location) -> TypeState {

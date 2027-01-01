@@ -125,6 +125,8 @@ struct Specializer<'a> {
     expr_outer_loc: std::cell::Cell<Option<Location>>,
     cached_plain_bridge: std::cell::RefCell<Option<CachedPlainBridge<'a>>>,
     expected_option_inner: std::cell::Cell<Option<OptInnerCtx>>,
+    expr_state_cache:
+        std::cell::RefCell<Option<HashMap<type_state::ExprStateCacheKey, type_state::TypeState>>>,
 }
 
 struct CachedPlainBridge<'a> {
@@ -407,6 +409,7 @@ impl<'a> Specializer<'a> {
             expr_outer_loc: std::cell::Cell::new(None),
             cached_plain_bridge: std::cell::RefCell::new(None),
             expected_option_inner: std::cell::Cell::new(None),
+            expr_state_cache: std::cell::RefCell::new(None),
         }
     }
 
@@ -447,6 +450,16 @@ impl<'a> Specializer<'a> {
     }
 
     fn check_templates(&self) -> Result<(), Diagnostic> {
+        // Enable memoized `expr_state` for definition-site precheck: instances
+        // and deferred sentinels are unchanged throughout precheck, so
+        // `expr_state` is pure for a given `(expr, env types, return_ty, tp)`.
+        *self.expr_state_cache.borrow_mut() = Some(HashMap::new());
+        let result = self.check_templates_inner();
+        *self.expr_state_cache.borrow_mut() = None;
+        result
+    }
+
+    fn check_templates_inner(&self) -> Result<(), Diagnostic> {
         let mut indices: Vec<usize> = self.templates.values().copied().collect();
         indices.sort_unstable();
         for idx in indices {
@@ -599,10 +612,10 @@ impl<'a> Specializer<'a> {
                     };
                     env.insert_last(name.clone(), BindingInfo::typed(t, false));
                 }
-                Stmt::Block(b) => {
-                    let inner = env.pushed();
-                    self.walk_stmt_types(&b.statements, &inner, return_ty, tp);
-                }
+                // Bare statement blocks push their own scope when evaluated;
+                // walking their bindings into a throwaway `env.pushed()` frame
+                // never reached any caller and re-scanned inner `let` inits.
+                Stmt::Block(_) => {}
                 _ => {}
             }
         }
