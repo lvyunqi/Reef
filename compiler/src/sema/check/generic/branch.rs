@@ -11,9 +11,7 @@
 use super::super::checker::{
     forwarding_tail_context, result_mode_for_context, untyped_forward_context,
 };
-use super::super::diagnostic::{
-    block_unit_value, branch_unit_value, missing_if_value, type_mismatch,
-};
+use super::super::diagnostic::{block_unit_value, branch_unit_value, missing_if_value};
 use super::super::flow::block_completes;
 use super::super::operand_context::required_type;
 use super::super::sum_diagnostic::{invalid_match_target, match_branch_type_mismatch};
@@ -285,18 +283,7 @@ impl<'a> Specializer<'a> {
             // Diverging block: its value type never participates in a join.
             return Ok(None);
         }
-        let wanted = match spec.ctx {
-            Context::SymbolicParam(_) => None,
-            Context::Return(ty)
-            | Context::Expected(ty)
-            | Context::ExpectedInit(ty)
-            | Context::Tail(ty)
-                if ty != HType::Unit =>
-            {
-                Some(ty)
-            }
-            _ => None,
-        };
+        let wanted = super::super::checker::block_value_wanted(spec.ctx);
         let local = self.branch_local_env(body, site)?;
         let tail_env = local;
         let Some(tail) = &body.tail else {
@@ -312,13 +299,8 @@ impl<'a> Specializer<'a> {
         };
         self.check_branch_tail_not_symbolic(tail, tail_expected, &tail_env, spec.ctx, &site)?;
         let ht = self.walk_tail(tail, tail_spec, tail_expected, tail_site)?;
-        if ht == Some(HType::Unit) {
-            return Err(block_unit_value(tail.location, tail_expected));
-        }
-        if let (Some(exp), Some(th)) = (tail_expected, ht)
-            && th != exp
-        {
-            return Err(type_mismatch(tail.location, exp, th));
+        if let Some(th) = ht {
+            super::super::checker::block_tail_mismatch(tail.location, tail_expected, th)?;
         }
         let Some(result_ht) = ht else {
             // Tail type is symbolic (`T` or a type containing `T`), never
