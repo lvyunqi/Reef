@@ -21,23 +21,18 @@ impl Checker<'_> {
         // REQ-024: a name followed by `(` denotes a function, so a
         // declared function wins over a visible variable of that name.
         let Some(&index) = self.names.get(name) else {
-            if let Some(record) = self.records.get(name) {
-                if args.is_empty() {
-                    return Err(missing_fields(close_loc, record, record.fields));
-                }
-                return Err(positional_record(&args[0].location, record));
-            }
-            if let Some(variant) = self.records.variant(name) {
-                return Err(variant_as_value(callee_loc, variant));
-            }
-            return Err(if let Some(binding) = self.lookup(name) {
-                match binding.known_type() {
-                    Some(ty) => variable_called_as_function(callee_loc, name, ty, self.context),
-                    None => variable_called_as_function_symbolic(callee_loc, name, self.context),
-                }
-            } else {
-                unknown_callee(callee_loc, name, self.context)
-            });
+            return Err(non_function_callee_error(
+                self.records,
+                NonFunctionCalleeSite {
+                    name,
+                    callee_loc,
+                    close_loc,
+                    arg_count: args.len(),
+                    first_arg_loc: args.first().map(|a| a.location),
+                },
+                self.context,
+                self.lookup(name).map(|b| b.known_type()),
+            ));
         };
         let declared = &self.program.functions[index];
         let params: Vec<HType> = declared
@@ -45,18 +40,16 @@ impl Checker<'_> {
             .iter()
             .map(|p| ast_type(p.ty, self.records))
             .collect();
-        if params.len() != args.len() {
-            let callee_return = function_return_type(declared, self.records);
-            return Err(wrong_argument_count(WrongArgumentCall {
-                location: callee_loc,
-                name,
-                expected: params.len(),
-                found: args.len(),
-                context: self.context,
-                callee_return,
-                parenthesised: self.parenthesised,
-                edition: self.edition,
-            }));
+        if let Some(d) = check_plain_call_arity(
+            declared,
+            args.len(),
+            callee_loc,
+            self.context,
+            self.parenthesised,
+            self.edition,
+            self.records,
+        ) {
+            return Err(d);
         }
         let callee_return = function_return_type(declared, self.records);
         let mut checked = Vec::with_capacity(args.len());
@@ -871,4 +864,80 @@ pub(in crate::sema::check) fn check_print_value_type(
         return Err(print_argument_type(location, ty));
     }
     Ok(())
+}
+
+/// Call-site facts for a non-function callee error (`E1115`/`E1120`/`E1018`/
+/// `E1007`/`E1002`).
+pub(in crate::sema::check) struct NonFunctionCalleeSite<'a> {
+    pub(in crate::sema::check) name: &'a str,
+    pub(in crate::sema::check) callee_loc: &'a Location,
+    pub(in crate::sema::check) close_loc: &'a Location,
+    pub(in crate::sema::check) arg_count: usize,
+    pub(in crate::sema::check) first_arg_loc: Option<Location>,
+}
+
+/// Shared non-function callee error rule (`Checker::check_call` when `name`
+/// is not a declared function, and template precheck
+/// `check_plain_call_concrete`): a record name reports `E1115`
+/// (`missing_fields` at `close_loc`) when called with no arguments and
+/// `E1120` (`positional_record` at the first argument) otherwise; a variant
+/// name reports `E1018` (`variant_as_value`); a visible local binding
+/// (`local` is `Some(...)`) reports `E1007` via `variable_called_as_function`
+/// when `local_type` is `Some(ty)` and via
+/// `variable_called_as_function_symbolic` otherwise; anything else reports
+/// `E1002` via `unknown_callee`. Callers still resolve declared functions and
+/// generic templates before calling this helper.
+pub(in crate::sema::check) fn non_function_callee_error(
+    records: &RecordTable,
+    site: NonFunctionCalleeSite<'_>,
+    ctx: Context,
+    local: Option<Option<HType>>,
+) -> Diagnostic {
+    if let Some(record) = records.get(site.name) {
+        if site.arg_count == 0 {
+            return missing_fields(site.close_loc, record, record.fields);
+        }
+        let loc = site.first_arg_loc.unwrap_or(*site.callee_loc);
+        return positional_record(&loc, record);
+    }
+    if let Some(variant) = records.variant(site.name) {
+        return variant_as_value(site.callee_loc, variant);
+    }
+    if let Some(local_type) = local {
+        return match local_type {
+            Some(ty) => variable_called_as_function(site.callee_loc, site.name, ty, ctx),
+            None => variable_called_as_function_symbolic(site.callee_loc, site.name, ctx),
+        };
+    }
+    unknown_callee(site.callee_loc, site.name, ctx)
+}
+
+/// Shared non-template function arity rule (`E1103` via
+/// `wrong_argument_count`), used verbatim by `Checker::check_call` and
+/// template precheck `check_call_bound` for non-generic callees. Callers
+/// pass `edition` explicitly so M1 and M2 behaviour never change, and skip
+/// generic templates (whose return types may be symbolic and go through
+/// symbolic-return arity help in template precheck).
+pub(in crate::sema::check) fn check_plain_call_arity(
+    declared: &ast::Function,
+    arg_count: usize,
+    callee_loc: &Location,
+    ctx: Context,
+    parenthesised: bool,
+    edition: Edition,
+    records: &RecordTable,
+) -> Option<Diagnostic> {
+    if declared.params.len() == arg_count {
+        return None;
+    }
+    Some(wrong_argument_count(WrongArgumentCall {
+        location: callee_loc,
+        name: &declared.name,
+        expected: declared.params.len(),
+        found: arg_count,
+        context: ctx,
+        callee_return: function_return_type(declared, records),
+        parenthesised,
+        edition,
+    }))
 }

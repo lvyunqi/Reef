@@ -11,7 +11,7 @@ use super::super::name_diagnostic::{
     variable_called_as_function, variable_called_as_function_symbolic,
 };
 use super::super::operator_diagnostic::bad_unary_operand;
-use super::super::record_diagnostic::{missing_fields, positional_record, unknown_field};
+use super::super::record_diagnostic::unknown_field;
 use super::bound::{bound_body_op, bound_concrete_mismatch};
 use super::check_binary_operand_types;
 use super::*;
@@ -302,30 +302,36 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        if self.templates.contains_key(name.as_str()) {
+        let ExprKind::Call { close_loc, .. } = &expr.kind else {
+            return Ok(());
+        };
+        if self.templates.contains_key(name.as_str()) || self.functions.contains_key(name.as_str())
+        {
             return Ok(());
         }
-        if let Some(record) = self.records.get(name) {
-            let ExprKind::Call { close_loc, .. } = &expr.kind else {
-                unreachable!()
-            };
-            if args.is_empty() {
-                return Err(missing_fields(close_loc, record, record.fields));
-            }
-            return Err(positional_record(&args[0].location, record));
-        }
-        if let Some(variant) = self.records.variant(name) {
-            return Err(super::super::sum_diagnostic::variant_as_value(
-                callee_loc, variant,
-            ));
-        }
-        if self.functions.contains_key(name.as_str()) {
-            return Ok(());
-        }
-        if Self::env_has(env, name) {
-            return Err(self.local_callee_error(name, callee_loc, env, tp, ctx));
-        }
-        Err(unknown_callee(callee_loc, name, ctx))
+        let local = if Self::env_has(env, name) {
+            let concrete_ht = Self::env_get(env, name)
+                .filter(|t| !type_mentions_param(*t, tp))
+                .and_then(|t| {
+                    resolve_type_pos(t, self.records, self.functions, Edition::M2, false).ok()
+                })
+                .filter(|ht| *ht != HType::Unit);
+            Some(concrete_ht)
+        } else {
+            None
+        };
+        Err(super::super::checker::non_function_callee_error(
+            self.records,
+            super::super::checker::NonFunctionCalleeSite {
+                name,
+                callee_loc,
+                close_loc,
+                arg_count: args.len(),
+                first_arg_loc: args.first().map(|a| a.location),
+            },
+            ctx,
+            local,
+        ))
     }
 
     fn local_callee_error(

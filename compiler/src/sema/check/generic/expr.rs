@@ -9,7 +9,6 @@
 use super::super::checker::result_mode_for_context as result_mode_for_ctx;
 use super::super::diagnostic::is_parenthesised;
 use super::super::diagnostic::string_outside_print;
-use super::super::name_diagnostic::function_return_type;
 use super::super::record_diagnostic::missing_fields;
 use super::bound::{bound_body_op, bound_concrete_mismatch};
 use super::branch::PosSpec;
@@ -670,17 +669,16 @@ impl<'a> Specializer<'a> {
         let declared = &self.program.functions[idx];
         if is_template {
             self.check_template_arity(declared, args.len(), (*callee_loc, ctx, parenthesised))?;
-        } else if declared.params.len() != args.len() {
-            return Err(wrong_argument_count(WrongArgumentCall {
-                location: callee_loc,
-                name,
-                expected: declared.params.len(),
-                found: args.len(),
-                context: ctx,
-                callee_return: function_return_type(declared, self.records),
-                parenthesised,
-                edition: Edition::M2,
-            }));
+        } else if let Some(d) = super::super::checker::check_plain_call_arity(
+            declared,
+            args.len(),
+            callee_loc,
+            ctx,
+            parenthesised,
+            Edition::M2,
+            self.records,
+        ) {
+            return Err(d);
         }
         let callee_tp = declared
             .type_param
