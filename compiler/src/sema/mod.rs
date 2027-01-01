@@ -68,6 +68,9 @@ mod tests_binary_sibling_parity;
 #[path = "tests/invalid_precheck_sweep.rs"]
 mod tests_invalid_precheck_sweep;
 #[cfg(test)]
+#[path = "tests/soundness_algebra_pool.rs"]
+mod tests_soundness_algebra_pool;
+#[cfg(test)]
 #[path = "tests/unary_print_matrix.rs"]
 mod tests_unary_print_matrix;
 
