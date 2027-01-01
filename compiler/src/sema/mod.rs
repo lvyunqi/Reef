@@ -147,3 +147,7 @@ mod tests_shadow_rule_parity;
 #[cfg(test)]
 #[path = "tests/case_shape_shared_parity.rs"]
 mod tests_case_shape_shared_parity;
+
+#[cfg(test)]
+#[path = "tests/sweep_probe_tmp.rs"]
+mod tests_sweep_probe_tmp;
