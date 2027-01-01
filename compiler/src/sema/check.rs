@@ -373,7 +373,7 @@ fn is_result_type(ty: HType) -> bool {
 
 /// Applies the `Result` consumption rule for an expression of type `ty`
 /// produced in `rmode` whose outermost start location is `outer_loc`.
-fn check_result_exit(
+pub(in crate::sema::check) fn check_result_exit(
     edition: Edition,
     ty: HType,
     rmode: ResultUse,

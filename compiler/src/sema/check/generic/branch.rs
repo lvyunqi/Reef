@@ -16,7 +16,6 @@ use super::super::diagnostic::{
 };
 use super::super::flow::block_completes;
 use super::super::operand_context::required_type;
-use super::super::result_diagnostic::{result_discarded, result_stored};
 use super::super::sum_diagnostic::{invalid_match_target, match_branch_type_mismatch};
 use super::bound::{bound_body_op, bound_concrete_mismatch, check_types_agree_on_param};
 use super::subst::value_htype_to_ast;
@@ -130,14 +129,7 @@ pub(super) fn check_value_exit(
     ht: HType,
     loc: Location,
 ) -> Result<(), Diagnostic> {
-    if !is_result_type(ht) {
-        return Ok(());
-    }
-    match rmode {
-        ResultUse::Store => Err(result_stored(&loc, ht.name())),
-        ResultUse::Discard => Err(result_discarded(&loc, ht.name())),
-        ResultUse::Forward | ResultUse::Consume => Ok(()),
-    }
+    super::check_result_exit(Edition::M2, ht, rmode, loc)
 }
 
 #[derive(Clone, Copy)]

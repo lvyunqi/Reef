@@ -8,28 +8,9 @@
 //! expressions follow the ordinary `Store`/`Forward`/`Discard`/`Consume`
 //! exit rule (`check_result_exit`).
 
-use super::super::result_diagnostic::{
-    result_constructor_unresolved, result_discarded, result_stored,
-};
+use super::super::result_diagnostic::{result_constructor_unresolved, result_discarded};
 use super::super::sum_diagnostic::unknown_case;
 use super::*;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum ExitMode {
-    Store,
-    Forward,
-    Consume,
-    Discard,
-}
-
-fn exit_mode_for_rmode(rmode: ResultUse) -> ExitMode {
-    match rmode {
-        ResultUse::Forward => ExitMode::Forward,
-        ResultUse::Consume => ExitMode::Consume,
-        ResultUse::Discard => ExitMode::Discard,
-        ResultUse::Store => ExitMode::Store,
-    }
-}
 
 impl<'a> Specializer<'a> {
     /// Checks a `Result::Case` constructor header in a template: unknown case
@@ -140,11 +121,7 @@ impl<'a> Specializer<'a> {
             return Ok(());
         }
         let exit_loc = self.expr_outer_loc.get().unwrap_or(expr.location);
-        match exit_mode_for_rmode(self.expr_rmode.get()) {
-            ExitMode::Store => Err(result_stored(&exit_loc, ht.name())),
-            ExitMode::Discard => Err(result_discarded(&exit_loc, ht.name())),
-            ExitMode::Forward | ExitMode::Consume => Ok(()),
-        }
+        super::check_result_exit(Edition::M2, ht, self.expr_rmode.get(), exit_loc)
     }
 
     /// Checks a `return`/function-tail operand against a `Result` expected
