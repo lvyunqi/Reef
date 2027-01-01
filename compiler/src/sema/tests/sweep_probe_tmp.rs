@@ -180,14 +180,7 @@ impl Sweep {
             } else {
                 format!("discard gen({call_t}, {call_o}, true, 1, Point(x: 1, y: 2));")
             };
-            let main_body = if body.contains("parse_res(b)") || body.contains("Result") {
-                // keep main return non-Result; only inner template returns Result
-                call.clone()
-            } else {
-                call.clone()
-            };
-            let isrc = format!("{PRE}{def_sig} {{ {body} }}\nfn main() {{ {main_body} }}\n");
-            let _ = label;
+            let isrc = format!("{PRE}{def_sig} {{ {body} }}\nfn main() {{ {call} }}\n");
             let rr = self.plain_cached(&isrc, &isrc);
             match &rr {
                 Ok(()) => {
