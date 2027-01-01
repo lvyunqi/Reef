@@ -109,6 +109,7 @@ impl<'a> PlainBridge<'a> {
         let checker = Checker {
             program: ctx.program,
             names: ctx.names,
+            templates: super::super::no_template_symbols(),
             records: ctx.records,
             function_body: &ctx.function.body,
             function_name: &ctx.function.name,

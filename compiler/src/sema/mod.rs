@@ -147,3 +147,6 @@ mod tests_shadow_rule_parity;
 #[cfg(test)]
 #[path = "tests/case_shape_shared_parity.rs"]
 mod tests_case_shape_shared_parity;
+#[cfg(test)]
+#[path = "tests/template_name_checker_parity.rs"]
+mod tests_template_name_checker_parity;

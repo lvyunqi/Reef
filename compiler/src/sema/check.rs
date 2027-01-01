@@ -41,8 +41,9 @@ use diagnostic::{
 
 mod name_diagnostic;
 use name_diagnostic::{
-    WrongArgumentCall, function_as_assignment_target, function_return_type, function_used_as_value,
-    undefined_assignment_target, undefined_variable, unknown_callee, variable_called_as_function,
+    WrongArgumentCall, function_as_assignment_target, function_return_type,
+    function_used_as_symbolic_return, function_used_as_value, undefined_assignment_target,
+    undefined_variable, unknown_callee, variable_called_as_function,
     variable_called_as_function_symbolic, wrong_argument_count,
 };
 
@@ -112,8 +113,60 @@ pub fn check_with_edition(
 ) -> Result<hir::Program, Diagnostic> {
     if edition == Edition::M2 && program.functions.iter().any(|f| f.type_param.is_some()) {
         let expanded = generic::expand_and_precheck(program, edition)?;
-        return check_with_edition(&expanded, edition);
+        let templates = collect_template_symbols(program, &expanded, edition);
+        return check_expanded(&expanded, edition, &templates);
     }
+    check_expanded(program, edition, no_template_symbols())
+}
+
+/// Captures source-level generic template signatures so ordinary body checks
+/// after monomorphization can still report `E1008`/`E1120` (instead of
+/// `E1001`/`E1002` on a vanished template name) in the right source position
+/// and with the real expression context.
+fn collect_template_symbols(
+    source: &ast::Program,
+    expanded: &ast::Program,
+    edition: Edition,
+) -> HashMap<String, TemplateSymbol> {
+    let mut expanded_names: HashMap<String, usize> = HashMap::new();
+    for (index, function) in expanded.functions.iter().enumerate() {
+        expanded_names.insert(function.name.clone(), index);
+    }
+    let Ok(records) = build_records(expanded, &expanded_names, edition) else {
+        return HashMap::new();
+    };
+    let mut symbols = HashMap::new();
+    for function in &source.functions {
+        if function.type_param.is_none() {
+            continue;
+        }
+        let (returns_symbolic, param_samples) =
+            generic::describe_template_for_checker(function, &records);
+        let return_type = match function.return_type {
+            None => Some(HType::Unit),
+            Some(_) if returns_symbolic => None,
+            Some(rt) => match resolve_type_pos(rt, &records, &expanded_names, edition, true) {
+                Ok(ht) => Some(ht),
+                Err(_) => continue,
+            },
+        };
+        symbols.insert(
+            function.name.clone(),
+            TemplateSymbol {
+                returns_symbolic,
+                return_type,
+                param_samples,
+            },
+        );
+    }
+    symbols
+}
+
+fn check_expanded(
+    program: &ast::Program,
+    edition: Edition,
+    templates: &HashMap<String, TemplateSymbol>,
+) -> Result<hir::Program, Diagnostic> {
     let mut names: HashMap<String, usize> = HashMap::new();
     for (index, function) in program.functions.iter().enumerate() {
         if function.name == "print" {
@@ -166,7 +219,7 @@ pub fn check_with_edition(
     let mut functions = Vec::with_capacity(program.functions.len());
     for function in program.functions.iter() {
         functions.push(check_function(
-            program, &names, &records, function, edition,
+            program, &names, &records, templates, function, edition,
         )?);
     }
     Ok(hir::Program { functions })
@@ -358,9 +411,29 @@ pub(super) enum ResultUse {
 }
 
 /// A checker for one function body.
+/// Source-level facts about one generic template for ordinary body checks.
+/// All strings and types are owned or resolved non-`T` values so template
+/// declarations erased by monomorphization never leave dangling references.
+#[derive(Debug, Clone)]
+pub(in crate::sema::check) struct TemplateSymbol {
+    pub(in crate::sema::check) returns_symbolic: bool,
+    pub(in crate::sema::check) return_type: Option<HType>,
+    pub(in crate::sema::check) param_samples: Vec<String>,
+}
+
+/// Shared empty template-symbol table for non-generic programs and bridges.
+pub(in crate::sema::check) fn no_template_symbols() -> &'static HashMap<String, TemplateSymbol> {
+    static EMPTY: std::sync::LazyLock<HashMap<String, TemplateSymbol>> =
+        std::sync::LazyLock::new(HashMap::new);
+    &EMPTY
+}
+
 pub(in crate::sema::check) struct Checker<'a> {
     program: &'a ast::Program,
     names: &'a HashMap<String, usize>,
+    /// Generic template names from the unexpanded source (empty outside
+    /// monomorphized M2 checking). Locals and declared functions always win.
+    pub(in crate::sema::check) templates: &'a HashMap<String, TemplateSymbol>,
     /// The resolved record types of the program, for record annotations,
     /// constructors and field projections.
     records: &'a RecordTable,
@@ -443,6 +516,7 @@ fn check_function<'a>(
     program: &'a ast::Program,
     names: &'a HashMap<String, usize>,
     records: &'a RecordTable,
+    templates: &'a HashMap<String, TemplateSymbol>,
     function: &'a ast::Function,
     edition: Edition,
 ) -> Result<hir::Function, Diagnostic> {
@@ -462,6 +536,7 @@ fn check_function<'a>(
     let mut checker = Checker {
         program,
         names,
+        templates,
         records,
         function_body: &function.body,
         function_name: &function.name,

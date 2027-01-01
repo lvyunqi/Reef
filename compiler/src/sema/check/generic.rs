@@ -64,7 +64,6 @@ use super::name_diagnostic::{
 use super::operand_context::{comparison_operand_context, operand_context, unary_operand_context};
 use super::{Context, RecordTable, ResultUse, is_result_type, resolve_type_pos};
 use env::{Env, ScopeFrame};
-use rewrite::reject_internal_instance_calls;
 use subst::{subst_let_types_in_block, subst_type, type_mentions_param, value_htype_to_ast};
 use unify::{
     cannot_infer, instance_limit, is_copy_substitution, non_copy_label, non_copy_substitution,
@@ -326,6 +325,20 @@ impl<'a> Specializer<'a> {
         }
         for v in &program.variants {
             used_names.insert(v.name.clone());
+        }
+        // Reserve every identifier appearing inside a source function body
+        // (variable references, call callee names, bindings and assignment
+        // targets) so a source call like `foo__mono_0(...)` can never collide
+        // with a compiler-minted instance name and accidentally resolve to
+        // one; leftover `__mono_` calls reach `Checker` as ordinary unknown
+        // callees (`E1002`) in their real source position and context.
+        for f in &program.functions {
+            let mut body_names = HashSet::new();
+            super::flow::collect_names(&f.body, &mut body_names);
+            for p in &f.params {
+                body_names.insert(p.name.clone());
+            }
+            used_names.extend(body_names);
         }
         Self {
             program,
@@ -593,6 +606,29 @@ fn validate_template_signatures(
 /// Runs declaration-phase checks on the original program (where `T` is
 /// substituted by `Int` only to validate the remaining signature types),
 /// then expands generic calls into concrete AST functions.
+/// Describes one source-level template for post-monomorphization ordinary
+/// `Checker` lookups: whether its return type mentions its type parameter,
+/// and sample argument expressions that never fake `Int` `0` for `T` slots.
+pub(super) fn describe_template_for_checker(
+    function: &ast::Function,
+    records: &RecordTable,
+) -> (bool, Vec<String>) {
+    let tp_name = function
+        .type_param
+        .as_ref()
+        .map(|tp| tp.name.as_str())
+        .unwrap_or("");
+    let returns_symbolic = function
+        .return_type
+        .is_some_and(|rt| subst::type_mentions_param(rt, tp_name));
+    let samples = function
+        .params
+        .iter()
+        .map(|param| Specializer::param_sample_text(param.ty, records, tp_name))
+        .collect();
+    (returns_symbolic, samples)
+}
+
 pub(super) fn expand_and_precheck(
     program: &ast::Program,
     edition: Edition,
@@ -655,7 +691,6 @@ pub(super) fn expand_and_precheck(
         }
     }
     validate_template_signatures(program, &records, &names, edition)?;
-    reject_internal_instance_calls(program, &names)?;
     let mut s = Specializer::new(program, &records, &names);
     s.run()
 }
