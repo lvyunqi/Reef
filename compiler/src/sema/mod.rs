@@ -72,6 +72,10 @@ mod tests_invalid_precheck_sweep;
 mod tests_unary_print_matrix;
 
 #[cfg(test)]
+#[path = "tests/tmpl_call_precheck_parity.rs"]
+mod tests_tmpl_call_precheck_parity;
+
+#[cfg(test)]
 #[path = "tests/uncalled_legal_sweep.rs"]
 mod tests_uncalled_legal_sweep;
 #[cfg(test)]
