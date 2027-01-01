@@ -129,7 +129,7 @@ pub(super) fn check_value_exit(
     ht: HType,
     loc: Location,
 ) -> Result<(), Diagnostic> {
-    super::check_result_exit(Edition::M2, ht, rmode, loc)
+    super::super::check_result_exit(Edition::M2, ht, rmode, loc)
 }
 
 #[derive(Clone, Copy)]

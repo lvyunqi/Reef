@@ -121,7 +121,7 @@ impl<'a> Specializer<'a> {
             return Ok(());
         }
         let exit_loc = self.expr_outer_loc.get().unwrap_or(expr.location);
-        super::check_result_exit(Edition::M2, ht, self.expr_rmode.get(), exit_loc)
+        super::super::check_result_exit(Edition::M2, ht, self.expr_rmode.get(), exit_loc)
     }
 
     /// Checks a `return`/function-tail operand against a `Result` expected
