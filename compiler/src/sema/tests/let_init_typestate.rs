@@ -100,7 +100,7 @@ fn never_completing_tail_still_rewrites_inner_generic_calls() {
             "fn unbox2<N: Copy>(x: N, y: N) -> N { x }\n",
             "fn box2<M: Copy>(x: M) -> M { x }\n",
             "fn f(n: Int, b: Bool) -> Int {\n",
-            "    if n > 0 { if b { return n; } else { return unbox2(box2(2), n); } } unbox2(box2(n), 3)\n",
+            "    if n > 0 { if b { return n; } else { return unbox2(box2(n), n); } } unbox2(box2(n), 3)\n",
             "}\n",
             "fn main() { print(f(1, true)); }\n",
         ),

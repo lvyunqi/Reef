@@ -125,14 +125,8 @@ struct Specializer<'a> {
     expr_outer_loc: std::cell::Cell<Option<Location>>,
     cached_plain_bridge: std::cell::RefCell<Option<CachedPlainBridge<'a>>>,
     expected_option_inner: std::cell::Cell<Option<OptInnerCtx>>,
-    expr_state_cache: std::cell::RefCell<
-        Option<
-            HashMap<
-                (usize, Vec<(String, Option<Type>)>, Option<Type>, String),
-                type_state::TypeState,
-            >,
-        >,
-    >,
+    expr_state_cache:
+        std::cell::RefCell<Option<HashMap<type_state::ExprStateCacheKey, type_state::TypeState>>>,
 }
 
 struct CachedPlainBridge<'a> {
