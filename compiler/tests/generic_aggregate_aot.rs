@@ -279,11 +279,9 @@ fn multi_payload_variant_as_t_loop_state_and_branch_unwind_match_natively() {
 #[test]
 fn result_propagation_and_diverging_branches_with_generic_values_preserve_side_effects() {
     require_linux!();
-    // RFC 0006 forbids `Result<..., ...>` positions mentioning `T`; the
-    // generic function returns `Result<Int, ParseError>` (no `T` in its
-    // return type) and takes `x: T, y: T` parameters which it consumes with
-    // `discard`. The two `?` propagations forward a non-generic `Result` and
-    // exit early on `Err`, skipping later side-effecting producers.
+    // `Result` values are transient and cannot be stored in parameters or
+    // `let` bindings (E1130); consume each call immediately with `match` and
+    // propagate inner `make_res(...)?` inside the generic function body.
     let common = concat!(
         "record Box2 { w: Int, h: Int }\n",
         "variant ParseError { InvalidDigit, Overflow(Int) }\n",
@@ -297,7 +295,8 @@ fn result_propagation_and_diverging_branches_with_generic_values_preserve_side_e
         "    if first { a } else { b }\n",
         "}\n",
     );
-    let generic_tail = concat!(
+    let show_arms = "Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(code) => { print(code); } } }";
+    let mut generic_tail = String::from(concat!(
         "fn chain_g<T: Copy>(x: T, y: T, ok1: Bool, ok2: Bool) -> Result<Int, ParseError> {\n",
         "    let keep = choose(x, y, ok1);\n",
         "    discard keep;\n",
@@ -306,26 +305,20 @@ fn result_propagation_and_diverging_branches_with_generic_values_preserve_side_e
         "    let second_v = make_res(ok2, 2)?;\n",
         "    Result::Ok(first_v * 10 + second_v)\n",
         "}\n",
-        "fn report_i(r: Result<Int, ParseError>) {\n",
-        "    match r {\n",
-        "        Result::Ok(v) => { print(v); },\n",
-        "        Result::Err(e) => {\n",
-        "            match e {\n",
-        "                ParseError::InvalidDigit => { print(-1); },\n",
-        "                ParseError::Overflow(code) => { print(code); },\n",
-        "            }\n",
-        "        }\n",
-        "    }\n",
-        "}\n",
         "fn main() {\n",
         "    let p = Box2(w: 3, h: 4);\n",
-        "    report_i(chain_g(p, Box2(w: 9, h: 9), true, true));\n",
-        "    report_i(chain_g(p, Box2(w: 9, h: 9), false, true));\n",
-        "    report_i(chain_g(p, Box2(w: 9, h: 9), true, false));\n",
-        "    report_i(chain_g(5, 6, false, false));\n",
-        "}\n",
-    );
-    let manual_tail = concat!(
+    ));
+    for call in [
+        "chain_g(p, Box2(w: 9, h: 9), true, true)",
+        "chain_g(p, Box2(w: 9, h: 9), false, true)",
+        "chain_g(p, Box2(w: 9, h: 9), true, false)",
+        "chain_g(5, 6, false, false)",
+    ] {
+        generic_tail.push_str(&format!("    match {call} {{ {show_arms} }}\n"));
+    }
+    generic_tail.push_str("}\n");
+
+    let mut manual_tail = String::from(concat!(
         "fn chain_b(x: Box2, y: Box2, ok1: Bool, ok2: Bool) -> Result<Int, ParseError> {\n",
         "    let keep = choose_bx(x, y, ok1);\n",
         "    discard keep;\n",
@@ -342,25 +335,19 @@ fn result_propagation_and_diverging_branches_with_generic_values_preserve_side_e
         "    let second_v = make_res(ok2, 2)?;\n",
         "    Result::Ok(first_v * 10 + second_v)\n",
         "}\n",
-        "fn report_i(r: Result<Int, ParseError>) {\n",
-        "    match r {\n",
-        "        Result::Ok(v) => { print(v); },\n",
-        "        Result::Err(e) => {\n",
-        "            match e {\n",
-        "                ParseError::InvalidDigit => { print(-1); },\n",
-        "                ParseError::Overflow(code) => { print(code); },\n",
-        "            }\n",
-        "        }\n",
-        "    }\n",
-        "}\n",
         "fn main() {\n",
         "    let p = Box2(w: 3, h: 4);\n",
-        "    report_i(chain_b(p, Box2(w: 9, h: 9), true, true));\n",
-        "    report_i(chain_b(p, Box2(w: 9, h: 9), false, true));\n",
-        "    report_i(chain_b(p, Box2(w: 9, h: 9), true, false));\n",
-        "    report_i(chain_i(5, 6, false, false));\n",
-        "}\n",
-    );
+    ));
+    for call in [
+        "chain_b(p, Box2(w: 9, h: 9), true, true)",
+        "chain_b(p, Box2(w: 9, h: 9), false, true)",
+        "chain_b(p, Box2(w: 9, h: 9), true, false)",
+        "chain_i(5, 6, false, false)",
+    ] {
+        manual_tail.push_str(&format!("    match {call} {{ {show_arms} }}\n"));
+    }
+    manual_tail.push_str("}\n");
+
     assert_generic_matches_manual(
         "res_eff_t",
         &format!("{common}{generic_tail}"),
