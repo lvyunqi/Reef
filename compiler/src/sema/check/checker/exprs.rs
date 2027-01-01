@@ -679,21 +679,14 @@ impl Checker<'_> {
             statements.push(self.statement(statement)?);
         }
         let tail = match (&body.tail, branch_ty) {
-            (Some(tail), Some(expected)) => {
-                let tail_ctx = forwarding_tail_context(context_origin, expected);
+            (Some(tail), expected @ Some(exp)) => {
+                let tail_ctx = forwarding_tail_context(context_origin, exp);
                 let checked = self.infer_with_use(tail, tail_ctx, rmode, outer_loc)?;
-                if checked.ty == HType::Unit {
+                if let Err(d) =
+                    branch_tail_check(checked.location, expected, checked.ty, change_others, false)
+                {
                     self.pop_scope();
-                    return Err(branch_unit_value(checked.location, Some(expected)));
-                }
-                if checked.ty != expected {
-                    self.pop_scope();
-                    return Err(branch_type_mismatch(
-                        checked.location,
-                        expected,
-                        checked.ty,
-                        change_others,
-                    ));
+                    return Err(d);
                 }
                 Some(checked)
             }
@@ -705,9 +698,11 @@ impl Checker<'_> {
                 } else {
                     self.infer_with_use(tail, ctx, rmode, outer_loc)?
                 };
-                if checked.ty == HType::Unit {
+                if let Err(d) =
+                    branch_tail_check(checked.location, None, checked.ty, change_others, false)
+                {
                     self.pop_scope();
-                    return Err(branch_unit_value(checked.location, None));
+                    return Err(d);
                 }
                 Some(checked)
             }
@@ -790,4 +785,42 @@ pub(in crate::sema::check) fn check_field_projection_shape(
         .find(|field| field.name == name)
         .ok_or_else(|| unknown_field(name_loc, record, name, false))?;
     Ok((record, field))
+}
+
+/// Shared value-branch tail type rule for a completing branch whose tail
+/// produced type `found` while `expected` is the current join type (`None`
+/// for the first untyped branch or a symbolic position that does not impose
+/// a concrete `HType`). A `Unit` tail reports `branch_unit_value` (`E1105`),
+/// a mismatch against `Some(exp)` reports `branch_type_mismatch` (`E1114`)
+/// or `match_branch_type_mismatch` (`E1129`) with `change_others` preserved.
+/// Diverging branch bodies and missing tails (`(None, ...)`) stay with each
+/// caller, as does advancing the running join type. Used verbatim by
+/// `Checker::if_branch`, `Checker::match_arm_body` and template precheck
+/// (`JoinState::accept`).
+pub(in crate::sema::check) fn branch_tail_check(
+    location: Location,
+    expected: Option<HType>,
+    found: HType,
+    change_others: bool,
+    is_match: bool,
+) -> Result<(), Diagnostic> {
+    use super::super::sum_diagnostic::match_branch_type_mismatch;
+
+    if found == HType::Unit {
+        return Err(branch_unit_value(location, expected));
+    }
+    if let Some(exp) = expected
+        && exp != found
+    {
+        if is_match {
+            return Err(match_branch_type_mismatch(
+                &location,
+                exp,
+                found,
+                change_others,
+            ));
+        }
+        return Err(branch_type_mismatch(location, exp, found, change_others));
+    }
+    Ok(())
 }

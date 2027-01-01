@@ -22,6 +22,7 @@ pub(in crate::sema) use case_match::plan_match_coverage;
 pub(super) use case_match::{
     forwarding_tail_context, result_mode_for_context, untyped_forward_context,
 };
+pub(in crate::sema::check) use exprs::branch_tail_check;
 pub(in crate::sema::check) use exprs::check_construct_field_shape;
 pub(in crate::sema::check) use exprs::check_field_projection_shape;
 

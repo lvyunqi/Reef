@@ -12,7 +12,7 @@ use super::super::checker::{
     forwarding_tail_context, result_mode_for_context, untyped_forward_context,
 };
 use super::super::diagnostic::{
-    block_unit_value, branch_type_mismatch, branch_unit_value, missing_if_value, type_mismatch,
+    block_unit_value, branch_unit_value, missing_if_value, type_mismatch,
 };
 use super::super::flow::block_completes;
 use super::super::operand_context::required_type;
@@ -93,22 +93,13 @@ impl JoinState {
         let Some(ht) = ht else {
             return Ok(());
         };
-        if ht == HType::Unit {
-            return Err(branch_unit_value(loc, self.current));
-        }
-        if let Some(expected) = self.current
-            && expected != ht
-        {
-            if self.is_match {
-                return Err(match_branch_type_mismatch(
-                    &loc,
-                    expected,
-                    ht,
-                    self.change_others,
-                ));
-            }
-            return Err(branch_type_mismatch(loc, expected, ht, self.change_others));
-        }
+        super::super::checker::branch_tail_check(
+            loc,
+            self.current,
+            ht,
+            self.change_others,
+            self.is_match,
+        )?;
         if self.current.is_none() {
             self.current = Some(ht);
         }
