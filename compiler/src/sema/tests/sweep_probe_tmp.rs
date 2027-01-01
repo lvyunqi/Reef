@@ -226,14 +226,6 @@ impl Sweep {
                 format!("rt={rt} body={body} ri={ri_codes:?}"),
             );
         }
-        if !p_codes.iter().all(|s| s.ends_with("=OK"))
-            && p_codes.iter().any(|s| s.ends_with("=OK"))
-            && p_codes
-                .iter()
-                .any(|s| s.contains("E1101") || s.contains("E1114") || s.contains("E1115"))
-        {
-            // Informational only; skip printing to keep buckets focused.
-        }
     }
 }
 
@@ -305,12 +297,6 @@ fn soundness_sweep_round6_variants_scopes_loops() {
     ];
     for b in loop_bodies {
         for rt in ["T", "Option<T>", ""] {
-            let stmt_rt = if rt.is_empty() {
-                "t".to_string()
-            } else {
-                rt.to_string()
-            };
-            let _ = stmt_rt;
             sw.run("loop_flow", rt, b);
         }
     }
