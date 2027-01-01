@@ -449,7 +449,6 @@ impl<'a> Specializer<'a> {
         if sty.is_some_and(|t| matches!(t, Type::Record(n, _) if n == site.tp)) {
             return Err(bound_body_op(&kw_loc, "a `match` scrutinee of type `T`"));
         }
-        self.check_match_scrutinee_options(scrutinee, site)?;
         let scrut_ht = self.check_scrutinee(scrutinee, site)?;
         match scrut_ht {
             Some(ht) => {
@@ -516,30 +515,6 @@ impl<'a> Specializer<'a> {
         };
         check_value_exit(spec.rmode, ty, spec.outer_loc)?;
         Ok(Some(ty))
-    }
-
-    fn check_match_scrutinee_options(
-        &self,
-        scrutinee: &Expr,
-        site: BranchSite<'_>,
-    ) -> Result<(), Diagnostic> {
-        let mut inner = scrutinee;
-        while let ExprKind::Paren(next) = &inner.kind {
-            inner = next;
-        }
-        if let ExprKind::Case { qualifier, .. } = &inner.kind
-            && qualifier.as_deref().unwrap_or("Option") == "Option"
-        {
-            self.check_option_case_bound(
-                inner,
-                site.env,
-                site.return_ty,
-                site.tp,
-                Context::PropagateResult,
-                site.loop_depth,
-            )?;
-        }
-        Ok(())
     }
 
     fn arm_env_for(&self, sty: Option<Type>, arm: &ast::MatchArm, env: &Env) -> Env {
@@ -857,39 +832,58 @@ impl<'a> Specializer<'a> {
             out.push((vt, t.location));
             return;
         }
-        // A bare `Option::None` tail (or grouped one) has `TypeState::Pending`,
-        // so `expr_type` returns `None` and it used to be skipped from
-        // `branch_tail_types` entirely. In a position with an `Option` element
-        // context (`opt_inner = Some(inner)`), a valid `Option::None` branch tail
-        // has type `Option<inner>`; recording that type lets
-        // `check_types_agree_on_param` catch mismatched sibling branches such as
-        // `if b { Option::None } else { t }` in an `-> Option<T>` template.
+        // An `Option` constructor tail with an inner `Option::None` (bare
+        // `Option::None`, or nested `Option::Some(Option::None)` etc.) has
+        // `TypeState::Pending` from `expr_state`, which would skip it from
+        // `branch_tail_types` and hide its known outer `Option<...>` shape.
+        // When the enclosing position supplies an `Option` element context
+        // (`opt_inner = Some(inner)`), the expected container type is
+        // `Option<inner>`: resolving each `None` against that context
+        // recovers the branch tail's full type (`Option<inner>`,
+        // `Option<Option<...>>`, ... with `None` fixed to its contextual
+        // element type) so `check_types_agree_on_param` compares it against
+        // sibling branch tails such as `t` (`T`) or `o` (`Option<T>`).
         if matches!(
             self.expr_state(t, &local, site.return_ty, site.tp),
             super::type_state::TypeState::Pending
         ) && let Some(opt_ctx) = opt_inner
             && opt_ctx.belongs_to_outer_tp
-            && self.is_bare_option_none(t)
         {
-            let opt_ty = Type::Option(crate::intern::intern_ast_type(opt_ctx.ty), t.location);
-            out.push((opt_ty, t.location));
+            let expected = Type::Option(crate::intern::intern_ast_type(opt_ctx.ty), t.location);
+            if let Some(ty) = self.contextual_option_tail_type(t, expected, &local, site, 0) {
+                out.push((ty, t.location));
+            }
         }
     }
 
-    fn is_bare_option_none(&self, expr: &Expr) -> bool {
-        self.is_bare_option_none_at(expr, 0)
-    }
-
-    fn is_bare_option_none_at(&self, expr: &Expr, depth: usize) -> bool {
+    /// Resolves the AST type of a branch tail whose innermost value is a
+    /// context-pending `Option::None`, given the position's expected
+    /// `Option<...>` type (`expected`). Preserves every outer `Option`
+    /// layer already fixed by `Some(...)` constructors and resolves each
+    /// bare `None` to the `Option<inner>` type demanded by its context.
+    fn contextual_option_tail_type(
+        &self,
+        expr: &Expr,
+        expected: Type,
+        local: &Env,
+        site: BranchSite<'_>,
+        depth: usize,
+    ) -> Option<Type> {
         if depth > 32 {
-            return false;
+            return None;
+        }
+        if let Some(vt) = self.expr_type(expr, local, site.return_ty, site.tp) {
+            return Some(vt);
         }
         match &expr.kind {
-            ExprKind::Paren(inner) => self.is_bare_option_none_at(inner, depth + 1),
-            ExprKind::Block(b) if super::super::flow::block_completes(b) => b
-                .tail
-                .as_ref()
-                .is_some_and(|t| self.is_bare_option_none_at(t, depth + 1)),
+            ExprKind::Paren(inner) => {
+                self.contextual_option_tail_type(inner, expected, local, site, depth + 1)
+            }
+            ExprKind::Block(b) if block_completes(b) => {
+                let tail = b.tail.as_ref()?;
+                let b_local = self.env_for_block_statements(b, local, site.return_ty, site.tp);
+                self.contextual_option_tail_type(tail, expected, &b_local, site, depth + 1)
+            }
             ExprKind::Case {
                 qualifier,
                 case,
@@ -897,12 +891,30 @@ impl<'a> Specializer<'a> {
                 parenthesised,
                 ..
             } => {
-                qualifier.as_deref().unwrap_or("Option") == "Option"
-                    && case == "None"
-                    && value.is_none()
-                    && !*parenthesised
+                if qualifier.as_deref().unwrap_or("Option") != "Option" {
+                    return None;
+                }
+                let Type::Option(inner_ty, _) = expected else {
+                    return None;
+                };
+                if case == "None" {
+                    if value.is_some() || *parenthesised {
+                        return None;
+                    }
+                    return Some(expected);
+                }
+                if case != "Some" {
+                    return None;
+                }
+                let payload = value.as_ref()?;
+                let inner_resolved =
+                    self.contextual_option_tail_type(payload, *inner_ty, local, site, depth + 1)?;
+                Some(Type::Option(
+                    crate::intern::intern_ast_type(inner_resolved),
+                    expr.location,
+                ))
             }
-            _ => false,
+            _ => None,
         }
     }
 
