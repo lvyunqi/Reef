@@ -721,7 +721,28 @@ impl<'a> Specializer<'a> {
         for (i, a) in args.iter().enumerate() {
             let pty = declared.params[i].ty;
             let param_ctx = self.call_arg_context(name, i, tp);
-            if let Err(d) = self.check_expr_bound(a, env, return_ty, tp, loop_depth, param_ctx) {
+            // Supply an element context only when the parameter's type depends
+            // on the *callee* template's parameter (e.g. `U` or `Option<U>`), so
+            // `Option::None` arguments defer element resolution to template
+            // inference (`E1138` when no other argument fixes `U`) instead of
+            // reporting `E1021`. Concrete parameters (`Option<Int>`) already
+            // carry `Context::Expected` via `required_type(ctx)`.
+            let param_opt_inner = if type_mentions_param(pty, callee_tp) {
+                Some(match pty {
+                    Type::Option(inner, _) => *inner,
+                    other => other,
+                })
+            } else {
+                None
+            };
+            if let Err(d) = self.check_expr_bound_opt(
+                a,
+                env,
+                return_ty,
+                tp,
+                loop_depth,
+                (param_ctx, param_opt_inner),
+            ) {
                 // Only wrap with the call's outer position (`ctx`), not the
                 // argument's own `param_ctx`: `Checker::check_call` wraps
                 // errors raised inside `self.expected(arg, param_ty)` using
