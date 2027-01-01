@@ -67,16 +67,6 @@ fn mix_g<T: Copy>(v: T, n: Int, b: Bool) -> Int { let k = v; let m = n; let f = 
 fn check_bodies(label: &str, bodies: &[String], ret: &str) {
     let mut bad = Vec::new();
     for raw_body in bodies {
-        let body_owned = if raw_body.trim().ends_with(';') && ret != "Unit" {
-            format!("{raw_body}\nreturn 0;")
-        } else if raw_body.trim().ends_with(';') && ret == "Unit" {
-            raw_body.clone()
-        } else if ret == "Unit" {
-            format!("{raw_body}\n;")
-        } else {
-            raw_body.clone()
-        };
-        // Avoid raw trailing `;` parse issues: normalize statement vs tail cleanly.
         let body_owned = if raw_body.trim().ends_with(';') || raw_body.trim().starts_with("let ") {
             let fallback = if ret == "Bool" {
                 "true"
@@ -102,9 +92,9 @@ fn mix_g(v: Int, n: Int, b: Bool) -> Int { let k = v; let m = n; let f = b; m }
             format!("fn probe(flag: Bool) -> {plain_ret}")
         };
         let plain_body = if ret == "Unit" {
-            format!("{}\n0", body_owned)
+            format!("{body_owned}\n0")
         } else {
-            body_owned
+            body_owned.clone()
         };
         let plain_src = format!(
             "{COMMON}{plain_decl}{plain_sig} {{\nlet mut m = 0;\nlet mut b = true;\n{plain_body}\n}}\nfn main() {{}}\n"
@@ -115,9 +105,9 @@ fn mix_g(v: Int, n: Int, b: Bool) -> Int { let k = v; let m = n; let f = b; m }
             format!("fn probe<T: Copy>(t: T, flag: Bool) -> {ret}")
         };
         let gen_body = if ret == "Unit" {
-            format!("{}\n0", body_owned)
+            format!("{body_owned}\n0")
         } else {
-            body_owned
+            body_owned.clone()
         };
         let gen_src = format!(
             "{COMMON}{GEN_DECLS}{gen_sig} {{\nlet mut m = 0;\nlet mut b = true;\n{gen_body}\n}}\nfn main() {{}}\n"
