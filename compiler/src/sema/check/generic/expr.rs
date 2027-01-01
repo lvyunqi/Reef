@@ -777,7 +777,7 @@ impl<'a> Specializer<'a> {
                 // as plain callers (`main` / non-generic functions). Inner
                 // expression errors (e.g. `E1001`/`E1002`/`E1119`) are never deferred.
                 if defer_symbolic_arg_to_inference(
-                    &d.code,
+                    d.code,
                     pty,
                     callee_tp,
                     defer_none_err && deferred.is_none(),
