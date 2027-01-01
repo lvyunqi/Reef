@@ -804,6 +804,7 @@ fn missing_gaps(
 /// 2. the enclosing context must be `Context::Return` or `Context::Tail` of a
 ///    concrete `Result<T, E>` variant, otherwise `E1135`
 ///    (`result_constructor_unresolved`) at `location` (the expression site).
+///
 /// Returns `(variant, case, payload_type)` so callers can run payload shape
 /// checks and HIR construction with their own site positions.
 pub(in crate::sema::check) fn resolve_result_case_header(
