@@ -9,7 +9,7 @@
 //! branch checks stay in `check_types_agree_on_param` and instantiation.
 
 use super::super::checker::{
-    forwarding_tail_context, result_mode_for_context, untyped_branch_tail_context,
+    forwarding_tail_context, result_mode_for_context, untyped_forward_context,
 };
 use super::super::diagnostic::{
     block_unit_value, branch_type_mismatch, branch_unit_value, missing_if_value, type_mismatch,
@@ -62,8 +62,12 @@ impl PosSpec {
     }
 
     fn untyped_tail(self) -> Self {
+        let ctx = match self.ctx {
+            Context::SymbolicParam(rmode) => Context::SymbolicParam(rmode),
+            _ => untyped_forward_context(self.rmode),
+        };
         Self {
-            ctx: untyped_branch_tail_context(self.ctx, self.rmode),
+            ctx,
             rmode: self.rmode,
             outer_loc: self.outer_loc,
             opt_inner: self.opt_inner,
