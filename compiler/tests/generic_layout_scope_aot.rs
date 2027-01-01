@@ -330,7 +330,7 @@ fn result_forwarding_through_branch_and_block_tails_executes_natively() {
             "        if ok1 { step(ok2, 2) } else { { Result::Ok(77) } }\n",
             "    } else {\n",
             "        match ok1 {\n",
-            "            true => { let v = (if ok2 { step(true, 3) } else { Result::Ok(8) })? + 1000; Result::Ok(v) },\n",
+            "            true => { let v = (if ok2 { step(true, 3) } else { step(false, 4) })? + 1000; Result::Ok(v) },\n",
             "            false => { Result::Err(ParseError::InvalidDigit) },\n",
             "        }\n",
             "    }\n",
@@ -360,7 +360,7 @@ fn result_forwarding_through_branch_and_block_tails_executes_natively() {
             "        if ok1 { step(ok2, 2) } else { { Result::Ok(77) } }\n",
             "    } else {\n",
             "        match ok1 {\n",
-            "            true => { let v = (if ok2 { step(true, 3) } else { Result::Ok(8) })? + 1000; Result::Ok(v) },\n",
+            "            true => { let v = (if ok2 { step(true, 3) } else { step(false, 4) })? + 1000; Result::Ok(v) },\n",
             "            false => { Result::Err(ParseError::InvalidDigit) },\n",
             "        }\n",
             "    }\n",
@@ -374,7 +374,7 @@ fn result_forwarding_through_branch_and_block_tails_executes_natively() {
             "        if ok1 { step(ok2, 2) } else { { Result::Ok(77) } }\n",
             "    } else {\n",
             "        match ok1 {\n",
-            "            true => { let v = (if ok2 { step(true, 3) } else { Result::Ok(8) })? + 1000; Result::Ok(v) },\n",
+            "            true => { let v = (if ok2 { step(true, 3) } else { step(false, 4) })? + 1000; Result::Ok(v) },\n",
             "            false => { Result::Err(ParseError::InvalidDigit) },\n",
             "        }\n",
             "    }\n",
@@ -390,8 +390,8 @@ fn result_forwarding_through_branch_and_block_tails_executes_natively() {
             "}\n"
         ),
         concat!(
-            "101\n", "3\n", "109\n", "90\n", "102\n", "20\n", "77\n", "103\n", "1009\n", "1008\n",
-            "-1\n"
+            "101\n", "3\n", "109\n", "90\n", "102\n", "20\n", "77\n", "103\n", "1009\n", "104\n",
+            "40\n", "-1\n"
         ),
     );
 }
