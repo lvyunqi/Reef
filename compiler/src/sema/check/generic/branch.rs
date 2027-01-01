@@ -377,6 +377,7 @@ impl<'a> Specializer<'a> {
         let wanted = required_type(spec.ctx);
         let mut join = JoinState::new(wanted, false);
         let mut branch_tail_types: Vec<(Type, Location)> = Vec::new();
+        let mut branch_opt_inner = spec.opt_inner;
         for (cond, body) in branches {
             self.check_cond_bound(
                 cond,
@@ -386,20 +387,35 @@ impl<'a> Specializer<'a> {
                 "if",
                 site.loop_depth,
             )?;
-            let tail_ht = self.walk_if_branch(body, &mut join, spec, site, (false, None))?;
+            let branch_spec = PosSpec {
+                opt_inner: branch_opt_inner,
+                ..spec
+            };
+            let tail_ht = self.walk_if_branch(body, &mut join, branch_spec, site, (false, None))?;
             if block_completes(body) && join.current.is_none() && tail_ht.is_some() {
                 join.current = tail_ht;
             }
-            self.push_local_tail_type(body, site.env, site, spec.opt_inner, &mut branch_tail_types);
+            self.push_local_tail_type(
+                body,
+                site.env,
+                site,
+                branch_opt_inner,
+                &mut branch_tail_types,
+            );
+            branch_opt_inner = self.prior_option_tail_inner(branch_opt_inner, body, &site);
         }
         let Some(eb) = else_block else {
             return Err(missing_if_value(location, join.current));
         };
-        let tail_ht = self.walk_if_branch(eb, &mut join, spec, site, (false, None))?;
+        let else_spec = PosSpec {
+            opt_inner: branch_opt_inner,
+            ..spec
+        };
+        let tail_ht = self.walk_if_branch(eb, &mut join, else_spec, site, (false, None))?;
         if block_completes(eb) && join.current.is_none() && tail_ht.is_some() {
             join.current = tail_ht;
         }
-        self.push_local_tail_type(eb, site.env, site, spec.opt_inner, &mut branch_tail_types);
+        self.push_local_tail_type(eb, site.env, site, branch_opt_inner, &mut branch_tail_types);
         check_types_agree_on_param(&branch_tail_types, site.tp)?;
         let Some(ty) = join.current else {
             // Either all branches diverge, or their common type involves `T`.
@@ -500,13 +516,24 @@ impl<'a> Specializer<'a> {
         let wanted = required_type(spec.ctx);
         let mut join = JoinState::new(wanted, true);
         let mut branch_tail_types: Vec<(Type, Location)> = Vec::new();
+        let mut branch_opt_inner = spec.opt_inner;
         for arm in arms {
             let arm_env = self.arm_env_for(sty, arm, site.env);
             let arm_site = BranchSite {
                 env: &arm_env,
                 ..site
             };
-            self.walk_if_branch(&arm.body, &mut join, spec, arm_site, (true, Some(&arm_env)))?;
+            let arm_spec = PosSpec {
+                opt_inner: branch_opt_inner,
+                ..spec
+            };
+            self.walk_if_branch(
+                &arm.body,
+                &mut join,
+                arm_spec,
+                arm_site,
+                (true, Some(&arm_env)),
+            )?;
             if block_completes(&arm.body) && join.current.is_none() {
                 join.current = self.branch_tail_htype(&arm.body, &arm_env, site.return_ty, site.tp);
             }
@@ -514,9 +541,10 @@ impl<'a> Specializer<'a> {
                 &arm.body,
                 &arm_env,
                 site,
-                spec.opt_inner,
+                branch_opt_inner,
                 &mut branch_tail_types,
             );
+            branch_opt_inner = self.prior_option_tail_inner(branch_opt_inner, &arm.body, &arm_site);
         }
         check_types_agree_on_param(&branch_tail_types, site.tp)?;
         let Some(ty) = join.current else {
@@ -817,6 +845,28 @@ impl<'a> Specializer<'a> {
         self.expr_type(body.tail.as_ref()?, env, return_ty, tp)
             .filter(|t| !type_mentions_param(*t, tp))
             .and_then(|t| resolve_type_pos(t, self.records, self.functions, Edition::M2, true).ok())
+    }
+
+    /// Carries an `Option` container element context from an earlier completing
+    /// branch tail (`branch_ty` in `Checker::infer_if`) to subsequent branches
+    /// when the surrounding position itself does not fix `opt_inner`. Mirrors
+    /// the ordinary checker's left-to-right `branch_ty` propagation: an earlier
+    /// branch `Option<T>` supplies container context for a later `Option::None`
+    /// tail, while a leading `Option::None` without outer context still reports
+    /// `E1021`.
+    fn prior_option_tail_inner(
+        &self,
+        current: Option<Type>,
+        body: &ast::Block,
+        site: &BranchSite<'_>,
+    ) -> Option<Type> {
+        if current.is_some() || !block_completes(body) {
+            return current;
+        }
+        let t = body.tail.as_ref()?;
+        let local = self.env_for_block_statements(body, site.env, site.return_ty, site.tp);
+        let ty = self.expr_type(t, &local, site.return_ty, site.tp)?;
+        self.option_inner_ast(ty, site.tp)
     }
 
     fn push_local_tail_type(
