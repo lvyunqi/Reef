@@ -282,6 +282,16 @@ impl Checker<'_> {
             let location = fields.first().map_or(*name_loc, |field| field.name_loc);
             return Err(named_function(&location, name, &call));
         }
+        if let Some(template) = self.templates.get(name) {
+            let samples: Vec<&str> = template
+                .param_samples
+                .iter()
+                .map(|sample| sample.as_str())
+                .collect();
+            let call = format!("{name}({})", samples.join(", "));
+            let location = fields.first().map_or(*name_loc, |field| field.name_loc);
+            return Err(named_function(&location, name, &call));
+        }
         let Some(record) = self.records.get(name) else {
             if let Some(binding) = self.lookup(name) {
                 return Err(match binding.known_type() {
@@ -388,6 +398,24 @@ impl Checker<'_> {
                 function_type,
                 self.context,
             ));
+        }
+        if let Some(template) = self.templates.get(name) {
+            if template.returns_symbolic {
+                return Err(function_used_as_symbolic_return(
+                    name_loc,
+                    name,
+                    self.context,
+                    self.parenthesised,
+                ));
+            }
+            if let Some(return_type) = template.return_type {
+                return Err(function_used_as_value(
+                    name_loc,
+                    name,
+                    return_type,
+                    self.context,
+                ));
+            }
         }
         if let Some(record) = self.records.get(name) {
             return Err(record_as_value(name_loc, record));

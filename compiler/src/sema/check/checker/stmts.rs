@@ -131,11 +131,13 @@ impl Checker<'_> {
             if let Some(variant) = self.records.variant(name) {
                 return Err(variant_as_value(name_loc, variant));
             }
-            return Err(if self.names.contains_key(name) {
-                function_as_assignment_target(name_loc, name)
-            } else {
-                undefined_assignment_target(name_loc, name)
-            });
+            return Err(
+                if self.names.contains_key(name) || self.templates.contains_key(name) {
+                    function_as_assignment_target(name_loc, name)
+                } else {
+                    undefined_assignment_target(name_loc, name)
+                },
+            );
         };
         if !binding.mutable {
             return Err(immutable_assignment_error(
