@@ -151,7 +151,7 @@ impl<'a> Specializer<'a> {
         }
         let Some(v) = value else {
             let decl_case = ov.case("Some").expect("Option has Some");
-            return Err(case_payload_shape(&loc, ov, decl_case, false));
+            return Err(case_payload_shape(&expr.location, ov, decl_case, false));
         };
         if opt_ctx.belongs_to_outer_tp && type_mentions_param(inner_ty, tp) {
             let next_opt_inner = outer_opt_inner_ctx(match inner_ty {
@@ -201,7 +201,7 @@ impl<'a> Specializer<'a> {
             return Ok(None);
         }
         let Some(v) = value else {
-            return Err(case_payload_shape(&loc, ov, decl_case, false));
+            return Err(case_payload_shape(&expr.location, ov, decl_case, false));
         };
         let pty = decl_case
             .payload

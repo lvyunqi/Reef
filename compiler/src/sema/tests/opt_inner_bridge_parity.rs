@@ -16,10 +16,7 @@ fn check_m(source: &str) -> Result<(), Diagnostic> {
     super::check::check_with_edition(&program, Edition::M2).map(|_| ())
 }
 
-const PRE: &str = concat!(
-    "fn tag(n: Int) -> Int { n }\n",
-    "fn tag_b(n: Int) -> Tag { if n > 0 { Tag::Pos } else { Tag::Zero } }\n",
-);
+const PRE: &str = concat!("fn tag(n: Int) -> Int { n }\n",);
 
 #[test]
 fn sibling_option_t_branch_supplies_container_for_option_none_in_match_and_if() {
@@ -66,4 +63,18 @@ fn wrong_concrete_option_branch_still_rejected_with_e1101() {
         matches!(d.code, codes::E1101 | codes::E1137 | codes::E1139),
         "got {d:?}"
     );
+}
+
+#[test]
+fn option_some_missing_payload_e1017_location_matches_plain_checker() {
+    let pre = "fn gp(p: Option<Int>) -> Int { 0 }\n";
+    let body = "    gp(Option::Some());\n    0\n";
+    let psrc = format!("{pre}fn probe() -> Int {{\n{body}}}\nfn main() {{}}\n");
+    let gsrc = format!("{pre}fn probe<T: Copy>(t: T) -> Int {{\n{body}}}\nfn main() {{}}\n");
+    let dp = check_m(&psrc).expect_err("plain rejects Option::Some()");
+    let dg = check_m(&gsrc).expect_err("template rejects Option::Some()");
+    assert_eq!(dp.code, codes::E1017, "{dp:?}");
+    assert_eq!(dg.code, dp.code, "{dg:?}");
+    assert_eq!(dg.location, dp.location, "{dg:?} vs {dp:?}");
+    assert_eq!(dg.message, dp.message);
 }
