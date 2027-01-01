@@ -184,6 +184,9 @@ mod tests_branch_tail_shared_parity;
 #[path = "tests/callee_arity_shared_parity.rs"]
 mod tests_callee_arity_shared_parity;
 #[cfg(test)]
+#[path = "tests/case_parity_extra.rs"]
+mod tests_case_parity_extra;
+#[cfg(test)]
 #[path = "tests/case_shape_shared_parity.rs"]
 mod tests_case_shape_shared_parity;
 #[cfg(test)]
