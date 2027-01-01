@@ -362,7 +362,7 @@ impl<'a> Specializer<'a> {
                 branches
                     .iter()
                     .map(|(_, b)| b)
-                    .chain(else_block.iter().map(|b| *b)),
+                    .chain(else_block.iter().copied()),
                 &spec,
                 site,
             );
