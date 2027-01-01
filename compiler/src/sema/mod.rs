@@ -145,6 +145,9 @@ mod tests_symbolic_match_join;
 mod tests_shadow_rule_parity;
 
 #[cfg(test)]
+#[path = "tests/branch_tail_shared_parity.rs"]
+mod tests_branch_tail_shared_parity;
+#[cfg(test)]
 #[path = "tests/case_shape_shared_parity.rs"]
 mod tests_case_shape_shared_parity;
 #[cfg(test)]

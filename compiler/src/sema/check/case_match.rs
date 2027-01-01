@@ -473,18 +473,15 @@ impl Checker<'_> {
             (Some(tail), Some(expected)) => {
                 let tail_ctx = forwarding_tail_context(context_origin, expected);
                 let checked = self.infer_with_use(tail, tail_ctx, rmode, outer_loc)?;
-                if checked.ty == HType::Unit {
+                if let Err(d) = branch_tail_check(
+                    checked.location,
+                    Some(expected),
+                    checked.ty,
+                    change_others,
+                    true,
+                ) {
                     self.pop_scope();
-                    return Err(branch_unit_value(checked.location, Some(expected)));
-                }
-                if checked.ty != expected {
-                    self.pop_scope();
-                    return Err(match_branch_type_mismatch(
-                        &checked.location,
-                        expected,
-                        checked.ty,
-                        change_others,
-                    ));
+                    return Err(d);
                 }
                 Some(checked)
             }
@@ -496,9 +493,11 @@ impl Checker<'_> {
                 } else {
                     self.infer_with_use(tail, ctx, rmode, outer_loc)?
                 };
-                if checked.ty == HType::Unit {
+                if let Err(d) =
+                    branch_tail_check(checked.location, None, checked.ty, change_others, true)
+                {
                     self.pop_scope();
-                    return Err(branch_unit_value(checked.location, None));
+                    return Err(d);
                 }
                 Some(checked)
             }
