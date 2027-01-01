@@ -9,9 +9,7 @@ use super::super::name_diagnostic::{
     undefined_assignment_target, undefined_variable,
 };
 use super::super::record_diagnostic::record_as_value;
-use super::super::sum_diagnostic::{
-    case_path_error, case_payload_shape, unknown_case, variant_as_value,
-};
+use super::super::sum_diagnostic::{case_path_error, unknown_case, variant_as_value};
 use super::*;
 
 impl<'a> Specializer<'a> {
@@ -134,11 +132,11 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         if q == "Option" {
+            // Option case names and payload presence are checked by
+            // `check_option_case_bound` (reached directly from `check_case_bound`).
             if case != "None" && case != "Some" {
                 return Err(unknown_case(&case_loc, "Option", case, true));
             }
-            // Option::None/Some payload types depend on T or context; only
-            // check surplus payload on None when value is concrete and simple.
             return Ok(());
         }
         if q == "Result" {
@@ -153,19 +151,13 @@ impl<'a> Specializer<'a> {
         let Some(decl) = variant.case(case) else {
             return Err(unknown_case(&case_loc, variant.name, case, true));
         };
-        let loc = open_loc.unwrap_or(value.map_or(expr.location, |v| v.location));
-        match (decl.payload, value) {
-            (None, Some(_)) => {
-                return Err(case_payload_shape(&loc, variant, decl, true));
-            }
-            (None, None) if parenthesised => {
-                return Err(case_payload_shape(&loc, variant, decl, true));
-            }
-            (Some(_), None) => {
-                return Err(case_payload_shape(&loc, variant, decl, false));
-            }
-            _ => {}
-        }
-        Ok(())
+        super::super::checker::check_case_payload_presence(
+            value,
+            parenthesised,
+            expr.location,
+            open_loc,
+            variant,
+            decl,
+        )
     }
 }

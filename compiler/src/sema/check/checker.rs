@@ -17,6 +17,7 @@ pub(in crate::sema::check) mod plain_bridge;
 #[path = "checker/stmts.rs"]
 pub(in crate::sema::check) mod stmts;
 pub(super) use case_match::case_qualifier_matches;
+pub(in crate::sema::check) use case_match::check_case_payload_presence;
 pub(in crate::sema) use case_match::plan_match_coverage;
 pub(super) use case_match::{
     forwarding_tail_context, result_mode_for_context, untyped_forward_context,
