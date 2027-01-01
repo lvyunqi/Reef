@@ -111,3 +111,7 @@ mod tests_symbolic_unit_parity;
 #[cfg(test)]
 #[path = "tests/option_symbolic_shape.rs"]
 mod tests_option_symbolic_shape;
+
+#[cfg(test)]
+#[path = "tests/template_arg_inner_error.rs"]
+mod tests_template_arg_inner_error;

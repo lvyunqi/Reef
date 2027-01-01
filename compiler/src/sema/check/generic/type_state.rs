@@ -275,6 +275,17 @@ impl<'a> Specializer<'a> {
         if let Some(rt) = self.return_type_of(name) {
             return TypeState::from_ast(rt, tp);
         }
+        // A monomorphized instance call already rewritten by `rewrite_call`
+        // (e.g. `gu(1)` -> `gu__mono_0(1)`) whose template declares no return
+        // type is a unit value, not a context-pending (`Pending`) expression.
+        if let Some(inst) = self
+            .instances
+            .iter()
+            .find(|(_, _, _, mangled)| mangled == name)
+            && self.program.functions[inst.0].return_type.is_none()
+        {
+            return TypeState::Unit;
+        }
         if self
             .functions
             .get(name)
