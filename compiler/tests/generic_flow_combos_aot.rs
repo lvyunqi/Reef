@@ -69,7 +69,7 @@ fn loop_option_t_bank_short_circuit_continue_break_matches_manual() {
         "storm_opt",
         concat!(
             "record Point { x: Int, y: Int, z: Int }\n",
-            "record Pair { first: Int, second: Bool }\n",
+            "record Pair { first: Int, second: Int }\n",
             "variant Color { Red, Green(Int), Blue }\n",
             "variant Shape { Dot, Circle(Int), Rect(Pair) }\n",
             "variant NetErr { Timeout, Refused(Int) }\n",
@@ -157,7 +157,7 @@ fn loop_option_t_bank_short_circuit_continue_break_matches_manual() {
         ),
         concat!(
             "record Point { x: Int, y: Int, z: Int }\n",
-            "record Pair { first: Int, second: Bool }\n",
+            "record Pair { first: Int, second: Int }\n",
             "variant Color { Red, Green(Int), Blue }\n",
             "variant Shape { Dot, Circle(Int), Rect(Pair) }\n",
             "variant NetErr { Timeout, Refused(Int) }\n",
@@ -428,7 +428,7 @@ fn result_error_domain_match_short_circuit_and_question_in_generic_match_manual(
         "guard_res",
         concat!(
             "record Point { x: Int, y: Int, z: Int }\n",
-            "record Pair { first: Int, second: Bool }\n",
+            "record Pair { first: Int, second: Int }\n",
             "variant Color { Red, Green(Int), Blue }\n",
             "variant Shape { Dot, Circle(Int), Rect(Pair) }\n",
             "variant NetErr { Timeout, Refused(Int) }\n",
@@ -600,7 +600,7 @@ fn result_error_domain_match_short_circuit_and_question_in_generic_match_manual(
         ),
         concat!(
             "record Point { x: Int, y: Int, z: Int }\n",
-            "record Pair { first: Int, second: Bool }\n",
+            "record Pair { first: Int, second: Int }\n",
             "variant Color { Red, Green(Int), Blue }\n",
             "variant Shape { Dot, Circle(Int), Rect(Pair) }\n",
             "variant NetErr { Timeout, Refused(Int) }\n",
@@ -858,7 +858,7 @@ fn recursive_generic_option_swap_with_variant_match_helpers_matches_manual() {
         "rec_opt_shape",
         concat!(
             "record Point { x: Int, y: Int, z: Int }\n",
-            "record Pair { first: Int, second: Bool }\n",
+            "record Pair { first: Int, second: Int }\n",
             "variant Color { Red, Green(Int), Blue }\n",
             "variant Shape { Dot, Circle(Int), Rect(Pair) }\n",
             "variant NetErr { Timeout, Refused(Int) }\n",
@@ -939,7 +939,7 @@ fn recursive_generic_option_swap_with_variant_match_helpers_matches_manual() {
         ),
         concat!(
             "record Point { x: Int, y: Int, z: Int }\n",
-            "record Pair { first: Int, second: Bool }\n",
+            "record Pair { first: Int, second: Int }\n",
             "variant Color { Red, Green(Int), Blue }\n",
             "variant Shape { Dot, Circle(Int), Rect(Pair) }\n",
             "variant NetErr { Timeout, Refused(Int) }\n",
