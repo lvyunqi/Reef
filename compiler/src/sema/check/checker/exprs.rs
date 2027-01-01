@@ -338,12 +338,7 @@ impl Checker<'_> {
         name_loc: &Location,
     ) -> Result<hir::Expr, Diagnostic> {
         let checked = self.value(base)?;
-        let HType::Record(record) = checked.ty else {
-            return Err(field_access_non_record(name_loc, name, checked.ty));
-        };
-        let Some(field) = record.fields.iter().find(|field| field.name == name) else {
-            return Err(unknown_field(name_loc, record, name, false));
-        };
+        let (_, field) = check_field_projection_shape(name_loc, checked.ty, name)?;
         Ok(hir::Expr {
             kind: hir::ExprKind::Field {
                 base: Box::new(checked),
@@ -768,4 +763,31 @@ pub(in crate::sema::check) fn check_construct_field_shape(
         ));
     }
     Ok(())
+}
+
+/// Shared field-projection shape rule (`E1117` unknown field or `E1119` base
+/// is not a record), used verbatim by `Checker::check_field` and template
+/// precheck (`generic/concrete.rs::check_field_bound`). The base expression
+/// itself is checked by each caller first (in `Context::Value`), and `T`-
+/// dependent field bases keep their `E1137` Copy-bound rule in precheck.
+pub(in crate::sema::check) fn check_field_projection_shape(
+    name_loc: &Location,
+    base_ty: HType,
+    name: &str,
+) -> Result<
+    (
+        &'static crate::hir::RecordType,
+        &'static crate::hir::RecordField,
+    ),
+    Diagnostic,
+> {
+    let HType::Record(record) = base_ty else {
+        return Err(field_access_non_record(name_loc, name, base_ty));
+    };
+    let field = record
+        .fields
+        .iter()
+        .find(|field| field.name == name)
+        .ok_or_else(|| unknown_field(name_loc, record, name, false))?;
+    Ok((record, field))
 }

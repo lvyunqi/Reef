@@ -13,9 +13,7 @@ use super::super::name_diagnostic::{
     variable_called_as_function, variable_called_as_function_symbolic,
 };
 use super::super::operator_diagnostic::bad_unary_operand;
-use super::super::record_diagnostic::{
-    field_access_non_record, missing_fields, positional_record, unknown_field,
-};
+use super::super::record_diagnostic::{missing_fields, positional_record, unknown_field};
 use super::bound::{bound_body_op, bound_concrete_mismatch};
 use super::check_binary_operand_types;
 use super::*;
@@ -126,16 +124,7 @@ impl<'a> Specializer<'a> {
         let Some(ht) = ht_opt else {
             return Ok(());
         };
-        match ht {
-            HType::Record(r) => {
-                if !r.fields.iter().any(|f| f.name == name) {
-                    return Err(unknown_field(name_loc, r, name, false));
-                }
-            }
-            HType::Int | HType::Bool | HType::Unit | HType::Variant(_) => {
-                return Err(field_access_non_record(name_loc, name, ht));
-            }
-        }
+        let _ = super::super::checker::check_field_projection_shape(name_loc, ht, name)?;
         Ok(())
     }
 
