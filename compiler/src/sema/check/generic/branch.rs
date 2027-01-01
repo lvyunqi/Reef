@@ -212,10 +212,7 @@ impl<'a> Specializer<'a> {
         spec: PosSpec,
         site: BranchSite<'_>,
     ) -> Result<Option<HType>, Diagnostic> {
-        let prev_outer = self.expr_outer_loc.replace(Some(spec.outer_loc));
-        let out = self.walk_branch_inner(expr, spec, site);
-        self.expr_outer_loc.set(prev_outer);
-        out
+        self.walk_branch_inner(expr, spec, site)
     }
 
     fn walk_branch_inner(
