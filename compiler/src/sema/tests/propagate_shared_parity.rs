@@ -160,9 +160,6 @@ fn unbridged_return_question_statements_match_plain_return_rules() {
         ("Result<Int, AppErr>", "net(b)?"),
         ("Result<Int, NetErr>", "1?"),
     ] {
-        let ps = format!("{PRE}fn probe(b: Bool) -> {plain_ret} {{\n    return {ret_expr};\n}}\n")
-            + "fn main() {\n    match probe(true) {\n        Result::Ok(v) => { discard v; },\n        Result::Err(e) => { discard e; },\n    }\n}\n";
-        // Use non-main-compatible main depending on plain_ret:
         let main_p = if plain_ret.starts_with("Result<") {
             "fn main() {\n    match probe(true) {\n        Result::Ok(v) => { discard v; },\n        Result::Err(e) => { discard e; },\n    }\n}\n"
         } else {
@@ -171,10 +168,6 @@ fn unbridged_return_question_statements_match_plain_return_rules() {
         let psrc = format!(
             "{PRE}fn probe(b: Bool) -> {plain_ret} {{\n    return {ret_expr};\n}}\n{main_p}"
         );
-        // Generic template returning `Option<Int>` with `t` involved so
-        // return type never equals operand mismatch unexpectedly; for
-        // `plain_ret` concrete `Result<Int, NetErr>` compare against a
-        // concrete-return template (Stmt::Return is still unbridged!).
         let gsrc = format!(
             "{PRE}fn probe<T: Copy>(t: T, b: Bool) -> {plain_ret} {{\n    discard t;\n    return {ret_expr};\n}}\n{main_p}"
         );
