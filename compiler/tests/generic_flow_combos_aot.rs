@@ -904,7 +904,7 @@ fn recursive_generic_option_swap_with_variant_match_helpers_matches_manual() {
             "fn rect_make(a: Int, b: Int) -> Shape {\n",
             "    Shape::Rect(Pair(first: a, second: b))\n",
             "}\n",
-            "fn shape_flow(a: T, b: T, base: Int, mode: Int) -> Int {\n",
+            "fn shape_flow<T: Copy>(a: T, b: T, base: Int, mode: Int) -> Int {\n",
             "    let mut p: T = a;\n",
             "    let mut acc = 0;\n",
             "    let mut k = 0;\n",
