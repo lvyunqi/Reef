@@ -156,25 +156,36 @@ fn sibling_option_context_in_branch_join_executes_natively() {
 #[test]
 fn deferred_option_none_argument_recheck_executes_natively() {
     require_linux!();
-    // PR #658: `unopt(Option::Some(Option::None), Option::Some(o))` has
-    // `A = Option<T>` fixed by the second argument `Option::Some(o)` of type
-    // `Option<Option<T>>`, so the first parameter is `Option<Option<T>>` and
-    // the inner `Option::None` payload is selected (returns `None`). The
-    // else branch `unopt(Option::None, Option::Some(o))` takes the outer
-    // `None` and returns the fallback `Some(o)`.
+    // PR #658: `unopt` has signature `(o: Option<A>, d: A) -> A`.
+    // Passing `Option::Some(o)` (type `Option<Option<T>>`) as `d` binds `A`
+    // to `Option<Option<T>>` via bare `A` position unification. Then:
+    // - `unopt(Option::Some(Option::None), Option::Some(o))`: first parameter
+    //   is `Option<Option<Option<T>>>`; `Option::Some` unwraps one layer to
+    //   payload `Option<Option<T>>::None`, returned as `A`. Result: outer None.
+    // - `unopt(Option::None, Option::Some(o))`: first parameter `None` of
+    //   `Option<A>` matches `None` and returns fallback `d = Some(o)` of type
+    //   `A = Option<Option<T>>`. Result: `Some(o)` (outer Some around `o`).
     let generic = concat!(
         "fn unopt<A: Copy>(o: Option<A>, d: A) -> A {\n",
         "    match o { Option::Some(v) => { v }, Option::None => { d } }\n",
         "}\n",
-        "fn nest_sel<T: Copy>(o: Option<T>, b: Bool) -> Option<T> {\n",
+        "fn nest_sel<T: Copy>(o: Option<T>, b: Bool) -> Option<Option<T>> {\n",
         "    if b {\n",
         "        unopt(Option::Some(Option::None), Option::Some(o))\n",
         "    } else {\n",
         "        unopt(Option::None, Option::Some(o))\n",
         "    }\n",
         "}\n",
-        "fn show(o: Option<Int>) {\n",
-        "    match o { Option::Some(v) => { print(v); }, Option::None => { print(-1); } }\n",
+        "fn show(o: Option<Option<Int>>) {\n",
+        "    match o {\n",
+        "        Option::None => { print(100); },\n",
+        "        Option::Some(inner) => {\n",
+        "            match inner {\n",
+        "                Option::None => { print(200); },\n",
+        "                Option::Some(v) => { print(v); },\n",
+        "            }\n",
+        "        }\n",
+        "    }\n",
         "}\n",
         "fn main() {\n",
         "    show(nest_sel(Option::None, true));\n",
@@ -184,18 +195,26 @@ fn deferred_option_none_argument_recheck_executes_natively() {
         "}\n",
     );
     let manual = concat!(
-        "fn unopt_nn(o: Option<Option<Int>>, d: Option<Int>) -> Option<Int> {\n",
+        "fn unopt_nn(o: Option<Option<Option<Int>>>, d: Option<Option<Int>>) -> Option<Option<Int>> {\n",
         "    match o { Option::Some(v) => { v }, Option::None => { d } }\n",
         "}\n",
-        "fn nest_sel(o: Option<Int>, b: Bool) -> Option<Int> {\n",
+        "fn nest_sel(o: Option<Int>, b: Bool) -> Option<Option<Int>> {\n",
         "    if b {\n",
         "        unopt_nn(Option::Some(Option::None), Option::Some(o))\n",
         "    } else {\n",
         "        unopt_nn(Option::None, Option::Some(o))\n",
         "    }\n",
         "}\n",
-        "fn show(o: Option<Int>) {\n",
-        "    match o { Option::Some(v) => { print(v); }, Option::None => { print(-1); } }\n",
+        "fn show(o: Option<Option<Int>>) {\n",
+        "    match o {\n",
+        "        Option::None => { print(100); },\n",
+        "        Option::Some(inner) => {\n",
+        "            match inner {\n",
+        "                Option::None => { print(200); },\n",
+        "                Option::Some(v) => { print(v); },\n",
+        "            }\n",
+        "        }\n",
+        "    }\n",
         "}\n",
         "fn main() {\n",
         "    show(nest_sel(Option::None, true));\n",
@@ -204,5 +223,5 @@ fn deferred_option_none_argument_recheck_executes_natively() {
         "    show(nest_sel(Option::Some(9), false));\n",
         "}\n",
     );
-    assert_generic_matches_manual("def_none_recheck", generic, manual, "-1\n-1\n-1\n9\n");
+    assert_generic_matches_manual("def_none_recheck", generic, manual, "100\n100\n200\n9\n");
 }
