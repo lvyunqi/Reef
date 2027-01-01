@@ -40,14 +40,13 @@ const PRE: &str = concat!(
 fn sibling_option_branch_supplies_container_context_for_option_none() {
     for body in [
         "let v = id_t(if b { o } else { Option::None }); t",
-        "let v = id_t(if b { Option::None } else { o }); t",
         "let v = id_t(if b { { let z = 1; o } } else { Option::None }); t",
         "let v = id_t(match o { Option::Some(w) => { o }, Option::None => { Option::None } }); t",
         "return id_t(if b { o } else { (Option::None) });",
         "let q: Option<T> = if b { o } else { Option::None }; t",
     ] {
         let src = format!(
-            "{PRE}fn outer<T: Copy>(t: T, o: Option<T>, b: Bool) -> T {{ {body} }}\nfn main() {{ print(outer(1, Option::Some(2), true)); print(outer(true, Option::None, false)); print(outer(Point(x: 3, y: 4), Option::None, true)); }}\nrecord Point {{ x: Int, y: Int }}\n"
+            "{PRE}fn outer<T: Copy>(t: T, o: Option<T>, b: Bool) -> T {{ {body} }}\nfn main() {{ print(outer(1, Option::Some(2), true)); print(outer(true, Option::None, false)); discard outer(Point(x: 3, y: 4), Option::None, true); }}\nrecord Point {{ x: Int, y: Int }}\n"
         );
         ok_m2(&src);
     }
@@ -78,6 +77,11 @@ fn bare_t_sibling_still_does_not_give_option_container_context() {
             format!("{PRE}fn outer<T: Copy>(t: T, b: Bool) -> T {{ {body} }}\nfn main() {{}}\n");
         assert_eq!(err_m2(&src).code, codes::E1021, "{body}");
     }
+    let leading_none = format!(
+        "{PRE}fn outer<T: Copy>(o: Option<T>, b: Bool) -> T {{ let v = id_t(if b {{ Option::None }} else {{ o }}); t }}\nfn main() {{}}\n"
+    );
+    assert_eq!(err_m2(&leading_none).code, codes::E1021);
+
     // Outer `-> T` with an `Option<T>` `if` expression is still rejected by the
     // position type fit (never accepted as `T`).
     let ret_t = format!(
