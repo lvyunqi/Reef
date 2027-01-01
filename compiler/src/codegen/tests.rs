@@ -605,11 +605,11 @@ fn diverging_match_scrutinee_does_not_reference_an_unentered_join_block() {
     // pass it a block argument): Cranelift rejects a branch to a block that
     // is not in the layout.
     for src in [
-        "fn f() -> Int { let x = match ({ return 7; }) { _ => { 1 } }; x }\nfn main() { print(f()); }\n",
-        "fn f() -> Int { let x = match ({ return 7; }) { 0 => { 1 }, _ => { 2 } }; x }\nfn main() { print(f()); }\n",
-        "record P { x: Int }\nfn f() -> Int { let p = match ({ return 7; }) { _ => { P(x: 1) } }; p.x }\nfn main() { print(f()); }\n",
-        "fn f() -> Int { match ({ return 7; }) { _ => {} } 0 }\nfn main() { print(f()); }\n",
-        "fn f() -> Int { let mut n = 0; loop { let x = match ({ break; }) { _ => { n = n + 1; 1 } }; n = x; } n }\nfn main() { print(f()); }\n",
+        "fn f() -> Int { let x = match ({ return 7; }) { _ => { 1 } }; return x; }\nfn main() { print(f()); }\n",
+        "fn f() -> Int { let x = match ({ return 7; }) { 0 => { 1 }, _ => { 2 } }; return x; }\nfn main() { print(f()); }\n",
+        "record P { x: Int }\nfn f() -> Int { let p = match ({ return 7; }) { _ => { P(x: 1) } }; return p.x; }\nfn main() { print(f()); }\n",
+        "fn f() -> Int { match ({ return 7; }) { _ => {} } return 0; }\nfn main() { print(f()); }\n",
+        "fn f() -> Int { let mut n = 0; loop { let x = match ({ n = n + 1; break; }) { _ => { 1 } }; n = x; } return n; }\nfn main() { print(f()); }\n",
     ] {
         let program = checked_m2(src);
         let bytes = generate(&program, "divergent_match.rf").expect("codegen succeeds");

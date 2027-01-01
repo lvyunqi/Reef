@@ -4462,23 +4462,23 @@ fn m2_diverging_match_scrutinee_builds_and_runs_without_trap() {
         "record Box { v: Int }\n",
         "fn scalar() -> Int {\n",
         "    let x = match ({ return 7; }) { _ => { 1 } };\n",
-        "    x\n",
+        "    return x;\n",
         "}\n",
         "fn aggregate() -> Int {\n",
         "    let b = match ({ return 9; }) { _ => { Box(v: 3) } };\n",
-        "    b.v\n",
+        "    return b.v;\n",
         "}\n",
         "fn statement() -> Int {\n",
         "    match ({ return 5; }) { _ => {} }\n",
-        "    0\n",
+        "    return 0;\n",
         "}\n",
         "fn loop_break() -> Int {\n",
         "    let mut n = 0;\n",
         "    loop {\n",
-        "        let x = match ({ break; }) { _ => { n = n + 1; 1 } };\n",
+        "        let x = match ({ n = n + 1; break; }) { _ => { 1 } };\n",
         "        n = x;\n",
         "    }\n",
-        "    n\n",
+        "    return n;\n",
         "}\n",
         "fn main() {\n",
         "    print(scalar());\n",
@@ -4492,7 +4492,7 @@ fn m2_diverging_match_scrutinee_builds_and_runs_without_trap() {
     assert_eq!(built.status, 0, "build failed: {}", built.err());
     let run = run_program_with_timeout(&dir.join("div_match"), std::time::Duration::from_secs(5))
         .expect("program must terminate within 5s");
-    assert_ran(&run, 0, "7\n9\n5\n0\n");
+    assert_ran(&run, 0, "7\n9\n5\n1\n");
 }
 
 #[test]
