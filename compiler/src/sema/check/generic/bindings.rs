@@ -4,8 +4,6 @@
 //! uncalled `Copy`-bounded templates reject `E1001`, `E1008`, `E1009`,
 //! `E1017`–`E1019`, `E1121` and `E1106` with the same codes.
 
-use super::super::declaration_diagnostic::{duplicate_binding, shadowed_parameter};
-use super::super::diagnostic::{assign_to_immutable, assign_to_parameter_with_local};
 use super::super::name_diagnostic::{
     function_as_assignment_target, function_used_as_symbolic_return, function_used_as_value,
     undefined_assignment_target, undefined_variable,
@@ -23,14 +21,14 @@ impl<'a> Specializer<'a> {
         name: &str,
         name_loc: Location,
     ) -> Result<(), Diagnostic> {
-        if env.last().is_some_and(|s| s.contains_key(name)) {
-            return Err(duplicate_binding(&name_loc, name));
-        }
-        // M2 forbids shadowing a parameter in any nested block scope.
-        if env.contains_outer_parameter(name) {
-            return Err(shadowed_parameter(&name_loc, name));
-        }
-        Ok(())
+        let duplicate_in_block = env.last().is_some_and(|s| s.contains_key(name));
+        let nearest_is_parameter = env.get(name).is_some_and(|b| b.parameter);
+        super::super::checker::stmts::check_let_shadowing_m2(
+            duplicate_in_block,
+            nearest_is_parameter,
+            &name_loc,
+            name,
+        )
     }
 
     pub(super) fn check_immutable_assign(
@@ -38,12 +36,15 @@ impl<'a> Specializer<'a> {
         name: &str,
         name_loc: Location,
         parameter: bool,
-        fresh_local: &str,
+        fresh_local: impl FnOnce() -> String,
     ) -> Result<(), Diagnostic> {
-        if parameter {
-            return Err(assign_to_parameter_with_local(&name_loc, name, fresh_local));
-        }
-        Err(assign_to_immutable(&name_loc, name, false))
+        Err(super::super::checker::stmts::immutable_assignment_error(
+            &name_loc,
+            name,
+            parameter,
+            Edition::M2,
+            fresh_local,
+        ))
     }
 
     pub(super) fn check_assign_non_binding_target(

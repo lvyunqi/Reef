@@ -113,13 +113,6 @@ impl Env {
         None
     }
 
-    pub(super) fn contains_outer_parameter(&self, name: &str) -> bool {
-        let n = self.frames.len();
-        self.frames[..n.saturating_sub(1)]
-            .iter()
-            .any(|f| f.get(name).is_some_and(|b| b.parameter))
-    }
-
     pub(super) fn from_params(params: &[ast::Param]) -> Self {
         let frame = ScopeFrame::new();
         for p in params {

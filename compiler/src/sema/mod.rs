@@ -139,3 +139,7 @@ mod tests_generic_option_param_context;
 #[cfg(test)]
 #[path = "tests/symbolic_match_join.rs"]
 mod tests_symbolic_match_join;
+
+#[cfg(test)]
+#[path = "tests/shadow_rule_parity.rs"]
+mod tests_shadow_rule_parity;
