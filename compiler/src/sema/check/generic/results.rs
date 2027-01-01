@@ -91,30 +91,14 @@ impl<'a> Specializer<'a> {
         let Some(decl) = rv.case(case.as_str()) else {
             return Ok(());
         };
-        let open_loc = *open_loc;
-        match (decl.payload, value.as_deref()) {
-            (None, Some(inner)) => Err(super::super::sum_diagnostic::case_payload_shape(
-                &open_loc.unwrap_or(inner.location),
-                rv,
-                decl,
-                true,
-            )),
-            (None, None) if *parenthesised => {
-                Err(super::super::sum_diagnostic::case_payload_shape(
-                    &open_loc.unwrap_or(expr.location),
-                    rv,
-                    decl,
-                    true,
-                ))
-            }
-            (Some(_), None) => Err(super::super::sum_diagnostic::case_payload_shape(
-                &open_loc.unwrap_or(expr.location),
-                rv,
-                decl,
-                false,
-            )),
-            _ => Ok(()),
-        }
+        super::super::checker::check_case_payload_presence(
+            value.as_deref(),
+            *parenthesised,
+            expr.location,
+            *open_loc,
+            rv,
+            decl,
+        )
     }
 
     /// Checks a non-branch expression whose concrete type is `Result<T, E>`

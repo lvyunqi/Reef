@@ -30,6 +30,41 @@ pub(super) struct CaseSite<'a> {
     pub(super) open_loc: Option<Location>,
 }
 
+/// Checks payload presence and surplus-parenthesis shape (`E1017`) of a case
+/// constructor header, before checking the payload expression itself.
+///
+/// Shared by `Checker::check_case_payload_shape` and generic template precheck
+/// (`check_concrete_case_bound`, `check_result_payload_shape_bound`) so surplus
+/// `()` / argument, missing payload and `open_loc` / outer-location attribution
+/// come from one rule definition.
+pub(in crate::sema::check) fn check_case_payload_presence(
+    value: Option<&ast::Expr>,
+    parenthesised: bool,
+    location: Location,
+    open_loc: Option<Location>,
+    variant: &'static crate::hir::VariantType,
+    case: &'static crate::hir::VariantCase,
+) -> Result<(), Diagnostic> {
+    match (case.payload, value) {
+        (None, Some(inner)) => {
+            // Evaluate/typecheck nothing unnecessary: report surplus `()` or
+            // surplus argument at the opening `(` (or expression).
+            let at = open_loc.unwrap_or(inner.location);
+            Err(case_payload_shape(&at, variant, case, true))
+        }
+        (None, None) if parenthesised => {
+            let at = open_loc.unwrap_or(location);
+            Err(case_payload_shape(&at, variant, case, true))
+        }
+        (None, None) => Ok(()),
+        (Some(_), None) => {
+            let at = open_loc.unwrap_or(location);
+            Err(case_payload_shape(&at, variant, case, false))
+        }
+        (Some(_), Some(_)) => Ok(()),
+    }
+}
+
 impl Checker<'_> {
     /// Checks a case constructor `Variant::Case` / `Variant::Case(v)` or
     /// `Option::None` / `Option::Some(v)` (M2 edition).
@@ -313,22 +348,9 @@ impl Checker<'_> {
         variant: &'static crate::hir::VariantType,
         case: &'static crate::hir::VariantCase,
     ) -> Result<Option<hir::Expr>, Diagnostic> {
+        check_case_payload_presence(value, parenthesised, location, open_loc, variant, case)?;
         match (case.payload, value) {
-            (None, Some(inner)) => {
-                // Evaluate/typecheck nothing unnecessary: report surplus `()`
-                // or surplus argument at the opening `(` (or expression).
-                let at = open_loc.unwrap_or(inner.location);
-                Err(case_payload_shape(&at, variant, case, true))
-            }
-            (None, None) if parenthesised => {
-                let at = open_loc.unwrap_or(location);
-                Err(case_payload_shape(&at, variant, case, true))
-            }
             (None, None) => Ok(None),
-            (Some(_), None) => {
-                let at = open_loc.unwrap_or(location);
-                Err(case_payload_shape(&at, variant, case, false))
-            }
             (Some(expected), Some(inner)) => {
                 let wanted = expected;
                 let checked = self.expected(inner, wanted)?;
@@ -337,6 +359,8 @@ impl Checker<'_> {
                 }
                 Ok(Some(checked))
             }
+            // Unreachable after `check_case_payload_presence` succeeds.
+            _ => Ok(None),
         }
     }
 
