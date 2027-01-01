@@ -96,6 +96,7 @@ struct Specializer<'a> {
     next_counter: usize,
     current_template_body: std::cell::RefCell<Option<super::BodySummary>>,
     current_template_idx: std::cell::Cell<Option<usize>>,
+    rewrite_host_idx: std::cell::Cell<Option<usize>>,
     expr_parenthesised: std::cell::Cell<bool>,
     expr_rmode: std::cell::Cell<ResultUse>,
     expr_outer_loc: std::cell::Cell<Option<Location>>,
@@ -338,6 +339,7 @@ impl<'a> Specializer<'a> {
             next_counter: 0,
             current_template_body: std::cell::RefCell::new(None),
             current_template_idx: std::cell::Cell::new(None),
+            rewrite_host_idx: std::cell::Cell::new(None),
             expr_parenthesised: std::cell::Cell::new(false),
             expr_rmode: std::cell::Cell::new(ResultUse::Store),
             expr_outer_loc: std::cell::Cell::new(None),
@@ -494,6 +496,13 @@ impl<'a> Specializer<'a> {
             ExprKind::Call { name, .. } => {
                 if let Some(&idx) = self.templates.get(name.as_str()) {
                     return self.program.functions[idx].return_type.is_none();
+                }
+                if let Some(inst) = self
+                    .instances
+                    .iter()
+                    .find(|(_, _, _, mangled)| mangled == name.as_str())
+                {
+                    return self.program.functions[inst.0].return_type.is_none();
                 }
                 self.program.functions.iter().any(|f| {
                     f.type_param.is_none() && f.name == name.as_str() && f.return_type.is_none()
