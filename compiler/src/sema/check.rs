@@ -49,6 +49,8 @@ pub(crate) use checker::plain_bridge::{
     synced_binding_insertions,
 };
 #[cfg(test)]
+pub(in crate::sema) use checker::stmts::fresh_local_name_for;
+#[cfg(test)]
 pub(crate) use checker::{reset_scope_visits, scope_visits};
 mod flow;
 use flow::{BodySummary, block_completes, body_summary, collect_names, expr_completes};

@@ -26,7 +26,7 @@ const PRE: &str = "fn len_of<U: Copy>(u: U) -> Int { 1 }\n";
 
 #[test]
 fn shared_fresh_local_name_for_skips_numbered_collisions() {
-    let stmts = super::check::checker::stmts::fresh_local_name_for;
+    let stmts = super::check::fresh_local_name_for;
     let empty = HashSet::new();
     assert_eq!(stmts(&empty, "t"), "t_mut");
     let one: HashSet<String> = ["t_mut"].into_iter().map(str::to_string).collect();
