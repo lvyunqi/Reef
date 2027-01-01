@@ -770,3 +770,27 @@ fn loop_short_circuit_mod_guard_matches_manual() {
         "88\n534\n",
     );
 }
+
+#[test]
+fn divergent_short_circuit_operands_in_loops() {
+    require_linux!();
+    // Diverging `&&`/`||` operands with loop `break`/`continue` and `return` on both sides.
+    assert_generic_matches_manual(
+        "xf_2001",
+        include_str!("fixtures/cross_diff/xf_2001.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2001.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2001.expected"),
+    );
+}
+
+#[test]
+fn divergent_and_or_rhs_and_early_return_branches() {
+    require_linux!();
+    // Short-circuit RHS divergence vs LHS early exit, compared against monomorphic code.
+    assert_generic_matches_manual(
+        "xf_2020",
+        include_str!("fixtures/cross_diff/xf_2020.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2020.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2020.expected"),
+    );
+}

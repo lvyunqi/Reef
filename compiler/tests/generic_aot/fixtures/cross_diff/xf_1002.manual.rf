@@ -1,0 +1,656 @@
+record Point { x: Int, y: Int }
+record Flag { ok: Bool, n: Int }
+variant Color { Red, Green(Int), Blue(Bool) }
+variant Pair { Two(Int), One(Option<Int>), Empty }
+variant NetErr { Timeout, Refused(Int) }
+variant AppErr { Denied, Net(NetErr), Limit(Int) }
+
+
+fn app_pipe__m_i(t: Int, n: Int, mode: Int) -> Result<Int, AppErr> {
+    discard t;
+    if ((mode > 0)) {
+        match hok_i_vneterr(n) {
+            Result::Ok(rv) => {
+                Result::Ok((rv + 3))
+            },
+            Result::Err(re) => {
+                match re {
+                    NetErr::Timeout => {
+                        Result::Err(AppErr::Denied)
+                    },
+                    NetErr::Refused(code) => {
+                        Result::Err(AppErr::Limit(code))
+                    },
+                }
+            },
+        }
+    } else {
+        if ((mode == 0)) {
+            Result::Ok(n)
+        } else {
+            Result::Err(AppErr::Denied)
+        }
+    }
+}
+
+fn choose_t__m_ob(a: Option<Bool>, b: Option<Bool>, flag: Bool, mode: Int) -> Option<Bool> {
+    let pick = flag;
+    match mode {
+        0 => {
+            a
+        },
+        1 => {
+            if pick {
+                b
+            } else {
+                a
+            }
+        },
+        _ => {
+            b
+        },
+    }
+}
+
+fn choose_t__m_vcolor(a: Color, b: Color, flag: Bool, mode: Int) -> Color {
+    let pick = flag;
+    match mode {
+        0 => {
+            a
+        },
+        1 => {
+            if pick {
+                b
+            } else {
+                a
+            }
+        },
+        _ => {
+            b
+        },
+    }
+}
+
+fn fpipe__m_rflag(t: Flag, n: Int, b: Bool) -> Result<Int, NetErr> {
+    discard t;
+    let x = (if b {
+        hok_i_vneterr(n)
+    } else {
+        herr_i_vneterr(NetErr::Refused(7))
+    })?;
+    if ((x < 0)) {
+            return Result::Err(NetErr::Timeout);
+        }
+    if ((x > 5)) {
+        Result::Ok((x + 1))
+    } else {
+        hok_i_vneterr(x)
+    }
+}
+
+fn herr_i_vneterr(e: NetErr) -> Result<Int, NetErr> {
+    Result::Err(e)
+}
+
+fn hok_i_vneterr(v: Int) -> Result<Int, NetErr> {
+    Result::Ok(v)
+}
+
+fn main() {
+    print("[sc_0]");
+    print(sc_0(3, false));
+    print("[sc_1]");
+    print(sc_1(0, true));
+    print("[sc_2]");
+    print(sc_2(3, false));
+    print("[sc_3]");
+    print(sc_3(5, false));
+}
+
+fn mloop__m_ooi(init: Option<Option<Int>>, t: Option<Option<Int>>, lim: Int, flag: Bool) -> Option<Option<Int>> {
+    let mut cur = init;
+    let mut k = 0;
+    loop {
+        k = (k + 1);
+        if ((k >= lim)) {
+                    break;
+                }
+        if flag {
+            cur = t;
+        } else {
+            cur = init;
+        }
+    }
+    cur
+}
+
+fn mloop__m_rpoint(init: Point, t: Point, lim: Int, flag: Bool) -> Point {
+    let mut cur = init;
+    let mut k = 0;
+    loop {
+        k = (k + 1);
+        if ((k >= lim)) {
+                    break;
+                }
+        if flag {
+            cur = t;
+        } else {
+            cur = init;
+        }
+    }
+    cur
+}
+
+fn mloop__m_vcolor(init: Color, t: Color, lim: Int, flag: Bool) -> Color {
+    let mut cur = init;
+    let mut k = 0;
+    loop {
+        k = (k + 1);
+        if ((k >= lim)) {
+                    break;
+                }
+        if flag {
+            cur = t;
+        } else {
+            cur = init;
+        }
+    }
+    cur
+}
+
+fn mscope__m_oi(t: Option<Int>, n: Int) -> Int {
+    let mut acc = 0;
+    {
+            let mut acc = 100;
+        }
+    if ((n > 2)) {
+            return n;
+        }
+    {
+        let y = acc;
+        y
+    }
+}
+
+fn mscope__m_vcolor(t: Color, n: Int) -> Int {
+    let mut acc = 0;
+    {
+            let mut acc = 100;
+        }
+    if ((n > 2)) {
+            return n;
+        }
+    {
+        let y = acc;
+        y
+    }
+}
+
+fn nest_peel__m_rflag(oo: Option<Option<Flag>>, dflt: Flag) -> Flag {
+    match oo {
+        Option::Some(inner) => {
+            match inner {
+                Option::Some(val) => {
+                    val
+                },
+                Option::None => {
+                    dflt
+                },
+            }
+        },
+        Option::None => {
+            dflt
+        },
+    }
+}
+
+fn oget__m_b(o: Option<Bool>, dflt: Bool) -> Bool {
+    let extra = dflt;
+    match o {
+        Option::Some(val) => {
+            val
+        },
+        Option::None => {
+            extra
+        },
+    }
+}
+
+fn oget__m_rflag(o: Option<Flag>, dflt: Flag) -> Flag {
+    let extra = dflt;
+    match o {
+        Option::Some(val) => {
+            val
+        },
+        Option::None => {
+            extra
+        },
+    }
+}
+
+fn rcount__m_ob(t: Option<Bool>, n: Int) -> Int {
+    discard t;
+    if ((n <= 0)) {
+        1
+    } else {
+        (2 + rcount__m_ob(t, (n - 1)))
+    }
+}
+
+fn sc_0(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    let x1 = mloop__m_rpoint(Point(x: seed_n, y: 9), Point(x: seed_n, y: 0), seed_n, true);
+    acc = (acc + ((x1.x + x1.y)));
+    if ((1 != ((5 - 3)))) {
+            let x3: Int = match seed_n {
+                0 => {
+                    seed_n
+                },
+                1 => {
+                    let x2: Int = 1;
+                    0
+                },
+                _ => {
+                    3
+                },
+            };
+        } else {
+            discard mloop__m_vcolor(Color::Blue(seed_b), Color::Red, seed_n, false);
+        }
+    let x4 = tloop__m_oi(Option::Some(2), seed_n);
+    acc = (acc + (match x4 {
+        Option::Some(q5) => {
+            q5
+        },
+        Option::None => {
+            43
+        },
+    }));
+    {
+            if ((true && true)) {} else if seed_b {
+                if seed_b {
+                                return 3;
+                                discard seed_n;
+                                print("t")
+                            } else {}
+                return (0 - 1);
+                if true {
+                    let mut x6: Flag = Flag(ok: seed_b, n: seed_n);
+                    x6 = Flag(ok: true, n: seed_n);
+                    print("t")
+                } else if true {} else {
+                    let x7: Option<Bool> = Option::Some(true);
+                    if true {
+                                        return seed_n;
+                                        {}
+                                    } else {
+                                        if seed_b {
+                                                                print("t")
+                                                            } else if false {
+                                                                return seed_n;
+                                                            }
+                                        let x8 = 9;
+                                        if true {
+                                            discard 6;
+                                            discard true;
+                                        } else if false {
+                                            if false {
+                                                                        if false {
+                                                                                                        return 6;
+                                                                                                    } else {}
+                                                                        discard x4;
+                                                                        print("t")
+                                                                    } else if (false) {
+                                                                        return 4;
+                                                                        {
+                                                                                                        let x9: Color = Color::Green((0 - 1));
+                                                                                                    }
+                                                                        let mut x10: Int = trace_i(102, 10);
+                                                                    } else {
+                                                                        let x11 = Color::Green(x8);
+                                                                        if seed_b {
+                                                                                                        {
+                                                                                                                                            discard true;
+                                                                                                                                        }
+                                                                                                        return x8;
+                                                                                                        let mut x12 = Option::Some(x8);
+                                                                                                    } else {
+                                                                                                        return 1;
+                                                                                                    }
+                                                                        {
+                                                                            if (false) {
+                                                                                                                {
+                                                                                                                                                        if (seed_b) {
+                                                                                                                                                                                                    if seed_b {
+                                                                                                                                                                                                        {
+                                                                                                                                                                                                                                                            discard x4;
+                                                                                                                                                                                                                                                            {
+                                                                                                                                                                                                                                                                discard trace_i(101, 16);
+                                                                                                                                                                                                                                                            }
+                                                                                                                                                                                                                                                        }
+                                                                                                                                                                                                        let mut x13 = x7;
+                                                                                                                                                                                                    } else {
+                                                                                                                                                                                                        discard Option::Some(seed_n);
+                                                                                                                                                                                                        {}
+                                                                                                                                                                                                        print("t")
+                                                                                                                                                                                                    }
+                                                                                                                                                                                                } else if false {
+                                                                                                                                                                                                    discard x1;
+                                                                                                                                                                                                }
+                                                                                                                                                        print("t")
+                                                                                                                                                    }
+                                                                                                                if false {
+                                                                                                                    discard x11;
+                                                                                                                    let mut x15: Flag = Flag(ok: seed_b, n: x8);
+                                                                                                                } else {
+                                                                                                                    {
+                                                                                                                                                                discard x11;
+                                                                                                                                                                {}
+                                                                                                                                                            }
+                                                                                                                    return trace_i(101, 12);
+                                                                                                                    {}
+                                                                                                                    print("t")
+                                                                                                                }
+                                                                                                            } else {
+                                                                                                                discard 9;
+                                                                                                                return 1;
+                                                                                                            }
+                                                                            {
+                                                                                                                if seed_b {
+                                                                                                                    return trace_i(102, (0 - 1));
+                                                                                                                } else if (false) {
+                                                                                                                    {
+                                                                                                                        {
+                                                                                                                                                                        return x8;
+                                                                                                                                                                        if seed_b {
+                                                                                                                                                                            {
+                                                                                                                                                                                                                                    discard x4;
+                                                                                                                                                                                                                                }
+                                                                                                                                                                            {}
+                                                                                                                                                                            print("t")
+                                                                                                                                                                        } else {
+                                                                                                                                                                            let x16: Point = x1;
+                                                                                                                                                                            print("t")
+                                                                                                                                                                        }
+                                                                                                                                                                    }
+                                                                                                                        print("t")
+                                                                                                                    }
+                                                                                                                } else {
+                                                                                                                    let mut x17 = x11;
+                                                                                                                }
+                                                                                                            }
+                                                                            if (false) {} else if true {
+                                                                                if true {} else {
+                                                                                    return seed_n;
+                                                                                    let x18 = Option::Some(false);
+                                                                                }
+                                                                            } else {
+                                                                                return x8;
+                                                                                return seed_n;
+                                                                            }
+                                                                        }
+                                                                    }
+                                            discard seed_b;
+                                            let mut x19: Option<Bool> = Option::Some(seed_b);
+                                        }
+                                    }
+                    let x20: Color = Color::Blue(seed_b);
+                }
+            }
+        }
+    discard oget__m_b(Option::Some(trace_b(201, false)), false);
+    return 0;
+    let x21 = oget__m_rflag(Option::Some(Flag(ok: seed_b, n: seed_n)), Flag(ok: true, n: 0));
+    acc = (acc + (((if x21.ok {
+        1
+    } else {
+        0
+    }) + x21.n)));
+    let x22 = mloop__m_ooi(Option::Some(Option::Some(5)), Option::Some(Option::Some(seed_n)), 5, false);
+    acc = (acc + (match x22 {
+        Option::Some(q23) => {
+            match q23 {
+                Option::Some(q24) => {
+                    q24
+                },
+                Option::None => {
+                    0
+                },
+            }
+        },
+        Option::None => {
+            108
+        },
+    }));
+    discard seed_b;
+}
+
+fn sc_1(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    acc = (acc + mscope__m_vcolor(Color::Red, (0 - 3)));
+    let rs25 = match app_pipe__m_i(5, 0, (0 - 3)) {
+        Result::Ok(okv) => {
+            okv
+        },
+        Result::Err(errv) => {
+            match errv {
+                AppErr::Denied => {
+                    1
+                },
+                AppErr::Net(nc) => {
+                    match nc {
+                        NetErr::Timeout => {
+                            5
+                        },
+                        NetErr::Refused(rc) => {
+                            rc
+                        },
+                    }
+                },
+                AppErr::Limit(lc) => {
+                    lc
+                },
+            }
+        },
+    };
+    acc = (acc + rs25);
+    let rs26 = match fpipe__m_rflag(Flag(ok: true, n: 9), 0, false) {
+        Result::Ok(okv) => {
+            okv
+        },
+        Result::Err(errv) => {
+            match errv {
+                NetErr::Timeout => {
+                    3
+                },
+                NetErr::Refused(c) => {
+                    c
+                },
+            }
+        },
+    };
+    acc = (acc + rs26);
+    discard match rs26 {
+        0 => {
+            discard Point(x: 6, y: seed_n);
+            seed_b
+        },
+        1 => {
+            false
+        },
+        _ => {
+            false
+        },
+    };
+    let x27 = nest_peel__m_rflag(Option::Some(Option::Some(Flag(ok: seed_b, n: 9))), Flag(ok: false, n: (0 - 3)));
+    acc = (acc + (((if x27.ok {
+        1
+    } else {
+        0
+    }) + x27.n)));
+    return match (Color::Green(9)) {
+        Color::Red => {
+            0
+        },
+        Color::Green(p28) => {
+            let x30: Color = Color::Red;
+            1
+        },
+        Color::Blue(p29) => {
+            return rs26;
+        },
+    };
+}
+
+fn sc_2(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    if false {
+            return {
+                seed_n
+            };
+        } else {
+            discard if true {
+                discard Point(x: (0 - 3), y: seed_n);
+                Color::Blue(false)
+            } else {
+                return seed_n;
+            };
+            discard {
+                false
+            };
+        }
+    acc = (acc + rcount__m_ob(Option::Some(false), 2));
+    {}
+    acc = (acc + mscope__m_oi(Option::Some(9), (0 - 3)));
+    let x31 = choose_t__m_vcolor(Color::Green((0 - 3)), Color::Green(seed_n), true, seed_n);
+    acc = (acc + (match x31 {
+        Color::Red => {
+            62
+        },
+        Color::Green(p32) => {
+            (63 + p32)
+        },
+        Color::Blue(p33) => {
+            if p33 {
+                64
+            } else {
+                2
+            }
+        },
+    }));
+    acc
+}
+
+fn sc_3(seed_n: Int, seed_b: Bool) -> Int {
+    let mut acc = seed_n;
+    return tloop__m_i((((1 + 1)) % (((((0 - 3) - 1)) + 11))), {
+        discard Point(x: 9, y: seed_n);
+        (0 - 3)
+    });
+    let x34 = tloop__m_rflag(Flag(ok: false, n: 5), 0);
+    acc = (acc + (((if x34.ok {
+        1
+    } else {
+        0
+    }) + x34.n)));
+    if true {
+            let mut x35: Option<Bool> = choose_t__m_ob(Option::Some(seed_b), Option::Some(seed_b), trace_b(202, false), 6);
+            if ((4 >= 5)) {
+                discard Color::Red;
+                {
+                    x35 = x35;
+                    print("t")
+                }
+            } else {
+                if (false) {
+                                discard seed_n;
+                            } else if seed_b {
+                                return (0 - 3);
+                                if true {
+                                    let x36: Bool = seed_b;
+                                }
+                            } else {
+                                let x37: Option<Bool> = Option::Some(seed_b);
+                            }
+                return 3;
+                return trace_i(102, 19);
+            }
+        }
+    acc = (acc + mscope__m_oi(Option::Some((0 - 3)), 5));
+    {
+            {}
+            print("t")
+        }
+    acc = (acc + (if short_trace__m_oi(Option::Some(5), seed_b, true) {
+        75
+    } else {
+        76
+    }));
+    if (seed_b) {
+        {}
+        return (1 + (0 - 1));
+    }
+}
+
+fn short_trace__m_oi(t: Option<Int>, a: Bool, b: Bool) -> Bool {
+    discard t;
+    (((a && trace_b(31, b))) == ((b || trace_b(32, false))))
+}
+
+fn tloop__m_i(t: Int, steps: Int) -> Int {
+    let mut cur = t;
+    let mut i = 0;
+    while ((i < steps)) {
+        i = (i + 1);
+        if ((((i % 3)) == 0)) {
+                    continue;
+                }
+        if ((i > 8)) {
+                    break;
+                }
+        cur = t;
+    }
+    cur
+}
+
+fn tloop__m_oi(t: Option<Int>, steps: Int) -> Option<Int> {
+    let mut cur = t;
+    let mut i = 0;
+    while ((i < steps)) {
+        i = (i + 1);
+        if ((((i % 3)) == 0)) {
+                    continue;
+                }
+        if ((i > 8)) {
+                    break;
+                }
+        cur = t;
+    }
+    cur
+}
+
+fn tloop__m_rflag(t: Flag, steps: Int) -> Flag {
+    let mut cur = t;
+    let mut i = 0;
+    while ((i < steps)) {
+        i = (i + 1);
+        if ((((i % 3)) == 0)) {
+                    continue;
+                }
+        if ((i > 8)) {
+                    break;
+                }
+        cur = t;
+    }
+    cur
+}
+
+fn trace_b(tag: Int, v: Bool) -> Bool {
+    print(tag);
+    v
+}
+
+fn trace_i(tag: Int, v: Int) -> Int {
+    print(tag);
+    v
+}

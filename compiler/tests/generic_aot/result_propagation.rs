@@ -1026,3 +1026,27 @@ fn pick_c_chain_matches_manual() {
         "9\ntrue\n",
     );
 }
+
+#[test]
+fn cross_combo_result_error_domain_and_match() {
+    require_linux!();
+    // Template calls returning `Result`, error-domain conversion and exhaustive match.
+    assert_generic_matches_manual(
+        "xf_1001",
+        include_str!("fixtures/cross_diff/xf_1001.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_1001.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_1001.expected"),
+    );
+}
+
+#[test]
+fn cross_combo_propagate_if_operand_and_forward() {
+    require_linux!();
+    // Postfix `?` on `if` operands with early `return Result::Err` and tail forwarding.
+    assert_generic_matches_manual(
+        "xf_1007",
+        include_str!("fixtures/cross_diff/xf_1007.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_1007.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_1007.expected"),
+    );
+}

@@ -878,3 +878,27 @@ fn variant_lookup_option_matches_manual() {
         "k1: 7\nk2: 1\nk3: false\n",
     );
 }
+
+#[test]
+fn divergent_call_args_and_loop_conditions() {
+    require_linux!();
+    // Diverging template arguments and loop conditions containing `break` transfers.
+    assert_generic_matches_manual(
+        "xf_2006",
+        include_str!("fixtures/cross_diff/xf_2006.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2006.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2006.expected"),
+    );
+}
+
+#[test]
+fn divergent_branch_tail_and_unreachable_after_return() {
+    require_linux!();
+    // Diverging branch tails, statements after `return`, and unreachable tail positions.
+    assert_generic_matches_manual(
+        "xf_2007",
+        include_str!("fixtures/cross_diff/xf_2007.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2007.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2007.expected"),
+    );
+}

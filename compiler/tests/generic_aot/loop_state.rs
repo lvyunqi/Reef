@@ -1051,3 +1051,27 @@ fn variant_payload_and_option_t_instances_matches_manual() {
         "33\n-1\n77\n",
     );
 }
+
+#[test]
+fn divergent_nested_break_continue_in_operands() {
+    require_linux!();
+    // Nested `break`/`continue` control transfers inside value operands across loop iterations.
+    assert_generic_matches_manual(
+        "xf_2041",
+        include_str!("fixtures/cross_diff/xf_2041.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2041.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2041.expected"),
+    );
+}
+
+#[test]
+fn divergent_loop_condition_break_and_join() {
+    require_linux!();
+    // Loop conditions with diverging arms and loop-body join blocks for `T: Copy`.
+    assert_generic_matches_manual(
+        "xf_2083",
+        include_str!("fixtures/cross_diff/xf_2083.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_2083.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_2083.expected"),
+    );
+}

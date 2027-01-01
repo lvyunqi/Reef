@@ -930,3 +930,27 @@ fn inner_block_shadowing_of_aggregate_t_and_option_t_recovers_outer_binding() {
         ),
     );
 }
+
+#[test]
+fn cross_combo_nested_template_calls_and_records() {
+    require_linux!();
+    // Nested generic calls producing records, matched payloads and local shadowing scopes.
+    assert_generic_matches_manual(
+        "xf_1002",
+        include_str!("fixtures/cross_diff/xf_1002.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_1002.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_1002.expected"),
+    );
+}
+
+#[test]
+fn cross_combo_short_trace_and_nested_branches() {
+    require_linux!();
+    // Side-effecting `print` helpers inside short-circuit and nested branch expressions.
+    assert_generic_matches_manual(
+        "xf_1004",
+        include_str!("fixtures/cross_diff/xf_1004.generic.rf"),
+        include_str!("fixtures/cross_diff/xf_1004.manual.rf"),
+        include_str!("fixtures/cross_diff/xf_1004.expected"),
+    );
+}
