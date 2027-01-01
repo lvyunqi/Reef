@@ -10,7 +10,6 @@ use super::super::diagnostic::{is_parenthesised, type_mismatch, unit_where_value
 use super::super::name_diagnostic::{
     variable_called_as_function, variable_called_as_function_symbolic,
 };
-use super::super::operator_diagnostic::bad_unary_operand;
 use super::super::record_diagnostic::unknown_field;
 use super::bound::{bound_body_op, bound_concrete_mismatch};
 use super::check_binary_operand_types;
@@ -39,18 +38,7 @@ impl<'a> Specializer<'a> {
         else {
             return Ok(());
         };
-        let wanted = HType::unary_operand(*op);
-        if ht != wanted {
-            return Err(bad_unary_operand(
-                *op_loc,
-                *op,
-                ht,
-                ctx,
-                is_parenthesised(operand),
-                operand.span,
-            ));
-        }
-        Ok(())
+        super::super::checker::stmts::check_unary_operand_htype(*op_loc, *op, operand, ht, ctx)
     }
 
     pub(super) fn check_concrete_binary_htype(

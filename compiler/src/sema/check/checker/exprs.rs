@@ -384,13 +384,12 @@ impl Checker<'_> {
                 ));
             }
         }
-        if let Some(record) = self.records.get(name) {
-            return Err(record_as_value(name_loc, record));
-        }
-        if let Some(variant) = self.records.variant(name) {
-            return Err(variant_as_value(name_loc, variant));
-        }
-        Err(undefined_variable(name_loc, name, self.context))
+        Err(stmts::non_local_variable_error(
+            self.records,
+            name_loc,
+            name,
+            self.context,
+        ))
     }
     /// Infers a `print` reached as an expression: its arguments are checked
     /// first, then the position rejects the value.
@@ -433,22 +432,10 @@ impl Checker<'_> {
         // When the operator sits inside an operand whose surrounding
         // position rejects an outer result, the operand carries that
         // outer mismatch through as well.
-        let operand_wrapped = is_parenthesised(operand);
-        // The operand's byte span is kept before the expression is lowered,
-        // so a diagnostic that replaces the operand can name its exact range.
-        let operand_span = operand.span;
         let operand_context = unary_operand_context(self.context, op, wanted, result);
-        let operand = self.value_in(operand, operand_context)?;
-        if operand.ty != wanted {
-            return Err(bad_unary_operand(
-                op_loc,
-                op,
-                operand.ty,
-                self.context,
-                operand_wrapped,
-                operand_span,
-            ));
-        }
+        let operand_hir = self.value_in(operand, operand_context)?;
+        stmts::check_unary_operand_htype(op_loc, op, operand, operand_hir.ty, self.context)?;
+        let operand = operand_hir;
         Ok(hir::Expr {
             kind: hir::ExprKind::Unary {
                 op,
