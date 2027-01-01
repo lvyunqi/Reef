@@ -71,7 +71,7 @@ fn t_instantiated_as_option_executes_natively() {
     // must stay independent across generic instantiation and call frames.
     assert_generic_matches_manual(
         "t_is_opt",
-        &concat!(
+        concat!(
             "record Point { x: Int, y: Int }\n",
             "fn pt_val(p: Point) -> Int { p.x * 10 + p.y }\n",
             "fn opt_i_tag(o: Option<Int>) -> Int { match o { Option::Some(v) => { v + 100 }, Option::None => { -1 } } }\n",
@@ -100,7 +100,7 @@ fn t_instantiated_as_option_executes_natively() {
             "    print(opt_p_tag(first_opt(Option::None, p8)));\n",
             "}\n"
         ),
-        &concat!(
+        concat!(
             "record Point { x: Int, y: Int }\n",
             "fn pt_val(p: Point) -> Int { p.x * 10 + p.y }\n",
             "fn opt_i_tag(o: Option<Int>) -> Int { match o { Option::Some(v) => { v + 100 }, Option::None => { -1 } } }\n",
@@ -152,7 +152,7 @@ fn inner_block_and_match_binding_shadowing_with_aggregate_t_executes_natively() 
     // stack offsets must restore the outer `Int` after each scope exit.
     assert_generic_matches_manual(
         "shdw_agg",
-        &concat!(
+        concat!(
             "record Point { x: Int, y: Int, z: Int }\n",
             "variant Shape { Dot, Size(Int) }\n",
             "fn shadow_t<T: Copy>(v: T, seed: Int, stop: Bool) -> Int {\n",
@@ -201,7 +201,7 @@ fn inner_block_and_match_binding_shadowing_with_aggregate_t_executes_natively() 
             "    print(pair_shadow_t(42, 3, 4));\n",
             "}\n"
         ),
-        &concat!(
+        concat!(
             "record Point { x: Int, y: Int, z: Int }\n",
             "variant Shape { Dot, Size(Int) }\n",
             "fn shadow_p(v: Point, seed: Int, stop: Bool) -> Int {\n",
@@ -315,7 +315,7 @@ fn result_forwarding_through_branch_and_block_tails_executes_natively() {
     // `Result` type, and unwrapped via `?` on a value `if` expression.
     assert_generic_matches_manual(
         "res_fwd_t",
-        &concat!(
+        concat!(
             "variant ParseError { InvalidDigit, Overflow(Int) }\n",
             "fn step(ok: Bool, tag: Int) -> Result<Int, ParseError> {\n",
             "    print(100 + tag);\n",
@@ -345,7 +345,7 @@ fn result_forwarding_through_branch_and_block_tails_executes_natively() {
             "    match fwd_g(3, false, true, 2) { Result::Ok(v) => { print(v); }, Result::Err(e) => { match e { ParseError::InvalidDigit => { print(-1); }, ParseError::Overflow(c) => { print(c); } } } }\n",
             "}\n"
         ),
-        &concat!(
+        concat!(
             "variant ParseError { InvalidDigit, Overflow(Int) }\n",
             "fn step(ok: Bool, tag: Int) -> Result<Int, ParseError> {\n",
             "    print(100 + tag);\n",
@@ -401,7 +401,7 @@ fn diverging_short_circuit_operands_in_nested_generic_loops_execute_natively() {
     require_linux!();
     assert_generic_matches_manual(
         "div_sc_t",
-        &concat!(
+        concat!(
             "fn tap(n: Int, b: Bool) -> Bool { print(n); b }\n",
             "fn probe_t<T: Copy>(start: T, alt: T, n: Int, stop: Bool) -> T {\n",
             "    let mut cur = start;\n",
@@ -427,7 +427,7 @@ fn diverging_short_circuit_operands_in_nested_generic_loops_execute_natively() {
             "    print(probe_t(false, true, 4, true));\n",
             "}\n"
         ),
-        &concat!(
+        concat!(
             "fn tap(n: Int, b: Bool) -> Bool { print(n); b }\n",
             "fn probe_i(start: Int, alt: Int, n: Int, stop: Bool) -> Int {\n",
             "    let mut cur = start;\n",
