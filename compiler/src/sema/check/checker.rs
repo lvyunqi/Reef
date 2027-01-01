@@ -16,14 +16,13 @@ pub(in crate::sema::check) mod let_init;
 pub(in crate::sema::check) mod plain_bridge;
 #[path = "checker/stmts.rs"]
 pub(in crate::sema::check) mod stmts;
+pub(in crate::sema::check) use case_match::branch_tail_plan;
 pub(super) use case_match::case_qualifier_matches;
 pub(in crate::sema::check) use case_match::check_case_payload_presence;
 pub(in crate::sema::check) use case_match::is_statement_like_context;
 pub(in crate::sema) use case_match::plan_match_coverage;
 pub(in crate::sema::check) use case_match::resolve_result_case_header;
-pub(super) use case_match::{
-    forwarding_tail_context, result_mode_for_context, untyped_forward_context,
-};
+pub(super) use case_match::result_mode_for_context;
 pub(in crate::sema::check) use exprs::NonFunctionCalleeSite;
 pub(in crate::sema::check) use exprs::block_tail_mismatch;
 pub(in crate::sema::check) use exprs::block_value_wanted;

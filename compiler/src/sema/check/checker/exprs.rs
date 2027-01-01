@@ -500,33 +500,25 @@ impl Checker<'_> {
         for statement in &body.statements {
             statements.push(self.statement(statement)?);
         }
-        let tail = match (&body.tail, wanted) {
-            (Some(tail), Some(expected)) => {
-                let tail_ctx = forwarding_tail_context(context_origin, expected);
-                let checked = self.infer_with_use(tail, tail_ctx, rmode, outer_loc)?;
-                if let Err(d) = block_tail_mismatch(checked.location, Some(expected), checked.ty) {
-                    self.pop_scope();
-                    return Err(d);
-                }
-                checked
-            }
-            (Some(tail), None) => {
-                let ctx = untyped_forward_context(rmode);
-                let checked = if rmode == ResultUse::Store {
-                    self.infer_with_use(tail, ctx, rmode, outer_loc)
-                        .map_err(Diagnostic::without_repairs)?
+        let plan = branch_tail_plan(context_origin, wanted, rmode);
+        let tail = match &body.tail {
+            Some(tail) => {
+                let inferred = self.infer_with_use(tail, plan.ctx, rmode, outer_loc);
+                let checked = if plan.strip_repairs {
+                    inferred.map_err(Diagnostic::without_repairs)?
                 } else {
-                    self.infer_with_use(tail, ctx, rmode, outer_loc)?
+                    inferred?
                 };
-                if let Err(d) = block_tail_mismatch(checked.location, None, checked.ty) {
+                let check = block_tail_mismatch(checked.location, plan.expected, checked.ty);
+                if let Err(d) = check {
                     self.pop_scope();
                     return Err(d);
                 }
                 checked
             }
-            (None, wanted_ty) => {
+            None => {
                 self.pop_scope();
-                return Err(block_unit_value(location, wanted_ty));
+                return Err(block_unit_value(location, plan.expected));
             }
         };
         let ty = tail.ty;
@@ -638,37 +630,31 @@ impl Checker<'_> {
         for statement in &body.statements {
             statements.push(self.statement(statement)?);
         }
-        let tail = match (&body.tail, branch_ty) {
-            (Some(tail), expected @ Some(exp)) => {
-                let tail_ctx = forwarding_tail_context(context_origin, exp);
-                let checked = self.infer_with_use(tail, tail_ctx, rmode, outer_loc)?;
-                if let Err(d) =
-                    branch_tail_check(checked.location, expected, checked.ty, change_others, false)
-                {
-                    self.pop_scope();
-                    return Err(d);
-                }
-                Some(checked)
-            }
-            (Some(tail), None) => {
-                let ctx = untyped_forward_context(rmode);
-                let checked = if rmode == ResultUse::Store {
-                    self.infer_with_use(tail, ctx, rmode, outer_loc)
-                        .map_err(Diagnostic::without_repairs)?
+        let plan = branch_tail_plan(context_origin, branch_ty, rmode);
+        let tail = match &body.tail {
+            Some(tail) => {
+                let inferred = self.infer_with_use(tail, plan.ctx, rmode, outer_loc);
+                let checked = if plan.strip_repairs {
+                    inferred.map_err(Diagnostic::without_repairs)?
                 } else {
-                    self.infer_with_use(tail, ctx, rmode, outer_loc)?
+                    inferred?
                 };
-                if let Err(d) =
-                    branch_tail_check(checked.location, None, checked.ty, change_others, false)
-                {
+                let check = branch_tail_check(
+                    checked.location,
+                    plan.expected,
+                    checked.ty,
+                    change_others,
+                    false,
+                );
+                if let Err(d) = check {
                     self.pop_scope();
                     return Err(d);
                 }
                 Some(checked)
             }
-            (None, expected) => {
+            None => {
                 self.pop_scope();
-                return Err(branch_unit_value(body.location, expected));
+                return Err(branch_unit_value(body.location, plan.expected));
             }
         };
         self.pop_scope();

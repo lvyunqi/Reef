@@ -441,41 +441,31 @@ impl Checker<'_> {
         for statement in &body.statements {
             statements.push(self.statement(statement)?);
         }
-        let tail = match (&body.tail, arm_ty) {
-            (Some(tail), Some(expected)) => {
-                let tail_ctx = forwarding_tail_context(context_origin, expected);
-                let checked = self.infer_with_use(tail, tail_ctx, rmode, outer_loc)?;
-                if let Err(d) = branch_tail_check(
+        let plan = branch_tail_plan(context_origin, arm_ty, rmode);
+        let tail = match &body.tail {
+            Some(tail) => {
+                let inferred = self.infer_with_use(tail, plan.ctx, rmode, outer_loc);
+                let checked = if plan.strip_repairs {
+                    inferred.map_err(Diagnostic::without_repairs)?
+                } else {
+                    inferred?
+                };
+                let check = branch_tail_check(
                     checked.location,
-                    Some(expected),
+                    plan.expected,
                     checked.ty,
                     change_others,
                     true,
-                ) {
+                );
+                if let Err(d) = check {
                     self.pop_scope();
                     return Err(d);
                 }
                 Some(checked)
             }
-            (Some(tail), None) => {
-                let ctx = untyped_forward_context(rmode);
-                let checked = if rmode == ResultUse::Store {
-                    self.infer_with_use(tail, ctx, rmode, outer_loc)
-                        .map_err(Diagnostic::without_repairs)?
-                } else {
-                    self.infer_with_use(tail, ctx, rmode, outer_loc)?
-                };
-                if let Err(d) =
-                    branch_tail_check(checked.location, None, checked.ty, change_others, true)
-                {
-                    self.pop_scope();
-                    return Err(d);
-                }
-                Some(checked)
-            }
-            (None, expected) => {
+            None => {
                 self.pop_scope();
-                return Err(branch_unit_value(body.location, expected));
+                return Err(branch_unit_value(body.location, plan.expected));
             }
         };
         self.pop_scope();
@@ -869,6 +859,34 @@ pub(in crate::sema::check) fn forwarding_tail_context(
         Context::Return(_) | Context::Tail(_) => Context::Tail(expected),
         Context::SymbolicParam(rmode) => Context::SymbolicParam(rmode),
         _ => Context::Expected(expected),
+    }
+}
+
+/// Tail inference plan for a branch or value-block tail: the forwarding or
+/// untyped-forwarding context for the tail, the expected join type (`None` to
+/// infer from the tail), and whether a `Store`-mode untyped tail strips inner
+/// repair actions (its type is not fixed by the position, so inner repairs
+/// would name the wrong target type). Shared by `Checker::infer_block`,
+/// `Checker::match_arm_body`, `Checker::if_branch` and precheck `PosSpec`.
+pub(in crate::sema::check) struct BranchTailPlan {
+    pub(in crate::sema::check) ctx: Context,
+    pub(in crate::sema::check) expected: Option<HType>,
+    pub(in crate::sema::check) strip_repairs: bool,
+}
+
+pub(in crate::sema::check) fn branch_tail_plan(
+    context_origin: Context,
+    expected: Option<HType>,
+    rmode: ResultUse,
+) -> BranchTailPlan {
+    let (ctx, strip_repairs) = match expected {
+        Some(exp) => (forwarding_tail_context(context_origin, exp), false),
+        None => (untyped_forward_context(rmode), rmode == ResultUse::Store),
+    };
+    BranchTailPlan {
+        ctx,
+        expected,
+        strip_repairs,
     }
 }
 

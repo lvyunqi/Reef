@@ -8,9 +8,7 @@
 //! `expr.rs` delegates `if`/`match`/block expressions here once; `T`-dependent
 //! branch checks stay in `check_types_agree_on_param` and instantiation.
 
-use super::super::checker::{
-    forwarding_tail_context, result_mode_for_context, untyped_forward_context,
-};
+use super::super::checker::{branch_tail_plan, result_mode_for_context};
 use super::super::diagnostic::{block_unit_value, branch_unit_value, missing_if_value};
 use super::super::flow::block_completes;
 use super::super::operand_context::required_type;
@@ -47,21 +45,25 @@ impl PosSpec {
     }
 
     fn forwarding_tail(self, expected: HType) -> Self {
-        Self {
-            ctx: forwarding_tail_context(self.ctx, expected),
-            rmode: self.rmode,
-            outer_loc: self.outer_loc,
-            opt_inner: self.opt_inner,
-        }
+        self.with_tail_expected(Some(expected))
     }
 
     fn untyped_tail(self) -> Self {
-        let ctx = match self.ctx {
-            Context::SymbolicParam(rmode) => Context::SymbolicParam(rmode),
-            _ => untyped_forward_context(self.rmode),
-        };
+        self.with_tail_expected(None)
+    }
+
+    fn with_tail_expected(self, expected: Option<HType>) -> Self {
+        if expected.is_none() && matches!(self.ctx, Context::SymbolicParam(_)) {
+            return Self {
+                ctx: self.ctx,
+                rmode: self.rmode,
+                outer_loc: self.outer_loc,
+                opt_inner: self.opt_inner,
+            };
+        }
+        let plan = branch_tail_plan(self.ctx, expected, self.rmode);
         Self {
-            ctx,
+            ctx: plan.ctx,
             rmode: self.rmode,
             outer_loc: self.outer_loc,
             opt_inner: self.opt_inner,
