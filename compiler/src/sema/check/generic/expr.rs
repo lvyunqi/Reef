@@ -752,7 +752,7 @@ impl<'a> Specializer<'a> {
             );
             if let Err(d) = arg_check {
                 if defer_none_err && d.code == codes::E1021 && deferred.is_none() {
-                    deferred = Some(d);
+                    deferred = Some(wrap_arg(d, i, ctx));
                     continue;
                 }
                 // Only wrap with the call's outer position (`ctx`), not the

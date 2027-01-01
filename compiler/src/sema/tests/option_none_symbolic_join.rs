@@ -68,7 +68,7 @@ fn legal_option_symbolic_branch_combinations_still_pass() {
         "fn f<T: Copy>(t: T, o: Option<T>, b: Bool) -> Option<T> { match o { Option::Some(v) => { Option::Some(v) }, Option::None => { Option::None } } }",
         "fn f<T: Copy>(t: T, o: Option<T>, b: Bool) -> Option<T> { if b { return o; } else { Option::None } }",
         "fn f<T: Copy>(t: T, o: Option<T>, b: Bool) -> Option<T> { if b { Option::None } else { return o; } }",
-        "fn f<T: Copy>(t: T, o: Option<T>) -> Option<Option<T>> { Option::Some(Option::None) }",
+        "fn f<T: Copy>(t: T, o: Option<T>, b: Bool) -> Option<Option<T>> { Option::Some(Option::None) }",
         "fn f<T: Copy>(t: T, o: Option<T>, b: Bool) -> Option<Option<T>> { if b { Option::None } else { Option::Some(Option::Some(t)) } }",
         "fn f<T: Copy>(t: T, o: Option<T>) -> T { match o { Option::Some(v) => { v }, Option::None => { t } } }",
     ];
