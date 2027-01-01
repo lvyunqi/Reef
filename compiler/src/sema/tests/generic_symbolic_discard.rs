@@ -77,6 +77,61 @@ fn discarded_symbolic_value_return_suggestion_only_when_return_type_matches() {
 }
 
 #[test]
+fn option_some_diverging_payload_implicit_discard_matches_plain_checker() {
+    for (ret, plain_ret, frag, tail) in [
+        ("T", "Int", "if b { Option::Some({ return tv; }) }", "tv"),
+        ("T", "Int", "if b { Option::Some({ return n; }) }", "tv"),
+        ("T", "Int", "{ Option::Some({ return tv; }) }", "tv"),
+        ("T", "Int", "if b { (Option::Some({ loop {} })) }", "tv"),
+    ] {
+        let plain_frag = frag.replace("tv", "n");
+        let plain_tail = tail.replace("tv", "n");
+        let plain_src = format!(
+            "fn f(t: Int, n: Int, b: Bool, o: Option<Int>) -> {plain_ret} {{\n    {plain_frag}\n    {plain_tail}\n}}\nfn main() {{}}\n"
+        );
+        let tmpl_src = format!(
+            "fn f<T: Copy>(t: T, n: Int, b: Bool, o: Option<Int>) -> {ret} {{\n    {frag}\n    {tail}\n}}\nfn main() {{}}\n"
+        );
+        let dp = err_m2(&plain_src);
+        let dt = err_m2(&tmpl_src);
+        assert_eq!(dp.code, codes::E1112, "plain control: {plain_src}: {dp:?}");
+        assert_eq!(
+            dt.code, dp.code,
+            "template E1112 parity for `{frag}`: {dt:?} vs {dp:?}"
+        );
+        assert_eq!(
+            dt.message, dp.message,
+            "E1112 message parity for `{frag}`: {dt:?} vs {dp:?}"
+        );
+        assert_eq!(
+            dt.location.line, dp.location.line,
+            "E1112 line parity for `{frag}`: {dt:?} vs {dp:?}"
+        );
+        assert_eq!(
+            dt.location.column, dp.location.column,
+            "E1112 column parity for `{frag}`: {dt:?} vs {dp:?}"
+        );
+        assert_eq!(
+            dt.help, dp.help,
+            "E1112 help parity for `{frag}`: {dt:?} vs {dp:?}"
+        );
+    }
+}
+
+#[test]
+fn option_some_diverging_payload_explicit_discard_or_let_still_accepted() {
+    let cases = [
+        "fn f<T: Copy>(tv: T, b: Bool) -> T { discard if b { Option::Some({ return tv; }) } else { tv };\n    tv }",
+        "fn f<T: Copy>(tv: T, b: Bool) -> T { let x = Option::Some({ return tv; });\n    discard x;\n    tv }",
+        "fn f<T: Copy>(tv: T, b: Bool) -> Option<T> { Option::Some({ return tv; }) }",
+    ];
+    for body in cases {
+        let src = format!("{body}\nfn main() {{}}\n");
+        check_m2(&src).unwrap_or_else(|d| panic!("legal template rejected: {src}: {d:?}"));
+    }
+}
+
+#[test]
 fn symbolic_discard_rejected_even_in_uncalled_template() {
     let src = "fn unused<T: Copy>(t: T) {\n    { t }\n}\nfn main() {}\n";
     let d = err_m2(src);
