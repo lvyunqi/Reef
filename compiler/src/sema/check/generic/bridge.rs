@@ -421,11 +421,22 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
-        pos: (usize, Context, Option<ResultUse>),
+        pos: (usize, Context, Option<ResultUse>, Option<OptInnerCtx>),
         outer_loc: Location,
     ) -> Result<Option<HType>, Diagnostic> {
-        let (loop_depth, ctx, rmode) = pos;
+        let (loop_depth, ctx, rmode, opt_inner) = pos;
         if !self.plain_expr_ok(expr, env, return_ty, tp) {
+            return Ok(None);
+        }
+        // `PlainBridge` runs the ordinary checker without the precheck's
+        // `expected_option_inner` element context (`OptInnerCtx`). Keep
+        // branch/block positions and `Option` constructors on the symbolic
+        // walker when `opt_inner` is active so `Option::None` tails inherit
+        // their sibling's `Option` element context instead of a false `E1021`.
+        if opt_inner.is_some()
+            && (super::branch::is_branch_expr(expr)
+                || matches!(strip_parens(expr).kind, ExprKind::Case { .. }))
+        {
             return Ok(None);
         }
         if matches!(ctx, Context::SymbolicParam(_)) {
