@@ -221,33 +221,8 @@ impl Checker<'_> {
         &mut self,
         site: CaseSite<'_>,
     ) -> Result<hir::Expr, Diagnostic> {
-        let Some(case_name) = (match site.case {
-            "Ok" => Some("Ok"),
-            "Err" => Some("Err"),
-            _ => None,
-        }) else {
-            return Err(unknown_case(&site.case_loc, "Result", site.case, true));
-        };
-        // `Result::Ok` and `Result::Err` take both type arguments from the
-        // declared `Result` return or tail of the enclosing function or
-        // branch (`Context::Return` or `Context::Tail`). Positions with an
-        // explicit value type (`Context::Expected`) only reach a constructor
-        // through forwarding when they represent that return/tail type, so
-        // branch/block tails forward `Context::Tail(expected)` when
-        // originating from a return or tail and `Context::Expected` otherwise.
-        let declared_result: Option<&'static crate::hir::VariantType> = match self.context {
-            Context::Return(ty) | Context::Tail(ty) => match ty {
-                HType::Variant(v) if v.is_result() => Some(v),
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some(variant) = declared_result else {
-            return Err(result_constructor_unresolved(&site.location, case_name));
-        };
-        let case = variant
-            .case(case_name)
-            .expect("Result layout always has Ok and Err");
+        let (variant, case, _) =
+            resolve_result_case_header(site.case, self.context, &site.location, &site.case_loc)?;
         let payload = self.check_case_payload_shape(
             site.value,
             site.parenthesised,
@@ -820,6 +795,49 @@ fn missing_gaps(
         HType::Unit | HType::Int | HType::Record(_) => {}
     }
     MatchGaps { names, sample }
+}
+
+/// Shared `Result::Ok`/`Result::Err` constructor header resolution, used
+/// verbatim by `Checker::check_result_case` and template precheck
+/// (`check_result_case_header_bound` in `generic/results.rs`):
+/// 1. an unknown case name reports `E1019` (`unknown_case`) at `case_loc`;
+/// 2. the enclosing context must be `Context::Return` or `Context::Tail` of a
+///    concrete `Result<T, E>` variant, otherwise `E1135`
+///    (`result_constructor_unresolved`) at `location` (the expression site).
+///
+/// Returns `(variant, case, payload_type)` so callers can run payload shape
+/// checks and HIR construction with their own site positions.
+pub(in crate::sema::check) fn resolve_result_case_header(
+    case_name: &str,
+    context: Context,
+    location: &Location,
+    case_loc: &Location,
+) -> Result<
+    (
+        &'static crate::hir::VariantType,
+        &'static crate::hir::VariantCase,
+        Option<HType>,
+    ),
+    Diagnostic,
+> {
+    let case_name = match case_name {
+        "Ok" => "Ok",
+        "Err" => "Err",
+        other => return Err(unknown_case(case_loc, "Result", other, true)),
+    };
+    // `Result::Ok` and `Result::Err` take both type arguments from the
+    // declared `Result` return or tail of the enclosing function or branch
+    // (`Context::Return` or `Context::Tail`); `Context::Expected` only reaches
+    // a constructor through forwarding when represented as `Context::Tail`.
+    let variant = match context {
+        Context::Return(HType::Variant(v)) | Context::Tail(HType::Variant(v)) if v.is_result() => v,
+        _ => return Err(result_constructor_unresolved(location, case_name)),
+    };
+    let case = variant
+        .case(case_name)
+        .expect("Result layout always has Ok and Err");
+    let payload_ty = case.payload;
+    Ok((variant, case, payload_ty))
 }
 
 /// The default `Result` consumption mode for an ordinary `Context` entry.
