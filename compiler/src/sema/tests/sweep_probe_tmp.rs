@@ -525,7 +525,7 @@ fn soundness_sweep_round2_three_way() {
     ];
     for (tag, rt) in opt_wrappers {
         for e in &non_t_tails {
-            let e = e.as_str();
+            let e: &str = e;
             sw.run(tag, rt, e);
             sw.run(&format!("{tag}_ret"), rt, &format!("return {e};"));
             sw.run(
