@@ -27,21 +27,31 @@ fn check_pair(
     } else {
         format!("fn probe(b: Bool) -> {ret_ty}")
     };
-    let main_p = if ret_ty.starts_with("Result<") {
-        "fn main() {\n    match probe(true) {\n        Result::Ok(v) => { discard v; },\n        Result::Err(e) => { discard e; },\n    }\n}\n".to_string()
-    } else if ret_ty.is_empty() {
-        "fn main() { probe(true); }\n".to_string()
-    } else {
-        "fn main() { discard probe(true); }\n".to_string()
+    let pmain = |call: &str| -> String {
+        if ret_ty.starts_with("Result<") {
+            format!(
+                "fn main() {{\n    match {call} {{\n        Result::Ok(v) => {{ discard v; }},\n        Result::Err(e) => {{ discard e; }},\n    }}\n}}\n"
+            )
+        } else if ret_ty.is_empty() {
+            format!("fn main() {{ {call}; }}\n")
+        } else {
+            format!("fn main() {{ discard {call}; }}\n")
+        }
     };
-    let psrc = format!("{PRE}{sig_p} {{\n{body}\n    {tail}\n}}\n{main_p}");
+    let psrc = format!(
+        "{PRE}{sig_p} {{\n{body}\n    {tail}\n}}\n{}",
+        pmain("probe(true)")
+    );
 
     let sig_g = if ret_ty.is_empty() {
         "fn probe<T: Copy>(t: T, b: Bool)".to_string()
     } else {
         format!("fn probe<T: Copy>(t: T, b: Bool) -> {ret_ty}")
     };
-    let gsrc = format!("{PRE}{sig_g} {{\n    discard t;\n{body}\n    {tail}\n}}\n{main_p}");
+    let gsrc = format!(
+        "{PRE}{sig_g} {{\n{body}\n    {tail}\n}}\n{}",
+        pmain("probe(0, true)")
+    );
     (check_m2(&psrc), check_m2(&gsrc))
 }
 
