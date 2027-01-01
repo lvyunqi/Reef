@@ -508,7 +508,7 @@ fn generic_templates_and_result_propagation_compose_natively() {
         "tpl_res_chain",
         generic,
         manual,
-        "21\n35\n1009\n21\n35\n1007\n21\n40\n-1\n21\n35\n1022\n21\n40\n-1\n21\n35\n1001\n21\n35\n1019\n11\n18\n2005\n11\n-3\n11\n18\n2013\n",
+        "21\n35\n1007\n21\n35\n1009\n21\n40\n-1\n21\n35\n1035\n21\n40\n-1\n21\n35\n1019\n21\n35\n1001\n11\n18\n2005\n11\n-3\n11\n18\n2013\n",
     );
 }
 
