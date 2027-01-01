@@ -136,21 +136,14 @@ impl<'a> Specializer<'a> {
             return Ok(());
         }
 
-        let prev_rmode = self.expr_rmode.get();
-        let prev_opt = self.expected_option_inner.get();
-        let prev_outer = self.expr_outer_loc.replace(Some(outer_loc));
-        self.expr_parenthesised.set(false);
-        self.expected_option_inner.set(opt_inner);
-        if let Some(rm) = rmode_override {
-            self.expr_rmode.set(rm);
-        } else {
-            self.expr_rmode.set(result_mode_for_ctx(ctx));
-        }
-        let out = self.check_expr_inner(expr, env, return_ty, tp, loop_depth, ctx);
-        self.expr_rmode.set(prev_rmode);
-        self.expected_option_inner.set(prev_opt);
-        self.expr_outer_loc.set(prev_outer);
-        out
+        let bctx = BoundExprCtx {
+            ctx,
+            parenthesised: false,
+            rmode: rmode_override.unwrap_or_else(|| result_mode_for_ctx(ctx)),
+            opt_inner,
+            outer_loc,
+        };
+        self.check_expr_inner(expr, env, return_ty, tp, loop_depth, bctx)
     }
 
     fn check_expr_inner(
@@ -160,10 +153,11 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
-        ctx: Context,
+        mut bctx: BoundExprCtx,
     ) -> Result<(), Diagnostic> {
-        let parenthesised = self.expr_parenthesised.get();
-        self.expr_parenthesised.set(false);
+        let ctx = bctx.ctx;
+        let parenthesised = bctx.parenthesised;
+        bctx.parenthesised = false;
         match &expr.kind {
             ExprKind::Var { name, name_loc } => {
                 self.check_var_reference_bound(name, name_loc, env, (ctx, parenthesised))?;
@@ -173,8 +167,11 @@ impl<'a> Specializer<'a> {
             }
             ExprKind::Int(_) | ExprKind::Bool(_) => {}
             ExprKind::Paren(inner) => {
-                self.expr_parenthesised.set(true);
-                self.check_expr_inner(inner, env, return_ty, tp, loop_depth, ctx)?
+                let inner_bctx = BoundExprCtx {
+                    parenthesised: true,
+                    ..bctx
+                };
+                self.check_expr_inner(inner, env, return_ty, tp, loop_depth, inner_bctx)?
             }
             ExprKind::Unary { .. } => {
                 self.check_unary_bound(expr, env, return_ty, tp, ctx, loop_depth)?;
@@ -207,7 +204,7 @@ impl<'a> Specializer<'a> {
                 self.check_field_bound(base, name, name_loc, (env, return_ty, tp, loop_depth))?;
             }
             ExprKind::Case { .. } => {
-                self.check_case_bound(expr, env, return_ty, tp, loop_depth, ctx)?;
+                self.check_case_bound(expr, env, return_ty, tp, loop_depth, bctx)?;
             }
             ExprKind::Construct { .. } | ExprKind::Call { .. } => {
                 self.check_construct_or_call_bound(
@@ -221,8 +218,7 @@ impl<'a> Specializer<'a> {
             ExprKind::If { .. } | ExprKind::Block(_) | ExprKind::Match { .. } => {
                 self.check_branch_pos(
                     expr,
-                    PosSpec::from_context(ctx, self.expr_outer_loc.get().unwrap_or(expr.location))
-                        .with_opt_inner(self.expected_option_inner.get()),
+                    PosSpec::from_context(ctx, bctx.outer_loc).with_opt_inner(bctx.opt_inner),
                     env,
                     return_ty,
                     tp,
@@ -231,7 +227,7 @@ impl<'a> Specializer<'a> {
                 return Ok(());
             }
         }
-        self.check_result_exit_bound(expr, ctx, env, return_ty, tp)
+        self.check_result_exit_bound(expr, env, return_ty, tp, bctx)
     }
 
     fn check_unary_bound(
@@ -514,8 +510,10 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
         loop_depth: usize,
-        ctx: Context,
+        bctx: BoundExprCtx,
     ) -> Result<(), Diagnostic> {
+        let ctx = bctx.ctx;
+        let opt_inner = bctx.opt_inner;
         let ExprKind::Case {
             qualifier,
             case,
@@ -526,7 +524,7 @@ impl<'a> Specializer<'a> {
             return Ok(());
         };
         if qualifier.as_deref() == Some("Option") {
-            self.check_option_case_bound(expr, env, return_ty, tp, ctx, loop_depth)?;
+            self.check_option_case_bound(expr, env, return_ty, tp, loop_depth, (ctx, opt_inner))?;
             return Ok(());
         }
         // Mirror `Checker::check_case` / `check_result_case`: case name,

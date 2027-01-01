@@ -40,9 +40,10 @@ impl<'a> Specializer<'a> {
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
-        ctx: Context,
         loop_depth: usize,
+        pos: (Context, Option<OptInnerCtx>),
     ) -> Result<Option<Type>, Diagnostic> {
+        let (ctx, opt_inner) = pos;
         let ExprKind::Case {
             case,
             case_loc,
@@ -72,7 +73,7 @@ impl<'a> Specializer<'a> {
             };
             return self.check_expected_option_payload(expr, site, env, return_ty, tp, loop_depth);
         }
-        if let Some(opt_ctx) = self.expected_option_inner.get() {
+        if let Some(opt_ctx) = opt_inner {
             return self.check_symbolic_option_payload(
                 (
                     expr.location,

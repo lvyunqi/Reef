@@ -70,6 +70,20 @@ use unify::{
     param_result_type_location, same_type, type_param_disagree,
 };
 
+/// Explicit per-position context threaded through template `Copy`-bound
+/// expression walking (`check_expr_bound_at_outer` and its callees), replacing
+/// the former `Cell`-stored fields (`expr_parenthesised`, `expr_rmode`,
+/// `expr_outer_loc`, `expected_option_inner`) on `Specializer` so nested checks
+/// never observe or overwrite a sibling's transient position state.
+#[derive(Clone, Copy)]
+pub(super) struct BoundExprCtx {
+    pub(super) ctx: Context,
+    pub(super) parenthesised: bool,
+    pub(super) rmode: ResultUse,
+    pub(super) opt_inner: Option<OptInnerCtx>,
+    pub(super) outer_loc: Location,
+}
+
 /// How a block's tail is checked during template precheck: `Function`
 /// marks a template or function body tail (checked in its return context when
 /// reachable, discarded when unreachable), and `Discard` marks a discarded
@@ -120,11 +134,7 @@ struct Specializer<'a> {
     next_counter: usize,
     current_template_body: std::cell::RefCell<Option<super::BodySummary>>,
     current_template_idx: std::cell::Cell<Option<usize>>,
-    expr_parenthesised: std::cell::Cell<bool>,
-    expr_rmode: std::cell::Cell<ResultUse>,
-    expr_outer_loc: std::cell::Cell<Option<Location>>,
     cached_plain_bridge: std::cell::RefCell<Option<CachedPlainBridge<'a>>>,
-    expected_option_inner: std::cell::Cell<Option<OptInnerCtx>>,
     expr_state_cache:
         std::cell::RefCell<Option<HashMap<type_state::ExprStateCacheKey, type_state::TypeState>>>,
 }
@@ -404,11 +414,7 @@ impl<'a> Specializer<'a> {
             next_counter: 0,
             current_template_body: std::cell::RefCell::new(None),
             current_template_idx: std::cell::Cell::new(None),
-            expr_parenthesised: std::cell::Cell::new(false),
-            expr_rmode: std::cell::Cell::new(ResultUse::Store),
-            expr_outer_loc: std::cell::Cell::new(None),
             cached_plain_bridge: std::cell::RefCell::new(None),
-            expected_option_inner: std::cell::Cell::new(None),
             expr_state_cache: std::cell::RefCell::new(None),
         }
     }

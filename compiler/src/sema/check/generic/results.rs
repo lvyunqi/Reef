@@ -84,10 +84,10 @@ impl<'a> Specializer<'a> {
     pub(super) fn check_result_exit_bound(
         &self,
         expr: &Expr,
-        _ctx: Context,
         env: &Env,
         return_ty: Option<Type>,
         tp: &str,
+        bctx: BoundExprCtx,
     ) -> Result<(), Diagnostic> {
         if matches!(
             expr.kind,
@@ -113,8 +113,7 @@ impl<'a> Specializer<'a> {
         if !is_result_type(ht) {
             return Ok(());
         }
-        let exit_loc = self.expr_outer_loc.get().unwrap_or(expr.location);
-        super::super::check_result_exit(Edition::M2, ht, self.expr_rmode.get(), exit_loc)
+        super::super::check_result_exit(Edition::M2, ht, bctx.rmode, bctx.outer_loc)
     }
 
     /// Checks a `return`/function-tail operand against a `Result` expected
