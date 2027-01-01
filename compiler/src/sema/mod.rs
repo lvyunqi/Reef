@@ -131,3 +131,7 @@ mod tests_template_arg_bound_parity;
 #[cfg(test)]
 #[path = "tests/sibling_option_context.rs"]
 mod tests_sibling_option_context;
+
+#[cfg(test)]
+#[path = "tests/sweep_probe_tmp.rs"]
+mod tests_sweep_probe_tmp;
