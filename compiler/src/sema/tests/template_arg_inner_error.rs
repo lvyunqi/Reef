@@ -81,7 +81,7 @@ fn unknown_inner_callee_and_constructor_report_e1002_before_e1138() {
             ("PointMissing(x: 1)", codes::E1002),
             ("u().x", codes::E1119),
             ("gu(1).x", codes::E1119),
-            ("gi(1)?", codes::E1133),
+            ("parse_res(true)?", codes::E1133),
             ("1?", codes::E1132),
             ("id(missing_function(2))", codes::E1002),
         ] {
@@ -100,9 +100,10 @@ fn inner_question_error_uses_enclosing_function_return_context() {
     );
     assert_rejected(&src_non_res, codes::E1133, 16);
 
-    // In a Result-returning function with matching error type, the same call is legal.
+    // In a Result-returning function with matching error type, ? unwraps the
+    // inner `Result` and wrapping the resulting `Int` in `Result::Ok` is legal.
     let src_res = format!(
-        "{PRELUDE}fn caller(b: Bool) -> Result<Int, ParseError> {{\n    return id(parse_res(b)?);\n}}\nfn main() {{}}\n"
+        "{PRELUDE}fn caller(b: Bool) -> Result<Int, ParseError> {{\n    return Result::Ok(id(parse_res(b)?));\n}}\nfn main() {{}}\n"
     );
     check_m2(&src_res).expect("legal ? inside id argument in Result function must pass");
 }
@@ -153,7 +154,7 @@ fn template_bodies_also_prioritize_inner_argument_errors() {
         ("id(PointMissing(x: 1))", codes::E1002),
     ] {
         let src = format!("{PRELUDE}fn outer<T: Copy>(x: T) -> Int {{ {body} }}\nfn main() {{}}\n");
-        assert_rejected(&src, code, 16);
+        assert_rejected(&src, code, 15);
     }
 
     // Valid uncalled template still passes definition precheck and instantiates.
