@@ -40,7 +40,6 @@ fn nested_none_argument_passes_when_peer_fixes_type_param_to_option() {
         "unopt(Option::Some((Option::None)), Option::Some(o))",
         "unopt((Option::Some(Option::None)), Option::Some(o))",
         "unopt(Option::None, Option::Some(o))",
-        "unopt(Option::Some(o), Option::None)",
         "let q = unopt(Option::Some(Option::None), Option::Some(o)); q",
     ] {
         let src = format!(
@@ -48,15 +47,23 @@ fn nested_none_argument_passes_when_peer_fixes_type_param_to_option() {
         );
         check_m2(&src).unwrap_or_else(|d| panic!("template body must pass ({body}): {d:?}"));
     }
+
+    // Second argument's Option::None resolved via A = Option<T> inferred from
+    // first argument Option::Some(o) (which is Option<Option<T>> -> A = Option<T>):
+    // unopt returns A = Option<T>, matching an -> Option<T> outer function.
+    let ok_ret = format!(
+        "{PRE}fn outer<T: Copy>(t: T, o: Option<T>) -> Option<T> {{ unopt(Option::Some(o), Option::None) }}\nfn main() {{\n    discard outer(1, Option::Some(2));\n    discard outer(true, Option::None);\n}}\n"
+    );
+    check_m2(&ok_ret).expect("unopt(Option::Some(o), Option::None) -> Option<T> must pass");
 }
 
 #[test]
 fn deferred_none_still_reports_e1021_when_param_is_not_option() {
     for body in [
         "unopt(o, Option::None)",
-        "unopt(t, Option::None)",
-        "unopt(1, Option::None)",
         "unopt(Option::Some(t), Option::None)",
+        "unopt(1, Option::None)",
+        "first(t, Option::None)",
     ] {
         let src = format!(
             "{PRE}fn outer<T: Copy>(t: T, o: Option<T>) -> T {{ {body} }}\nfn main() {{}}\n"
@@ -64,6 +71,12 @@ fn deferred_none_still_reports_e1021_when_param_is_not_option() {
         let d = err_m2(&src);
         assert_eq!(d.code, codes::E1021, "body={body}: {d:?}");
     }
+
+    // Parameter shape mismatch (passing bare t: T where Option<A> is written)
+    // keeps E1139 just like plain substitutions.
+    let shape =
+        format!("{PRE}fn outer<T: Copy>(t: T) -> T {{ unopt(t, Option::None) }}\nfn main() {{}}\n");
+    assert_eq!(err_m2(&shape).code, codes::E1139);
 
     // Concrete non-Option instantiation still rejects Option::None after monomorphization.
     let concrete_main = format!("{PRE}fn main() {{ let x: Int = unopt(1, Option::None); }}\n");

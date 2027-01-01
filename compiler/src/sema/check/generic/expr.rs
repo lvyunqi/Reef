@@ -691,7 +691,7 @@ impl<'a> Specializer<'a> {
         // takes precedence (`id_g(Option::None)`). Defer argument `E1021` until
         // after `check_template_call_bound` runs, and keep checking remaining
         // arguments so a real inner argument error still wins over `E1138`.
-        let (mut deferred_arg_err, deferred_none_arg) = self.check_call_bound_args(
+        let (mut deferred_arg_err, deferred_none_args) = self.check_call_bound_args(
             name,
             declared,
             args,
@@ -705,17 +705,19 @@ impl<'a> Specializer<'a> {
                 self.check_template_call_bound(expr, (env, return_ty, tp), (ctx, parenthesised))?;
         }
         if let Some(d) = deferred_arg_err.take() {
-            // Only a sole deferred `E1021` on a bare type-parameter slot (`U`)
-            // is re-examined: if other arguments fix `U` to an `Option<...>`
-            // type, that parameter is an `Option` container after
-            // monomorphization and the argument's `Option::None` is contextually
-            // typed, matching plain callers.
-            if let (Some(i), Some(inf)) = (deferred_none_arg, &inferred_call)
+            // Re-examine deferred `E1021` arguments only when the earliest
+            // deferred diagnostic itself is `E1021` (a non-`E1021` deferral such
+            // as `E1105` came first in source order and keeps precedence).
+            // When the substituted parameter is an `Option` container and all
+            // deferred `E1021` arguments now pass under it, the call is valid.
+            if d.code == codes::E1021
+                && !deferred_none_args.is_empty()
+                && let Some(inf) = &inferred_call
                 && let Some(rep) = inf.concrete.or(inf.symbolic)
-                && self.deferred_none_arg_resolved(
+                && self.recheck_deferred_none_args(
                     (name, declared),
                     args,
-                    (i, callee_tp, rep),
+                    (&deferred_none_args, callee_tp, rep),
                     (env, return_ty, tp, loop_depth, ctx),
                 )?
             {
@@ -734,7 +736,7 @@ impl<'a> Specializer<'a> {
         scope: (&Env, Option<Type>, &str, usize),
         ctxs: (&str, Context),
         defer_none_err: bool,
-    ) -> Result<(Option<Diagnostic>, Option<usize>), Diagnostic> {
+    ) -> Result<(Option<Diagnostic>, Vec<usize>), Diagnostic> {
         let (env, return_ty, tp, loop_depth) = scope;
         let (callee_tp, ctx) = ctxs;
         let callee_ret_ht: Option<HType> = match declared.return_type {
@@ -748,17 +750,9 @@ impl<'a> Specializer<'a> {
         // the parameter type and callee return type are concrete (no `T`/`U`
         // placeholder involved), append the unit-function value hint and
         // enclosing position step using the exact shared helper.
-        let wrap_arg = |d: Diagnostic, i: usize, pctx: Context| -> Diagnostic {
-            self.wrap_call_arg_error(
-                d,
-                name,
-                declared.params[i].ty,
-                pctx,
-                (callee_ret_ht, callee_tp, tp),
-            )
-        };
+        let call_info = (callee_ret_ht, callee_tp, tp);
         let mut deferred: Option<Diagnostic> = None;
-        let mut deferred_none_arg: Option<usize> = None;
+        let mut deferred_none_args: Vec<usize> = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let pty = declared.params[i].ty;
             let param_ctx = self.call_arg_context(name, i, tp);
@@ -785,26 +779,35 @@ impl<'a> Specializer<'a> {
                 // template-bodied callers report the same `E1137`/`E1138`/`E1139`
                 // as plain callers (`main` / non-generic functions). Inner
                 // expression errors (e.g. `E1001`/`E1002`/`E1119`) are never deferred.
-                if defer_symbolic_arg_to_inference(
-                    d.code,
-                    pty,
-                    callee_tp,
-                    defer_none_err && deferred.is_none(),
-                ) {
-                    deferred_none_arg =
-                        if d.code == codes::E1021 && type_mentions_param(pty, callee_tp) {
-                            Some(i)
-                        } else {
-                            None
-                        };
-                    deferred = Some(wrap_arg(d, i, ctx));
+                // Context-dependent `E1021` on a type-parameter slot is deferred
+                // across all arguments (recording each index for post-inference
+                // recheck) because two bare `Option::None` arguments with no other
+                // inference source must report `E1138` like plain callers, not a
+                // premature `E1021` on the second `Option::None`. Non-`E1021`
+                // deferrals still defer at most one error to preserve source order.
+                let is_deferrable_none =
+                    defer_none_err && d.code == codes::E1021 && type_mentions_param(pty, callee_tp);
+                if is_deferrable_none {
+                    deferred_none_args.push(i);
+                }
+                if is_deferrable_none
+                    || defer_symbolic_arg_to_inference(
+                        d.code,
+                        pty,
+                        callee_tp,
+                        defer_none_err && deferred.is_none(),
+                    )
+                {
+                    if deferred.is_none() {
+                        deferred = Some(self.wrap_call_arg_error(d, name, pty, ctx, call_info));
+                    }
                     continue;
                 }
                 // Only wrap with the call's outer position (`ctx`), not the
                 // argument's own `param_ctx`: `Checker::check_call` wraps
                 // errors raised inside `self.expected(arg, param_ty)` using
                 // `self.context` (the context surrounding the call itself).
-                return Err(wrap_arg(d, i, ctx));
+                return Err(self.wrap_call_arg_error(d, name, pty, ctx, call_info));
             }
             if self.mentions(a, env, return_ty, tp) {
                 if !type_mentions_param(pty, callee_tp) {
@@ -813,10 +816,10 @@ impl<'a> Specializer<'a> {
             } else if let Err(d) =
                 self.check_single_param_concrete_fit(a, pty, (env, return_ty, tp))
             {
-                return Err(wrap_arg(d, i, ctx));
+                return Err(self.wrap_call_arg_error(d, name, pty, ctx, call_info));
             }
         }
-        Ok((deferred, deferred_none_arg))
+        Ok((deferred, deferred_none_args))
     }
 
     fn wrap_call_arg_error(
@@ -839,60 +842,60 @@ impl<'a> Specializer<'a> {
         super::super::operand_context::call_argument_error(d, name, param_ht, pctx, cret)
     }
 
-    /// Rechecks the single deferred `E1021` argument (if any) against its
-    /// parameter type after substituting the call's inferred type argument
-    /// `rep` for `callee_tp`. Returns `Ok(true)` when that argument now passes
-    /// (e.g. the substituted parameter is `Option<...>` and the argument is a
-    /// contextually typed `Option::None` or nested `Some(Option::None)`).
-    fn deferred_none_arg_resolved(
+    /// Rechecks deferred `E1021` arguments in source order against their
+    /// parameter types after substituting the call's inferred type argument
+    /// `rep` for `callee_tp`. Returns `Ok(true)` when all of them now pass
+    /// (so the deferred `E1021` is dropped); returns `Err` for the first
+    /// argument that still fails after substitution, wrapped with the same
+    /// `call_argument_error` rules as `Checker::check_call`.
+    fn recheck_deferred_none_args(
         &self,
         call: (&str, &ast::Function),
         args: &[Expr],
-        target: (usize, &str, Type),
+        target: (&[usize], &str, Type),
         scope: (&Env, Option<Type>, &str, usize, Context),
     ) -> Result<bool, Diagnostic> {
         let (name, declared) = call;
-        let (idx, callee_tp, rep) = target;
+        let (indices, callee_tp, rep) = target;
         let (env, return_ty, tp, loop_depth, outer_ctx) = scope;
-        let pty = subst_type(declared.params[idx].ty, callee_tp, rep);
-        let opt_inner = match pty {
-            Type::Option(inner, _) => Some(*inner),
-            _ => None,
-        };
-        let pctx = if type_mentions_param(pty, tp) {
-            Context::SymbolicParam(ResultUse::Store)
-        } else {
-            self.expected_pos_context(pty, tp, false)
-        };
-        let arg = &args[idx];
-        if let Err(d) =
-            self.check_expr_bound_opt(arg, env, return_ty, tp, loop_depth, (pctx, opt_inner))
-        {
-            if d.code == codes::E1021 {
-                return Ok(false);
+        let callee_ret_ht = declared.return_type.and_then(|rt| {
+            let substituted = subst_type(rt, callee_tp, rep);
+            if type_mentions_param(substituted, tp) || type_mentions_param(substituted, callee_tp) {
+                None
+            } else {
+                resolve_type_pos(substituted, self.records, self.functions, Edition::M2, true).ok()
             }
-            let callee_ret_ht = declared.return_type.and_then(|rt| {
-                resolve_type_pos(
-                    subst_type(rt, callee_tp, rep),
-                    self.records,
-                    self.functions,
-                    Edition::M2,
-                    true,
-                )
-                .ok()
-            });
-            return Err(self.wrap_call_arg_error(
-                d,
-                name,
-                pty,
-                outer_ctx,
-                (callee_ret_ht, callee_tp, tp),
-            ));
-        }
-        if !type_mentions_param(pty, tp)
-            && let Err(d) = self.check_single_param_concrete_fit(arg, pty, (env, return_ty, tp))
-        {
-            return Err(d);
+        });
+        for &idx in indices {
+            let pty = subst_type(declared.params[idx].ty, callee_tp, rep);
+            let opt_inner = match pty {
+                Type::Option(inner, _) => Some(*inner),
+                _ => None,
+            };
+            let pctx = if type_mentions_param(pty, tp) {
+                Context::SymbolicParam(ResultUse::Store)
+            } else {
+                self.expected_pos_context(pty, tp, false)
+            };
+            let arg = &args[idx];
+            let checked = self
+                .check_expr_bound_opt(arg, env, return_ty, tp, loop_depth, (pctx, opt_inner))
+                .and_then(|()| {
+                    if !type_mentions_param(pty, tp) {
+                        self.check_single_param_concrete_fit(arg, pty, (env, return_ty, tp))
+                    } else {
+                        Ok(())
+                    }
+                });
+            if let Err(d) = checked {
+                return Err(self.wrap_call_arg_error(
+                    d,
+                    name,
+                    pty,
+                    outer_ctx,
+                    (callee_ret_ht, callee_tp, tp),
+                ));
+            }
         }
         Ok(true)
     }
