@@ -75,6 +75,7 @@ impl<'a> Specializer<'a> {
         if let Some(opt_ctx) = self.expected_option_inner.get() {
             return self.check_symbolic_option_payload(
                 (
+                    expr.location,
                     loc,
                     case,
                     value.as_deref(),
@@ -132,6 +133,7 @@ impl<'a> Specializer<'a> {
         &self,
         site: (
             Location,
+            Location,
             &str,
             Option<&Expr>,
             bool,
@@ -139,7 +141,7 @@ impl<'a> Specializer<'a> {
         ),
         pos: (OptInnerCtx, &Env, Option<Type>, &str, usize),
     ) -> Result<Option<Type>, Diagnostic> {
-        let (loc, case, value, parenthesised, ov) = site;
+        let (expr_loc, loc, case, value, parenthesised, ov) = site;
         let (opt_ctx, env, return_ty, tp, loop_depth) = pos;
         let inner_ty = opt_ctx.ty;
         if case == "None" {
@@ -151,7 +153,7 @@ impl<'a> Specializer<'a> {
         }
         let Some(v) = value else {
             let decl_case = ov.case("Some").expect("Option has Some");
-            return Err(case_payload_shape(&expr.location, ov, decl_case, false));
+            return Err(case_payload_shape(&expr_loc, ov, decl_case, false));
         };
         if opt_ctx.belongs_to_outer_tp && type_mentions_param(inner_ty, tp) {
             let next_opt_inner = outer_opt_inner_ctx(match inner_ty {
