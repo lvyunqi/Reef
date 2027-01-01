@@ -62,7 +62,7 @@ fn deferred_none_still_reports_e1021_when_param_is_not_option() {
     for body in [
         "unopt(o, Option::None)",
         "unopt(Option::Some(t), Option::None)",
-        "unopt(1, Option::None)",
+        "unopt(Option::Some(1), Option::None)",
         "first(t, Option::None)",
     ] {
         let src = format!(
@@ -79,7 +79,8 @@ fn deferred_none_still_reports_e1021_when_param_is_not_option() {
     assert_eq!(err_m2(&shape).code, codes::E1139);
 
     // Concrete non-Option instantiation still rejects Option::None after monomorphization.
-    let concrete_main = format!("{PRE}fn main() {{ let x: Int = unopt(1, Option::None); }}\n");
+    let concrete_main =
+        format!("{PRE}fn main() {{ let x: Int = unopt(Option::Some(1), Option::None); }}\n");
     let dc = err_m2(&concrete_main);
     assert_eq!(dc.code, codes::E1021, "{dc:?}");
 }
