@@ -147,32 +147,6 @@ fn option_some_diverging_payload_non_discarded_positions_still_accepted() {
 }
 
 #[test]
-fn option_some_diverging_payload_non_discarded_positions_still_accepted() {
-    let cases = [
-        (
-            "fn f(tv: Int, b: Bool) -> Int { if b { discard Option::Some({ return tv; }); }\n    tv }",
-            "fn f<T: Copy>(tv: T, b: Bool) -> T { if b { discard Option::Some({ return tv; }); }\n    tv }",
-        ),
-        (
-            "fn f(tv: Int, b: Bool) -> Int { let x = Option::Some({ return tv; });\n    discard x;\n    tv }",
-            "fn f<T: Copy>(tv: T, b: Bool) -> T { let x = Option::Some({ return tv; });\n    discard x;\n    tv }",
-        ),
-        (
-            "fn f(tv: Int, b: Bool) -> Option<Int> { Option::Some({ return tv; }) }",
-            "fn f<T: Copy>(tv: T, b: Bool) -> Option<T> { Option::Some({ return tv; }) }",
-        ),
-    ];
-    for (plain_src, tmpl_src) in cases {
-        let plain_src = format!("{plain_src}\nfn main() {{}}\n");
-        let tmpl_src = format!("{tmpl_src}\nfn main() {{}}\n");
-        check_m2(&plain_src)
-            .unwrap_or_else(|d| panic!("plain control unexpectedly rejected: {plain_src}: {d:?}"));
-        check_m2(&tmpl_src)
-            .unwrap_or_else(|d| panic!("legal template rejected: {tmpl_src}: {d:?}"));
-    }
-}
-
-#[test]
 fn symbolic_discard_rejected_even_in_uncalled_template() {
     let src = "fn unused<T: Copy>(t: T) {\n    { t }\n}\nfn main() {}\n";
     let d = err_m2(src);
