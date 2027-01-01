@@ -180,6 +180,7 @@ mod tests_opt_inner_bridge_parity;
 #[cfg(test)]
 #[path = "tests/print_value_type_shared_parity.rs"]
 mod tests_print_value_type_shared_parity;
+#[cfg(test)]
 #[path = "tests/propagate_shared_parity.rs"]
 mod tests_propagate_shared_parity;
 #[cfg(test)]
