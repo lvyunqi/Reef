@@ -39,12 +39,12 @@ fn discarded_block_position_treats_inner_expressions_as_discarded() {
     // Context::Discarded: a block statement whose tail is a value is E1112,
     // and an explicit `discard` inside a branch body allows value tails.
     let d = check_m2(
-        "fn probe(n: Int) -> Int {\n    { n };\n    0\n}\nfn main() { discard probe(1); }\n",
+        "fn probe(n: Int) -> Int {\n    { n }\n    0\n}\nfn main() { discard probe(1); }\n",
     )
     .unwrap_err();
     assert_eq!(d.code, codes::E1112, "{d:?}");
 
-    let ok = "fn probe(n: Int) -> Int {\n    { discard n; };\n    0\n}\nfn main() { discard probe(1); }\n";
+    let ok = "fn probe(n: Int) -> Int {\n    { discard n; }\n    0\n}\nfn main() { discard probe(1); }\n";
     check_m2(ok).expect("discarded binding in block statement is valid");
 }
 
