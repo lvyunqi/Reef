@@ -2,7 +2,8 @@
 //! `Checker::expected_tail` and `Checker::return_value` (`checker.rs`):
 //! both positions forward `Result` values (`ResultUse::Forward`) only when
 //! the declared return / tail type is `Result<T, E>`, and use
-//! `ResultUse::Discard` otherwise.
+//! `ResultUse::Discard` otherwise. `Result` values are consumed immediately
+//! with `match` or `?` in callers (never stored in `let` bindings).
 
 use crate::diag::Diagnostic;
 use crate::edition::Edition;
@@ -16,27 +17,34 @@ fn check_m2(source: &str) -> Result<(), Diagnostic> {
 }
 
 const PRE: &str = "variant E { Bad }\nfn make(v: Int) -> Result<Int, E> { Result::Ok(v) }\n";
+const CONSUME: &str =
+    "match run(1) { Result::Ok(v) => { print(v); }, Result::Err(e) => { print(0); } }";
 
 #[test]
 fn result_return_and_tail_positions_forward_result_values() {
-    // Explicit `return make(...);` in a `Result` function must forward, never E1131/E1130.
+    // Explicit `return make(...);` in a `Result` function forwards.
     let src_ret = format!(
-        "{PRE}fn run(v: Int) -> Result<Int, E> {{\n    return make(v);\n}}\nfn main() {{ match run(1) {{ Result::Ok(v) => {{ discard v; }}, Result::Err(e) => {{ discard e; }} }}\n}}\n"
+        "{PRE}fn run(v: Int) -> Result<Int, E> {{\n    return make(v);\n}}\nfn main() {{\n    {CONSUME}\n}}\n"
     );
-    // Note: match as statement inside main without semicolon after closing brace is valid.
     check_m2(&src_ret).expect("Result return operand must forward Result");
 
-    // Bare function tail `make(v)` in a `Result` function must forward.
+    // Bare function tail `make(v)` in a `Result` function forwards.
     let src_tail = format!(
-        "{PRE}fn run(v: Int) -> Result<Int, E> {{\n    make(v)\n}}\nfn main() {{ let r = run(1); discard r; }}\n"
+        "{PRE}fn run(v: Int) -> Result<Int, E> {{\n    make(v)\n}}\nfn main() {{\n    {CONSUME}\n}}\n"
     );
     check_m2(&src_tail).expect("Result tail operand must forward Result");
 
-    // Inside a template returning Result<Int, E>, `?` and tail Result both work.
+    // Template returning Result<Int, E> using `?` and `Result::Ok` tail.
     let src_gen = format!(
-        "{PRE}fn run<T: Copy>(v: T, code: Int) -> Result<Int, E> {{\n    discard v;\n    let x = make(code)?;\n    Result::Ok(x)\n}}\nfn main() {{ let r = run(true, 3); discard r; }}\n"
+        "{PRE}fn run<T: Copy>(v: T, code: Int) -> Result<Int, E> {{\n    discard v;\n    let x = make(code)?;\n    Result::Ok(x)\n}}\nfn main() {{\n    match run(true, 3) {{ Result::Ok(v) => {{ print(v); }}, Result::Err(e) => {{ print(0); }} }}\n}}\n"
     );
     check_m2(&src_gen).expect("template Result tail and ? must forward/consume Result");
+
+    // Template forwarding a bare `Result` tail call (`make(v)` is non-T and Result).
+    let src_gen_tail = format!(
+        "{PRE}fn run<T: Copy>(v: T, code: Int) -> Result<Int, E> {{\n    discard v;\n    make(code)\n}}\nfn main() {{\n    match run(true, 3) {{ Result::Ok(v) => {{ print(v); }}, Result::Err(e) => {{ print(0); }} }}\n}}\n"
+    );
+    check_m2(&src_gen_tail).expect("template bare Result tail must forward Result");
 }
 
 #[test]
@@ -47,8 +55,8 @@ fn non_result_return_and_tail_positions_keep_discard_rmode() {
     let d1 = check_m2(&src_disc).expect_err("Result tail in Int function must fail");
     assert_eq!(d1.code, crate::diag::codes::E1131, "{d1:?}");
 
-    // Explicit `return make(v);` in a non-Result Int function also discards (`E1131`)
-    // or mismatches per return_operand rule; compare template vs plain below.
+    // Explicit `return make(v);` in a non-Result Int function also discards (`E1131`),
+    // matching the template precheck for the same non-T Result operand.
     let plain = format!("{PRE}fn bad(v: Int) -> Int {{\n    return make(v);\n}}\nfn main() {{}}\n");
     let generic = format!(
         "{PRE}fn bad<T: Copy>(v: Int, t: T) -> Int {{\n    discard t;\n    return make(v);\n}}\nfn main() {{}}\n"
