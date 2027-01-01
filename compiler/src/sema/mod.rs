@@ -151,5 +151,8 @@ mod tests_case_shape_shared_parity;
 #[path = "tests/construct_shape_shared_parity.rs"]
 mod tests_construct_shape_shared_parity;
 #[cfg(test)]
+#[path = "tests/return_mismatch_shared_parity.rs"]
+mod tests_return_mismatch_shared_parity;
+#[cfg(test)]
 #[path = "tests/template_name_checker_parity.rs"]
 mod tests_template_name_checker_parity;
