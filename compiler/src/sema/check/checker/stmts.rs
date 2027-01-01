@@ -2,8 +2,13 @@
 //!
 //! Split out of `checker.rs` (pure code movement, no behaviour change).
 
-use super::super::diagnostic::type_mismatch_in_unit_return;
-use super::super::operator_diagnostic::{mismatch_in_operator_position, type_mismatch_in_return};
+use super::super::diagnostic::{
+    type_mismatch, type_mismatch_in_main, type_mismatch_in_unit_return,
+};
+use super::super::operator_diagnostic::{
+    mismatch_in_operator_position, type_mismatch_in_return, type_mismatch_in_tail,
+    type_mismatch_in_unit_tail_with_bare_return,
+};
 use super::*;
 impl Checker<'_> {
     pub(in crate::sema::check) fn statement(
@@ -351,4 +356,49 @@ pub(in crate::sema::check) fn return_operand_mismatch(
         return mismatch_in_operator_position(location, want, found, op, Context::Return(want));
     }
     type_mismatch_in_return(location, want, found, facts)
+}
+
+/// Shared `Unit`-expectation type-mismatch choice (`is_main` first, then a
+/// body containing `return;`, then plain `type_mismatch`) for a non-`Unit`
+/// value operand. Used verbatim by `Checker::expected` and template precheck
+/// `tail_mismatch_help`. Unit operands (`E1105`), parenthesised `print`
+/// transparency and `main` tail unit handling stay in each caller.
+pub(in crate::sema::check) fn unit_value_mismatch(
+    location: Location,
+    want: HType,
+    found: HType,
+    is_main: bool,
+    bare_return: bool,
+) -> Diagnostic {
+    if is_main {
+        return type_mismatch_in_main(location, found);
+    }
+    if bare_return {
+        return type_mismatch_in_unit_tail_with_bare_return(location, found);
+    }
+    type_mismatch(location, want, found)
+}
+
+/// Shared non-`Unit` function-tail type-mismatch choice (`mismatch_in_operator_position`
+/// for a binary tail operand, otherwise `type_mismatch_in_tail` with body return
+/// facts). Used verbatim by `Checker::expected_tail` and template precheck
+/// `tail_mismatch_help`. Non-tail `expected` mismatches and unit operands
+/// (`E1105`) stay with their callers.
+pub(in crate::sema::check) fn tail_value_mismatch(
+    location: Location,
+    want: HType,
+    found: HType,
+    outer_op: Option<BinOp>,
+    facts: BodySummary,
+) -> Diagnostic {
+    if let Some(op) = outer_op {
+        return mismatch_in_operator_position(location, want, found, op, Context::Tail(want));
+    }
+    type_mismatch_in_tail(
+        location,
+        want,
+        found,
+        facts.value_returns > 0,
+        facts.recursive,
+    )
 }
