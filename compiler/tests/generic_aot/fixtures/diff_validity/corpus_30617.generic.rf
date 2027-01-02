@@ -1,0 +1,99 @@
+record Point { x: Int, y: Int }
+variant Color { Red, Green(Int), Blue(Bool) }
+variant NetErr { Timeout, Refused(Int) }
+
+fn trace_i(tag: Int, v: Int) -> Int {
+    print("ti", tag, ":", v);
+    v
+}
+fn trace_b(tag: Int, v: Bool) -> Bool {
+    print("tb", tag, ":", v);
+    v
+}
+fn rok_i(v: Int) -> Result<Int, NetErr> {
+    if v == 0 { Result::Err(NetErr::Timeout) } else { if v < 0 { Result::Err(NetErr::Refused(0 - v)) } else { Result::Ok(v) } }
+}
+fn opt_i(v: Int, yes: Bool) -> Option<Int> {
+    if yes { Option::Some(v) } else { Option::None }
+}
+fn mk_col(n: Int) -> Color {
+    if n % 3 == 0 { Color::Red } else { if n % 3 == 1 { Color::Green(n) } else { Color::Blue(n > 0) } }
+}
+fn show_int(v: Int) {
+    print("INT", v);
+}
+fn show_bool(v: Bool) {
+    print("BOOL", v);
+}
+fn show_opt_int(v: Option<Int>) {
+    match v {
+        Option::Some(x) => { print("OI", x); },
+        Option::None => { print("ON"); },
+    }
+}
+fn show_pt(v: Point) {
+    print("PT", v.x, ":", v.y);
+}
+fn show_col(v: Color) {
+    match v {
+        Color::Red => { print("CR"); },
+        Color::Green(x) => { print("CG", x); },
+        Color::Blue(b) => { print("CB", b); },
+    }
+}
+
+
+fn show_val__b(v: Bool) { show_bool(v); }
+
+fn show_opt__b(v: Option<Bool>) {
+    match v {
+        Option::Some(x) => { show_bool(x); },
+        Option::None => { print("NONE_b"); },
+    }
+}
+
+fn show_val__pt(v: Point) { show_pt(v); }
+
+fn show_opt__pt(v: Option<Point>) {
+    match v {
+        Option::Some(x) => { show_pt(x); },
+        Option::None => { print("NONE_pt"); },
+    }
+}
+
+fn og_c30617<T: Copy>(o: Option<T>, d: T) -> T {
+    match o {
+        Option::Some(v) => { let cp: T = v; cp },
+        Option::None => { d },
+    }
+}
+
+fn ogo_c30617<T: Copy>(o: Option<T>, t: T, b_val: Bool, n_val: Int) -> Option<T> {
+    let mut acc: T = t;
+    if b_val { acc = og_c30617(o, t); }
+    if n_val > 2 { Option::Some(acc) } else { o }
+}
+
+fn pk_c30617<T: Copy>(x: T, o: Option<T>, b_val: Bool, n_val: Int) -> T {
+    let mut k0_1_521: Int = (n_val - n_val);
+    if if (n_val != 2) { false } else { true } { print("if1", n_val); } else { print("if0"); }
+    if b_val { x } else { og_c30617(o, x) }
+}
+
+fn sub_c30617<U: Copy>(t_val: U, o_val: Option<U>, b_val: Bool, n_val: Int) -> Int {
+    let mut cur: U = { let tloc: U = t_val; tloc };
+    let alt: U = { let tloc: U = og_c30617(o_val, t_val); tloc };
+    let mut oo: Option<U> = if (b_val) { Option::None } else { Option::Some(alt) };
+    discard (0 - 0);
+    let chained: Option<U> = ogo_c30617(oo, cur, b_val, n_val);
+    oo = chained;
+    { let tmp_n: Int = { let tmp_n: Int = n_val; tmp_n + 1 }; tmp_n + 1 }
+
+}
+
+fn main() {
+    show_int(sub_c30617(true, Option::Some(true), true, 3));
+    show_int(sub_c30617(false, Option::None, false, 4));
+    show_int(sub_c30617(Point(x: 2, y: 3), Option::Some(Point(x: 2, y: 3)), true, 3));
+    show_int(sub_c30617(Point(x: 4, y: 5), Option::None, false, 4));
+}

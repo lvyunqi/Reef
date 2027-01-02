@@ -1,0 +1,129 @@
+record Point { x: Int, y: Int }
+variant Color { Red, Green(Int), Blue(Bool) }
+variant NetErr { Timeout, Refused(Int) }
+
+fn trace_i(tag: Int, v: Int) -> Int {
+    print("ti", tag, ":", v);
+    v
+}
+fn trace_b(tag: Int, v: Bool) -> Bool {
+    print("tb", tag, ":", v);
+    v
+}
+fn rok_i(v: Int) -> Result<Int, NetErr> {
+    if v == 0 { Result::Err(NetErr::Timeout) } else { if v < 0 { Result::Err(NetErr::Refused(0 - v)) } else { Result::Ok(v) } }
+}
+fn opt_i(v: Int, yes: Bool) -> Option<Int> {
+    if yes { Option::Some(v) } else { Option::None }
+}
+fn mk_col(n: Int) -> Color {
+    if n % 3 == 0 { Color::Red } else { if n % 3 == 1 { Color::Green(n) } else { Color::Blue(n > 0) } }
+}
+fn show_int(v: Int) {
+    print("INT", v);
+}
+fn show_bool(v: Bool) {
+    print("BOOL", v);
+}
+fn show_opt_int(v: Option<Int>) {
+    match v {
+        Option::Some(x) => { print("OI", x); },
+        Option::None => { print("ON"); },
+    }
+}
+fn show_pt(v: Point) {
+    print("PT", v.x, ":", v.y);
+}
+fn show_col(v: Color) {
+    match v {
+        Color::Red => { print("CR"); },
+        Color::Green(x) => { print("CG", x); },
+        Color::Blue(b) => { print("CB", b); },
+    }
+}
+
+
+fn show_val__b(v: Bool) { show_bool(v); }
+
+fn show_opt__b(v: Option<Bool>) {
+    match v {
+        Option::Some(x) => { show_bool(x); },
+        Option::None => { print("NONE_b"); },
+    }
+}
+
+fn show_val__pt(v: Point) { show_pt(v); }
+
+fn show_opt__pt(v: Option<Point>) {
+    match v {
+        Option::Some(x) => { show_pt(x); },
+        Option::None => { print("NONE_pt"); },
+    }
+}
+
+fn og_c30617__b(o: Option<Bool>, d: Bool) -> Bool {
+    match o {
+        Option::Some(v) => { let cp: Bool = v; cp },
+        Option::None => { d },
+    }
+}
+
+fn ogo_c30617__b(o: Option<Bool>, t: Bool, b_val: Bool, n_val: Int) -> Option<Bool> {
+    let mut acc: Bool = t;
+    if b_val { acc = og_c30617__b(o, t); }
+    if n_val > 2 { Option::Some(acc) } else { o }
+}
+
+fn pk_c30617__b(x: Bool, o: Option<Bool>, b_val: Bool, n_val: Int) -> Bool {
+    let mut k0_1_521: Int = (n_val - n_val);
+    if if (n_val != 2) { false } else { true } { print("if1", n_val); } else { print("if0"); }
+    if b_val { x } else { og_c30617__b(o, x) }
+}
+
+fn sub_c30617__b(t_val: Bool, o_val: Option<Bool>, b_val: Bool, n_val: Int) -> Int {
+    let mut cur: Bool = { let tloc: Bool = t_val; tloc };
+    let alt: Bool = { let tloc: Bool = og_c30617__b(o_val, t_val); tloc };
+    let mut oo: Option<Bool> = if (b_val) { Option::None } else { Option::Some(alt) };
+    discard (0 - 0);
+    let chained: Option<Bool> = ogo_c30617__b(oo, cur, b_val, n_val);
+    oo = chained;
+    { let tmp_n: Int = { let tmp_n: Int = n_val; tmp_n + 1 }; tmp_n + 1 }
+
+}
+
+fn og_c30617__pt(o: Option<Point>, d: Point) -> Point {
+    match o {
+        Option::Some(v) => { let cp: Point = v; cp },
+        Option::None => { d },
+    }
+}
+
+fn ogo_c30617__pt(o: Option<Point>, t: Point, b_val: Bool, n_val: Int) -> Option<Point> {
+    let mut acc: Point = t;
+    if b_val { acc = og_c30617__pt(o, t); }
+    if n_val > 2 { Option::Some(acc) } else { o }
+}
+
+fn pk_c30617__pt(x: Point, o: Option<Point>, b_val: Bool, n_val: Int) -> Point {
+    let mut k0_1_521: Int = (n_val - n_val);
+    if if (n_val != 2) { false } else { true } { print("if1", n_val); } else { print("if0"); }
+    if b_val { x } else { og_c30617__pt(o, x) }
+}
+
+fn sub_c30617__pt(t_val: Point, o_val: Option<Point>, b_val: Bool, n_val: Int) -> Int {
+    let mut cur: Point = { let tloc: Point = t_val; tloc };
+    let alt: Point = { let tloc: Point = og_c30617__pt(o_val, t_val); tloc };
+    let mut oo: Option<Point> = if (b_val) { Option::None } else { Option::Some(alt) };
+    discard (0 - 0);
+    let chained: Option<Point> = ogo_c30617__pt(oo, cur, b_val, n_val);
+    oo = chained;
+    { let tmp_n: Int = { let tmp_n: Int = n_val; tmp_n + 1 }; tmp_n + 1 }
+
+}
+
+fn main() {
+    show_int(sub_c30617__b(true, Option::Some(true), true, 3));
+    show_int(sub_c30617__b(false, Option::None, false, 4));
+    show_int(sub_c30617__pt(Point(x: 2, y: 3), Option::Some(Point(x: 2, y: 3)), true, 3));
+    show_int(sub_c30617__pt(Point(x: 4, y: 5), Option::None, false, 4));
+}
