@@ -773,13 +773,17 @@ impl<'a> Specializer<'a> {
     /// `if b { Option::None } else { o }` with `o: Option<Int>` in an
     /// `Option<U>` slot was not compared against the `Option<U>` type
     /// `U` later inferred from a sibling argument, letting `E1114` escape
-    /// uncalled templates. Arguments whose substituted parameter or value
-    /// still mentions the caller's `T`, or that are not plain-safe, keep
-    /// their existing symbolic/instantiation handling. Deferred argument
-    /// errors and inference errors above run first; a later argument's
-    /// non-deferrable error only consults earlier arguments through
-    /// `earlier_concrete_arg_error`, which uses this same recheck limited to
-    /// the prefix before that argument.
+    /// uncalled templates. Plain-safe arguments whose substituted parameter
+    /// does not mention the caller's `T` are checked through `PlainBridge`
+    /// against the substituted parameter `HType` (exactly as `Checker` checks
+    /// the monomorphized argument). Arguments whose value still depends on the
+    /// caller's `T` are instead rechecked with the template walker in the
+    /// substituted concrete parameter context, plus the single-parameter
+    /// concrete fit check, so an inner error that symbolic parameter checking
+    /// deferred (such as a parenthesised `print`, `Result`, or `Option::None`
+    /// in a `T` branch) is reported against the concrete parameter type before
+    /// the call's other errors. When the substituted parameter itself still
+    /// mentions the caller's `T`, its symbolic handling is kept.
     fn recheck_concrete_inferred_args(
         &self,
         call: (&str, &ast::Function),
@@ -807,24 +811,44 @@ impl<'a> Specializer<'a> {
                 continue;
             }
             let pty = subst_type(raw_pty, callee_tp, rep);
-            if type_mentions_param(pty, tp) || !self.plain_expr_ok(arg, env, return_ty, tp) {
+            if type_mentions_param(pty, tp) {
                 continue;
             }
-            let Ok(pht) = resolve_type_pos(pty, self.records, self.functions, Edition::M2, false)
-            else {
-                continue;
+            let checked = if self.plain_expr_ok(arg, env, return_ty, tp) {
+                let Ok(pht) =
+                    resolve_type_pos(pty, self.records, self.functions, Edition::M2, false)
+                else {
+                    continue;
+                };
+                let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
+                    return Ok(());
+                };
+                bridge.expected(arg, pht).map(|_| ())
+            } else {
+                let pctx = self.expected_pos_context(pty, tp, false);
+                let param_opt_inner = match pty {
+                    Type::Option(inner, _) => Some(OptInnerCtx {
+                        ty: *inner,
+                        belongs_to_outer_tp: false,
+                    }),
+                    _ => None,
+                };
+                self.check_expr_bound_opt(
+                    arg,
+                    env,
+                    return_ty,
+                    tp,
+                    loop_depth,
+                    (pctx, param_opt_inner),
+                )
+                .and_then(|()| self.check_single_param_concrete_fit(arg, pty, (env, return_ty, tp)))
             };
-            let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
-                return Ok(());
-            };
-            if let Err(d) = bridge.expected(arg, pht) {
+            if let Err(d) = checked {
+                let pht =
+                    resolve_type_pos(pty, self.records, self.functions, Edition::M2, false).ok();
                 let d = match callee_ret_ht {
                     Some(cret) => super::super::operand_context::call_argument_error(
-                        d,
-                        name,
-                        Some(pht),
-                        outer_ctx,
-                        cret,
+                        d, name, pht, outer_ctx, cret,
                     ),
                     None => d,
                 };
