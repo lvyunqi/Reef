@@ -273,3 +273,7 @@ mod tests_explicit_discard_branch;
 #[cfg(test)]
 #[path = "tests/nested_generic_recheck.rs"]
 mod tests_nested_generic_recheck;
+
+#[cfg(test)]
+#[path = "tests/nested_branch_option_join.rs"]
+mod tests_nested_branch_option_join;

@@ -894,10 +894,41 @@ impl<'a> Specializer<'a> {
             ExprKind::Paren(inner) => {
                 self.contextual_option_tail_type(inner, expected, local, site, depth + 1)
             }
-            ExprKind::Block(b) if block_completes(b) => {
-                let tail = b.tail.as_ref()?;
-                let b_local = self.env_for_block_statements(b, local, site.return_ty, site.tp);
-                self.contextual_option_tail_type(tail, expected, &b_local, site, depth + 1)
+            ExprKind::Block(b) => {
+                self.contextual_block_tail_type(b, expected, (local, site, depth + 1))
+            }
+            ExprKind::If {
+                branches,
+                else_block,
+            } => {
+                for (_, b) in branches {
+                    if let Some(ty) =
+                        self.contextual_block_tail_type(b, expected, (local, site, depth + 1))
+                    {
+                        return Some(ty);
+                    }
+                }
+                let eb = else_block.as_deref()?;
+                self.contextual_block_tail_type(eb, expected, (local, site, depth + 1))
+            }
+            ExprKind::Match {
+                scrutinee, arms, ..
+            } => {
+                let sty = self.expr_type(scrutinee, local, site.return_ty, site.tp);
+                for arm in arms {
+                    if !block_completes(&arm.body) {
+                        continue;
+                    }
+                    let arm_env = self.arm_env_for(sty, arm, local);
+                    if let Some(ty) = self.contextual_block_tail_type(
+                        &arm.body,
+                        expected,
+                        (&arm_env, site, depth + 1),
+                    ) {
+                        return Some(ty);
+                    }
+                }
+                None
             }
             ExprKind::Case {
                 qualifier,
@@ -931,6 +962,24 @@ impl<'a> Specializer<'a> {
             }
             _ => None,
         }
+    }
+
+    /// Resolves a completing nested block's tail type through
+    /// `contextual_option_tail_type` in the block's statement environment.
+    /// Non-completing blocks do not participate in branch type joins.
+    fn contextual_block_tail_type(
+        &self,
+        b: &ast::Block,
+        expected: Type,
+        scope: (&Env, BranchSite<'_>, usize),
+    ) -> Option<Type> {
+        let (local, site, depth) = scope;
+        if !block_completes(b) || depth > 32 {
+            return None;
+        }
+        let tail = b.tail.as_ref()?;
+        let b_local = self.env_for_block_statements(b, local, site.return_ty, site.tp);
+        self.contextual_option_tail_type(tail, expected, &b_local, site, depth)
     }
 
     pub(super) fn unit_in_value_pos(
