@@ -46,11 +46,12 @@ mod subst;
 #[path = "generic/type_state.rs"]
 mod type_state;
 #[cfg(test)]
+pub(crate) use env::{reset_version_table_work, version_table_nodes_created};
+#[cfg(test)]
 pub(crate) use expr::{generic_expr_visits, reset_generic_expr_visits};
 #[cfg(test)]
 pub(crate) use type_state::{
-    reset_type_state_key_work, reset_type_state_visits, type_state_key_frame_work,
-    type_state_key_work, type_state_visits,
+    reset_type_state_key_work, reset_type_state_visits, type_state_key_work, type_state_visits,
 };
 #[path = "generic/unify.rs"]
 mod unify;
@@ -68,7 +69,7 @@ use super::name_diagnostic::{
 };
 use super::operand_context::{comparison_operand_context, operand_context, unary_operand_context};
 use super::{Context, RecordTable, ResultUse, is_result_type, resolve_type_pos};
-use env::{Env, ScopeFrame};
+use env::Env;
 use subst::{subst_let_types_in_block, subst_type, type_mentions_param, value_htype_to_ast};
 use unify::{
     cannot_infer, instance_limit, is_copy_substitution, non_copy_label, non_copy_substitution,
@@ -343,7 +344,7 @@ fn arm_pattern_binding(
 }
 
 fn env_with_arm_binding(env: &Env, binding: Option<(String, Type)>) -> Env {
-    env.with_appended(ScopeFrame::with_binding(binding))
+    env.with_arm_binding(binding)
 }
 
 #[derive(Default)]
