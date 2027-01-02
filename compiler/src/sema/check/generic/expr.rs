@@ -782,10 +782,8 @@ impl<'a> Specializer<'a> {
             // type and dropped only when it now passes under that type; if
             // it still fails (or no type was inferred to resolve it), it
             // remains the earliest pending error. A non-`E1021` deferral
-            // (`E1105`/`E1111`/`E1130`/`E1131`/`E1135`) came from a position
-            // rule that does not disappear with substitution, so it still
-            // reports in source order rather than being swallowed once an
-            // earlier `E1021` happens to resolve.
+            // came from a position rule that does not disappear with
+            // substitution and is reported in source order.
             let rep = inferred_call
                 .as_ref()
                 .and_then(|inf| inf.concrete.or(inf.symbolic));
@@ -802,50 +800,160 @@ impl<'a> Specializer<'a> {
                 }
                 return Err(d.clone());
             }
-            return Ok(());
+            // Every deferred error resolved under the inferred type: do NOT
+            // return early here, since non-deferred sibling arguments whose
+            // fit depended on `U` still need verification.
         }
         if let Some(inf) = &inferred_call
-            && let Some(rep) = inf.concrete
+            && let Some(rep) = inf.concrete.or(inf.symbolic)
         {
-            // Only on the normal post-inference path (no pending deferred
-            // arguments) have all nested calls in every argument already
-            // succeeded without deferrals. `earlier_concrete_arg_error` also
-            // calls `recheck_concrete_inferred_args` for error-priority
-            // adjudication while inspecting earlier siblings that may still
-            // hide deferred inner errors; keep full inner call checks there.
+            // Only on this post-inference completion path (no unresolved
+            // deferred errors remain) have all nested calls in every argument
+            // already passed. `earlier_concrete_arg_error` keeps full inner
+            // call checks for error-priority adjudication.
             let _recheck_guard = self.enter_post_inference_recheck();
-            self.recheck_concrete_inferred_args(
+            self.recheck_inferred_args(
                 (name, declared),
                 args,
-                (callee_tp, rep, args.len()),
+                (callee_tp, rep, args.len(), true),
                 (env, return_ty, tp, loop_depth, ctx),
             )?;
         }
         Ok(())
     }
 
-    /// Rechecks arguments in parameter slots mentioning the callee's type
-    /// parameter once inference has fully fixed it to a concrete `rep`.
-    /// `rewrite_call` rewrites such a call directly to a monomorphized
-    /// ordinary function call, so `Checker::check_call` later checks each
-    /// plain argument against `subst_type(param_ty, callee_tp, rep)`.
-    /// Symbolic parameter checks ran before `U` was known (under
-    /// `Context::SymbolicParam`, where branch joins leave `expected = None`
-    /// and `Option::None` stays `Pending`), so a branch such as
-    /// `if b { Option::None } else { o }` with `o: Option<Int>` in an
-    /// `Option<U>` slot was not compared against the `Option<U>` type
-    /// `U` later inferred from a sibling argument, letting `E1114` escape
-    /// uncalled templates. Plain-safe arguments whose substituted parameter
-    /// does not mention the caller's `T` are checked through `PlainBridge`
-    /// against the substituted parameter `HType` (exactly as `Checker` checks
-    /// the monomorphized argument). Arguments whose value still depends on the
-    /// caller's `T` are instead rechecked with the template walker in the
-    /// substituted concrete parameter context, plus the single-parameter
-    /// concrete fit check, so an inner error that symbolic parameter checking
-    /// deferred (such as a parenthesised `print`, `Result`, or `Option::None`
-    /// in a `T` branch) is reported against the concrete parameter type before
-    /// the call's other errors. When the substituted parameter itself still
-    /// mentions the caller's `T`, its symbolic handling is kept.
+    /// Post-inference parameter verification for inferred substitution `rep`.
+    /// Concrete parameter types use the ordinary bridge / walker path.
+    /// When `check_symbolic` is set, parameter types that still mention the
+    /// enclosing template's `tp` (after substituting `callee_tp`) are also
+    /// verified against their symbolic parameter shape; otherwise they keep
+    /// their original symbolic handling (used by `earlier_concrete_arg_error`).
+    fn recheck_inferred_args(
+        &self,
+        call: (&str, &ast::Function),
+        args: &[Expr],
+        target: (&str, Type, usize, bool),
+        scope: (&Env, Option<Type>, &str, usize, Context),
+    ) -> Result<(), Diagnostic> {
+        let (name, declared) = call;
+        let (callee_tp, rep, limit, check_symbolic) = target;
+        let (env, return_ty, tp, loop_depth, outer_ctx) = scope;
+        if callee_tp.is_empty() {
+            return Ok(());
+        }
+        let callee_ret_ht = declared.return_type.and_then(|rt| {
+            let sub = subst_type(rt, callee_tp, rep);
+            if type_mentions_param(sub, tp) || type_mentions_param(sub, callee_tp) {
+                None
+            } else {
+                resolve_type_pos(sub, self.records, self.functions, Edition::M2, true).ok()
+            }
+        });
+        for (idx, arg) in args.iter().take(limit).enumerate() {
+            let raw_pty = declared.params[idx].ty;
+            if !type_mentions_param(raw_pty, callee_tp) {
+                continue;
+            }
+            let pty = subst_type(raw_pty, callee_tp, rep);
+            let symbolic_pty = type_mentions_param(pty, tp);
+            if symbolic_pty && !check_symbolic {
+                continue;
+            }
+            let checked = if symbolic_pty {
+                self.check_symbolic_inferred_arg(arg, pty, (env, return_ty, tp, loop_depth))
+            } else {
+                self.check_concrete_inferred_arg(arg, pty, (env, return_ty, tp, loop_depth))
+            };
+            if let Err(d) = checked {
+                let d = self.wrap_call_arg_error(
+                    d,
+                    name,
+                    pty,
+                    outer_ctx,
+                    (callee_ret_ht, callee_tp, tp),
+                );
+                return Err(d);
+            }
+        }
+        Ok(())
+    }
+
+    /// Checks one argument against a concrete post-inference parameter type.
+    fn check_concrete_inferred_arg(
+        &self,
+        arg: &Expr,
+        pty: Type,
+        scope: (&Env, Option<Type>, &str, usize),
+    ) -> Result<(), Diagnostic> {
+        let (env, return_ty, tp, loop_depth) = scope;
+        if self.plain_expr_ok(arg, env, return_ty, tp) {
+            let Ok(pht) = resolve_type_pos(pty, self.records, self.functions, Edition::M2, false)
+            else {
+                return Ok(());
+            };
+            let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
+                return Ok(());
+            };
+            return bridge.expected(arg, pht).map(|_| ());
+        }
+        if self.can_skip_recheck_walk(arg, env, return_ty, tp, pty) {
+            return Ok(());
+        }
+        let pctx = self.expected_pos_context(pty, tp, false);
+        let param_opt_inner = match pty {
+            Type::Option(inner, _) => Some(OptInnerCtx {
+                ty: *inner,
+                belongs_to_outer_tp: false,
+            }),
+            _ => None,
+        };
+        self.check_expr_bound_opt(arg, env, return_ty, tp, loop_depth, (pctx, param_opt_inner))
+            .and_then(|()| self.check_single_param_concrete_fit(arg, pty, (env, return_ty, tp)))
+    }
+
+    /// Checks one argument against a symbolic post-inference parameter type
+    /// `pty` (containing the enclosing template's `tp`). Context-pending or
+    /// branch arguments receive the substituted `Option` element context so
+    /// branch-tail agreement checks compare completing branches under `pty`;
+    /// valued expressions with a known type are compared with `pty`.
+    fn check_symbolic_inferred_arg(
+        &self,
+        arg: &Expr,
+        pty: Type,
+        scope: (&Env, Option<Type>, &str, usize),
+    ) -> Result<(), Diagnostic> {
+        let (env, return_ty, tp, loop_depth) = scope;
+        if matches!(
+            self.expr_state(arg, env, return_ty, tp),
+            super::type_state::TypeState::Pending
+        ) || super::branch::is_branch_expr(arg)
+        {
+            let opt_inner = match pty {
+                Type::Option(inner, _) => Some(OptInnerCtx {
+                    ty: *inner,
+                    belongs_to_outer_tp: true,
+                }),
+                _ => None,
+            };
+            let pctx = Context::SymbolicParam(ResultUse::Store);
+            return self.check_expr_bound_opt(
+                arg,
+                env,
+                return_ty,
+                tp,
+                loop_depth,
+                (pctx, opt_inner),
+            );
+        }
+        if let Some(vt) = self.expr_type(arg, env, return_ty, tp)
+            && !same_type(pty, vt)
+            && (type_mentions_param(vt, tp) || type_mentions_param(pty, tp))
+        {
+            return Err(bound_concrete_mismatch(&arg.location, pty, &vt.display()));
+        }
+        Ok(())
+    }
+
     /// Whether the post-inference recheck walk over `arg` can be skipped.
     /// When the argument's already-computed `expr_state` is a concrete type
     /// (not symbolic `T`, `Pending`, `Unit` or `Never`) that matches the
@@ -914,77 +1022,8 @@ impl<'a> Specializer<'a> {
         target: (&str, Type, usize),
         scope: (&Env, Option<Type>, &str, usize, Context),
     ) -> Result<(), Diagnostic> {
-        let (name, declared) = call;
         let (callee_tp, rep, limit) = target;
-        let (env, return_ty, tp, loop_depth, outer_ctx) = scope;
-        if callee_tp.is_empty() {
-            return Ok(());
-        }
-        let callee_ret_ht = declared.return_type.and_then(|rt| {
-            let sub = subst_type(rt, callee_tp, rep);
-            if type_mentions_param(sub, tp) || type_mentions_param(sub, callee_tp) {
-                None
-            } else {
-                resolve_type_pos(sub, self.records, self.functions, Edition::M2, true).ok()
-            }
-        });
-        for (idx, arg) in args.iter().take(limit).enumerate() {
-            let raw_pty = declared.params[idx].ty;
-            if !type_mentions_param(raw_pty, callee_tp) {
-                continue;
-            }
-            let pty = subst_type(raw_pty, callee_tp, rep);
-            if type_mentions_param(pty, tp) {
-                continue;
-            }
-            let checked = if self.plain_expr_ok(arg, env, return_ty, tp) {
-                let Ok(pht) =
-                    resolve_type_pos(pty, self.records, self.functions, Edition::M2, false)
-                else {
-                    continue;
-                };
-                let Some(mut bridge) = self.plain_bridge(env, return_ty, tp, loop_depth) else {
-                    return Ok(());
-                };
-                bridge.expected(arg, pht).map(|_| ())
-            } else {
-                let pctx = self.expected_pos_context(pty, tp, false);
-                let param_opt_inner = match pty {
-                    Type::Option(inner, _) => Some(OptInnerCtx {
-                        ty: *inner,
-                        belongs_to_outer_tp: false,
-                    }),
-                    _ => None,
-                };
-                if self.can_skip_recheck_walk(arg, env, return_ty, tp, pty) {
-                    Ok(())
-                } else {
-                    self.check_expr_bound_opt(
-                        arg,
-                        env,
-                        return_ty,
-                        tp,
-                        loop_depth,
-                        (pctx, param_opt_inner),
-                    )
-                    .and_then(|()| {
-                        self.check_single_param_concrete_fit(arg, pty, (env, return_ty, tp))
-                    })
-                }
-            };
-            if let Err(d) = checked {
-                let pht =
-                    resolve_type_pos(pty, self.records, self.functions, Edition::M2, false).ok();
-                let d = match callee_ret_ht {
-                    Some(cret) => super::super::operand_context::call_argument_error(
-                        d, name, pht, outer_ctx, cret,
-                    ),
-                    None => d,
-                };
-                return Err(d);
-            }
-        }
-        Ok(())
+        self.recheck_inferred_args(call, args, (callee_tp, rep, limit, false), scope)
     }
 
     fn check_call_bound_arg_at(
