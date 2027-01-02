@@ -120,6 +120,7 @@ jobs:
       - name: Run Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - name: Run review2 probes
+        timeout-minutes: 3
         run: cargo test --locked --lib tests_probe_r2 -- --nocapture --test-threads=1
       - name: Run the full test suite
         if: false
