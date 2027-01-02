@@ -905,19 +905,20 @@ impl<'a> Specializer<'a> {
             // recheck) because two bare `Option::None` arguments with no other
             // inference source must report `E1138` like plain callers, not a
             // premature `E1021` on the second `Option::None`. Non-`E1021`
-            // deferrals still defer at most one error to preserve source order.
+            // deferrable errors are deferred on every matching argument as well:
+            // `infer_deferred_generic` ignores all of them when it reports an
+            // inference fallback (`E1137`/`E1138`/`E1139`), so letting a second
+            // deferrable error return early would preempt that inference
+            // diagnostic. Only the first deferred diagnostic is retained to
+            // preserve source order when inference succeeds (or no later
+            // argument reports a non-deferrable failure).
             let is_deferrable_none =
                 defer_none_err && d.code == codes::E1021 && type_mentions_param(pty, callee_tp);
             if is_deferrable_none {
                 deferred_none_args.push(i);
             }
             if is_deferrable_none
-                || defer_symbolic_arg_to_inference(
-                    d.code,
-                    pty,
-                    callee_tp,
-                    defer_none_err && deferred.is_none(),
-                )
+                || defer_symbolic_arg_to_inference(d.code, pty, callee_tp, defer_none_err)
             {
                 if deferred.is_none() {
                     *deferred = Some(self.wrap_call_arg_error(d, name, pty, ctx, call_info));

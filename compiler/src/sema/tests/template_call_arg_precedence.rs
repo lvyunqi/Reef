@@ -233,6 +233,72 @@ fn non_plain_safe_earlier_argument_recheck_matches_plain_checker() {
 }
 
 #[test]
+fn deferred_symbolic_argument_errors_yield_to_inference_conflicts() {
+    let cases: &[(&str, &str, &str, &str, &str)] = &[
+        (
+            codes::E1139,
+            "fn probe<U: Copy>(b: Bool, c: Bool, n: Int, m: Int, k: Int, o: Option<Int>, p: Point, tv: U, to: Option<U>) {",
+            "b: Bool, c: Bool, n: Int, m: Int, k: Int, o: Option<Int>, p: Point, tv: Int, to: Option<Int>",
+            "",
+            "    print(gpick(b, gpick(b, print(1), Option::Some(o)), (flag()) != (parse_res(b))));",
+        ),
+        (
+            codes::E1139,
+            "fn probe<T: Copy>(b: Bool, c: Bool, n: Int, m: Int, k: Int, o: Option<Int>, p: Point, tv: T, to: Option<T>) -> Wrap {",
+            "b: Bool, c: Bool, n: Int, m: Int, k: Int, o: Option<Int>, p: Point, tv: Int, to: Option<Int>",
+            "-> Wrap",
+            "    if b { gpick(b, Point(x: 1, y: u()), !(parse_res(b))) }\n    Wrap::U",
+        ),
+        (
+            codes::E1139,
+            "fn probe<T: Copy>(b: Bool, c: Bool, n: Int, m: Int, k: Int, o: Option<Int>, p: Point, tv: T, to: Option<T>) -> Point {",
+            "b: Bool, c: Bool, n: Int, m: Int, k: Int, o: Option<Int>, p: Point, tv: Int, to: Option<Int>",
+            "-> Point",
+            "    { gopt(Option::Some((Wrap::U) || (Option::None)), ({ let q100 = Result::Ok(1); Point(x: 1, y: 2) }).x) }",
+        ),
+        (
+            codes::E1139,
+            "fn probe<U: Copy>(b: Bool, c: Bool, n: Int, m: Int, k: Int, o: Option<Int>, p: Point, tv: U, to: Option<U>) -> Int {",
+            "b: Bool, c: Bool, n: Int, m: Int, k: Int, o: Option<Int>, p: Point, tv: Int, to: Option<Int>",
+            "-> Int",
+            "    (gopt(Option::Some(take_int(u())), { let q100 = (Result::Err(tv)).x; {b} })) + take_int(1)",
+        ),
+    ];
+    for (expected_code, sig, plain_params, ret_ty, body) in cases {
+        let ret_t = if ret_ty.is_empty() {
+            String::new()
+        } else {
+            format!(" {ret_ty}")
+        };
+        let plain_src =
+            format!("{PRELUDE}fn probe({plain_params}){ret_t} {{\n{body}\n}}\nfn main() {{}}\n");
+        let tmpl_src = format!("{PRELUDE}{sig}\n{body}\n}}\nfn main() {{}}\n");
+        let dp = err_m2(&plain_src);
+        let dt = err_m2(&tmpl_src);
+        assert_eq!(
+            dp.code, *expected_code,
+            "plain control for `{body}`: {dp:?}"
+        );
+        assert_eq!(
+            dt.code, dp.code,
+            "template code parity for `{body}`: {dt:?} vs {dp:?}"
+        );
+        assert_eq!(
+            dt.message, dp.message,
+            "template message parity for `{body}`: {dt:?} vs {dp:?}"
+        );
+        assert_eq!(
+            dt.location.line, dp.location.line,
+            "template line parity for `{body}`: {dt:?} vs {dp:?}"
+        );
+        assert_eq!(
+            dt.location.column, dp.location.column,
+            "template column parity for `{body}`: {dt:?} vs {dp:?}"
+        );
+    }
+}
+
+#[test]
 fn valid_inferred_calls_still_pass_precheck() {
     for body in [
         "    let x = gopt(Option::Some(n), 1);\n    n",
