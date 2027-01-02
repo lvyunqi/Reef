@@ -1,0 +1,133 @@
+record Point { x: Int, y: Int }
+variant Color { Red, Green(Int), Blue(Bool) }
+variant NetErr { Timeout, Refused(Int) }
+
+fn trace_i(tag: Int, v: Int) -> Int {
+    print("ti", tag, ":", v);
+    v
+}
+fn trace_b(tag: Int, v: Bool) -> Bool {
+    print("tb", tag, ":", v);
+    v
+}
+fn rok_i(v: Int) -> Result<Int, NetErr> {
+    if v == 0 { Result::Err(NetErr::Timeout) } else { if v < 0 { Result::Err(NetErr::Refused(0 - v)) } else { Result::Ok(v) } }
+}
+fn opt_i(v: Int, yes: Bool) -> Option<Int> {
+    if yes { Option::Some(v) } else { Option::None }
+}
+fn mk_col(n: Int) -> Color {
+    if n % 3 == 0 { Color::Red } else { if n % 3 == 1 { Color::Green(n) } else { Color::Blue(n > 0) } }
+}
+fn show_int(v: Int) {
+    print("INT", v);
+}
+fn show_bool(v: Bool) {
+    print("BOOL", v);
+}
+fn show_opt_int(v: Option<Int>) {
+    match v {
+        Option::Some(x) => { print("OI", x); },
+        Option::None => { print("ON"); },
+    }
+}
+fn show_pt(v: Point) {
+    print("PT", v.x, ":", v.y);
+}
+fn show_col(v: Color) {
+    match v {
+        Color::Red => { print("CR"); },
+        Color::Green(x) => { print("CG", x); },
+        Color::Blue(b) => { print("CB", b); },
+    }
+}
+
+
+fn show_val__i(v: Int) { show_int(v); }
+
+fn show_opt__i(v: Option<Int>) {
+    match v {
+        Option::Some(x) => { show_int(x); },
+        Option::None => { print("NONE_i"); },
+    }
+}
+
+fn show_val__oi(v: Option<Int>) { show_opt_int(v); }
+
+fn show_opt__oi(v: Option<Option<Int>>) {
+    match v {
+        Option::Some(x) => { show_opt_int(x); },
+        Option::None => { print("NONE_oi"); },
+    }
+}
+
+fn og_c30398__i(o: Option<Int>, d: Int) -> Int {
+    match o {
+        Option::Some(v) => { let cp: Int = v; cp },
+        Option::None => { d },
+    }
+}
+
+fn ogo_c30398__i(o: Option<Int>, t: Int, b_val: Bool, n_val: Int) -> Option<Int> {
+    let mut acc: Int = t;
+    if b_val { acc = og_c30398__i(o, t); }
+    if n_val > 2 { Option::Some(acc) } else { o }
+}
+
+fn pk_c30398__i(x: Int, o: Option<Int>, b_val: Bool, n_val: Int) -> Int {
+    print("t", 2);
+    discard (1 + n_val);
+    if b_val { x } else { og_c30398__i(o, x) }
+}
+
+fn sub_c30398__i(t_val: Int, o_val: Option<Int>, b_val: Bool, n_val: Int) -> Int {
+    let U: Int = n_val + 10;
+    print("sh_tp", U);
+    let mut cur: Int = t_val;
+    let alt: Int = { let tloc: Int = t_val; tloc };
+    let mut oo: Option<Int> = Option::None;
+    match opt_i(n_val, b_val) { Option::Some(ov) => { print("os", ov); }, Option::None => { print("on"); } }
+    print("t", 0);
+    if n_val < 0 { return 0; }
+    (if (b_val) { 2 } else { 1 } % 3)
+
+}
+
+fn og_c30398__oi(o: Option<Option<Int>>, d: Option<Int>) -> Option<Int> {
+    match o {
+        Option::Some(v) => { let cp: Option<Int> = v; cp },
+        Option::None => { d },
+    }
+}
+
+fn ogo_c30398__oi(o: Option<Option<Int>>, t: Option<Int>, b_val: Bool, n_val: Int) -> Option<Option<Int>> {
+    let mut acc: Option<Int> = t;
+    if b_val { acc = og_c30398__oi(o, t); }
+    if n_val > 2 { Option::Some(acc) } else { o }
+}
+
+fn pk_c30398__oi(x: Option<Int>, o: Option<Option<Int>>, b_val: Bool, n_val: Int) -> Option<Int> {
+    print("t", 2);
+    discard (1 + n_val);
+    if b_val { x } else { og_c30398__oi(o, x) }
+}
+
+fn sub_c30398__oi(t_val: Option<Int>, o_val: Option<Option<Int>>, b_val: Bool, n_val: Int) -> Int {
+    let U: Int = n_val + 10;
+    print("sh_tp", U);
+    let mut cur: Option<Int> = t_val;
+    let alt: Option<Int> = { let tloc: Option<Int> = t_val; tloc };
+    let mut oo: Option<Option<Int>> = Option::None;
+    match opt_i(n_val, b_val) { Option::Some(ov) => { print("os", ov); }, Option::None => { print("on"); } }
+    print("t", 0);
+    if n_val < 0 { return 0; }
+    (if (b_val) { 2 } else { 1 } % 3)
+
+}
+
+fn main() {
+    show_int(sub_c30398__i(7, Option::Some(7), true, 3));
+    show_int(sub_c30398__i(0 - 3, Option::None, false, 4));
+    show_int(sub_c30398__oi(Option::Some(4), Option::Some(Option::Some(4)), true, 3));
+    show_int(sub_c30398__oi(opt_i(5, true), Option::None, false, 4));
+}

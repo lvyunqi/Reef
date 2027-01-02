@@ -1,0 +1,165 @@
+record Point { x: Int, y: Int }
+variant Color { Red, Green(Int), Blue(Bool) }
+variant NetErr { Timeout, Refused(Int) }
+
+fn trace_i(tag: Int, v: Int) -> Int {
+    print("ti", tag, ":", v);
+    v
+}
+fn trace_b(tag: Int, v: Bool) -> Bool {
+    print("tb", tag, ":", v);
+    v
+}
+fn rok_i(v: Int) -> Result<Int, NetErr> {
+    if v == 0 { Result::Err(NetErr::Timeout) } else { if v < 0 { Result::Err(NetErr::Refused(0 - v)) } else { Result::Ok(v) } }
+}
+fn opt_i(v: Int, yes: Bool) -> Option<Int> {
+    if yes { Option::Some(v) } else { Option::None }
+}
+fn mk_col(n: Int) -> Color {
+    if n % 3 == 0 { Color::Red } else { if n % 3 == 1 { Color::Green(n) } else { Color::Blue(n > 0) } }
+}
+fn show_int(v: Int) {
+    print("INT", v);
+}
+fn show_bool(v: Bool) {
+    print("BOOL", v);
+}
+fn show_opt_int(v: Option<Int>) {
+    match v {
+        Option::Some(x) => { print("OI", x); },
+        Option::None => { print("ON"); },
+    }
+}
+fn show_pt(v: Point) {
+    print("PT", v.x, ":", v.y);
+}
+fn show_col(v: Color) {
+    match v {
+        Color::Red => { print("CR"); },
+        Color::Green(x) => { print("CG", x); },
+        Color::Blue(b) => { print("CB", b); },
+    }
+}
+
+
+fn show_val__b(v: Bool) { show_bool(v); }
+
+fn show_opt__b(v: Option<Bool>) {
+    match v {
+        Option::Some(x) => { show_bool(x); },
+        Option::None => { print("NONE_b"); },
+    }
+}
+
+fn show_val__i(v: Int) { show_int(v); }
+
+fn show_opt__i(v: Option<Int>) {
+    match v {
+        Option::Some(x) => { show_int(x); },
+        Option::None => { print("NONE_i"); },
+    }
+}
+
+fn show_val__pt(v: Point) { show_pt(v); }
+
+fn show_opt__pt(v: Option<Point>) {
+    match v {
+        Option::Some(x) => { show_pt(x); },
+        Option::None => { print("NONE_pt"); },
+    }
+}
+
+fn og_c30811__b(o: Option<Bool>, d: Bool) -> Bool {
+    match o {
+        Option::Some(v) => { let cp: Bool = v; cp },
+        Option::None => { d },
+    }
+}
+
+fn ogo_c30811__b(o: Option<Bool>, t: Bool, b_val: Bool, n_val: Int) -> Option<Bool> {
+    let mut acc: Bool = t;
+    if b_val { acc = og_c30811__b(o, t); }
+    if n_val > 2 { Option::Some(acc) } else { o }
+}
+
+fn pk_c30811__b(x: Bool, o: Option<Bool>, b_val: Bool, n_val: Int) -> Bool {
+    { let k0_1_637: Int = n_val; print("sh", k0_1_637); }
+    print("t", 1);
+    if b_val { x } else { og_c30811__b(o, x) }
+}
+
+fn sub_c30811__b(t_val: Bool, o_val: Option<Bool>, b_val: Bool, n_val: Int) -> Bool {
+    let mut cur: Bool = { print("t", 1); t_val };
+    let alt: Bool = cur;
+    let mut oo: Option<Bool> = if if (n_val != 2) { true } else { true } { Option::Some(alt) } else { Option::Some(cur) };
+    if false { print("if1", n_val); } else { print("if0"); }
+    if n_val < 0 { return t_val; }
+    alt
+
+}
+
+fn og_c30811__i(o: Option<Int>, d: Int) -> Int {
+    match o {
+        Option::Some(v) => { let cp: Int = v; cp },
+        Option::None => { d },
+    }
+}
+
+fn ogo_c30811__i(o: Option<Int>, t: Int, b_val: Bool, n_val: Int) -> Option<Int> {
+    let mut acc: Int = t;
+    if b_val { acc = og_c30811__i(o, t); }
+    if n_val > 2 { Option::Some(acc) } else { o }
+}
+
+fn pk_c30811__i(x: Int, o: Option<Int>, b_val: Bool, n_val: Int) -> Int {
+    { let k0_1_637: Int = n_val; print("sh", k0_1_637); }
+    print("t", 1);
+    if b_val { x } else { og_c30811__i(o, x) }
+}
+
+fn sub_c30811__i(t_val: Int, o_val: Option<Int>, b_val: Bool, n_val: Int) -> Int {
+    let mut cur: Int = { print("t", 1); t_val };
+    let alt: Int = cur;
+    let mut oo: Option<Int> = if if (n_val != 2) { true } else { true } { Option::Some(alt) } else { Option::Some(cur) };
+    if false { print("if1", n_val); } else { print("if0"); }
+    if n_val < 0 { return t_val; }
+    alt
+
+}
+
+fn og_c30811__pt(o: Option<Point>, d: Point) -> Point {
+    match o {
+        Option::Some(v) => { let cp: Point = v; cp },
+        Option::None => { d },
+    }
+}
+
+fn ogo_c30811__pt(o: Option<Point>, t: Point, b_val: Bool, n_val: Int) -> Option<Point> {
+    let mut acc: Point = t;
+    if b_val { acc = og_c30811__pt(o, t); }
+    if n_val > 2 { Option::Some(acc) } else { o }
+}
+
+fn pk_c30811__pt(x: Point, o: Option<Point>, b_val: Bool, n_val: Int) -> Point {
+    { let k0_1_637: Int = n_val; print("sh", k0_1_637); }
+    print("t", 1);
+    if b_val { x } else { og_c30811__pt(o, x) }
+}
+
+fn sub_c30811__pt(t_val: Point, o_val: Option<Point>, b_val: Bool, n_val: Int) -> Point {
+    let mut cur: Point = { print("t", 1); t_val };
+    let alt: Point = cur;
+    let mut oo: Option<Point> = if if (n_val != 2) { true } else { true } { Option::Some(alt) } else { Option::Some(cur) };
+    if false { print("if1", n_val); } else { print("if0"); }
+    if n_val < 0 { return t_val; }
+    alt
+
+}
+
+fn main() {
+    show_val__b(sub_c30811__b(true, Option::Some(true), true, 3));
+    show_val__b(sub_c30811__b(false, Option::None, false, 4));
+    show_val__i(sub_c30811__i(7, Option::Some(7), true, 3));
+    show_val__i(sub_c30811__i(0 - 3, Option::None, false, 4));
+}

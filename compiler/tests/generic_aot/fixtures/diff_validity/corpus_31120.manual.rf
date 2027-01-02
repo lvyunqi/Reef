@@ -1,0 +1,129 @@
+record Point { x: Int, y: Int }
+variant Color { Red, Green(Int), Blue(Bool) }
+variant NetErr { Timeout, Refused(Int) }
+
+fn trace_i(tag: Int, v: Int) -> Int {
+    print("ti", tag, ":", v);
+    v
+}
+fn trace_b(tag: Int, v: Bool) -> Bool {
+    print("tb", tag, ":", v);
+    v
+}
+fn rok_i(v: Int) -> Result<Int, NetErr> {
+    if v == 0 { Result::Err(NetErr::Timeout) } else { if v < 0 { Result::Err(NetErr::Refused(0 - v)) } else { Result::Ok(v) } }
+}
+fn opt_i(v: Int, yes: Bool) -> Option<Int> {
+    if yes { Option::Some(v) } else { Option::None }
+}
+fn mk_col(n: Int) -> Color {
+    if n % 3 == 0 { Color::Red } else { if n % 3 == 1 { Color::Green(n) } else { Color::Blue(n > 0) } }
+}
+fn show_int(v: Int) {
+    print("INT", v);
+}
+fn show_bool(v: Bool) {
+    print("BOOL", v);
+}
+fn show_opt_int(v: Option<Int>) {
+    match v {
+        Option::Some(x) => { print("OI", x); },
+        Option::None => { print("ON"); },
+    }
+}
+fn show_pt(v: Point) {
+    print("PT", v.x, ":", v.y);
+}
+fn show_col(v: Color) {
+    match v {
+        Color::Red => { print("CR"); },
+        Color::Green(x) => { print("CG", x); },
+        Color::Blue(b) => { print("CB", b); },
+    }
+}
+
+
+fn show_val__oi(v: Option<Int>) { show_opt_int(v); }
+
+fn show_opt__oi(v: Option<Option<Int>>) {
+    match v {
+        Option::Some(x) => { show_opt_int(x); },
+        Option::None => { print("NONE_oi"); },
+    }
+}
+
+fn show_val__c(v: Color) { show_col(v); }
+
+fn show_opt__c(v: Option<Color>) {
+    match v {
+        Option::Some(x) => { show_col(x); },
+        Option::None => { print("NONE_c"); },
+    }
+}
+
+fn og_c31120__oi(o: Option<Option<Int>>, d: Option<Int>) -> Option<Int> {
+    match o {
+        Option::Some(v) => { let cp: Option<Int> = v; cp },
+        Option::None => { d },
+    }
+}
+
+fn ogo_c31120__oi(o: Option<Option<Int>>, t: Option<Int>, b_val: Bool, n_val: Int) -> Option<Option<Int>> {
+    let mut acc: Option<Int> = t;
+    if b_val { acc = og_c31120__oi(o, t); }
+    if n_val > 2 { Option::Some(acc) } else { o }
+}
+
+fn pk_c31120__oi(x: Option<Int>, o: Option<Option<Int>>, b_val: Bool, n_val: Int) -> Option<Int> {
+    print("t", n_val);
+    let mut k0_1_652: Int = 2;
+    while k0_1_652 > 0 { k0_1_652 = k0_1_652 - 1; let mut k1_1_736: Int = 2; print("t", 1); if b_val { break; } }
+    if b_val { x } else { og_c31120__oi(o, x) }
+}
+
+fn sub_c31120__oi(t_val: Option<Int>, o_val: Option<Option<Int>>, b_val: Bool, n_val: Int) -> Int {
+    let mut cur: Option<Int> = t_val;
+    let alt: Option<Int> = t_val;
+    let mut oo: Option<Option<Int>> = o_val;
+    print("t", 1);
+    if n_val < 0 { return 0; }
+    if (true && (n_val == 0)) { n_val } else { n_val }
+
+}
+
+fn og_c31120__c(o: Option<Color>, d: Color) -> Color {
+    match o {
+        Option::Some(v) => { let cp: Color = v; cp },
+        Option::None => { d },
+    }
+}
+
+fn ogo_c31120__c(o: Option<Color>, t: Color, b_val: Bool, n_val: Int) -> Option<Color> {
+    let mut acc: Color = t;
+    if b_val { acc = og_c31120__c(o, t); }
+    if n_val > 2 { Option::Some(acc) } else { o }
+}
+
+fn pk_c31120__c(x: Color, o: Option<Color>, b_val: Bool, n_val: Int) -> Color {
+    print("t", n_val);
+    let mut k0_1_652: Int = 2;
+    while k0_1_652 > 0 { k0_1_652 = k0_1_652 - 1; let mut k1_1_736: Int = 2; print("t", 1); if b_val { break; } }
+    if b_val { x } else { og_c31120__c(o, x) }
+}
+
+fn sub_c31120__c(t_val: Color, o_val: Option<Color>, b_val: Bool, n_val: Int) -> Int {
+    let mut cur: Color = t_val;
+    let alt: Color = t_val;
+    let mut oo: Option<Color> = o_val;
+    print("t", 1);
+    if n_val < 0 { return 0; }
+    if (true && (n_val == 0)) { n_val } else { n_val }
+
+}
+
+fn main() {
+    show_int(sub_c31120__oi(Option::Some(4), Option::Some(Option::Some(4)), true, 3));
+    show_int(sub_c31120__oi(opt_i(5, true), Option::None, false, 4));
+    show_int(sub_c31120__c(Color::Red, Option::Some(Color::Red), true, 3));
+    show_int(sub_c31120__c(Color::Green(9), Option::None, false, 4));
+}

@@ -72,3 +72,6 @@ mod wide_and_mixed_params;
 
 #[path = "generic_aot/nested_if_and_print.rs"]
 mod nested_if_and_print;
+
+#[path = "generic_aot/differential_validity.rs"]
+mod differential_validity;
