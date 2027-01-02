@@ -20,6 +20,8 @@
 //! `if { return 1; } { true } else { false }` keeps its completing branch
 //! type (`Bool`), exactly like `Checker`.
 
+use std::hash::{Hash, Hasher};
+
 use crate::ast::{self, Expr, ExprKind, Type};
 use crate::diag::Location;
 use crate::hir::HType;
@@ -29,17 +31,62 @@ use super::super::flow::block_completes;
 use super::subst::{type_mentions_param, value_htype_to_ast};
 use super::{Env, Specializer, arm_pattern_binding, env_with_arm_binding};
 
-/// Cache key for precheck `expr_state` memoization: expression address,
-/// canonical encoding of visible variable types (innermost shadowing already
-/// resolved), enclosing `return_ty` and template parameter name. The `Debug`
-/// formatting of `Type` includes every variant field and source location.
+/// Structural AST type for cache keys: equality and hashing ignore the
+/// source `Location` carried inside `Type`, matching `same_type`.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct StateTypeKey(pub(super) Type);
+
+impl PartialEq for StateTypeKey {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.0, other.0) {
+            (Type::Int, Type::Int) | (Type::Bool, Type::Bool) => true,
+            (Type::Record(a, _), Type::Record(b, _)) => a == b,
+            (Type::Option(a, _), Type::Option(b, _)) => StateTypeKey(*a) == StateTypeKey(*b),
+            (Type::Result(a1, b1, _), Type::Result(a2, b2, _)) => {
+                StateTypeKey(*a1) == StateTypeKey(*a2) && StateTypeKey(*b1) == StateTypeKey(*b2)
+            }
+            _ => false,
+        }
+    }
+}
+
+impl Eq for StateTypeKey {}
+
+impl Hash for StateTypeKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        match self.0 {
+            Type::Int => 0u8.hash(state),
+            Type::Bool => 1u8.hash(state),
+            Type::Record(name, _) => {
+                2u8.hash(state);
+                name.hash(state);
+            }
+            Type::Option(inner, _) => {
+                3u8.hash(state);
+                StateTypeKey(*inner).hash(state);
+            }
+            Type::Result(ok, err, _) => {
+                4u8.hash(state);
+                StateTypeKey(*ok).hash(state);
+                StateTypeKey(*err).hash(state);
+            }
+        }
+    }
+}
+
+/// Structural cache key for precheck `expr_state` memoization.
+///
+/// `frame_versions` holds the immutable content-addressed version id of each
+/// lexical scope frame from outermost to innermost. Identical versions imply
+/// identical frame bindings, so distinct temporary frames with the same
+/// bindings still share cache entries with zero string serialization.
 #[derive(PartialEq, Eq, Hash)]
-pub(super) struct ExprStateCacheKey(
-    pub(super) usize,
-    pub(super) String,
-    pub(super) String,
-    pub(super) String,
-);
+pub(super) struct ExprStateCacheKey {
+    pub(super) expr_addr: usize,
+    pub(super) frame_versions: Vec<u64>,
+    pub(super) return_ty: Option<StateTypeKey>,
+    pub(super) tp: String,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TypeState {
@@ -84,11 +131,33 @@ pub(crate) fn type_state_visits() -> usize {
     TYPE_STATE_VISITS.with(|c| c.get())
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static TYPE_STATE_KEY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static TYPE_STATE_KEY_FRAME_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_type_state_key_work() {
+    TYPE_STATE_KEY_CALLS.with(|c| c.set(0));
+    TYPE_STATE_KEY_FRAME_VISITS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn type_state_key_work() -> usize {
+    TYPE_STATE_KEY_CALLS.with(|c| c.get())
+}
+
+#[cfg(test)]
+pub(crate) fn type_state_key_frame_work() -> usize {
+    TYPE_STATE_KEY_FRAME_VISITS.with(|c| c.get())
+}
+
 impl<'a> Specializer<'a> {
     /// Classifies the value type state of `expr` without emitting diagnostics.
     ///
     /// During template precheck (`expr_state_cache` enabled) results are
-    /// memoized per `(expression address, visible variable types, return_ty,
+    /// memoized per `(expression address, scope frame version ids, return_ty,
     /// tp)`: precheck positions routinely ask for the type of the same nested
     /// initializer block from several walkers (`check_let_bound`,
     /// `check_let_unit_init`, `check_branch_pos` and `walk_stmt_types`), which
@@ -128,25 +197,24 @@ impl<'a> Specializer<'a> {
         return_ty: Option<Type>,
         tp: &str,
     ) -> ExprStateCacheKey {
-        // Collect visible bindings innermost-first so shadowing is respected,
-        // then sort by name for a canonical environment fingerprint.
-        let mut visible: Vec<(String, Option<Type>)> = Vec::new();
-        for frame in env.frames().iter().rev() {
-            for (name, b) in frame.log().iter() {
-                if !visible.iter().any(|(n, _)| n == name) {
-                    visible.push((name.clone(), b.ty));
-                }
-            }
+        #[cfg(test)]
+        TYPE_STATE_KEY_CALLS.with(|c| c.set(c.get() + 1));
+        #[cfg(test)]
+        let mut key_work = 0usize;
+        #[cfg(not(test))]
+        let mut key_work = 0usize;
+        let mut frame_versions = Vec::with_capacity(env.frames().len());
+        for frame in env.frames() {
+            frame_versions.push(frame.version_id(&mut key_work));
         }
-        visible.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-        let env_key = format!("{visible:?}");
-        let ret_key = format!("{return_ty:?}");
-        ExprStateCacheKey(
-            expr as *const Expr as usize,
-            env_key,
-            ret_key,
-            tp.to_string(),
-        )
+        #[cfg(test)]
+        TYPE_STATE_KEY_FRAME_VISITS.with(|c| c.set(c.get() + key_work));
+        ExprStateCacheKey {
+            expr_addr: expr as *const Expr as usize,
+            frame_versions,
+            return_ty: return_ty.map(StateTypeKey),
+            tp: tp.to_string(),
+        }
     }
 
     fn compute_expr_state(
