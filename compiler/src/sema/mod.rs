@@ -267,3 +267,6 @@ mod tests_template_branch_join_context;
 #[cfg(test)]
 #[path = "tests/explicit_discard_branch.rs"]
 mod tests_explicit_discard_branch;
+#[cfg(test)]
+#[path = "tests/nested_generic_recheck.rs"]
+mod tests_nested_generic_recheck;

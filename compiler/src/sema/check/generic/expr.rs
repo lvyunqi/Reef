@@ -51,6 +51,32 @@ fn defer_symbolic_arg_to_inference(
         )
 }
 
+#[cfg(test)]
+std::thread_local! {
+    static GENERIC_EXPR_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+pub(crate) fn reset_generic_expr_visits() {
+    GENERIC_EXPR_VISITS.with(|c| c.set(0));
+}
+
+#[cfg(test)]
+pub(crate) fn generic_expr_visits() -> usize {
+    GENERIC_EXPR_VISITS.with(|c| c.get())
+}
+
+/// Counts semantic expression-walk entries during template precheck. A
+/// linear check visits each call node once per nested level; exponential
+/// re-walking shows up as `2^depth` visits.
+#[cfg(test)]
+fn note_generic_expr_visit() {
+    GENERIC_EXPR_VISITS.with(|c| c.set(c.get() + 1));
+}
+
+#[cfg(not(test))]
+fn note_generic_expr_visit() {}
+
 impl<'a> Specializer<'a> {
     pub(super) fn check_expr_bound(
         &self,
@@ -155,6 +181,7 @@ impl<'a> Specializer<'a> {
         loop_depth: usize,
         mut bctx: BoundExprCtx,
     ) -> Result<(), Diagnostic> {
+        note_generic_expr_visit();
         let ctx = bctx.ctx;
         let parenthesised = bctx.parenthesised;
         bctx.parenthesised = false;
@@ -784,6 +811,67 @@ impl<'a> Specializer<'a> {
     /// in a `T` branch) is reported against the concrete parameter type before
     /// the call's other errors. When the substituted parameter itself still
     /// mentions the caller's `T`, its symbolic handling is kept.
+    /// Whether the post-inference recheck walk over `arg` can be skipped.
+    /// When the argument's already-computed `expr_state` is a concrete type
+    /// (not symbolic `T`, `Pending`, `Unit` or `Never`) that matches the
+    /// substituted parameter type, the initial argument check already
+    /// validated every inner expression and the value fit; `Context`-dependent
+    /// revalidation is only needed for arguments whose type or fit depended on
+    /// the previously unknown callee type parameter (for example `Pending`
+    /// `Option::None` branches). Without this, nested generic calls such as
+    /// `id(id(id(id(1))))` re-walk the same subtree twice per level (`2^d`).
+    /// Arguments that still mention the caller's `T` keep their symbolic
+    /// recheck regardless of the coarse `Concrete` state.
+    fn can_skip_recheck_walk(
+        &self,
+        arg: &Expr,
+        env: &Env,
+        return_ty: Option<Type>,
+        tp: &str,
+        pty: Type,
+    ) -> bool {
+        if self.mentions(arg, env, return_ty, tp) {
+            return false;
+        }
+        if !self.recheck_skip_safe(arg, env, tp) {
+            return false;
+        }
+        let Some(aty) = self.expr_state(arg, env, return_ty, tp).ast_type() else {
+            return false;
+        };
+        if !tp.is_empty() && type_mentions_param(aty, tp) {
+            return false;
+        }
+        let (Ok(aht), Ok(pht)) = (
+            resolve_type_pos(aty, self.records, self.functions, Edition::M2, false),
+            resolve_type_pos(pty, self.records, self.functions, Edition::M2, false),
+        ) else {
+            return false;
+        };
+        aht == pht && aht != HType::Unit && !is_result_type(aht)
+    }
+
+    /// Conservative shape filter for skipping a post-inference recheck walk.
+    /// Only literals, non-`T` variables and generic template calls whose
+    /// arguments are equally skip-safe are eligible. Context-sensitive forms
+    /// (blocks, branches, `Option`/`Result` constructors, `print`, operators,
+    /// fields and constructions) always keep their full recheck so deferred
+    /// argument errors and context-dependent mismatches are never lost.
+    fn recheck_skip_safe(&self, expr: &Expr, env: &Env, tp: &str) -> bool {
+        match &expr.kind {
+            ExprKind::Int(_) | ExprKind::Bool(_) => true,
+            ExprKind::Var { name, .. } => {
+                !Self::env_has(env, name)
+                    || Self::env_get(env, name).is_some_and(|t| !type_mentions_param(t, tp))
+            }
+            ExprKind::Paren(inner) => self.recheck_skip_safe(inner, env, tp),
+            ExprKind::Call { name, args, .. } if self.templates.contains_key(name.as_str()) => {
+                args.iter().all(|a| self.recheck_skip_safe(a, env, tp))
+            }
+            _ => false,
+        }
+    }
+
     fn recheck_concrete_inferred_args(
         &self,
         call: (&str, &ast::Function),
@@ -833,15 +921,21 @@ impl<'a> Specializer<'a> {
                     }),
                     _ => None,
                 };
-                self.check_expr_bound_opt(
-                    arg,
-                    env,
-                    return_ty,
-                    tp,
-                    loop_depth,
-                    (pctx, param_opt_inner),
-                )
-                .and_then(|()| self.check_single_param_concrete_fit(arg, pty, (env, return_ty, tp)))
+                if self.can_skip_recheck_walk(arg, env, return_ty, tp, pty) {
+                    Ok(())
+                } else {
+                    self.check_expr_bound_opt(
+                        arg,
+                        env,
+                        return_ty,
+                        tp,
+                        loop_depth,
+                        (pctx, param_opt_inner),
+                    )
+                    .and_then(|()| {
+                        self.check_single_param_concrete_fit(arg, pty, (env, return_ty, tp))
+                    })
+                }
             };
             if let Err(d) = checked {
                 let pht =
