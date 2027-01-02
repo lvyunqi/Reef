@@ -281,3 +281,7 @@ mod tests_nested_branch_option_join;
 #[cfg(test)]
 #[path = "tests/typestate_cache_key.rs"]
 mod tests_typestate_cache_key;
+
+#[cfg(test)]
+#[path = "tests/inferred_arg_constraints.rs"]
+mod tests_inferred_arg_constraints;
