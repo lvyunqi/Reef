@@ -17,6 +17,13 @@ use super::bound::{bound_body_op, bound_concrete_mismatch, check_types_agree_on_
 use super::subst::value_htype_to_ast;
 use super::*;
 
+/// Maximum AST branching depth followed when recovering symbolic or
+/// context-pending branch tail types. Aligned with the parser's own nesting
+/// budget (`MAX_NESTING_DEPTH`) so any program the parser accepts is fully
+/// traversed without silent truncation; `Paren` and completing `Block` chains
+/// are walked iteratively and do not consume this branching budget.
+const TAIL_TYPE_DEPTH_BUDGET: usize = crate::parser::MAX_NESTING_DEPTH as usize;
+
 #[derive(Clone, Copy)]
 pub(super) struct PosSpec {
     pub(super) ctx: Context,
@@ -684,26 +691,25 @@ impl<'a> Specializer<'a> {
         site: &BranchSite<'_>,
         depth: usize,
     ) -> Option<Type> {
-        if depth > 32 || site.tp.is_empty() {
+        if depth > TAIL_TYPE_DEPTH_BUDGET || site.tp.is_empty() {
             return None;
         }
-        if let ExprKind::Paren(inner) = &expr.kind {
-            return self.tail_symbolic_type(inner, env, site, depth + 1);
-        }
-        if let ExprKind::Block(b) = &expr.kind {
-            if !block_completes(b) {
-                return None;
+        let mut cur = expr;
+        let mut cur_env = env.clone();
+        loop {
+            match &cur.kind {
+                ExprKind::Paren(inner) => cur = inner,
+                ExprKind::Block(b) => {
+                    if !block_completes(b) {
+                        return None;
+                    }
+                    cur_env = self.env_for_block_statements(b, &cur_env, site.return_ty, site.tp);
+                    cur = b.tail.as_ref()?;
+                }
+                _ => break,
             }
-            let local = self.env_for_block_statements(b, env, site.return_ty, site.tp);
-            return b.tail.as_ref().and_then(|t| {
-                self.tail_symbolic_type(t, &local, site, depth + 1)
-                    .or_else(|| {
-                        self.expr_type(t, &local, site.return_ty, site.tp)
-                            .filter(|ty| type_mentions_param(*ty, site.tp))
-                    })
-            });
         }
-        self.expr_type(expr, env, site.return_ty, site.tp)
+        self.expr_type(cur, &cur_env, site.return_ty, site.tp)
             .filter(|t| type_mentions_param(*t, site.tp))
     }
 
@@ -884,84 +890,147 @@ impl<'a> Specializer<'a> {
         site: BranchSite<'_>,
         depth: usize,
     ) -> Option<Type> {
-        if depth > 32 {
+        if depth > TAIL_TYPE_DEPTH_BUDGET {
             return None;
         }
-        if let Some(vt) = self.expr_type(expr, local, site.return_ty, site.tp) {
-            return Some(vt);
-        }
-        match &expr.kind {
-            ExprKind::Paren(inner) => {
-                self.contextual_option_tail_type(inner, expected, local, site, depth + 1)
+        let mut cur = expr;
+        let mut cur_local = local.clone();
+        loop {
+            if let Some(vt) = self.expr_type(cur, &cur_local, site.return_ty, site.tp) {
+                return Some(vt);
             }
-            ExprKind::Block(b) => {
-                self.contextual_block_tail_type(b, expected, (local, site, depth + 1))
-            }
-            ExprKind::If {
-                branches,
-                else_block,
-            } => {
-                for (_, b) in branches {
-                    if let Some(ty) =
-                        self.contextual_block_tail_type(b, expected, (local, site, depth + 1))
-                    {
-                        return Some(ty);
-                    }
+            match &cur.kind {
+                ExprKind::Paren(inner) => {
+                    cur = inner;
                 }
-                let eb = else_block.as_deref()?;
-                self.contextual_block_tail_type(eb, expected, (local, site, depth + 1))
-            }
-            ExprKind::Match {
-                scrutinee, arms, ..
-            } => {
-                let sty = self.expr_type(scrutinee, local, site.return_ty, site.tp);
-                for arm in arms {
-                    if !block_completes(&arm.body) {
-                        continue;
-                    }
-                    let arm_env = self.arm_env_for(sty, arm, local);
-                    if let Some(ty) = self.contextual_block_tail_type(
-                        &arm.body,
-                        expected,
-                        (&arm_env, site, depth + 1),
-                    ) {
-                        return Some(ty);
-                    }
-                }
-                None
-            }
-            ExprKind::Case {
-                qualifier,
-                case,
-                value,
-                parenthesised,
-                ..
-            } => {
-                if qualifier.as_deref().unwrap_or("Option") != "Option" {
-                    return None;
-                }
-                let Type::Option(inner_ty, _) = expected else {
-                    return None;
-                };
-                if case == "None" {
-                    if value.is_some() || *parenthesised {
+                ExprKind::Block(b) => {
+                    if !block_completes(b) {
                         return None;
                     }
-                    return Some(expected);
+                    cur_local =
+                        self.env_for_block_statements(b, &cur_local, site.return_ty, site.tp);
+                    cur = b.tail.as_ref()?;
                 }
-                if case != "Some" {
-                    return None;
+                ExprKind::If { .. } => {
+                    return self.contextual_if_tail_type(
+                        cur,
+                        expected,
+                        (&cur_local, site, depth + 1),
+                    );
                 }
-                let payload = value.as_ref()?;
-                let inner_resolved =
-                    self.contextual_option_tail_type(payload, *inner_ty, local, site, depth + 1)?;
-                Some(Type::Option(
-                    crate::intern::intern_ast_type(inner_resolved),
-                    expr.location,
-                ))
+                ExprKind::Match { .. } => {
+                    return self.contextual_match_tail_type(
+                        cur,
+                        expected,
+                        (&cur_local, site, depth + 1),
+                    );
+                }
+                ExprKind::Case {
+                    qualifier,
+                    case,
+                    value,
+                    parenthesised,
+                    ..
+                } => {
+                    return self.contextual_case_tail_type(
+                        cur,
+                        (
+                            qualifier.as_deref(),
+                            case.as_str(),
+                            value.as_deref(),
+                            *parenthesised,
+                        ),
+                        expected,
+                        (&cur_local, site, depth),
+                    );
+                }
+                _ => return None,
             }
-            _ => None,
         }
+    }
+
+    fn contextual_if_tail_type(
+        &self,
+        expr: &Expr,
+        expected: Type,
+        scope: (&Env, BranchSite<'_>, usize),
+    ) -> Option<Type> {
+        let (local, site, depth) = scope;
+        let ExprKind::If {
+            branches,
+            else_block,
+        } = &expr.kind
+        else {
+            return None;
+        };
+        for (_, b) in branches {
+            if let Some(ty) = self.contextual_block_tail_type(b, expected, (local, site, depth)) {
+                return Some(ty);
+            }
+        }
+        let eb = else_block.as_deref()?;
+        self.contextual_block_tail_type(eb, expected, (local, site, depth))
+    }
+
+    fn contextual_match_tail_type(
+        &self,
+        expr: &Expr,
+        expected: Type,
+        scope: (&Env, BranchSite<'_>, usize),
+    ) -> Option<Type> {
+        let (local, site, depth) = scope;
+        let ExprKind::Match {
+            scrutinee, arms, ..
+        } = &expr.kind
+        else {
+            return None;
+        };
+        let sty = self.expr_type(scrutinee, local, site.return_ty, site.tp);
+        for arm in arms {
+            if !block_completes(&arm.body) {
+                continue;
+            }
+            let arm_env = self.arm_env_for(sty, arm, local);
+            if let Some(ty) =
+                self.contextual_block_tail_type(&arm.body, expected, (&arm_env, site, depth))
+            {
+                return Some(ty);
+            }
+        }
+        None
+    }
+
+    fn contextual_case_tail_type(
+        &self,
+        expr: &Expr,
+        case_parts: (Option<&str>, &str, Option<&Expr>, bool),
+        expected: Type,
+        scope: (&Env, BranchSite<'_>, usize),
+    ) -> Option<Type> {
+        let (qualifier, case, value, parenthesised) = case_parts;
+        let (local, site, depth) = scope;
+        if qualifier.unwrap_or("Option") != "Option" {
+            return None;
+        }
+        let Type::Option(inner_ty, _) = expected else {
+            return None;
+        };
+        if case == "None" {
+            if value.is_some() || parenthesised {
+                return None;
+            }
+            return Some(expected);
+        }
+        if case != "Some" {
+            return None;
+        }
+        let payload = value?;
+        let inner_resolved =
+            self.contextual_option_tail_type(payload, *inner_ty, local, site, depth + 1)?;
+        Some(Type::Option(
+            crate::intern::intern_ast_type(inner_resolved),
+            expr.location,
+        ))
     }
 
     /// Resolves a completing nested block's tail type through
@@ -974,7 +1043,7 @@ impl<'a> Specializer<'a> {
         scope: (&Env, BranchSite<'_>, usize),
     ) -> Option<Type> {
         let (local, site, depth) = scope;
-        if !block_completes(b) || depth > 32 {
+        if !block_completes(b) || depth > TAIL_TYPE_DEPTH_BUDGET {
             return None;
         }
         let tail = b.tail.as_ref()?;
