@@ -48,7 +48,10 @@ mod type_state;
 #[cfg(test)]
 pub(crate) use expr::{generic_expr_visits, reset_generic_expr_visits};
 #[cfg(test)]
-pub(crate) use type_state::{reset_type_state_visits, type_state_visits};
+pub(crate) use type_state::{
+    reset_type_state_key_work, reset_type_state_visits, type_state_key_frame_work,
+    type_state_key_work, type_state_visits,
+};
 #[path = "generic/unify.rs"]
 mod unify;
 

@@ -277,3 +277,7 @@ mod tests_nested_generic_recheck;
 #[cfg(test)]
 #[path = "tests/nested_branch_option_join.rs"]
 mod tests_nested_branch_option_join;
+
+#[cfg(test)]
+#[path = "tests/typestate_cache_key.rs"]
+mod tests_typestate_cache_key;
