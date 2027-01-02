@@ -134,23 +134,16 @@ pub(crate) fn type_state_visits() -> usize {
 #[cfg(test)]
 std::thread_local! {
     static TYPE_STATE_KEY_CALLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-    static TYPE_STATE_KEY_FRAME_VISITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[cfg(test)]
 pub(crate) fn reset_type_state_key_work() {
     TYPE_STATE_KEY_CALLS.with(|c| c.set(0));
-    TYPE_STATE_KEY_FRAME_VISITS.with(|c| c.set(0));
 }
 
 #[cfg(test)]
 pub(crate) fn type_state_key_work() -> usize {
     TYPE_STATE_KEY_CALLS.with(|c| c.get())
-}
-
-#[cfg(test)]
-pub(crate) fn type_state_key_frame_work() -> usize {
-    TYPE_STATE_KEY_FRAME_VISITS.with(|c| c.get())
 }
 
 impl<'a> Specializer<'a> {
@@ -199,16 +192,10 @@ impl<'a> Specializer<'a> {
     ) -> ExprStateCacheKey {
         #[cfg(test)]
         TYPE_STATE_KEY_CALLS.with(|c| c.set(c.get() + 1));
-        #[cfg(test)]
-        let mut key_work = 0usize;
-        #[cfg(not(test))]
-        let mut key_work = 0usize;
         let mut frame_versions = Vec::with_capacity(env.frames().len());
         for frame in env.frames() {
-            frame_versions.push(frame.version_id(&mut key_work));
+            frame_versions.push(frame.version_id());
         }
-        #[cfg(test)]
-        TYPE_STATE_KEY_FRAME_VISITS.with(|c| c.set(c.get() + key_work));
         ExprStateCacheKey {
             expr_addr: expr as *const Expr as usize,
             frame_versions,
