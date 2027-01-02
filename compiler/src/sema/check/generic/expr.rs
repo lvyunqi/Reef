@@ -694,7 +694,7 @@ impl<'a> Specializer<'a> {
             declared,
             args,
             (env, return_ty, tp, loop_depth),
-            (callee_tp, ctx),
+            (callee_tp, ctx, *callee_loc, parenthesised),
             is_template,
         )?;
         let mut inferred_call = None;
@@ -755,7 +755,7 @@ impl<'a> Specializer<'a> {
             self.recheck_concrete_inferred_args(
                 (name, declared),
                 args,
-                (callee_tp, rep),
+                (callee_tp, rep, args.len()),
                 (env, return_ty, tp, loop_depth, ctx),
             )?;
         }
@@ -776,17 +776,19 @@ impl<'a> Specializer<'a> {
     /// uncalled templates. Arguments whose substituted parameter or value
     /// still mentions the caller's `T`, or that are not plain-safe, keep
     /// their existing symbolic/instantiation handling. Deferred argument
-    /// errors and inference errors above always run first so established
-    /// error precedence is unchanged.
+    /// errors and inference errors above run first; a later argument's
+    /// non-deferrable error only consults earlier arguments through
+    /// `earlier_concrete_arg_error`, which uses this same recheck limited to
+    /// the prefix before that argument.
     fn recheck_concrete_inferred_args(
         &self,
         call: (&str, &ast::Function),
         args: &[Expr],
-        target: (&str, Type),
+        target: (&str, Type, usize),
         scope: (&Env, Option<Type>, &str, usize, Context),
     ) -> Result<(), Diagnostic> {
         let (name, declared) = call;
-        let (callee_tp, rep) = target;
+        let (callee_tp, rep, limit) = target;
         let (env, return_ty, tp, loop_depth, outer_ctx) = scope;
         if callee_tp.is_empty() {
             return Ok(());
@@ -799,7 +801,7 @@ impl<'a> Specializer<'a> {
                 resolve_type_pos(sub, self.records, self.functions, Edition::M2, true).ok()
             }
         });
-        for (idx, arg) in args.iter().enumerate() {
+        for (idx, arg) in args.iter().take(limit).enumerate() {
             let raw_pty = declared.params[idx].ty;
             if !type_mentions_param(raw_pty, callee_tp) {
                 continue;
@@ -832,17 +834,110 @@ impl<'a> Specializer<'a> {
         Ok(())
     }
 
+    fn check_call_bound_arg_at(
+        &self,
+        call: (&str, &ast::Function, &[Expr], &Expr, usize),
+        scope: (&Env, Option<Type>, &str, usize),
+        ctxs: (&str, Context, (Option<HType>, &str, &str), Location, bool),
+        defer_none_err: bool,
+        deferred_state: (&mut Option<Diagnostic>, &mut Vec<usize>),
+    ) -> Result<(), Diagnostic> {
+        let (name, declared, args, a, i) = call;
+        let (deferred, deferred_none_args) = deferred_state;
+        let (env, return_ty, tp, loop_depth) = scope;
+        let (callee_tp, ctx, call_info, callee_loc, parenthesised) = ctxs;
+        let pty = declared.params[i].ty;
+        let param_ctx = self.call_arg_context(name, i, tp);
+        // Only an `Option<...>` parameter gives `Option::None` an `Option`
+        // container context. A bare type-parameter parameter (`U`) expects
+        // a `U` value, not an `Option` (except where `U` itself is `Option`,
+        // which precheck treats as a structural mismatch like `-> T`).
+        // Callee parameter type: its Option element belongs to callee_tp,
+        // so tag `belongs_to_outer_tp: false` rather than caller `tp`.
+        let param_opt_inner = match pty {
+            Type::Option(inner, _) => Some(OptInnerCtx {
+                ty: *inner,
+                belongs_to_outer_tp: false,
+            }),
+            _ => None,
+        };
+        let arg_check = self.check_expr_bound_opt(
+            a,
+            env,
+            return_ty,
+            tp,
+            loop_depth,
+            (param_ctx, param_opt_inner),
+        );
+        if let Err(d) = arg_check {
+            // Leave `Option::None` (`E1021`) and unit/`Result`/`print` position
+            // errors on symbolic type-parameter parameters (`U` / `Option<U>`)
+            // to `infer_template_call` / Copy substitution checking first, so
+            // template-bodied callers report the same `E1137`/`E1138`/`E1139`
+            // as plain callers (`main` / non-generic functions). Inner
+            // expression errors (e.g. `E1001`/`E1002`/`E1119`) are never deferred.
+            // Context-dependent `E1021` on a type-parameter slot is deferred
+            // across all arguments (recording each index for post-inference
+            // recheck) because two bare `Option::None` arguments with no other
+            // inference source must report `E1138` like plain callers, not a
+            // premature `E1021` on the second `Option::None`. Non-`E1021`
+            // deferrals still defer at most one error to preserve source order.
+            let is_deferrable_none =
+                defer_none_err && d.code == codes::E1021 && type_mentions_param(pty, callee_tp);
+            if is_deferrable_none {
+                deferred_none_args.push(i);
+            }
+            if is_deferrable_none
+                || defer_symbolic_arg_to_inference(
+                    d.code,
+                    pty,
+                    callee_tp,
+                    defer_none_err && deferred.is_none(),
+                )
+            {
+                if deferred.is_none() {
+                    *deferred = Some(self.wrap_call_arg_error(d, name, pty, ctx, call_info));
+                }
+                return Ok(());
+            }
+            // A later non-deferrable argument error must not preempt an
+            // earlier argument's error when this call will be rewritten to a
+            // concrete monomorphized call checked left to right.
+            if let Some(earlier) = self.earlier_concrete_arg_error(
+                (name, declared, args),
+                (i, callee_tp, ctx),
+                (callee_loc, parenthesised),
+                (env, return_ty, tp, loop_depth),
+            ) {
+                return Err(earlier);
+            }
+            // Only wrap with the call's outer position (`ctx`), not the
+            // argument's own `param_ctx`: `Checker::check_call` wraps
+            // errors raised inside `self.expected(arg, param_ty)` using
+            // `self.context` (the context surrounding the call itself).
+            return Err(self.wrap_call_arg_error(d, name, pty, ctx, call_info));
+        }
+        if self.mentions(a, env, return_ty, tp) {
+            if !type_mentions_param(pty, callee_tp) {
+                return Err(bound_concrete_mismatch(&a.location, pty, tp));
+            }
+        } else if let Err(d) = self.check_single_param_concrete_fit(a, pty, (env, return_ty, tp)) {
+            return Err(self.wrap_call_arg_error(d, name, pty, ctx, call_info));
+        }
+        Ok(())
+    }
+
     fn check_call_bound_args(
         &self,
         name: &str,
         declared: &ast::Function,
         args: &[Expr],
         scope: (&Env, Option<Type>, &str, usize),
-        ctxs: (&str, Context),
+        ctxs: (&str, Context, Location, bool),
         defer_none_err: bool,
     ) -> Result<(Option<Diagnostic>, Vec<usize>), Diagnostic> {
-        let (env, return_ty, tp, loop_depth) = scope;
-        let (callee_tp, ctx) = ctxs;
+        let tp = scope.2;
+        let (callee_tp, ctx, callee_loc, parenthesised) = ctxs;
         let callee_ret_ht: Option<HType> = match declared.return_type {
             None => Some(HType::Unit),
             Some(rt) if !type_mentions_param(rt, callee_tp) && !type_mentions_param(rt, tp) => {
@@ -858,75 +953,13 @@ impl<'a> Specializer<'a> {
         let mut deferred: Option<Diagnostic> = None;
         let mut deferred_none_args: Vec<usize> = Vec::new();
         for (i, a) in args.iter().enumerate() {
-            let pty = declared.params[i].ty;
-            let param_ctx = self.call_arg_context(name, i, tp);
-            // Only an `Option<...>` parameter gives `Option::None` an `Option`
-            // container context. A bare type-parameter parameter (`U`) expects
-            // a `U` value, not an `Option` (except where `U` itself is `Option`,
-            // which precheck treats as a structural mismatch like `-> T`).
-            // Callee parameter type: its Option element belongs to callee_tp,
-            // so tag `belongs_to_outer_tp: false` rather than caller `tp`.
-            let param_opt_inner = match pty {
-                Type::Option(inner, _) => Some(OptInnerCtx {
-                    ty: *inner,
-                    belongs_to_outer_tp: false,
-                }),
-                _ => None,
-            };
-            let arg_check = self.check_expr_bound_opt(
-                a,
-                env,
-                return_ty,
-                tp,
-                loop_depth,
-                (param_ctx, param_opt_inner),
-            );
-            if let Err(d) = arg_check {
-                // Leave `Option::None` (`E1021`) and unit/`Result`/`print` position
-                // errors on symbolic type-parameter parameters (`U` / `Option<U>`)
-                // to `infer_template_call` / Copy substitution checking first, so
-                // template-bodied callers report the same `E1137`/`E1138`/`E1139`
-                // as plain callers (`main` / non-generic functions). Inner
-                // expression errors (e.g. `E1001`/`E1002`/`E1119`) are never deferred.
-                // Context-dependent `E1021` on a type-parameter slot is deferred
-                // across all arguments (recording each index for post-inference
-                // recheck) because two bare `Option::None` arguments with no other
-                // inference source must report `E1138` like plain callers, not a
-                // premature `E1021` on the second `Option::None`. Non-`E1021`
-                // deferrals still defer at most one error to preserve source order.
-                let is_deferrable_none =
-                    defer_none_err && d.code == codes::E1021 && type_mentions_param(pty, callee_tp);
-                if is_deferrable_none {
-                    deferred_none_args.push(i);
-                }
-                if is_deferrable_none
-                    || defer_symbolic_arg_to_inference(
-                        d.code,
-                        pty,
-                        callee_tp,
-                        defer_none_err && deferred.is_none(),
-                    )
-                {
-                    if deferred.is_none() {
-                        deferred = Some(self.wrap_call_arg_error(d, name, pty, ctx, call_info));
-                    }
-                    continue;
-                }
-                // Only wrap with the call's outer position (`ctx`), not the
-                // argument's own `param_ctx`: `Checker::check_call` wraps
-                // errors raised inside `self.expected(arg, param_ty)` using
-                // `self.context` (the context surrounding the call itself).
-                return Err(self.wrap_call_arg_error(d, name, pty, ctx, call_info));
-            }
-            if self.mentions(a, env, return_ty, tp) {
-                if !type_mentions_param(pty, callee_tp) {
-                    return Err(bound_concrete_mismatch(&a.location, pty, tp));
-                }
-            } else if let Err(d) =
-                self.check_single_param_concrete_fit(a, pty, (env, return_ty, tp))
-            {
-                return Err(self.wrap_call_arg_error(d, name, pty, ctx, call_info));
-            }
+            self.check_call_bound_arg_at(
+                (name, declared, args, a, i),
+                scope,
+                (callee_tp, ctx, call_info, callee_loc, parenthesised),
+                defer_none_err,
+                (&mut deferred, &mut deferred_none_args),
+            )?;
         }
         Ok((deferred, deferred_none_args))
     }
@@ -1009,6 +1042,52 @@ impl<'a> Specializer<'a> {
             }
         }
         Ok(true)
+    }
+
+    /// Returns the first ordinary-checker error among arguments before
+    /// `limit` when the callee's type parameter is inferred to a concrete
+    /// `Copy` substitution from the full argument list. `rewrite_call`
+    /// rewrites such calls to monomorphized ordinary calls that
+    /// `Checker::check_call` checks strictly left to right, so an earlier
+    /// deferrable argument failure (`E1021`, `E1105`, `E1111`, `E1130`,
+    /// `E1131`, `E1135`) must beat a later non-deferrable argument error.
+    /// Returns `None` when inference fails, stays symbolic, disagrees with a
+    /// concrete substitution, or chooses a non-`Copy` type, preserving the
+    /// deferred-call `E1137`/`E1138`/`E1139` contracts.
+    fn earlier_concrete_arg_error(
+        &self,
+        call: (&str, &ast::Function, &[Expr]),
+        target: (usize, &str, Context),
+        site: (Location, bool),
+        scope: (&Env, Option<Type>, &str, usize),
+    ) -> Option<Diagnostic> {
+        let (name, declared, args) = call;
+        let (limit, callee_tp, outer_ctx) = target;
+        let (callee_loc, parenthesised) = site;
+        let (env, return_ty, tp, loop_depth) = scope;
+        let template_idx = *self.templates.get(name)?;
+        let inf = self
+            .infer_template_call(
+                template_idx,
+                args,
+                (env, return_ty, tp),
+                (callee_loc, outer_ctx, parenthesised),
+            )
+            .ok()?;
+        let rep = inf.concrete?;
+        if !is_copy_substitution(rep, self.records, self.functions) {
+            return None;
+        }
+        if inf.symbolic.is_some_and(|sym| !same_type(sym, rep)) {
+            return None;
+        }
+        self.recheck_concrete_inferred_args(
+            (name, declared),
+            args,
+            (callee_tp, rep, limit),
+            (env, return_ty, tp, loop_depth, outer_ctx),
+        )
+        .err()
     }
 
     fn call_arg_context(&self, name: &str, i: usize, outer_tp: &str) -> Context {

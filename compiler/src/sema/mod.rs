@@ -255,3 +255,7 @@ mod tests_t_escape_determinism_pool;
 #[cfg(test)]
 #[path = "tests/template_call_option_context.rs"]
 mod tests_template_call_option_context;
+
+#[cfg(test)]
+#[path = "tests/template_call_arg_precedence.rs"]
+mod tests_template_call_arg_precedence;
