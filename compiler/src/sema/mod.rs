@@ -265,6 +265,9 @@ mod tests_template_call_arg_precedence;
 mod tests_template_branch_join_context;
 
 #[cfg(test)]
+#[path = "tests/deferred_arg_recheck.rs"]
+mod tests_deferred_arg_recheck;
+#[cfg(test)]
 #[path = "tests/explicit_discard_branch.rs"]
 mod tests_explicit_discard_branch;
 #[cfg(test)]
