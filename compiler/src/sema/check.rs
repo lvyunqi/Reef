@@ -64,9 +64,11 @@ use declaration_diagnostic::{
 mod generic;
 pub use generic::MAX_GENERIC_INSTANCES;
 #[cfg(test)]
+#[cfg(test)]
 pub(crate) use generic::{
-    generic_expr_visits, reset_generic_expr_visits, reset_type_state_key_work,
-    reset_type_state_visits, type_state_key_frame_work, type_state_key_work, type_state_visits,
+    generic_expr_visits, probe_frame_interner_len, reset_generic_expr_visits,
+    reset_type_state_key_work, reset_type_state_visits, type_state_key_frame_work,
+    type_state_key_work, type_state_visits,
 };
 mod record;
 pub use record::{MAX_INLINE_BYTES, MAX_RECORD_FIELDS, MAX_VARIANT_CASES};

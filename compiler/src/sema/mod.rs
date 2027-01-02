@@ -279,5 +279,8 @@ mod tests_nested_generic_recheck;
 mod tests_nested_branch_option_join;
 
 #[cfg(test)]
+#[path = "tests/probe_r2.rs"]
+mod tests_probe_r2;
+#[cfg(test)]
 #[path = "tests/typestate_cache_key.rs"]
 mod tests_typestate_cache_key;

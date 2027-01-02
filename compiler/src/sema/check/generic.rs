@@ -46,6 +46,8 @@ mod subst;
 #[path = "generic/type_state.rs"]
 mod type_state;
 #[cfg(test)]
+pub(crate) use env::probe_frame_interner_len;
+#[cfg(test)]
 pub(crate) use expr::{generic_expr_visits, reset_generic_expr_visits};
 #[cfg(test)]
 pub(crate) use type_state::{

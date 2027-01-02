@@ -97,6 +97,11 @@ fn intern_frame_version(entries: Vec<(String, Option<Type>)>) -> u64 {
     })
 }
 
+#[cfg(test)]
+pub(crate) fn probe_frame_interner_len() -> usize {
+    FRAME_VERSION_INTERNER.with(|slot| slot.borrow().0.len())
+}
+
 pub(super) struct ScopeFrame {
     id: u64,
     map: RefCell<HashMap<String, BindingInfo>>,

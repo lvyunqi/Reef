@@ -119,6 +119,8 @@ jobs:
           fi
       - name: Run Clippy
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
+      - name: Run review2 probes
+        run: cargo test --locked --lib tests_probe_r2 -- --nocapture --test-threads=1
       - name: Run the full test suite
         run: cargo test --locked --workspace
       - name: Measure the AOT build of the reef compiler
