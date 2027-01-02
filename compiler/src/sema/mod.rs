@@ -259,3 +259,7 @@ mod tests_template_call_option_context;
 #[cfg(test)]
 #[path = "tests/template_call_arg_precedence.rs"]
 mod tests_template_call_arg_precedence;
+
+#[cfg(test)]
+#[path = "tests/template_branch_join_context.rs"]
+mod tests_template_branch_join_context;

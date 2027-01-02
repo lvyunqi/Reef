@@ -53,6 +53,24 @@ impl PosSpec {
     }
 
     fn with_tail_expected(self, expected: Option<HType>) -> Self {
+        // In a symbolic `T` position, once an earlier completing branch has
+        // fixed the join type to a concrete `HType`, later branches check
+        // their tails against that expected type just as the ordinary checker
+        // does for later branches of a typed `if`/`match`. This surfaces
+        // inner concrete errors (for example an untyped block or `Option::Some`
+        // payload mismatch) before the outer join mismatch. Untyped symbolic
+        // tails keep `Context::SymbolicParam` so `T` agreement is not forced
+        // against a concrete placeholder.
+        if let Some(exp) = expected
+            && matches!(self.ctx, Context::SymbolicParam(_))
+        {
+            return Self {
+                ctx: Context::Expected(exp),
+                rmode: self.rmode,
+                outer_loc: self.outer_loc,
+                opt_inner: self.opt_inner,
+            };
+        }
         if expected.is_none() && matches!(self.ctx, Context::SymbolicParam(_)) {
             return Self {
                 ctx: self.ctx,
@@ -569,11 +587,11 @@ impl<'a> Specializer<'a> {
             env: &local,
             ..site
         };
-        let expected = if matches!(spec.ctx, Context::SymbolicParam(_)) {
-            None
-        } else {
-            join.current
-        };
+        // `join.current` is a concrete `HType` only after an earlier
+        // completing branch fixed the join (or the position supplied one);
+        // symbolic `T` tails report `None` from `walk_tail`, so a symbolic
+        // first branch still leaves `expected` as `None` for later branches.
+        let expected = join.current;
         let Some(tail) = &body.tail else {
             return Err(branch_unit_value(body.location, expected.or(join.current)));
         };
