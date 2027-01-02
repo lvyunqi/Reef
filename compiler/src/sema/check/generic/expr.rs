@@ -77,7 +77,26 @@ fn note_generic_expr_visit() {
 #[cfg(not(test))]
 fn note_generic_expr_visit() {}
 
+/// RAII guard marking a post-inference argument constraint recheck walk.
+/// Restores the previous flag value on every exit path (including `?`).
+struct PostInferenceRecheckGuard<'a> {
+    flag: &'a std::cell::Cell<bool>,
+    prev: bool,
+}
+
+impl Drop for PostInferenceRecheckGuard<'_> {
+    fn drop(&mut self) {
+        self.flag.set(self.prev);
+    }
+}
+
 impl<'a> Specializer<'a> {
+    fn enter_post_inference_recheck(&self) -> PostInferenceRecheckGuard<'_> {
+        let flag = &self.in_post_inference_recheck;
+        let prev = flag.replace(true);
+        PostInferenceRecheckGuard { flag, prev }
+    }
+
     pub(super) fn check_expr_bound(
         &self,
         expr: &Expr,
@@ -691,6 +710,18 @@ impl<'a> Specializer<'a> {
             }
             return Ok(());
         };
+        if is_template && self.in_post_inference_recheck.get() {
+            // Nested template calls inside an argument subtree were already
+            // checked and had their own `T` inferred (only from their own
+            // arguments, never from the outer expected type) during the first
+            // argument pass. A caller's post-inference argument recheck only
+            // needs to validate this call's value type against the now-known
+            // expected type (done by the caller via `tail_concrete_htype` /
+            // `check_single_param_concrete_fit`), not re-infer and re-recheck
+            // its arguments — which otherwise compounds per nesting level
+            // into exponential `2^depth` re-walks.
+            return Ok(());
+        }
         let declared = &self.program.functions[idx];
         if is_template {
             self.check_template_arity(declared, args.len(), (*callee_loc, ctx, parenthesised))?;
@@ -776,6 +807,13 @@ impl<'a> Specializer<'a> {
         if let Some(inf) = &inferred_call
             && let Some(rep) = inf.concrete
         {
+            // Only on the normal post-inference path (no pending deferred
+            // arguments) have all nested calls in every argument already
+            // succeeded without deferrals. `earlier_concrete_arg_error` also
+            // calls `recheck_concrete_inferred_args` for error-priority
+            // adjudication while inspecting earlier siblings that may still
+            // hide deferred inner errors; keep full inner call checks there.
+            let _recheck_guard = self.enter_post_inference_recheck();
             self.recheck_concrete_inferred_args(
                 (name, declared),
                 args,
