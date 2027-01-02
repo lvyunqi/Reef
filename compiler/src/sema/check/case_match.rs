@@ -891,11 +891,15 @@ pub(in crate::sema::check) fn branch_tail_plan(
 }
 
 /// Context for a branch tail whose type is inferred from the tail itself.
+/// A `Discard` result mode only says the tail's value is consumed and
+/// dropped at the enclosing `discard`/non-`Result` boundary; it does not
+/// make the tail an implicitly discarded statement position, so nested
+/// blocks/`if`/`match` keep the ordinary `Value` context instead of
+/// `Context::Discarded` (which is statement-like and would report `E1112`).
 pub(in crate::sema::check) fn untyped_forward_context(rmode: ResultUse) -> Context {
     match rmode {
         ResultUse::Forward | ResultUse::Consume => Context::ConsumeResult,
-        ResultUse::Discard => Context::Discarded,
-        ResultUse::Store => Context::Value,
+        ResultUse::Discard | ResultUse::Store => Context::Value,
     }
 }
 

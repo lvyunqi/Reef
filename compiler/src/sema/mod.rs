@@ -263,3 +263,7 @@ mod tests_template_call_arg_precedence;
 #[cfg(test)]
 #[path = "tests/template_branch_join_context.rs"]
 mod tests_template_branch_join_context;
+
+#[cfg(test)]
+#[path = "tests/explicit_discard_branch.rs"]
+mod tests_explicit_discard_branch;
