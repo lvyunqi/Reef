@@ -927,12 +927,17 @@ impl<'a> Specializer<'a> {
             }
             // A later non-deferrable argument error must not preempt an
             // earlier argument's error when this call will be rewritten to a
-            // concrete monomorphized call checked left to right.
-            if let Some(earlier) = self.earlier_concrete_arg_error(
+            // concrete monomorphized call checked left to right, or when the
+            // call's inference succeeds with a purely symbolic substitution
+            // and the earlier deferrable error remains valid under symbolic
+            // `T` (for example `gopt(gun_u(to), gpick(b, tv, Result::Ok(1)))`
+            // where `E1135` sits before a later `E1101`/`E1131`).
+            if let Some(earlier) = self.earlier_arg_error(
                 (name, declared, args),
                 (i, callee_tp, ctx),
                 (callee_loc, parenthesised),
                 (env, return_ty, tp, loop_depth),
+                deferred.as_ref(),
             ) {
                 return Err(earlier);
             }
@@ -1113,6 +1118,51 @@ impl<'a> Specializer<'a> {
             (env, return_ty, tp, loop_depth, outer_ctx),
         )
         .err()
+    }
+
+    /// Returns the earlier argument diagnostic that must beat a later
+    /// non-deferrable argument error: first a concrete `Copy` recheck
+    /// (`earlier_concrete_arg_error`), then the retained earlier deferred
+    /// diagnostic when the full call infers a purely symbolic substitution
+    /// (`concrete.is_none()` and `symbolic.is_some()`). `E1021` is omitted
+    /// here because `finish_call_bound` rechecks deferred `Option::None`
+    /// arguments against the substituted `Option` container first.
+    fn earlier_arg_error(
+        &self,
+        call: (&str, &ast::Function, &[Expr]),
+        target: (usize, &str, Context),
+        site: (Location, bool),
+        scope: (&Env, Option<Type>, &str, usize),
+        deferred: Option<&Diagnostic>,
+    ) -> Option<Diagnostic> {
+        let (name, declared, args) = call;
+        let (limit, callee_tp, outer_ctx) = target;
+        let (callee_loc, parenthesised) = site;
+        let (env, return_ty, tp, loop_depth) = scope;
+        if let Some(earlier) = self.earlier_concrete_arg_error(
+            (name, declared, args),
+            (limit, callee_tp, outer_ctx),
+            (callee_loc, parenthesised),
+            (env, return_ty, tp, loop_depth),
+        ) {
+            return Some(earlier);
+        }
+        let d = deferred?;
+        if d.code == codes::E1021 {
+            return None;
+        }
+        let inf = self
+            .infer_template_call(
+                *self.templates.get(name)?,
+                args,
+                (env, return_ty, tp),
+                (callee_loc, outer_ctx, parenthesised),
+            )
+            .ok()?;
+        if inf.concrete.is_some() || inf.symbolic.is_none() {
+            return None;
+        }
+        Some(d.clone())
     }
 
     fn call_arg_context(&self, name: &str, i: usize, outer_tp: &str) -> Context {

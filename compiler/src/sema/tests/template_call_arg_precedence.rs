@@ -299,6 +299,24 @@ fn deferred_symbolic_argument_errors_yield_to_inference_conflicts() {
 }
 
 #[test]
+fn earlier_deferred_error_beats_later_non_deferrable_arg_under_symbolic_inference() {
+    let sig = "fn probe<T: Copy>(b: Bool, c: Bool, n: Int, m: Int, k: Int, o: Option<Int>, p: Point, tv: T, to: Option<T>) -> Point {";
+    let plain_params = "b: Bool, c: Bool, n: Int, m: Int, k: Int, o: Option<Int>, p: Point, tv: Int, to: Option<Int>";
+    let body =
+        "    let k1 = gpick(b, gopt(gun_u(to), gpick(b, tv, Result::Ok(1))), { return n; });";
+    let plain_src =
+        format!("{PRELUDE}fn probe({plain_params}) -> Point {{\n{body}\n}}\nfn main() {{}}\n");
+    let tmpl_src = format!("{PRELUDE}{sig}\n{body}\n}}\nfn main() {{}}\n");
+    let dp = err_m2(&plain_src);
+    let dt = err_m2(&tmpl_src);
+    assert_eq!(dp.code, codes::E1135, "plain control: {dp:?}");
+    assert_eq!(dt.code, dp.code, "template code: {dt:?} vs {dp:?}");
+    assert_eq!(dt.message, dp.message, "template message");
+    assert_eq!(dt.location.line, dp.location.line, "template line");
+    assert_eq!(dt.location.column, dp.location.column, "template column");
+}
+
+#[test]
 fn valid_inferred_calls_still_pass_precheck() {
     for body in [
         "    let x = gopt(Option::Some(n), 1);\n    n",
