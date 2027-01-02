@@ -329,7 +329,7 @@ impl<'a> Specializer<'a> {
         for a in args.iter_mut() {
             self.rewrite_expr(a, env, return_ty, tp, deferred)?;
         }
-        let (concrete, fallback) = if arity_error.is_some() {
+        let (concrete, mut fallback) = if arity_error.is_some() {
             (None, None)
         } else {
             match self.infer_template_call(
@@ -342,36 +342,61 @@ impl<'a> Specializer<'a> {
                 Err(d) => (None, Some(d)),
             }
         };
-        let Some(concrete) = concrete else {
-            let sentinel = self.next_deferred_sentinel();
-            self.deferred_sentinels.insert(sentinel.clone());
-            deferred.push(super::DeferredGenericCall {
-                sentinel: sentinel.clone(),
-                args: std::mem::take(args),
-                template_name: name.clone(),
-                param_name: tname.to_string(),
-                arity_error,
-                fallback,
-            });
-            let cl = *callee_loc;
-            expr.kind = ExprKind::Var {
-                name: sentinel,
-                name_loc: cl,
-            };
-            return Ok(());
-        };
-        let inst_idx = self.ensure_instance(template_idx, concrete, *callee_loc)?;
-        let new_name = self.instances[inst_idx].3.clone();
-        let new_args = std::mem::take(args);
+        // Instance materialization failures (`E1137` non-`Copy`, unresolved type,
+        // `E1140` instance limit) join the same deferred path as inference and
+        // arity failures, so `Checker` reports enclosing unknown callees
+        // (`E1002`), arity (`E1103`) and earlier source-order argument errors
+        // before the instance-bound error (`docs/spec/diagnostics.md`).
+        if let Some(c) = concrete {
+            match self.ensure_instance(template_idx, c, *callee_loc) {
+                Ok(inst_idx) => {
+                    let new_name = self.instances[inst_idx].3.clone();
+                    let new_args = std::mem::take(args);
+                    expr.kind = ExprKind::Call {
+                        name: new_name,
+                        callee_loc: *callee_loc,
+                        args: new_args,
+                        close_loc: *close_loc,
+                    };
+                    return Ok(());
+                }
+                Err(d) => fallback = Some(d),
+            }
+        }
         let cl = *callee_loc;
-        let cls = *close_loc;
-        expr.kind = ExprKind::Call {
-            name: new_name,
-            callee_loc: cl,
-            args: new_args,
-            close_loc: cls,
+        let sentinel = self.defer_call(
+            deferred,
+            args,
+            (name.as_str(), tname),
+            (arity_error, fallback),
+        );
+        expr.kind = ExprKind::Var {
+            name: sentinel,
+            name_loc: cl,
         };
         Ok(())
+    }
+
+    fn defer_call(
+        &mut self,
+        deferred: &mut Vec<super::DeferredGenericCall>,
+        args: &mut Vec<Expr>,
+        names: (&str, &str),
+        errors: (Option<Diagnostic>, Option<Diagnostic>),
+    ) -> String {
+        let (template_name, param_name) = names;
+        let (arity_error, fallback) = errors;
+        let sentinel = self.next_deferred_sentinel();
+        self.deferred_sentinels.insert(sentinel.clone());
+        deferred.push(super::DeferredGenericCall {
+            sentinel: sentinel.clone(),
+            args: std::mem::take(args),
+            template_name: template_name.to_string(),
+            param_name: param_name.to_string(),
+            arity_error,
+            fallback,
+        });
+        sentinel
     }
 
     /// Returns a fresh variable name never mentioned anywhere in the source

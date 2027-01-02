@@ -8104,6 +8104,22 @@ fn m2_generic_precheck_rejects_non_copy_results_units_and_bad_returns() {
 
     // Result or unit arguments fail E1137 at the offending argument expression,
     // not at the callee, and not with E1138.
+    // Direct `Result` argument to `id` still reports E1137 on that call line.
+    let non_copy_arg = concat!(
+        "variant E { Bad }\n",
+        "fn ok_f() -> Result<Int, E> { Result::Ok(1) }\n",
+        "fn id<T: Copy>(x: T) -> T { x }\n",
+        "fn main() {\n",
+        "    print(id(ok_f()));\n",
+        "}\n",
+    );
+    let d = err_m2(non_copy_arg);
+    assert_eq!(d.code, codes::E1137, "{d:?}");
+    assert_eq!(d.location.line, 5, "reported at the id(ok_f()) line: {d:?}");
+
+    // When an earlier statement itself violates `Result` storage (`let r = ok_f()`
+    // is `E1130` at line 6), that earlier source error wins over the later
+    // non-`Copy` instance error at line 7 (`docs/spec/diagnostics.md` order).
     let non_copy = concat!(
         "variant E { Bad }\n",
         "fn ok_f() -> Result<Int, E> { Result::Ok(1) }\n",
@@ -8115,8 +8131,8 @@ fn m2_generic_precheck_rejects_non_copy_results_units_and_bad_returns() {
         "}\n",
     );
     let d = err_m2(non_copy);
-    assert_eq!(d.code, codes::E1137, "{d:?}");
-    assert_eq!(d.location.line, 7, "reported at the r argument: {d:?}");
+    assert_eq!(d.code, codes::E1130, "{d:?}");
+    assert_eq!(d.location.line, 6, "earlier let statement must win: {d:?}");
 
     let direct_unit = concat!(
         "fn unit_f() {}\n",

@@ -289,3 +289,7 @@ mod tests_inferred_arg_constraints;
 #[cfg(test)]
 #[path = "tests/symbolic_tail_depth.rs"]
 mod tests_symbolic_tail_depth;
+
+#[cfg(test)]
+#[path = "tests/instance_error_order.rs"]
+mod tests_instance_error_order;
