@@ -142,6 +142,7 @@ struct Specializer<'a> {
     cached_plain_bridge: std::cell::RefCell<Option<CachedPlainBridge<'a>>>,
     expr_state_cache:
         std::cell::RefCell<Option<HashMap<type_state::ExprStateCacheKey, type_state::TypeState>>>,
+    in_post_inference_recheck: std::cell::Cell<bool>,
 }
 
 struct CachedPlainBridge<'a> {
@@ -421,6 +422,7 @@ impl<'a> Specializer<'a> {
             current_template_idx: std::cell::Cell::new(None),
             cached_plain_bridge: std::cell::RefCell::new(None),
             expr_state_cache: std::cell::RefCell::new(None),
+            in_post_inference_recheck: std::cell::Cell::new(false),
         }
     }
 
