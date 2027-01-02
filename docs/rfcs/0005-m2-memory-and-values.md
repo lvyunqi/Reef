@@ -32,20 +32,20 @@ answered in the specification before they appear in code.
 
 ## Scope and non-goals
 
-**REQ-001 (draft).** A value of a heap type is owned by exactly one binding,
+**REQ-001 (core ownership accepted for the M2 edition on 2027-01-02, narrowed to call-scoped loans).** A value of a heap type is owned by exactly one binding,
 parameter or return slot unless it is explicitly borrowed. Assigning or
 passing an owned value moves it.
-**REQ-002 (draft).** A borrow is a reference that cannot outlive the value it
+**REQ-002 (call-scoped loans accepted for the M2 edition on 2027-01-02).** A borrow is a reference that cannot outlive the value it
 refers to; shared borrows allow reading, exclusive borrows allow writing, and
 the two never overlap. The compiler checks this without runtime tracking.
-**REQ-003 (draft).** Every owned value is released exactly once when its
+**REQ-003 (deterministic release accepted for the M2 edition on 2027-01-02).** Every owned value is released exactly once when its
 owner's scope ends, on normal completion and on any return path; a trap
 (or a future panic-like mechanism) is not required to release, and that
 rule is stated explicitly.
-**REQ-004 (draft).** A string, array or slice index is checked or
+**REQ-004 (bounds checks accepted for the M2 edition on 2027-01-02).** A string, array or slice index is checked or
 compile-time bounded; no operation reads or writes outside its bounds or
 uses a value after its release.
-**REQ-005 (draft).** Allocation failure is reported as a defined outcome
+**REQ-005 (allocation failure outcome accepted for the M2 edition on 2027-01-02: trap).** Allocation failure is reported as a defined outcome
 (abort with a diagnostic or a recoverable error value); the choice is left
 to a later RFC.
 
@@ -112,5 +112,92 @@ is planned.
 
 ## Decision
 
-Pending. The owner records Accepted or Rejected with a date and rationale,
-and names the follow-up RFCs (types, borrowing syntax, result values).
+Pending overall (general references and user-declared heap types stay open).
+
+- **Ownership and text/container core accepted for the M2 edition on 2027-01-02.**
+  On 2027-01-02 the owner instructed that Step 09 (text and collections) proceed
+  without waiting for a 7-day comment period because the project is still in
+  early development and has no external users depending on it. For
+  `--edition=m2` this decision narrows REQ-001 to REQ-005 to the call-scoped
+  loan rules of `docs/design/m2/ownership.md` and the value categories of
+  `docs/design/m2/language.md`:
+  - Five value classes govern every type: `Copy` (`Int`, `Bool`, and records,
+    variants, `Option<T>` and `Array<T, N>` whose complete stored layout is
+    `Copy`), `Owner` (`String`, `ByteBuffer`, `Vec<T>`, and records, variants or
+    `Option<T>` containing an `Owner` field or element), `View` (`Str`, `Bytes`,
+    `Slice<T>`), `Result` (`Result<T, E>`) and `Unit`.
+  - A source string literal is `Str` (a view over static UTF-8 bytes, embedded
+    NUL allowed, no terminator in its logical byte length).
+    `string_from(s: Str) -> String` copies bytes into an independent heap
+    owner; `as_str(s: String) -> Str` borrows an owner's storage. `Bytes` is a
+    read-only byte view (`b[i]` yields `Int` in `0..=255`, `len` counts bytes);
+    `ByteBuffer` is its byte owner (`buffer()`, `push_byte(inout b, x)`).
+    `Slice<T>` is a call-scoped element view and `Vec<T>` is a `Copy`-element
+    owner (`slice(a, lo, hi)`, `len`, `push(inout v, x)`). `Array<T, N>` is an
+    inline `Copy` aggregate (`1 <= N <= 65535`).
+  - Parameter modes follow RFC 0007 REQ-010: a plain owner parameter (`s: String`)
+    grants a shared read-only loan for the duration of the call; `inout b: T`
+    grants an exclusive loan on a mutable whole binding; `take s: String` takes
+    ownership and requires a `move` argument (`f(move s)`). A `View` or `Copy`
+    argument passes as an immediate value/view (`inout` is only for mutable
+    bindings, and `take` only for `Owner` parameters).
+  - Views never have a lifetime annotation and never enter a storage slot or
+    return slot: a `View` type is rejected in a `let` or parameter-field/array/
+    variant/`Option` element annotation and in a function return type. A `View`
+    value is usable only as a string literal in a `Str` position, an incoming
+    `View` parameter passed to a `View` parameter, the immediate result of a
+    core view producer (`as_str`, `sub_str`, `bytes`, `slice`) used directly as
+    an argument of an enclosing call (including a nested view producer) or as a
+    `print` argument, or a core view producer's `Str`/`Bytes` operand position.
+    `print` accepts `Str` values in addition to string literals, `Int` and `Bool`
+    and emits their exact UTF-8 bytes with the unchanged M1 write, newline and
+    trap-write contract. Passing `as_str`/`sub_str`/`bytes`/`slice` to a view
+    parameter keeps the underlying owner's loan alive through the outer call.
+  - Moves and release: `move` transfers an existing live `Owner` binding (or
+    `take` parameter); a fresh owner call result enters an owning destination
+    directly. Moving a `Copy` value with `move` is rejected. Reading, moving or
+    implicitly borrowing an owner while an exclusive loan or an overlapping
+    conflicting loan is active is rejected, and a read loan forbids transfer or
+    exclusive access through the end of the consuming call. Loans from view
+    producers (`as_str`, `bytes`) extend through the enclosing consuming call.
+  - Every live owner is released exactly once in reverse declaration order
+    within each exited scope (innermost first), on ordinary fallthrough, on
+    `return`, on `?` failure propagation, and on `break`/`continue`, after
+    releasing innermost temporaries and moving any return value out first.
+    Owners moved on some paths and live on others are released conditionally
+    (live flag); reassignment releases the previous live value before
+    installing the new one. `take` parameters release at the callee's exit
+    unless moved onward; plain `Read`/`Exclusive` parameters never release.
+    A runtime trap exits with status 70 without unwinding or releasing owners
+    (REQ-003's explicit non-unwind rule).
+  - Checked index and range conditions (`0 <= i < len` and
+    `0 <= lo <= hi <= len`) run before address arithmetic and before UTF-8
+    boundary checks. Runtime traps emit the existing M1 single-line trap
+    format, write contract and exit status 70 with these exact cause strings
+    at the stated primary token: `index out of bounds` (at `[` or `byte_at`;
+    invalid range at `slice` or `sub_str`), `invalid text boundary` (at
+    `sub_str`), `byte out of range` (at `push_byte`) and `allocation failed`
+    (unrepresentable size or failed allocation at a constructor, `decode` or
+    growth call).
+  - UTF-8 decoding (`decode(b: Bytes) -> Result<String, Utf8Error>`) validates
+    RFC 3629 UTF-8 strictly: it rejects overlong encodings, surrogate scalars
+    `U+D800..=U+DFFF`, truncated sequences and values above `U+10FFFF`,
+    returning `Utf8Error::InvalidSequence(i)` at the starting byte offset `i`
+    of the first ill-formed sequence. `Utf8Error` is a built-in `Copy` closed
+    variant with the single case `InvalidSequence(Int)` (tag 0, 8-byte tag plus
+    8-byte payload, copy semantics and exhaustive `match` as for other closed
+    variants). `sub_str` returns an unchecked-allocation `Str` view with no
+    heap allocation.
+  - Layout and ABI on Linux x86-64 follow `docs/design/m2/compiler.md`: `Str`,
+    `Bytes`, `Slice<T>` are `{pointer, length}` (two 8-byte words, length in
+    bytes for `Str`/`Bytes` and in elements for `Slice`); `String`,
+    `ByteBuffer`, `Vec<T>` are `{pointer, initialized length, capacity}`
+    (24 bytes, capacity in bytes for `String`/`ByteBuffer` and in elements for
+    `Vec`, empty owners never allocate); `Array<T, N>` is inline `N * stride`
+    bytes with 8-byte alignment. Views and owners inside `Copy`-only
+    aggregates are forbidden (`Array`/`Slice`/`Vec` elements are `Copy` only;
+    `Result` success/error arguments reject `View` types).
+  - Text/container builtin names (`Str`, `String`, `Bytes`, `ByteBuffer`,
+    `Utf8Error`, `Array`, `Slice`, `Vec`) are reserved in the type namespace of
+    the M2 edition (`E1016` when declared as a `record` or `variant` name);
+    core intrinsic function names cannot be redeclared as functions (`E1003`).

@@ -19,14 +19,14 @@ below are local to [draft RFC 0007](../../rfcs/0007-language-consistency-pass.md
 | 007 | `Int` retains checked signed 64-bit arithmetic. Byte reads widen to Int. | No width aliases, mixed signed arithmetic or conversion family in this slice. |
 | 008 | Built-in `Result<T, E>` for failure, `Option<T>` for absence. | Two unrelated optional fields remain legal data. They do not fulfill a result-returning signature. |
 | 009 | Closed matches enumerate constructors. Allow a final wildcard only for `Int`. | A new case requires an explicit arm even when grouped handling would be shorter. |
-| 010 | Plain read, `inout` mutation, `take` formal and `move` actual for transfer. | M1 scalar arguments still copy. See [ownership](ownership.md). |
+| 010 | Plain read, `inout` mutation, `take` formal and `move` actual for transfer. Accepted for `--edition=m2` on 2027-01-02 (RFC 0007 REQ-010, RFC 0005 step 09 decision). | M1 scalar arguments still copy and treats `take`/`inout`/`move` as ordinary identifiers. See [ownership](ownership.md). |
 | 011 | Grouping preserves validity and type. `print` accepts `Str` values. | `(print("x"));` and `print(("x"))` become valid. Unit never becomes a stored value. |
 | 012 | One formatter with a byte-idempotence check. | Formatting is separate from edition migration. See [tools](tools-and-builds.md). |
 
 `_` remains an ordinary identifier outside patterns. `let _ = x;` binds
 a name, with the same duplicate checks as any local. It cannot store a
-result. New reserved words in M2 are `record variant match pub import
-discard take move inout test`. Built-in type names `Str String Bytes
+result. New reserved words in M2 are `record variant match discard take move inout`
+(`pub import test` remain reserved by their respective RFCs as those steps land). Built-in type names `Str String Bytes
 ByteBuffer Array Slice Vec Option Result Copy Utf8Error` and intrinsic names in the
 [core table](ownership.md#core-operations) are reserved for their
 respective namespaces. Rename conflicts before changing editions. No

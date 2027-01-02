@@ -150,7 +150,7 @@ types (`E1129` at the arm tail, `E1105` for a unit tail). A `_` arm is allowed
 only as the final arm of a match on `Int`; closed variant and `Bool` matches
 reject `_` outright (`E1125`) rather than accepting an implicit wildcard.
 
-**REQ-010 (draft).** The call syntax for ownership operations is decided
+**REQ-010 (accepted for the M2 edition, 2027-01-02).** The call syntax for ownership operations is decided
 explicitly: a plain call reads without a marker, while mutation and transfer
 carry a visible marker (`&`, `move` or the owner's choice) and the function
 signature states the same contract.
@@ -310,7 +310,7 @@ diagnostics name the edit.
 
 ## Decision
 
-Pending for REQ-007 to REQ-010 and REQ-012. The owner decides each item
+Pending for REQ-007 and REQ-012. The owner decides each item
 separately or as a set, records the date and rationale here, and names
 the RFCs that carry the accepted items (grammar, types, error handling,
 ownership).
@@ -390,3 +390,19 @@ syntax is introduced) and `_` on `Int` is the sole catch-all, with arms after
 it rejected as `E1126`. Evidence:
 `sema::tests::m2_match_coverage_unreachable_and_types` and
 `tests/e2e.rs::m2_closed_sums_and_exhaustive_match_through_aot`.
+
+- **REQ-010 (ownership call spelling) accepted for the M2 edition on
+  2027-01-02.** On 2027-01-02 the owner instructed that this item proceed
+  without waiting for a comment period during early development. Under
+  `--edition=m2` the ownership spelling follows
+  `docs/design/m2/ownership.md` and `docs/design/m2/language.md` item 010:
+  a plain call passes a `Copy` value by copy or an `Owner` parameter by a
+  shared read loan with no argument marker; `inout` marks both an exclusive
+  parameter (`inout b: ByteBuffer`) and its exclusive call argument
+  (`push_byte(inout b, 10)`); `take` marks an owning parameter
+  (`take s: String`) and `move` marks its transfer argument
+  (`consume(move s)`), as well as local binding moves (`let t = move s;`) and
+  return moves (`return move s;`). `take`, `inout` and `move` are reserved
+  words of the M2 edition: using them where an identifier is required is a
+  syntax error (`E0201`), while the M1 lexer and parser keep treating all
+  three as ordinary identifiers.
